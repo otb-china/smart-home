@@ -1,0 +1,115 @@
+<script setup lang="ts">
+import {ref,computed,watch} from 'vue'
+import {House, RefreshCw, Power, ChevronDown, Radio, Layers, LampDesk, Refrigerator, WashingMachine, Wind, Flame, Fan} from 'lucide-vue-next'
+import {home,cards,login,logout,remember,hasSession,storageWarning,status,sync,syncError,subscriptionWarning,toggle,notice,busy} from './home'
+const room=ref('全屋')
+const haierProfiles = [
+  { name:'洗衣机', room:'干区', icon:WashingMachine, fields:['运行状态','剩余时间'] },
+  { name:'干衣机', room:'干区', icon:Wind, fields:['运行状态','干燥程序'] },
+  { name:'电热水器', room:'客卫', icon:Flame, fields:['当前温度','目标温度'] },
+  { name:'吸油烟机', room:'厨房', icon:Fan, fields:['开关机状态','照明状态','工作模式'] },
+  { name:'冰箱', room:'厨房', icon:Refrigerator, fields:['冷藏室显示温度','冷冻室显示温度'] }
+]
+const viewCards=computed(()=>cards.value.map(card=>{
+  const profile=card.brand==='海尔智家' && haierProfiles.find(p=>card.name.includes(p.name))
+  if(!profile) return {...card,icon:card.active ? LampDesk : Layers, highlights:[]}
+  const highlights=profile.fields.flatMap(field=>{
+    const matches=card.items.filter(i=>i.name.includes(field))
+    const item=matches.find(i=>!['unknown','unavailable'].includes(i.value)) ?? matches[0]
+    return item ? [field.replace('室显示温度','')+' '+item.display] : []
+  })
+  return {...card, icon:profile.icon, highlights, room:card.room==='未分区'?profile.room:card.room}
+}))
+const rooms=computed(()=>['全屋',...new Set(viewCards.value.map(c=>c.room))])
+watch(rooms, available => {
+  if (!available.includes(room.value)) room.value = '全屋'
+})
+const shown=computed(()=>viewCards.value.filter(c=>room.value==='全屋'||room.value===c.room))
+const online=computed(()=>status.value==='已连接')
+function choose(event:Event,id:string,current:string) {
+  const select=event.target as HTMLSelectElement
+  const next=select.value
+  select.value=current
+  void toggle(id,next)
+}
+</script>
+<template>
+<main>
+  <header><strong><House/> 随手家</strong><span><Radio :size="16"/> {{status}}</span></header>
+  <section>
+    <div class="art"><House :size="108" :stroke-width="1.2"/></div>
+    <small>HOME ASSISTANT</small>
+    <h1>我的家</h1>
+    <p>米家 {{cards.filter(c=>c.brand==='米家').length}} 台　·　海尔智家 {{cards.filter(c=>c.brand==='海尔智家').length}} 台</p>
+    <label v-if="home && !hasSession && status==='未连接'"><input v-model="remember" type="checkbox"> 记住此设备（仅限个人设备）</label>
+    <div class="actions">
+    <button v-if="!online" :disabled="!home||status!=='未连接'" @click="login">{{status==='未连接' ? (hasSession?'重新连接':'连接 Home Assistant') : status}}</button>
+    <button v-else @click="sync"><RefreshCw :size="16"/> 刷新设备</button>
+    <button v-if="hasSession && status!=='连接中'" @click="room='全屋'; logout()">退出登录</button>
+    </div>
+  </section>
+  <p v-if="storageWarning" role="alert">{{storageWarning}}</p>
+  <p v-if="subscriptionWarning" role="alert">{{subscriptionWarning}}</p>
+  <p v-if="syncError" role="alert">{{syncError}}</p>
+  <p role="status" v-if="notice">{{notice}}</p>
+  <nav><button v-for="r in rooms" :key="r" :class="{selected:r===room}" @click="room=r">{{r}}</button></nav>
+  <article v-if="!shown.length">
+    <Layers :size="34"/>
+    <h3>{{online?'暂未找到设备':'连接你的家庭中枢'}}</h3>
+    <p v-if="!home">请先为此站点配置中枢地址。</p>
+    <p v-else-if="!online">使用 Home Assistant 账号授权，查看米家和海尔智家的设备。刷新会自动重连，勾选“记住此设备”后关闭再打开也能恢复登录。</p>
+    <p v-else>在 Home Assistant 添加 Xiaomi Home 和 Haier 后，点击刷新设备。</p>
+    <a v-if="home" :href="home+'/config/integrations'" target="_blank" rel="noopener noreferrer">管理集成 ↗</a>
+  </article>
+  <div class="grid">
+    <details v-for="c in shown" :key="c.id">
+      <summary>
+        <div class="line"><component :is="c.icon" :color="c.active ? '#00876b' : undefined"/><ChevronDown :size="18"/></div>
+        <h3>{{c.name}}</h3>
+        <small>{{c.room}} · {{c.brand}}</small>
+        <p v-if="c.highlights.length">{{c.highlights.join(' · ')}}</p>
+        <p v-else>{{c.items.find(i=>i.toggle)?.display || c.items[0]?.display}} · {{c.items.length}} 项</p>
+      </summary>
+      <div class="line item" v-for="i in c.items" :key="i.id">
+        <span>{{i.name}}</span>
+        <b v-if="i.toggle">{{i.display}}</b>
+        <button v-if="i.toggle" :class="{selected:i.value==='on'}" :disabled="!!busy||!online" @click="toggle(i.id)"><Power :size="15"/>{{i.value==='on'?'关闭':'开启'}}</button>
+        <select v-else-if="i.choices.length" :aria-label="i.name" :disabled="!!busy||!online"
+          :value="i.value" @change="choose($event,i.id,i.value)">
+          <option v-if="!i.choices.includes(i.value)" disabled :value="i.value">{{i.display}}</option>
+          <option v-for="choice in i.choices" :key="choice" :value="choice">{{choice}}</option>
+        </select>
+        <b v-else>{{i.display}}</b>
+      </div>
+    </details>
+  </div>
+</main>
+</template>
+<style>
+*{box-sizing:border-box}
+body{background:linear-gradient(#dfefee, #f5f7f7 460px);min-height:100vh;font:15px system-ui;color:#193b40}
+main{margin:auto;max-width:920px;padding:24px 17px 80px}
+header,.line,strong,header span,button,nav{display:flex;align-items:center;gap:8px}
+header,.line{justify-content:space-between}
+strong{font-size:21px}header span,small,p{color:#597075;font-size:14px}
+section{position:relative;isolation:isolate;overflow:hidden;margin:24px 0;border-radius:28px;padding:25px;background:linear-gradient(120deg,#12474e,#238578);color:white}
+section small{letter-spacing:2px;font-size:11px}section p,section small{color:#dbfaf2}
+.art{position:absolute;right:-8px;top:25px;padding:27px;border-radius:50%;background:#ffffff16;box-shadow:0 0 0 32px #ffffff0a,0 0 0 64px #ffffff08;z-index:-1;color:#ffffff50}
+h1{margin:10px 0 0}h3{margin:14px 0 6px}p{line-height:1.65}
+button{font:inherit;cursor:pointer;border:0;padding:11px 17px;background:white;color:#14665a;border-radius:24px;white-space:nowrap}
+.actions{display:flex;gap:10px;flex-wrap:wrap}
+label{display:block;margin-bottom:14px;font-size:14px}
+button:disabled{opacity:.55;cursor:default}
+.selected{background:#14665a;color:white}
+nav{overflow:auto;padding-bottom:18px}
+article,details{background:white;padding:20px;border-radius:22px;box-shadow:0 5px 18px #163a4406;overflow-wrap:anywhere}
+article{text-align:center;padding:46px 20px;color:#26625c}
+article p{max-width:360px;margin:15px auto 24px}a{color:#087960}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:14px;align-items:start}
+summary{cursor:pointer;list-style:none}summary::-webkit-details-marker{display:none}
+.item{border-top:1px solid #edf1f2;padding:12px 0;font-size:14px}
+.item button{padding:8px 10px;border:1px solid #ccdfdd}
+.item b{max-width:50%;text-align:right}
+.item select{max-width:55%;font:inherit;color:#14665a;background:#edf8f5;border:1px solid #ccdfdd;border-radius:12px;padding:9px 5px}
+.item button,.item b{flex-shrink:0}
+</style>

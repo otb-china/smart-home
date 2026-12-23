@@ -1,0 +1,270 @@
+import { computed, ref, shallowRef } from 'vue'
+import { Auth, ERR_INVALID_AUTH, genClientId, getAuth, createConnection, subscribeEntities, callService, type AuthData, type Connection, type HassEntities } from 'home-assistant-js-websocket'
+
+interface Device { id:string; name:string; name_by_user?:string; area_id?:string; model?:string }
+interface Entity { original_name?:string; entity_id:string; platform:string; device_id:string; area_id?:string; disabled_by?:string }
+interface Area { area_id:string; name:string }
+const brands:Record<string,string> = { xiaomi_home:'米家', haier:'海尔智家' }
+const devices = ref<Device[]>([])
+const entities = ref<Entity[]>([])
+const areas = ref<Area[]>([])
+const states = shallowRef<HassEntities>({})
+export const status = ref('未连接')
+export const busy = ref('')
+export const notice = ref('')
+let connection:Connection | undefined
+export const home = import.meta.env.VITE_HA_URL || (import.meta.env.DEV ? 'http://homeassistant.local:8123' : '')
+// Only expose the controls registered for this hood. Read choices from live HA attributes.
+function hoodChoices(domain:string, name:string, attrs:Record<string,unknown>):string[] {
+  if (domain==='select' && ['工作模式','智慧风档位'].includes(name)) {
+    return Array.isArray(attrs.options) ? attrs.options.filter(v=>typeof v==='string') : []
+  }
+  if (domain!=='number' || !['爆炒档风量','智慧风档风量','炖煮档风量'].includes(name)) return []
+  const min=Number(attrs.min), max=Number(attrs.max)
+  if (!Number.isInteger(min) || !Number.isInteger(max) || max<min || max-min>30 || Number(attrs.step)!==1) return []
+  return Array.from({length:max-min+1},(_,i)=>String(min+i))
+}
+export const cards = computed(() => devices.value.flatMap(device => {
+  const entries = entities.value.filter(e => e.device_id === device.id && brands[e.platform] && !e.disabled_by)
+  const first = entries[0]
+  if (!first) return []
+  // Switch entities can also be lock settings and alarm controls.
+  const kind = device.model?.split('.')[1]
+  const controls: Record<string,string[]> = {
+    light:['light'], switch:['switch','light'], plug:['switch'],
+    fan:['fan'], airp:['fan'], humidifier:['humidifier'], bhf_light:['light']
+  }
+  const allowed = first.platform === 'xiaomi_home' && kind ? controls[kind] : []
+  const items = entries.map(e => {
+    const state = states.value[e.entity_id]
+    const domain = e.entity_id.split('.')[0]!
+    const value = state?.state ?? 'unavailable'
+    const hood = e.platform==='haier' && device.model==='CXW-358-C5K90BGUD'
+    const field = e.original_name || ''
+    const hoodSwitch = hood && domain==='switch' && ['开关机状态','照明状态','智能换气功能状态'].includes(field)
+    const choices = hood && state && value!=='unavailable' ? hoodChoices(domain,field,state.attributes) : []
+    const label:Record<string,string> = {on:'开启',off:'关闭',unavailable:'不可用',unknown:'未知'}
+    return { id:e.entity_id, choices, priority:hoodSwitch ? (field==='开关机状态'?4:field==='照明状态'?3:2) : choices.length?1:0, name:state?.attributes.friendly_name || e.entity_id,
+      value, display:domain === 'binary_sensor' && ['on','off'].includes(value) ? (value==='on'?'是':'否') : label[value] ?? value + (state?.attributes.unit_of_measurement || ''),
+      toggle: (hoodSwitch || (e.platform==='xiaomi_home' && !!allowed?.includes(domain))) && ['on','off'].includes(value) }
+  })
+  items.sort((a,b)=>b.priority-a.priority || Number(b.toggle)-Number(a.toggle))
+  return [{id:device.id, name:device.name_by_user || device.name || device.model || '未命名设备',
+    room:areas.value.find(a=>a.area_id === (device.area_id || first.area_id))?.name || '未分区',
+    brand:brands[first.platform], items, active:items.some(i=>i.toggle && i.value==='on')}]
+}))
+export const syncError = ref('')
+export const subscriptionWarning = ref('')
+let pendingSync: number | undefined
+let syncVersion = 0
+
+function cancelSync() {
+  window.clearTimeout(pendingSync)
+  pendingSync = undefined
+  syncVersion++
+}
+
+// One device can register dozens of entities in quick succession.
+function scheduleSync(c: Connection) {
+  if (connection !== c || status.value !== '已连接' || pendingSync !== undefined) return
+  pendingSync = window.setTimeout(() => void sync(), 500)
+}
+
+function watchRegistries(c: Connection) {
+  // The websocket client restores subscriptions on reconnect.
+  for (const registry of ['device', 'entity', 'area']) {
+    void c.subscribeEvents(() => scheduleSync(c), registry + '_registry_updated').catch(() => {
+      if (connection === c) subscriptionWarning.value = '部分变更无法自动接收，请手动刷新设备。'
+    })
+  }
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && connection) scheduleSync(connection)
+})
+
+export async function sync() {
+  const c = connection
+  if (!c || status.value !== '已连接') return
+  cancelSync()
+  const version = syncVersion
+  try {
+    const list = <T>(type:string) => c.sendMessagePromise<T[]>({type:'config/'+type+'_registry/list'})
+    const result = await Promise.all([list<Device>('device'),list<Entity>('entity'),list<Area>('area')])
+    if (version !== syncVersion) return
+    ;[devices.value,entities.value,areas.value] = result
+    syncError.value = ''
+  } catch {
+    if (version === syncVersion) syncError.value = '读取设备列表失败，请检查权限并刷新'
+  }
+}
+const hassUrl = home.replace(/\/$/, '')
+const key = `smart-home:ha:v1:${location.pathname}:${hassUrl}`
+const preference = key + ':remember'
+export const remember = ref(false)
+export const hasSession = ref(false)
+export const storageWarning = ref('')
+let auth: Auth | undefined
+
+function read(key: string, persistent = false) {
+  try {
+    return (persistent ? localStorage : sessionStorage).getItem(key)
+  } catch {
+    return null
+  }
+}
+
+function write(key: string, value: string | null, persistent = false) {
+  try {
+    const store = persistent ? localStorage : sessionStorage
+    if (value === null) store.removeItem(key)
+    else store.setItem(key, value)
+  } catch {
+    storageWarning.value = '浏览器存储不可用，无法更新登录信息，请检查站点权限。'
+  }
+}
+
+function saveTokens(data: AuthData | null) {
+  if (!data?.refresh_token || auth?.data !== data) return
+  write(key, data.refresh_token, remember.value)
+}
+
+function clearSession(remove = true) {
+  cancelSync()
+  syncError.value = ''
+  subscriptionWarning.value = ''
+  if (remove) write(key, null, remember.value)
+  auth = undefined
+  hasSession.value = false
+  remember.value = false
+  const old = connection
+  connection = undefined
+  old?.close()
+  devices.value = []
+  entities.value = []
+  areas.value = []
+  states.value = {}
+  status.value = '未连接'
+}
+
+export async function logout() {
+  const current = auth
+  clearSession()
+  notice.value = ''
+  if (!current) return
+  status.value = '退出中'
+  try {
+    await Promise.race([
+      current.revoke(),
+      new Promise((_, reject) => setTimeout(reject, 8000))
+    ])
+  } catch {
+    notice.value = '未能确认中枢已撤销授权，请在 Home Assistant 个人资料中检查。'
+  } finally {
+    status.value = '未连接'
+  }
+}
+
+function expired() {
+  clearSession()
+  notice.value = '授权已失效，请重新连接 Home Assistant。'
+}
+
+export async function login() {
+  if (!home || status.value !== '未连接') return
+  status.value = '连接中'
+  notice.value = ''
+  const callback = new URLSearchParams(location.search).has('auth_callback')
+  let current = auth
+  try {
+    if (!current) {
+      if (callback) {
+        remember.value = read(preference) === '1'
+        write(preference, null)
+      } else {
+        write(preference, remember.value ? '1' : '0')
+      }
+      current = auth = await getAuth({hassUrl, limitHassInstance:true, saveTokens})
+      history.replaceState(null,'',location.pathname)
+      saveTokens(current.data)
+      hasSession.value = true
+    }
+    if (current.expired) await current.refreshAccessToken()
+    if (current !== auth) return
+    const c = await createConnection({auth: current})
+    if (current !== auth) return c.close()
+    connection = c
+    c.addEventListener('disconnected',()=>{
+      if (connection !== c) return
+      cancelSync()
+      status.value='重连中'
+      states.value={}
+    })
+    c.addEventListener('ready',()=>{
+      if (connection !== c) return
+      status.value='已连接'
+      void sync()
+    })
+    c.addEventListener('reconnect-error',()=>{if (connection === c) expired()})
+    subscribeEntities(c, data=>{if (connection === c) states.value={...data}})
+    status.value='已连接'
+    watchRegistries(c)
+    await sync()
+  } catch (error) {
+    if (current !== auth) return
+    if (callback) history.replaceState(null,'',location.pathname)
+    if (error === ERR_INVALID_AUTH) return expired()
+    status.value='未连接'
+    notice.value='连接失败，请确认能打开 Home Assistant 后重试'
+  }
+}
+export async function toggle(id:string, choice?:string) {
+  const item = cards.value.flatMap(c=>c.items).find(i=>i.id===id)
+  if (!connection || !item || busy.value || status.value!=='已连接') return
+  const domain=id.split('.')[0]!
+  let service:string, prompt:string
+  let data:object={}
+  if (choice!==undefined) {
+    if (!item.choices.includes(choice) || item.value===choice) return
+    service=domain==='select'?'select_option':'set_value'
+    data=domain==='select'?{option:choice}:{value:Number(choice)}
+    prompt='将「'+item.name+'」设为「'+choice+'」'
+  } else {
+    if (!item.toggle) return
+    const on=item.value==='off'
+    service=on?'turn_on':'turn_off'
+    prompt=(on?'开启':'关闭')+'「'+item.name+'」'
+  }
+  if (!confirm('确认'+prompt+'？')) return
+  busy.value=id
+  notice.value=''
+  try {
+    await callService(connection,domain,service,data, {entity_id:id})
+    notice.value='指令已发送，请以设备回报状态为准'
+  } catch { notice.value='操作失败，请检查设备连接' }
+  finally {busy.value=''}
+}
+if (home && new URLSearchParams(location.search).has('auth_callback')) {
+  void login()
+} else if (home) {
+  const temporary = read(key)
+  const token = temporary || read(key, true)
+  if (token) {
+    remember.value = !temporary
+    hasSession.value = true
+    auth = new Auth({
+      hassUrl, clientId: genClientId(), refresh_token: token,
+      access_token: '', expires: 0, expires_in: 0
+    }, saveTokens)
+    void login()
+  }
+}
+
+window.addEventListener('storage', event => {
+  if (!remember.value || !auth || event.storageArea !== localStorage) return
+  if (event.key !== key && event.key !== null) return
+  if (event.newValue === auth.data.refresh_token) return
+  clearSession(false)
+  if (event.newValue) location.reload()
+  else notice.value = '此设备已退出登录。'
+})

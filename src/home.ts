@@ -50,6 +50,7 @@ export const cards = computed(() => devices.value.flatMap(device => {
   })
   items.sort((a,b)=>b.priority-a.priority || Number(b.toggle)-Number(a.toggle))
   return [{id:device.id, name:device.name_by_user || device.name || device.model || '未命名设备',
+    areaId:device.area_id || first.area_id,
     room:areas.value.find(a=>a.area_id === (device.area_id || first.area_id))?.name || '未分区',
     brand:brands[first.platform], items, active:items.some(i=>i.toggle && i.value==='on')}]
 }))

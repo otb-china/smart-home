@@ -1,8 +1,11 @@
 <script setup lang="ts">
 import {ref,computed,watch} from 'vue'
-import {House, RefreshCw, Power, ChevronDown, Radio, Layers, LampDesk, Refrigerator, WashingMachine, Wind, Flame, Fan} from 'lucide-vue-next'
+import RoomManager from "./RoomManager.vue"
+import {useRooms} from "./rooms"
+import {House, Combine, RefreshCw, Power, ChevronDown, Radio, Layers, LampDesk, Refrigerator, WashingMachine, Wind, Flame, Fan} from 'lucide-vue-next'
 import {home,cards,login,logout,remember,hasSession,storageWarning,status,sync,syncError,subscriptionWarning,toggle,notice,busy} from './home'
-const room=ref('全屋')
+const room=ref('')
+const managing=ref(false)
 const haierProfiles = [
   { name:'洗衣机', room:'干区', icon:WashingMachine, fields:['运行状态','剩余时间'] },
   { name:'干衣机', room:'干区', icon:Wind, fields:['运行状态','干燥程序'] },
@@ -10,7 +13,7 @@ const haierProfiles = [
   { name:'吸油烟机', room:'厨房', icon:Fan, fields:['开关机状态','照明状态','工作模式'] },
   { name:'冰箱', room:'厨房', icon:Refrigerator, fields:['冷藏室显示温度','冷冻室显示温度'] }
 ]
-const viewCards=computed(()=>cards.value.map(card=>{
+const rawCards=computed(()=>cards.value.map(card=>{
   const profile=card.brand==='海尔智家' && haierProfiles.find(p=>card.name.includes(p.name))
   if(!profile) return {...card,icon:card.active ? LampDesk : Layers, highlights:[]}
   const highlights=profile.fields.flatMap(field=>{
@@ -20,11 +23,28 @@ const viewCards=computed(()=>cards.value.map(card=>{
   })
   return {...card, icon:profile.icon, highlights, room:card.room==='未分区'?profile.room:card.room}
 }))
-const rooms=computed(()=>['全屋',...new Set(viewCards.value.map(c=>c.room))])
-watch(rooms, available => {
-  if (!available.includes(room.value)) room.value = '全屋'
+const {groups,warning,sources,save,assignments,sourceKey}=useRooms(rawCards)
+const viewCards=computed(()=>rawCards.value.map(card=>{
+  const source=sourceKey(card)
+  const group=assignments.value.get(source)
+  return {...card, room:group || card.room, roomKey:group ? 'group:'+group : source}
+}))
+const rooms=computed(()=>{
+  const result=new Map([['','全屋']])
+  const labels=new Map(viewCards.value.map(c=>[c.roomKey,c.room]))
+  const counts=new Map<string,number>()
+  for (const label of labels.values()) counts.set(label,(counts.get(label) ?? 0)+1)
+  for (const card of viewCards.value) {
+    const duplicate=(counts.get(card.room) ?? 0)>1
+    result.set(card.roomKey,duplicate && !card.roomKey.startsWith('group:') ? card.room+' · '+card.brand : card.room)
+  }
+  return result
 })
-const shown=computed(()=>viewCards.value.filter(c=>room.value==='全屋'||room.value===c.room))
+watch(rooms, available => {
+  if (!available.has(room.value)) room.value = ''
+})
+const shown=computed(()=>viewCards.value.filter(c=>!room.value||room.value===c.roomKey))
+watch(hasSession, active=>{if(!active) managing.value=false})
 const online=computed(()=>status.value==='已连接')
 function choose(event:Event,id:string,current:string) {
   const select=event.target as HTMLSelectElement
@@ -36,6 +56,9 @@ function choose(event:Event,id:string,current:string) {
 <template>
 <main>
   <header><strong><House/> 随手家</strong><span><Radio :size="16"/> {{status}}</span></header>
+  <p role="alert" v-if="warning && hasSession">{{warning}}</p>
+  <RoomManager v-if="managing" :groups="groups" :sources="sources" @save="save" @back="managing=false"/>
+  <template v-else>
   <section>
     <div class="art"><House :size="108" :stroke-width="1.2"/></div>
     <small>HOME ASSISTANT</small>
@@ -45,14 +68,15 @@ function choose(event:Event,id:string,current:string) {
     <div class="actions">
     <button v-if="!online" :disabled="!home||status!=='未连接'" @click="login">{{status==='未连接' ? (hasSession?'重新连接':'连接 Home Assistant') : status}}</button>
     <button v-else @click="sync"><RefreshCw :size="16"/> 刷新设备</button>
-    <button v-if="hasSession && status!=='连接中'" @click="room='全屋'; logout()">退出登录</button>
+    <button v-if="online" @click="managing=true"><Combine :size="16"/> 合并房间</button>
+    <button v-if="hasSession && status!=='连接中'" @click="room=''; logout()">退出登录</button>
     </div>
   </section>
   <p v-if="storageWarning" role="alert">{{storageWarning}}</p>
   <p v-if="subscriptionWarning" role="alert">{{subscriptionWarning}}</p>
   <p v-if="syncError" role="alert">{{syncError}}</p>
   <p role="status" v-if="notice">{{notice}}</p>
-  <nav><button v-for="r in rooms" :key="r" :class="{selected:r===room}" @click="room=r">{{r}}</button></nav>
+  <nav><button v-for="[id,name] in rooms" :key="id" :class="{selected:id===room}" @click="room=id">{{name}}</button></nav>
   <article v-if="!shown.length">
     <Layers :size="34"/>
     <h3>{{online?'暂未找到设备':'连接你的家庭中枢'}}</h3>
@@ -83,6 +107,7 @@ function choose(event:Event,id:string,current:string) {
       </div>
     </details>
   </div>
+  </template>
 </main>
 </template>
 <style>

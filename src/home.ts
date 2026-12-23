@@ -1,3 +1,4 @@
+import {createLightCommands} from './lightCommands'
 import { computed, ref, shallowRef } from 'vue'
 import { Auth, ERR_INVALID_AUTH, genClientId, getAuth, createConnection, subscribeEntities, callService, type AuthData, type Connection, type HassEntities } from 'home-assistant-js-websocket'
 
@@ -12,6 +13,7 @@ const states = shallowRef<HassEntities>({})
 export const status = ref('未连接')
 export const busy = ref('')
 export const notice = ref('')
+const lightCommands = createLightCommands(message=>{notice.value=message})
 let connection:Connection | undefined
 export const home = import.meta.env.VITE_HA_URL || (import.meta.env.DEV ? 'http://homeassistant.local:8123' : '')
 // Only expose the controls registered for this hood. Read choices from live HA attributes.
@@ -24,8 +26,34 @@ function hoodChoices(domain:string, name:string, attrs:Record<string,unknown>):s
   if (!Number.isInteger(min) || !Number.isInteger(max) || max<min || max-min>30 || Number(attrs.step)!==1) return []
   return Array.from({length:max-min+1},(_,i)=>String(min+i))
 }
+function lightSettings(attrs: Record<string,unknown>) {
+  const modes = Array.isArray(attrs.supported_color_modes) ? attrs.supported_color_modes : []
+  const dimmable = modes.some(mode => ['brightness','color_temp','hs','xy','rgb','rgbw','rgbww','white'].includes(mode))
+  const min = Number(attrs.min_color_temp_kelvin)
+  const max = Number(attrs.max_color_temp_kelvin)
+  const kelvin = Number(attrs.color_temp_kelvin)
+  const level = attrs.brightness
+  return {
+    dimmable,
+    percent: typeof level === 'number' && level > 0 && level <= 255 ? Math.max(1,Math.round(level*100/255)) : null,
+    temperature: modes.includes('color_temp') && Number.isInteger(min) && Number.isInteger(max) && min>0 && min<max
+      ? {min,max,value:kelvin>=min && kelvin<=max ? kelvin : null} : null
+  }
+}
+
+const entitiesByDevice = computed(()=>{
+  const map = new Map<string, Entity[]>()
+  for (const e of entities.value) {
+    if (!brands[e.platform] || e.disabled_by) continue
+    const list = map.get(e.device_id) ?? []
+    list.push(e)
+    map.set(e.device_id,list)
+  }
+  return map
+})
+
 export const cards = computed(() => devices.value.flatMap(device => {
-  const entries = entities.value.filter(e => e.device_id === device.id && brands[e.platform] && !e.disabled_by)
+  const entries = entitiesByDevice.value.get(device.id) ?? []
   const first = entries[0]
   if (!first) return []
   // Switch entities can also be lock settings and alarm controls.
@@ -38,18 +66,22 @@ export const cards = computed(() => devices.value.flatMap(device => {
   const items = entries.map(e => {
     const state = states.value[e.entity_id]
     const domain = e.entity_id.split('.')[0]!
-    const value = state?.state ?? 'unavailable'
+    const pending = lightCommands.pending.get(e.entity_id)
+    const value = pending?.power ?? state?.state ?? 'unavailable'
     const hood = e.platform==='haier' && device.model==='CXW-358-C5K90BGUD'
     const field = e.original_name || ''
     const hoodSwitch = hood && domain==='switch' && ['开关机状态','照明状态','智能换气功能状态'].includes(field)
     const choices = hood && state && value!=='unavailable' ? hoodChoices(domain,field,state.attributes) : []
     const label:Record<string,string> = {on:'开启',off:'关闭',unavailable:'不可用',unknown:'未知'}
-    return { id:e.entity_id, choices, priority:hoodSwitch ? (field==='开关机状态'?4:field==='照明状态'?3:2) : choices.length?1:0, name:state?.attributes.friendly_name || e.entity_id,
+    return { id:e.entity_id, switching:!!pending?.power, powerBusy:!!(pending?.power || pending?.sending), choices, priority:hoodSwitch ? (field==='开关机状态'?4:field==='照明状态'?3:2) : choices.length?1:0, name:state?.attributes.friendly_name || e.entity_id,
+      light: domain==='light' && e.platform==='xiaomi_home' && (kind==='light' || kind==='bhf_light')
+        ? lightSettings({...state?.attributes,...pending?.settings}) : null,
       value, display:domain === 'binary_sensor' && ['on','off'].includes(value) ? (value==='on'?'是':'否') : label[value] ?? value + (state?.attributes.unit_of_measurement || ''),
       toggle: (hoodSwitch || (e.platform==='xiaomi_home' && !!allowed?.includes(domain))) && ['on','off'].includes(value) }
   })
   items.sort((a,b)=>b.priority-a.priority || Number(b.toggle)-Number(a.toggle))
   return [{id:device.id, name:device.name_by_user || device.name || device.model || '未命名设备',
+    isLamp:items.some(i=>i.light),
     areaId:device.area_id || first.area_id,
     room:areas.value.find(a=>a.area_id === (device.area_id || first.area_id))?.name || '未分区',
     brand:brands[first.platform], items, active:items.some(i=>i.toggle && i.value==='on')}]
@@ -144,6 +176,7 @@ function clearSession(remove = true) {
   devices.value = []
   entities.value = []
   areas.value = []
+  lightCommands.reset()
   states.value = {}
   status.value = '未连接'
 }
@@ -199,6 +232,7 @@ export async function login() {
       if (connection !== c) return
       cancelSync()
       status.value='重连中'
+      lightCommands.reset()
       states.value={}
     })
     c.addEventListener('ready',()=>{
@@ -207,7 +241,11 @@ export async function login() {
       void sync()
     })
     c.addEventListener('reconnect-error',()=>{if (connection === c) expired()})
-    subscribeEntities(c, data=>{if (connection === c) states.value={...data}})
+    subscribeEntities(c, data=>{
+      if (connection !== c) return
+      states.value={...data}
+      lightCommands.reconcile(data)
+    })
     status.value='已连接'
     watchRegistries(c)
     await sync()
@@ -219,10 +257,45 @@ export async function login() {
     notice.value='连接失败，请确认能打开 Home Assistant 后重试'
   }
 }
+export type LightItem = (typeof cards.value)[number]['items'][number] & {light: ReturnType<typeof lightSettings>}
+export type Adjustment = 'brightness' | 'color_temp_kelvin'
+
+export async function toggleRoomLights(ids:string[]) {
+  if (!connection || status.value!=='已连接') return
+  const requested = new Set(ids)
+  const lights = cards.value.flatMap(card=>card.items)
+    .filter(item=>item.light && item.toggle && requested.has(item.id))
+  if (!lights.length) return
+  const lit = lights.filter(item=>item.value==='on')
+  const targets = (lit.length ? lit : lights).map(item=>item.id)
+  notice.value=''
+  await lightCommands.power(connection,targets,lit.length?'off':'on')
+}
+
+export async function adjustLight(id:string, field:Adjustment, value:number) {
+  const item = cards.value.flatMap(c=>c.items).find(i=>i.id===id)
+  if (!connection || status.value!=='已连接' || !item?.toggle || item.switching ||
+      !item.light || item.value!=='on' || !Number.isInteger(value)) return
+  const {temperature, dimmable} = item.light
+  if (field==='brightness') {
+    if (!dimmable || value<1 || value>100) return
+    value = Math.round(value*255/100)
+  } else if (!temperature || value<temperature.min || value>temperature.max) return
+  if (lightCommands.pending.get(id)?.settings[field]===value) return
+  notice.value=''
+  await lightCommands.adjust(connection,id,{[field]:value},()=>states.value)
+}
+
 export async function toggle(id:string, choice?:string) {
   const item = cards.value.flatMap(c=>c.items).find(i=>i.id===id)
-  if (!connection || !item || busy.value || status.value!=='已连接') return
+  if (!connection || !item || status.value!=='已连接') return
   const domain=id.split('.')[0]!
+  if (domain==='light' && choice===undefined && item.toggle) {
+    if (item.powerBusy) return
+    notice.value=''
+    return lightCommands.power(connection,[id],item.value==='off'?'on':'off')
+  }
+  if (busy.value) return
   let service:string, prompt:string
   let data:object={}
   if (choice!==undefined) {

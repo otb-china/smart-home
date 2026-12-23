@@ -1,0 +1,96 @@
+import {reactive} from 'vue'
+import {callService, type Connection, type HassEntities} from 'home-assistant-js-websocket'
+
+type Settings = {brightness?:number, color_temp_kelvin?:number}
+type Pending = {
+  power?:'on'|'off'
+  settings:Settings
+  queued:Settings
+  sending:boolean
+  timer:number
+}
+
+export function createLightCommands(fail:(message:string)=>void) {
+  const pending=reactive(new Map<string,Pending>())
+
+  function clear(id:string) {
+    window.clearTimeout(pending.get(id)?.timer)
+    pending.delete(id)
+  }
+
+  function set(id:string, command:Pending) {
+    clear(id)
+    command.timer=window.setTimeout(()=>{
+      clear(id)
+      fail('灯光状态未确认，已恢复中枢回报值')
+    },8000)
+    pending.set(id,command)
+  }
+
+  function reconcile(data:HassEntities) {
+    for(const [id,p] of pending) {
+      const state=data[id]
+      if(!state || !['on','off'].includes(state.state)) {
+        clear(id)
+        fail('灯光暂不可用，请检查设备连接')
+      } else if(p.power) {
+        if(state.state===p.power) clear(id)
+      } else if(state.state==='off') {
+        clear(id)
+      } else if(!p.sending) {
+        const {brightness,color_temp_kelvin}=p.settings
+        const attrs=state.attributes
+        if((brightness===undefined || Math.abs(Number(attrs.brightness)-brightness)<=2) &&
+           (color_temp_kelvin===undefined || Math.abs(Number(attrs.color_temp_kelvin)-color_temp_kelvin)<=50)) clear(id)
+      }
+    }
+  }
+
+  async function power(c:Connection, ids:string[], target:'on'|'off') {
+    if(!ids.length || ids.some(id=>pending.get(id)?.power || pending.get(id)?.sending)) return
+    const commands=ids.map(id=>{
+      const p=reactive<Pending>({power:target,settings:{},queued:{},sending:false,timer:0})
+      set(id,p)
+      return p
+    })
+    try {
+      await callService(c,'light',target==='on'?'turn_on':'turn_off',{}, {entity_id:ids})
+    } catch {
+      ids.forEach((id,index)=>{
+        if(pending.get(id)!==commands[index]) return
+        clear(id)
+        fail('灯光操作失败，请检查设备连接')
+      })
+    }
+  }
+
+  // Keep only the latest unsent value for each slider while HA is busy.
+  async function adjust(c:Connection,id:string,change:Settings,states:()=>HassEntities) {
+    const current=pending.get(id)
+    if(current?.power) return
+    const command=current ?? reactive<Pending>({settings:{},queued:{},sending:false,timer:0})
+    Object.assign(command.settings,change)
+    Object.assign(command.queued,change)
+    if(command.sending) return
+    while(Object.keys(command.queued).length) {
+      const payload=command.queued
+      command.queued={}
+      command.sending=true
+      set(id,command)
+      try {
+        await callService(c,'light','turn_on',payload,{entity_id:id})
+      } catch {
+        if(pending.get(id)===command) {
+          clear(id)
+          fail('灯光调节失败，请检查设备连接')
+        }
+        return
+      }
+      if(pending.get(id)!==command) return
+    }
+    set(id,{...command,sending:false})
+    reconcile(states())
+  }
+
+  return {pending,power,adjust,reconcile,reset:()=>Array.from(pending.keys()).forEach(clear)}
+}

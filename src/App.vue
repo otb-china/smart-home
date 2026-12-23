@@ -2,6 +2,7 @@
 import {ref,computed,watch} from 'vue'
 import RoomManager from "./RoomManager.vue"
 import {useRooms} from "./rooms"
+import Lighting from "./Lighting.vue"
 import {House, Combine, RefreshCw, Power, ChevronDown, Radio, Layers, LampDesk, Refrigerator, WashingMachine, Wind, Flame, Fan} from 'lucide-vue-next'
 import {home,cards,login,logout,remember,hasSession,storageWarning,status,sync,syncError,subscriptionWarning,toggle,notice,busy} from './home'
 const room=ref('')
@@ -43,7 +44,10 @@ const rooms=computed(()=>{
 watch(rooms, available => {
   if (!available.has(room.value)) room.value = ''
 })
-const shown=computed(()=>viewCards.value.filter(c=>!room.value||room.value===c.roomKey))
+const showLighting=computed(()=>!room.value && viewCards.value.some(c=>c.isLamp))
+const inLights=ref(false)
+watch(showLighting, visible=>{if(!visible) inLights.value=false})
+const shown=computed(()=>viewCards.value.filter(c=>room.value ? room.value===c.roomKey : !c.isLamp))
 watch(hasSession, active=>{if(!active) managing.value=false})
 const online=computed(()=>status.value==='已连接')
 function choose(event:Event,id:string,current:string) {
@@ -59,6 +63,7 @@ function choose(event:Event,id:string,current:string) {
   <p role="alert" v-if="warning && hasSession">{{warning}}</p>
   <RoomManager v-if="managing" :groups="groups" :sources="sources" @save="save" @back="managing=false"/>
   <template v-else>
+  <template v-if="!inLights">
   <section>
     <div class="art"><House :size="108" :stroke-width="1.2"/></div>
     <small>HOME ASSISTANT</small>
@@ -77,7 +82,7 @@ function choose(event:Event,id:string,current:string) {
   <p v-if="syncError" role="alert">{{syncError}}</p>
   <p role="status" v-if="notice">{{notice}}</p>
   <nav><button v-for="[id,name] in rooms" :key="id" :class="{selected:id===room}" @click="room=id">{{name}}</button></nav>
-  <article v-if="!shown.length">
+  <article v-if="!shown.length && !showLighting">
     <Layers :size="34"/>
     <h3>{{online?'暂未找到设备':'连接你的家庭中枢'}}</h3>
     <p v-if="!home">请先为此站点配置中枢地址。</p>
@@ -85,7 +90,9 @@ function choose(event:Event,id:string,current:string) {
     <p v-else>在 Home Assistant 添加 Xiaomi Home 和 Haier 后，点击刷新设备。</p>
     <a v-if="home" :href="home+'/config/integrations'" target="_blank" rel="noopener noreferrer">管理集成 ↗</a>
   </article>
-  <div class="grid">
+  </template>
+  <Lighting v-if="showLighting" v-model:opened="inLights" :cards="viewCards" :rooms="rooms"/>
+  <div v-if="!inLights" class="grid">
     <details v-for="c in shown" :key="c.id">
       <summary>
         <div class="line"><component :is="c.icon" :color="c.active ? '#00876b' : undefined"/><ChevronDown :size="18"/></div>
@@ -97,7 +104,7 @@ function choose(event:Event,id:string,current:string) {
       <div class="line item" v-for="i in c.items" :key="i.id">
         <span>{{i.name}}</span>
         <b v-if="i.toggle">{{i.display}}</b>
-        <button v-if="i.toggle" :class="{selected:i.value==='on'}" :disabled="!!busy||!online" @click="toggle(i.id)"><Power :size="15"/>{{i.value==='on'?'关闭':'开启'}}</button>
+        <button v-if="i.toggle" :class="{selected:i.value==='on'}" :disabled="!online || (i.id.startsWith('light.') ? i.powerBusy : !!busy)" @click="toggle(i.id)"><Power :size="15"/>{{i.value==='on'?'关闭':'开启'}}</button>
         <select v-else-if="i.choices.length" :aria-label="i.name" :disabled="!!busy||!online"
           :value="i.value" @change="choose($event,i.id,i.value)">
           <option v-if="!i.choices.includes(i.value)" disabled :value="i.value">{{i.display}}</option>
@@ -112,6 +119,10 @@ function choose(event:Event,id:string,current:string) {
 </template>
 <style>
 *{box-sizing:border-box}
+html,body,nav{scrollbar-width:none}
+html::-webkit-scrollbar,body::-webkit-scrollbar,nav::-webkit-scrollbar{display:none;width:0;height:0}
+html{-webkit-tap-highlight-color:transparent}
+summary,button{-webkit-user-select:none;user-select:none}
 body{background:linear-gradient(#dfefee, #f5f7f7 460px);min-height:100vh;font:15px system-ui;color:#193b40}
 main{margin:auto;max-width:920px;padding:24px 17px 80px}
 header,.line,strong,header span,button,nav{display:flex;align-items:center;gap:8px}

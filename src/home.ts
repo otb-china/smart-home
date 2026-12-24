@@ -1,3 +1,4 @@
+import {home, hubAddress, selectHub} from './hub'
 import {createLightCommands} from './lightCommands'
 import { computed, ref, shallowRef } from 'vue'
 import { Auth, ERR_INVALID_AUTH, genClientId, getAuth, createConnection, subscribeEntities, callService, type AuthData, type Connection, type HassEntities } from 'home-assistant-js-websocket'
@@ -15,7 +16,30 @@ export const busy = ref('')
 export const notice = ref('')
 const lightCommands = createLightCommands(message=>{notice.value=message})
 let connection:Connection | undefined
-export const home = import.meta.env.VITE_HA_URL || (import.meta.env.DEV ? 'http://homeassistant.local:8123' : '')
+export {home}
+const extraKey = 'smart-home:platforms:v1:' + location.pathname + ':' + home
+function loadPlatforms():string[] {
+  try {
+    const list = JSON.parse(read(extraKey,true) || '[]')
+    if (Array.isArray(list)) return list.filter(id=>typeof id==='string')
+  } catch { /* Ignore malformed preferences. */ }
+  return []
+}
+export const extras = ref(loadPlatforms())
+export const platforms = computed(()=>{
+  const available = new Map<string,Set<string>>()
+  for (const e of entities.value) {
+    if (!e.device_id || !e.platform || e.disabled_by) continue
+    const ids = available.get(e.platform) ?? new Set<string>()
+    ids.add(e.device_id)
+    available.set(e.platform,ids)
+  }
+  return Array.from(available, ([id, ids])=>({id,name:brands[id] || id,count:ids.size,builtin:!!brands[id]}))
+})
+export function showPlatform(id:string, enabled:boolean) {
+  extras.value = enabled ? [...new Set([...extras.value,id])] : extras.value.filter(p=>p!==id)
+  write(extraKey,JSON.stringify(extras.value),true)
+}
 // Only expose the controls registered for this hood. Read choices from live HA attributes.
 function hoodChoices(domain:string, name:string, attrs:Record<string,unknown>):string[] {
   if (domain==='select' && ['工作模式','智慧风档位'].includes(name)) {
@@ -44,7 +68,7 @@ function lightSettings(attrs: Record<string,unknown>) {
 const entitiesByDevice = computed(()=>{
   const map = new Map<string, Entity[]>()
   for (const e of entities.value) {
-    if (!brands[e.platform] || e.disabled_by) continue
+    if ((!brands[e.platform] && !extras.value.includes(e.platform)) || e.disabled_by) continue
     const list = map.get(e.device_id) ?? []
     list.push(e)
     map.set(e.device_id,list)
@@ -54,7 +78,7 @@ const entitiesByDevice = computed(()=>{
 
 export const cards = computed(() => devices.value.flatMap(device => {
   const entries = entitiesByDevice.value.get(device.id) ?? []
-  const first = entries[0]
+  const first = entries.find(e=>brands[e.platform]) ?? entries[0]
   if (!first) return []
   // Switch entities can also be lock settings and alarm controls.
   const kind = device.model?.split('.')[1]
@@ -84,7 +108,7 @@ export const cards = computed(() => devices.value.flatMap(device => {
     isLamp:items.some(i=>i.light),
     areaId:device.area_id || first.area_id,
     room:areas.value.find(a=>a.area_id === (device.area_id || first.area_id))?.name || '未分区',
-    brand:brands[first.platform], items, active:items.some(i=>i.toggle && i.value==='on')}]
+    brand:brands[first.platform] || first.platform, items, active:items.some(i=>i.toggle && i.value==='on')}]
 }))
 export const syncError = ref('')
 export const subscriptionWarning = ref('')
@@ -132,7 +156,8 @@ export async function sync() {
   }
 }
 const hassUrl = home.replace(/\/$/, '')
-const key = `smart-home:ha:v1:${location.pathname}:${hassUrl}`
+const authKey = (address:string) => `smart-home:ha:v1:${location.pathname}:${address}`
+const key = authKey(hassUrl)
 const preference = key + ':remember'
 export const remember = ref(false)
 export const hasSession = ref(false)
@@ -153,7 +178,7 @@ function write(key: string, value: string | null, persistent = false) {
     if (value === null) store.removeItem(key)
     else store.setItem(key, value)
   } catch {
-    storageWarning.value = '浏览器存储不可用，无法更新登录信息，请检查站点权限。'
+    storageWarning.value = '浏览器存储不可用，无法保存设置或登录信息，请检查站点权限。'
   }
 }
 
@@ -204,8 +229,9 @@ function expired() {
   notice.value = '授权已失效，请重新连接 Home Assistant。'
 }
 
-export async function login() {
-  if (!home || status.value !== '未连接') return
+export async function login(input = home) {
+  const address = hubAddress(input)
+  if (!address || (hasSession.value && address !== home) || status.value !== '未连接') return
   status.value = '连接中'
   notice.value = ''
   const callback = new URLSearchParams(location.search).has('auth_callback')
@@ -216,9 +242,10 @@ export async function login() {
         remember.value = read(preference) === '1'
         write(preference, null)
       } else {
-        write(preference, remember.value ? '1' : '0')
+        selectHub(address,remember.value)
+        sessionStorage.setItem(authKey(address)+':remember', remember.value ? '1' : '0')
       }
-      current = auth = await getAuth({hassUrl, limitHassInstance:true, saveTokens})
+      current = auth = await getAuth({hassUrl:address, limitHassInstance:true, redirectUrl:location.origin+location.pathname, saveTokens})
       history.replaceState(null,'',location.pathname)
       saveTokens(current.data)
       hasSession.value = true
@@ -254,7 +281,7 @@ export async function login() {
     if (callback) history.replaceState(null,'',location.pathname)
     if (error === ERR_INVALID_AUTH) return expired()
     status.value='未连接'
-    notice.value='连接失败，请确认能打开 Home Assistant 后重试'
+    notice.value='连接失败，请确认本机能打开中枢地址，并检查 HA 的跨域设置和 WebSocket 连接。'
   }
 }
 export type LightItem = (typeof cards.value)[number]['items'][number] & {light: ReturnType<typeof lightSettings>}
@@ -318,8 +345,15 @@ export async function toggle(id:string, choice?:string) {
   } catch { notice.value='操作失败，请检查设备连接' }
   finally {busy.value=''}
 }
-if (home && new URLSearchParams(location.search).has('auth_callback')) {
-  void login()
+window.addEventListener('pageshow', event=>{
+  if (event.persisted && !auth && status.value==='连接中') status.value='未连接'
+})
+if (new URLSearchParams(location.search).has('auth_callback')) {
+  if (home) void login()
+  else {
+    history.replaceState(null,'',location.pathname)
+    notice.value='未找到中枢地址，请在同一浏览器中重新授权。'
+  }
 } else if (home) {
   const temporary = read(key)
   const token = temporary || read(key, true)

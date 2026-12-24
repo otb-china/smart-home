@@ -6,8 +6,24 @@ import {useRooms} from "./rooms"
 import Lighting from "./Lighting.vue"
 import logo from './assets/qiguang.png'
 import {Combine, RefreshCw, Power, ChevronDown, Radio, Layers, LampDesk, Refrigerator, WashingMachine, Wind, Flame, Fan} from 'lucide-vue-next'
-import {home,cards,login,logout,remember,hasSession,storageWarning,status,sync,syncError,subscriptionWarning,toggle,notice,busy} from './home'
+import {securePage,hubAddress} from './hub'
+import {home,cards,login,platforms,extras,showPlatform,logout,remember,hasSession,storageWarning,status,sync,syncError,subscriptionWarning,toggle,notice,busy} from './home'
 const localPreview=import.meta.env.DEV
+const editing=ref(false)
+const address=ref(home)
+const addressError=ref('')
+const brandsOpen=ref(false)
+const otherCount=computed(()=>cards.value.filter(c=>!['米家','海尔智家'].includes(c.brand)).length)
+function submitAddress(){
+  if (!hubAddress(address.value)) {
+    addressError.value=securePage && /^http:/i.test(address.value.trim())
+      ? '当前网页使用 HTTPS，无法连接 HTTP 中枢。请使用支持 HTTPS 和 WSS 的中枢地址。'
+      : '请填写完整的中枢根地址，包含协议和所需端口，不含账号、路径或参数。'
+    return
+  }
+  addressError.value=''
+  void login(address.value)
+}
 const room=ref('')
 const managing=ref(false)
 const haierProfiles = [
@@ -51,7 +67,7 @@ const showLighting=computed(()=>!room.value && viewCards.value.some(c=>c.isLamp)
 const inLights=ref(false)
 watch(showLighting, visible=>{if(!visible) inLights.value=false})
 const shown=computed(()=>viewCards.value.filter(c=>room.value ? room.value===c.roomKey : !c.isLamp))
-watch(hasSession, active=>{if(!active) managing.value=false})
+watch(hasSession, active=>{editing.value=false; if(!active) managing.value=brandsOpen.value=false})
 const online=computed(()=>status.value==='已连接')
 function choose(event:Event,id:string,current:string) {
   const select=event.target as HTMLSelectElement
@@ -72,11 +88,26 @@ function choose(event:Event,id:string,current:string) {
     <div class="art"><img :src="logo" alt="" width="108" height="108"></div>
     <small>HOME ASSISTANT</small>
     <h1>我的家</h1>
-    <p>米家 {{cards.filter(c=>c.brand==='米家').length}} 台　·　海尔智家 {{cards.filter(c=>c.brand==='海尔智家').length}} 台</p>
-    <label v-if="home && !hasSession && status==='未连接'"><input v-model="remember" type="checkbox"> 记住此设备（仅限个人设备）</label>
-    <div class="actions">
-    <button v-if="!online" :disabled="!home||status!=='未连接'" @click="login">{{status==='未连接' ? (hasSession?'重新连接':'连接 Home Assistant') : status}}</button>
+    <p v-if="hasSession">米家 {{cards.filter(c=>c.brand==='米家').length}} 台　·　海尔智家 {{cards.filter(c=>c.brand==='海尔智家').length}} 台<span v-if="otherCount">　·　其他 {{otherCount}} 台</span></p>
+    <p v-else>{{home || '连接家庭中枢，查看和控制家里的设备'}}</p>
+    <label v-if="home && !editing && !hasSession && status==='未连接'"><input v-model="remember" type="checkbox"> 记住此设备（仅限个人设备）</label>
+    <form v-if="editing" @submit.prevent="submitAddress">
+      <label for="hub">Home Assistant 中枢地址</label>
+      <input id="hub" v-model="address" inputmode="url" autocapitalize="none" autocomplete="off" spellcheck="false"
+        :placeholder="securePage?'https://ha.example.com':'http://homeassistant.local:8123'" @input="addressError=''">
+      <p>只填写自己信任的 HA 地址。{{securePage?'本站需要手机可访问的 HTTPS 地址，支持 WSS，并允许本站跨域访问。':'请先确认手机能直接打开该地址。'}}</p>
+      <p v-if="addressError" role="alert">{{addressError}}</p>
+      <label><input v-model="remember" type="checkbox"> 记住此设备（仅限个人设备）</label>
+      <div class="actions">
+        <button :disabled="status!=='未连接'">{{status==='未连接'?'前往授权':status}}</button>
+        <button type="button" :disabled="status!=='未连接'" @click="editing=false">取消</button>
+      </div>
+    </form>
+    <div v-else class="actions">
+    <button v-if="!online" :disabled="status!=='未连接'" @click="home ? login() : editing=true">{{status==='未连接' ? (hasSession?'重新连接':'连接 Home Assistant') : status}}</button>
     <button v-else @click="sync"><RefreshCw :size="16"/> 刷新设备</button>
+    <button v-if="home && !hasSession && status==='未连接'" @click="editing=true">修改地址</button>
+    <button v-if="online" :aria-expanded="brandsOpen" @click="brandsOpen=!brandsOpen">{{brandsOpen?'收起品牌':'品牌管理'}}</button>
     <button v-if="online" @click="managing=true"><Combine :size="16"/> 合并房间</button>
     <button v-if="hasSession && status!=='连接中'" @click="room=''; logout()">退出登录</button>
     </div>
@@ -85,14 +116,23 @@ function choose(event:Event,id:string,current:string) {
   <p v-if="subscriptionWarning" role="alert">{{subscriptionWarning}}</p>
   <p v-if="syncError" role="alert">{{syncError}}</p>
   <p role="status" v-if="notice">{{notice}}</p>
-  <nav><button v-for="[id,name] in rooms" :key="id" :class="{selected:id===room}" @click="room=id">{{name}}</button></nav>
-  <article v-if="!shown.length && !showLighting">
+  <article v-if="online && brandsOpen" class="brands">
+    <div class="line"><strong>品牌管理</strong><a :href="home+'/config/integrations'" target="_blank" rel="noopener noreferrer">在 HA 添加集成 ↗</a></div>
+    <p>在 HA 选择“添加集成”并完成授权。返回后自动刷新，勾选其他集成即可在首页只读查看设备。</p>
+    <label class="line item" v-for="p in platforms" :key="p.id">
+      <span>{{p.name}} · {{p.count}} 台</span>
+      <span v-if="p.builtin">已接入</span>
+      <input v-else type="checkbox" :checked="extras.includes(p.id)" @change="showPlatform(p.id, !extras.includes(p.id))">
+    </label>
+  </article>
+  <nav v-if="hasSession"><button v-for="[id,name] in rooms" :key="id" :class="{selected:id===room}" @click="room=id">{{name}}</button></nav>
+  <article v-if="!editing && !(online && brandsOpen) && !shown.length && !showLighting">
     <Layers :size="34"/>
     <h3>{{online?'暂未找到设备':'连接你的家庭中枢'}}</h3>
-    <p v-if="!home">请先为此站点配置中枢地址。</p>
+    <p v-if="!home">点击上方“连接 Home Assistant”填写中枢地址。登录授权后会自动返回栖光。</p>
     <p v-else-if="!online">使用 Home Assistant 账号授权，查看米家和海尔智家的设备。刷新会自动重连，勾选“记住此设备”后关闭再打开也能恢复登录。</p>
-    <p v-else>在 Home Assistant 添加 Xiaomi Home 和 Haier 后，点击刷新设备。</p>
-    <a v-if="home" :href="home+'/config/integrations'" target="_blank" rel="noopener noreferrer">管理集成 ↗</a>
+    <p v-else>打开品牌管理，选择要显示的集成或添加新品牌。</p>
+    <a v-if="home && !online" :href="home" target="_blank" rel="noopener noreferrer">检查中枢是否可访问 ↗</a>
   </article>
   </template>
   <Lighting v-if="showLighting" v-model:opened="inLights" :cards="viewCards" :rooms="rooms"/>
@@ -133,6 +173,12 @@ header,.line,strong,header span,button,nav{display:flex;align-items:center;gap:8
 header,.line{justify-content:space-between}
 strong{font-size:21px}header span,small,p{color:#597075;font-size:14px}
 section{position:relative;isolation:isolate;overflow:hidden;margin:24px 0;border-radius:28px;padding:25px;background:linear-gradient(120deg,#12474e,#238578);color:white}
+#hub{width:100%;border:0;border-radius:12px;padding:13px;font:16px system-ui;color:#193b40}
+section p{overflow-wrap:anywhere}
+.brands{text-align:left;margin-bottom:18px;padding:20px}
+.brands p{max-width:none}
+.brands label{margin:0}
+.brands input{width:21px;height:21px;accent-color:#14665a}
 section small{letter-spacing:2px;font-size:11px}section p,section small{color:#dbfaf2}
 .art{position:absolute;right:-8px;top:25px;padding:27px;border-radius:50%;background:#ffffff16;box-shadow:0 0 0 32px #ffffff0a,0 0 0 64px #ffffff08;z-index:-1;color:#ffffff50}
 .art img{display:block;filter:brightness(0) invert(1);opacity:.32}

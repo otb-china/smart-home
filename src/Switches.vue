@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import {computed,ref,watch} from 'vue'
+import {computed,nextTick,ref,watch} from 'vue'
 import {ArrowLeft,ChevronRight,Power,Radio} from 'lucide-vue-next'
 import OverviewCard from './OverviewCard.vue'
 import {SWITCHES_CARD_ID,type Size} from './cardLayout'
-import {busy,notice,status,setWallGroupPower,toggle,type Rocker} from './home'
+import {busy,status,setWallGroupPower,toggle,type Rocker} from './home'
 
 type Wall={id:string,name:string,room:string,roomKey:string,rockers:Rocker[]}
 export type WirelessSwitch={
@@ -43,6 +43,10 @@ function setSection(id:string,el:unknown){
   else sections.delete(id)
 }
 function jump(id:string){sections.get(id)?.scrollIntoView({block:'start',behavior:'smooth'})}
+function open(roomId?:string){
+  opened.value=true
+  if(roomId) nextTick(()=>sections.get(roomId)?.scrollIntoView({block:'start'}))
+}
 function describe(key:Rocker){
   if(key.rocker?.mode==='无线开关') return '无线开关'
   if(!key.toggle) return ['on','off'].includes(key.value)?'模式未知':key.display
@@ -95,7 +99,7 @@ function power(id:string){
   <OverviewCard :id="SWITCHES_CARD_ID" title="开关" switches :active="all.active"
     :summary="all.summary" :disabled="all.disabled" :groups="groups"
     :card-size="cardSize" :card-editing="cardEditing" :card-selected="cardSelected"
-    @open="opened=true" @power="power" @edit="emit('edit')" @select="emit('select')"
+    @open="open" @power="power" @edit="emit('edit')" @select="emit('select')"
     @resize="emit('resize')" @drag="(event,resize,el)=>emit('drag',event,resize,el)"/>
 
   <Teleport to="body">
@@ -145,8 +149,6 @@ function power(id:string){
             </button>
           </div>
         </div>
-
-        <p v-if="notice" role="status" class="panel-notice">{{notice}}</p>
 
         <article v-for="g in groups" :key="g.id" class="zone" :ref="el=>setSection(g.id,el)">
           <div class="room-head">
@@ -405,15 +407,6 @@ small.warn {
   height: 1px;
   margin: 2px 2px 0;
   background: #e3e4e7;
-}
-
-.panel-notice {
-  margin: 4px 0 10px;
-  padding: 10px 14px;
-  border-radius: 14px;
-  background: #ffffff;
-  color: #4b5563;
-  font-size: 13px;
 }
 
 .zone {

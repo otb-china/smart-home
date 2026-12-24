@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {computed} from 'vue'
 import {ArrowLeft,Lightbulb,Power,PowerOff,Radio,ChevronRight,History,LayoutGrid,Clock,MoreVertical} from 'lucide-vue-next'
-import {busy,home,notice,status,setWallPower,toggle,type Rocker} from './home'
+import {busy,home,status,setWallPower,toggle,type Rocker} from './home'
 
 const props=defineProps<{card:{id:string,name:string,room:string,rockers:Rocker[]}}>()
 defineEmits<{back:[],properties:[]}>()
@@ -55,8 +55,6 @@ const links=[
           </button>
         </div>
       </div>
-
-      <p v-if="notice" role="status" class="wall-notice">{{notice}}</p>
 
       <!-- Rocker keys list -->
       <section class="card list">
@@ -289,15 +287,6 @@ small {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
-}
-
-.wall-notice {
-  margin: 0 0 10px;
-  padding: 10px 14px;
-  border-radius: 14px;
-  background: #ffffff;
-  color: #4b5563;
-  font-size: 13px;
 }
 
 /* Cards */

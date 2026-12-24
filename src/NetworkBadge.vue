@@ -112,9 +112,10 @@ onBeforeUnmount(()=>window.clearTimeout(hintTimer))
   line-height: 1;
   padding: 5px 6px 5px 9px;
   border-radius: var(--radius-pill);
-  background: rgba(255, 255, 255, 0.62);
+  background: rgba(255, 255, 255, 0.46);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55);
   color: var(--ink-secondary);
   white-space: nowrap;
 }
@@ -129,11 +130,11 @@ onBeforeUnmount(()=>window.clearTimeout(hintTimer))
 
 .connection.offline:disabled,
 .connection.pending:disabled {
-  opacity: 0.85;
+  opacity: 0.82;
 }
 
 .connection.interactive:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.86);
+  background: rgba(255, 255, 255, 0.72);
 }
 
 .dot {
@@ -146,28 +147,28 @@ onBeforeUnmount(()=>window.clearTimeout(hintTimer))
 
 .online {
   color: var(--ok-text);
-  background: rgba(255, 255, 255, 0.68);
+  background: rgba(255, 255, 255, 0.48);
 }
 .online .dot {
-  box-shadow: 0 0 0 2.5px rgba(13, 122, 100, 0.16);
+  box-shadow: 0 0 0 2px rgba(21, 118, 98, 0.14);
 }
 
 .gateway {
   color: var(--local-text);
-  background: rgba(255, 255, 255, 0.72);
+  background: rgba(255, 255, 255, 0.5);
 }
 .gateway .dot {
-  box-shadow: 0 0 0 2.5px rgba(21, 98, 201, 0.16);
+  box-shadow: 0 0 0 2px rgba(46, 103, 168, 0.14);
 }
 
 .warn {
   color: var(--warn-text);
-  background: var(--warn-bg);
+  background: rgba(251, 242, 225, 0.78);
 }
 
 .pending {
   color: var(--warn-text);
-  background: rgba(255, 251, 235, 0.85);
+  background: rgba(253, 248, 235, 0.72);
 }
 .pending .dot {
   animation: pulse 1.3s ease-in-out infinite;

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import {computed,onBeforeUnmount,type Component} from 'vue'
-import {Check,ChevronsUpDown,Power} from 'lucide-vue-next'
+import {Check,ChevronsUpDown,ChevronRight,Power} from 'lucide-vue-next'
 import {busy,status,toggle,type Rocker} from './home'
 import type {Size} from './cardLayout'
 
@@ -76,12 +76,15 @@ const primaryState=computed(()=>{
   if(props.card.plugStatus) return props.card.plugStatus
   if(props.card.presence) return props.card.presence
   const toggleItem=props.card.items.find(i=>i.toggle)
-  return toggleItem?.display || props.card.items[0]?.display || '—'
+  if(toggleItem) return toggleItem.display
+  const first=props.card.items[0]?.display
+  if(first && props.card.items.length>1 && (first==='是' || first==='否')) return ''
+  return first || ''
 })
 
 const shortSummary=computed(()=>{
   if(props.card.highlights.length) return props.card.highlights[0]!
-  return primaryState.value
+  return primaryState.value || props.card.brand
 })
 
 function splitChip(text:string){
@@ -150,6 +153,9 @@ function splitChip(text:string){
       <span v-else class="count-badge">{{card.items.length}} 项</span>
     </template>
     <span v-else-if="!card.rockers.length && size==='wide' && card.active" class="active-dot" aria-hidden="true"></span>
+    <span v-else-if="!card.rockers.length && size==='wide'" class="wide-chevron" aria-hidden="true">
+      <ChevronRight :size="16" :stroke-width="2"/>
+    </span>
 
     <!-- Wide card bottom bar -->
     <div v-if="!card.rockers.length && size==='wide'" class="wide-foot">
@@ -163,8 +169,8 @@ function splitChip(text:string){
         </span>
       </div>
       <div v-else class="state-row">
-        <span class="state-pill" :class="{on:card.active}">{{primaryState}}</span>
-        <span class="item-count">{{card.items.length}} 项</span>
+        <span v-if="primaryState" class="state-pill" :class="{on:card.active}">{{primaryState}}</span>
+        <span class="item-count">{{card.items.length}} 项状态</span>
       </div>
     </div>
 
@@ -185,7 +191,9 @@ function splitChip(text:string){
   min-width: 0;
   border-radius: 18px;
   background: var(--surface);
-  box-shadow: var(--shadow-sm);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  box-shadow: var(--card-ring), var(--shadow-sm);
   color: var(--ink-primary);
   user-select: none;
   -webkit-user-select: none;
@@ -196,7 +204,7 @@ function splitChip(text:string){
 }
 
 .dcard.active {
-  box-shadow: 0 4px 16px rgba(17, 94, 89, 0.085);
+  box-shadow: var(--card-ring), 0 6px 18px rgba(17, 94, 89, 0.085);
 }
 
 .dcard.editing.selected {
@@ -331,6 +339,19 @@ function splitChip(text:string){
   box-shadow: 0 0 0 3px rgba(29, 161, 139, 0.16);
 }
 
+.wide-chevron {
+  position: absolute;
+  top: 17px;
+  right: 14px;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: rgba(235, 240, 241, 0.72);
+  color: var(--ink-muted);
+}
+
 /* Wide bottom highlights / state */
 .wide-foot {
   position: absolute;
@@ -343,7 +364,7 @@ function splitChip(text:string){
 .chips {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   overflow-x: auto;
   scrollbar-width: none;
 }
@@ -353,14 +374,15 @@ function splitChip(text:string){
 }
 
 .chip {
-  flex: none;
+  flex: 1 0 auto;
   display: inline-flex;
-  align-items: baseline;
-  gap: 4px;
-  padding: 4px 9px;
-  border-radius: 9px;
-  background: var(--surface-soft);
-  font-size: 12px;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 6px 12px;
+  border-radius: 11px;
+  background: rgba(235, 241, 242, 0.75);
+  font-size: 12.5px;
   line-height: 1.35;
   white-space: nowrap;
 }

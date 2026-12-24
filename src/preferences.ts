@@ -4,21 +4,24 @@ import {home} from './hub'
 import type {Group,Source} from './rooms'
 
 export type Size='wide'|'square'|'mini'
+export type VacuumRoomMeta={x?:number,y?:number,name?:string}
+export type VacuumMaps=Record<string,Record<string,VacuumRoomMeta>>
 type Layout={sizes:Record<string,Size>,order:string[],hidden?:string[]}
 type Lamps={sizes:Record<string,Size>,order:string[],rooms:Record<string,string>,custom:Record<string,string>}
-type Values={cards:Layout,lamps:Lamps,rooms:Group[]|null,platforms:string[]}
+type Values={cards:Layout,lamps:Lamps,rooms:Group[]|null,platforms:string[],vacuum:VacuumMaps}
 type Section=keyof Values
-const legacy={
+const legacy:Partial<Record<Section,string>>={
   cards:'card-layout:v1', lamps:'lamp-layout:v2', rooms:'rooms:v1', platforms:'platforms:v1'
 }
-const sections=Object.keys(legacy) as Section[]
+const sections:Section[]=['cards','lamps','rooms','platforms','vacuum']
 const suffix=location.pathname+':'+home.replace(/\/$/,'')
 const ownerKey='smart-home:migrated:v1:'+suffix
 const remoteKey=(section:Section)=>'qiguang_v1_'+section
-const defaults=():Values=>({cards:{sizes:{},order:[]},lamps:{sizes:{},order:[],rooms:{},custom:{}},rooms:null,platforms:[]})
+const defaults=():Values=>({cards:{sizes:{},order:[]},lamps:{sizes:{},order:[],rooms:{},custom:{}},rooms:null,platforms:[],vacuum:{}})
 const values=ref<Values>(defaults())
 export const savedRooms=computed(()=>values.value.rooms)
 export const extras=computed(()=>values.value.platforms)
+export const savedVacuumMaps=computed(()=>values.value.vacuum)
 export const syncLabel=ref('等待连接')
 const syncWarning=ref('')
 export const accountName=ref('')
@@ -26,13 +29,23 @@ const cacheFailed=ref(false)
 export const preferenceWarning=computed(()=>syncWarning.value || (cacheFailed.value?'无法使用浏览器缓存，未同步的修改可能丢失。':''))
 
 function valid(k:Section,data:unknown):boolean{
+  const record=(v:unknown)=>!!v && typeof v==='object' && !Array.isArray(v)
   if(k==='platforms') return Array.isArray(data) && data.every(id=>typeof id==='string')
   if(k==='rooms') return Array.isArray(data) && data.every(g=>typeof g?.name==='string' &&
     Array.isArray(g.members) && g.members.length>=2 && g.members.every((m:Source)=>
       typeof m?.key==='string' && typeof m.name==='string' && typeof m.brand==='string'))
-  if(!data || typeof data!=='object') return false
+  if(k==='vacuum') {
+    if(!record(data)) return false
+    const pct=(n:unknown)=>n===undefined || (typeof n==='number' && Number.isFinite(n) && n>=0 && n<=100)
+    return Object.entries(data as Record<string,unknown>).every(([mapKey,rooms])=>
+      !!mapKey && record(rooms) && Object.entries(rooms as Record<string,unknown>).every(([roomId,meta])=>{
+        if(!roomId || !record(meta)) return false
+        const m=meta as VacuumRoomMeta
+        return pct(m.x) && pct(m.y) && (m.name===undefined || (typeof m.name==='string' && m.name.length<=24))
+      }))
+  }
+  if(!record(data)) return false
   const d=data as Layout & Lamps
-  const record=(v:unknown)=>!!v && typeof v==='object' && !Array.isArray(v)
   const id=(s:unknown)=>typeof s==='string' && !!s && (k==='cards'||s.startsWith('light.'))
   return Array.isArray(d.order) && d.order.every(id) && record(d.sizes) &&
     Object.entries(d.sizes).every(([key,v])=>id(key) && ['wide','square','mini'].includes(v)) &&
@@ -47,7 +60,9 @@ function read(key:string){
   catch {return null}
 }
 function oldValue(k:Section){
-  const raw=read('smart-home:'+legacy[k]+':'+suffix)
+  const legacyKey=legacy[k]
+  if(!legacyKey) return null
+  const raw=read('smart-home:'+legacyKey+':'+suffix)
   if(raw!==null || k!=='lamps') return raw
   const old=read('smart-home:lamp-sizes:v1:'+suffix)
   if(!old) return null
@@ -175,7 +190,7 @@ export async function connectPreferences(c:Connection){
     accountName.value=user.name || 'HA 用户'
     const s:Session={c,cache:'smart-home:account:v1:'+home+':'+user.id+':',
       dirty:new Set(),migrate:new Set(),writing:new Set(),ready:new Set(),failed:new Set(),
-      version:{cards:0,lamps:0,rooms:0,platforms:0}}
+      version:{cards:0,lamps:0,rooms:0,platforms:0,vacuum:0}}
     session=s
     let migrate=false
     try{
@@ -231,4 +246,13 @@ export function useLayout<K extends 'cards'|'lamps'>(k:K){
     return true
   }
   return {layout,begin,finish,patch}
+}
+
+export function saveVacuumMap(mapKey:string, rooms:Record<string,VacuumRoomMeta>){
+  if(!mapKey) return false
+  const next:VacuumMaps={...values.value.vacuum}
+  if(Object.keys(rooms).length) next[mapKey]=rooms
+  else delete next[mapKey]
+  savePreference('vacuum',next)
+  return true
 }

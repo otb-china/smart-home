@@ -11,6 +11,11 @@ import DeviceCard from './DeviceCard.vue'
 import OverviewCard from './OverviewCard.vue'
 import Switches, {type WirelessSwitch} from './Switches.vue'
 import WallSwitch from './WallSwitch.vue'
+import VacuumPanel from './VacuumPanel.vue'
+import LockPanel from './LockPanel.vue'
+import AppliancePanel from './AppliancePanel.vue'
+import VoiceAssistant from './VoiceAssistant.vue'
+import {vSheetDismiss} from './sheetDismiss'
 import {useCardLayout,PLUGS_CARD_ID,PRESENCE_CARD_ID,SWITCHES_CARD_ID,LIGHTING_CARD_ID,type Size} from './cardLayout'
 import logo from './assets/qiguang.png'
 import {
@@ -18,7 +23,8 @@ import {
   Bot, CloudSun, Sunrise, Sunset, Layers, LampDesk, Refrigerator,
   WashingMachine, Wind, Flame, Fan, AlertTriangle, Info, ExternalLink,
   RefreshCw, X, Check, ArrowLeftRight, CheckSquare, RotateCcw, ListRestart,
-  Sun, Thermometer, SlidersHorizontal, EyeOff
+  Sun, Thermometer, SlidersHorizontal, EyeOff, Lock, Tv, Router, Droplets, Mic,
+  CookingPot, Coffee, AirVent, Blinds, Speaker
 } from 'lucide-vue-next'
 import {securePage,hubAddress} from './hub'
 import {home,cards,conditions,login,platforms,extras,showPlatform,logout,remember,hasSession,storageWarning,status,registryLoaded,syncOnReturn,syncError,subscriptionWarning,setPlugPower,toggle,adjustLight,notice,busy,type LightItem} from './home'
@@ -33,7 +39,7 @@ function switchTab(next:typeof tab.value){
   if(tab.value===next) return
   if(cardEditing.value) finishCardEdit(false)
   closeDetail()
-  inPlugs.value=inPresence.value=inSwitches.value=false
+  inVoice.value=inPlugs.value=inPresence.value=inSwitches.value=false
   if(next==='me') homeScroll=window.scrollY
   else syncOnReturn()
   tab.value=next
@@ -75,6 +81,7 @@ function selectRoom(id:string){
 }
 const managing=ref(false)
 const managingDisplay=ref(false)
+const inVoice=ref(false)
 /* Home & Room Cards Layout (wide / square / mini + hidden home cards + drag reorder & corner resize) */
 const {layout:cardLayout,begin:beginCardLayout,finish:finishCardLayout,patch:patchCardLayout}=useCardLayout()
 const hiddenHomeIds=computed(()=>new Set(cardLayout.value.hidden ?? []))
@@ -98,6 +105,27 @@ const rawCards=computed(()=>cards.value.map(card=>{
     const highlights=online.value ? [battery && '电量 '+battery.display,mode?.display].filter((v):v is string=>Boolean(v)) : []
     return {...card,icon:Radio,highlights}
   }
+  if(card.isLock){
+    const validItem=(match:(i:(typeof card.items)[number])=>boolean)=>
+      card.items.find(i=>match(i) && !['unknown','unavailable'].includes(i.value))
+    const lockEnt=validItem(i=>i.id.startsWith('lock.'))
+    const doorState=validItem(i=>!i.id.startsWith('event.') && /(门状态|门开关|门磁|门未关|虚掩|锁舌|门锁状态)/.test(i.name))
+    const bats=card.items.filter(i=>
+      (i.battery || /(电池电量|锂电池|干电池|猫眼电量)$/.test(i.name)) &&
+      !/(低电量|电量低|报警|告警)/.test(i.name) &&
+      !['unknown','unavailable'].includes(i.value)
+    )
+    const stateLabel=lockEnt?.display
+      || (doorState ? (/未关|打开|开启|虚掩/.test(doorState.display) ? doorState.display : '已上锁') : '')
+    const batHighlights=bats.slice(0,2).map(b=>{
+      const tag=/猫眼|锂/.test(b.name) ? '锂电池' : bats.length>1 ? '干电池' : '电量'
+      return `${tag} ${b.display}`
+    })
+    const highlights=online.value
+      ? [stateLabel, ...batHighlights].filter((v):v is string=>Boolean(v))
+      : []
+    return {...card,icon:Lock,highlights}
+  }
   if(card.brandKey==='ecovacs'){
     const vacuum=card.items.find(i=>i.id.startsWith('vacuum.'))
     const battery=card.items.find(i=>i.battery)
@@ -105,13 +133,79 @@ const rawCards=computed(()=>cards.value.map(card=>{
     return {...card,icon:Bot,highlights}
   }
   const profile=card.brand==='海尔智家' && haierProfiles.find(p=>card.name.includes(p.name))
-  if(!profile) return {...card,icon:card.active ? LampDesk : Layers, highlights:[] as string[]}
-  const highlights=profile.fields.flatMap(field=>{
-    const matches=card.items.filter(i=>i.name.includes(field))
-    const item=matches.find(i=>!['unknown','unavailable'].includes(i.value)) ?? matches[0]
-    return item ? [field.replace('室显示温度','')+' '+item.display] : []
-  })
-  return {...card, icon:profile.icon, highlights, room:card.room==='未分区'?profile.room:card.room}
+  if(profile){
+    const highlights=profile.fields.flatMap(field=>{
+      const matches=card.items.filter(i=>i.name.includes(field))
+      const item=matches.find(i=>!['unknown','unavailable'].includes(i.value)) ?? matches[0]
+      return item ? [field.replace('室显示温度','')+' '+item.display] : []
+    })
+    return {...card, icon:profile.icon, highlights, room:card.room==='未分区'?profile.room:card.room}
+  }
+  if(card.isAppliance){
+    const validItem=(match:(i:(typeof card.items)[number])=>boolean)=>
+      card.items.find(i=>match(i) && !['unknown','unavailable'].includes(i.value))
+    const typeIcons={
+      kettle:Coffee, cooker:CookingPot, fridge:Refrigerator, water_heater:Flame,
+      washer:WashingMachine, dryer:Wind, hood:Fan, climate:AirVent, fan:Fan,
+      humidifier:Droplets, cover:Blinds, media:/音箱|小爱/.test(card.name) ? Speaker : Tv
+    } as const
+    const icon=card.applianceType ? typeIcons[card.applianceType] : Layers
+    const hl:string[]=[]
+    if(online.value){
+      const cli=validItem(i=>!!i.climate)
+      const wh=validItem(i=>!!i.waterHeater)
+      const f=validItem(i=>!!i.fan)
+      const hum=validItem(i=>!!i.humidifier)
+      const cv=validItem(i=>!!i.cover)
+      const mp=validItem(i=>!!i.media)
+      if(cli?.climate){
+        hl.push(cli.display)
+        if(cli.climate.currentTemp!==null) hl.push('当前 '+cli.climate.currentTemp+'°C')
+        else if(cli.climate.targetTemp!==null) hl.push('目标 '+cli.climate.targetTemp+'°C')
+      } else if(wh?.waterHeater){
+        if(wh.waterHeater.currentTemp!==null) hl.push('水温 '+wh.waterHeater.currentTemp+'°C')
+        if(wh.waterHeater.targetTemp!==null) hl.push('目标 '+wh.waterHeater.targetTemp+'°C')
+        if(!hl.length) hl.push(wh.display)
+      } else if(f?.fan){
+        hl.push(f.fan.on ? '运行中' : '已关闭')
+        if(f.fan.percentage!==null && f.fan.on) hl.push('风速 '+f.fan.percentage+'%')
+        else if(f.fan.presetMode) hl.push(f.fan.presetMode)
+      } else if(hum?.humidifier){
+        hl.push(hum.humidifier.on ? '加湿中' : '已关闭')
+        if(hum.humidifier.currentHumidity!==null) hl.push('湿度 '+hum.humidifier.currentHumidity+'%')
+      } else if(cv?.cover){
+        hl.push(cv.display)
+        if(cv.cover.position!==null) hl.push(cv.cover.position+'%')
+      } else if(mp?.media){
+        hl.push(mp.display)
+        if(mp.media.volume!==null) hl.push('音量 '+mp.media.volume+'%')
+      } else if(card.applianceType==='kettle'){
+        const temp=validItem(i=>!i.id.startsWith('event.') && /(当前温度|当前水温|实时温度|水温)/.test(i.name))
+        const st=validItem(i=>!i.id.startsWith('event.') && /(工作状态|运行状态|保温|状态$)/.test(i.name))
+        if(temp) hl.push('水温 '+temp.display)
+        if(st) hl.push(st.display)
+      } else if(card.applianceType==='cooker'){
+        const st=validItem(i=>!i.id.startsWith('event.') && /(工作状态|运行状态|烹饪状态|状态$)/.test(i.name))
+        const rem=validItem(i=>!i.id.startsWith('event.') && /(剩余时间|剩余时长)/.test(i.name))
+        if(st) hl.push(st.display)
+        if(rem) hl.push('剩余 '+rem.display)
+      } else {
+        const st=validItem(i=>!i.id.startsWith('event.') && /(运行状态|工作状态|开关机状态)/.test(i.name))
+        const temp=validItem(i=>!i.id.startsWith('event.') && /(当前温度|温度)/.test(i.name))
+        if(st) hl.push(st.display)
+        if(temp) hl.push(temp.display)
+      }
+    }
+    return {...card, icon, highlights:hl.slice(0,2)}
+  }
+  const fallbackIcon=/门锁|智能锁|锁/.test(card.name) ? Lock
+    : /电视/.test(card.name) ? Tv
+    : /网关/.test(card.name) ? Router
+    : /加湿/.test(card.name) ? Droplets
+    : /风扇|落地扇|循环扇/.test(card.name) ? Fan
+    : /净化|新风|空调/.test(card.name) ? Wind
+    : card.active ? LampDesk : Layers
+  return {...card,icon:fallbackIcon, highlights:[] as string[]}
 }))
 const {groups,sources,save,assignments,sourceKey}=useRooms(rawCards)
 const viewCards=computed(()=>rawCards.value.map(card=>{
@@ -205,6 +299,15 @@ const presenceSummary=computed(()=>{
   ].filter(Boolean).join(' · ')
 })
 const inPlugs=ref(false)
+const plugSections=new Map<string,Element>()
+function setPlugSection(id:string,el:unknown){
+  if(el instanceof Element) plugSections.set(id,el)
+  else plugSections.delete(id)
+}
+function openPlugs(roomId?:string){
+  inPlugs.value=true
+  if(roomId) nextTick(()=>plugSections.get(roomId)?.scrollIntoView({block:'start'}))
+}
 const plugs=computed(()=>viewCards.value.filter(c=>c.isPlug))
 const showPlugs=computed(()=>!room.value && plugs.value.length>0 && !hiddenHomeIds.value.has(PLUGS_CARD_ID))
 watch(showPlugs,visible=>{if(!visible) inPlugs.value=false})
@@ -524,6 +627,7 @@ function onEscape(event:KeyboardEvent){
   if(draggingCardId.value){ cancelCardDrag(); return }
   if(cardSizeSheet.value){ cardSizeSheet.value=false; return }
   if(detailCardId.value){ backFromDetail(); return }
+  if(inVoice.value){ inVoice.value=false; return }
   if(inPlugs.value){ inPlugs.value=false; return }
   if(inPresence.value){ inPresence.value=false; return }
   if(inSwitches.value){ inSwitches.value=false; return }
@@ -552,7 +656,7 @@ watch(hasSession, active=>{
   if(active) return
   if(cardEditing.value) finishCardEdit(false)
   closeDetail()
-  managing.value=managingDisplay.value=brandsOpen.value=inPlugs.value=inPresence.value=inSwitches.value=inLights.value=false
+  managing.value=managingDisplay.value=brandsOpen.value=inVoice.value=inPlugs.value=inPresence.value=inSwitches.value=inLights.value=false
   tab.value='home'
   room.value=''
   homeScroll=0
@@ -575,6 +679,30 @@ const alerts=computed(()=>[
   subscriptionWarning.value,
   syncError.value
 ].filter(Boolean))
+
+const dismissedAlerts=ref(new Set<string>())
+watch(alerts, list=>{
+  for(const msg of [...dismissedAlerts.value]){
+    if(!list.includes(msg)) dismissedAlerts.value.delete(msg)
+  }
+})
+const activeAlerts=computed(()=>alerts.value.filter(m=>!dismissedAlerts.value.has(m)))
+function dismissAlert(msg:string){dismissedAlerts.value.add(msg)}
+
+let noticeTimer:number|undefined
+function dismissNotice(){
+  window.clearTimeout(noticeTimer)
+  noticeTimer=undefined
+  notice.value=''
+}
+watch(notice, msg=>{
+  window.clearTimeout(noticeTimer)
+  noticeTimer=undefined
+  if(!msg) return
+  const urgent=/失败|失效|未能|未找到/.test(msg) || (status.value==='未连接' && !!home)
+  noticeTimer=window.setTimeout(()=>{notice.value=''}, urgent ? 5000 : 2600)
+},{immediate:true})
+onBeforeUnmount(()=>window.clearTimeout(noticeTimer))
 function choose(event:Event,id:string,current:string) {
   const select=event.target as HTMLSelectElement
   const next=select.value
@@ -604,21 +732,26 @@ function choose(event:Event,id:string,current:string) {
     <NetworkBadge/>
   </header>
 
-  <div v-if="(alerts.length || (notice && !inLights && !detailCard)) && !cardEditing" class="banners">
-    <p v-for="msg in alerts" :key="msg" role="alert" class="banner banner-warn">
-      <AlertTriangle :size="16" class="banner-icon"/>
-      <span>{{msg}}</span>
-    </p>
-    <div v-if="notice && !inLights && !detailCard" role="status" class="banner banner-info">
-      <Info :size="16" class="banner-icon"/>
-      <div class="banner-body">
-        <span>{{notice}}</span>
-        <a v-if="home && status==='未连接'" class="banner-link" :href="home" target="_blank" rel="noopener noreferrer">
-          检查中枢是否可访问 <ExternalLink :size="13"/>
-        </a>
+  <Teleport to="body">
+    <div v-if="activeAlerts.length || notice" class="toast-stack" aria-live="polite">
+      <div v-for="msg in activeAlerts" :key="msg" role="alert" class="toast toast-warn">
+        <AlertTriangle :size="16" class="toast-icon"/>
+        <span class="toast-text">{{msg}}</span>
+        <button class="toast-close" aria-label="关闭提示" @click="dismissAlert(msg)"><X :size="14"/></button>
+      </div>
+      <div v-if="notice" role="status" class="toast toast-info" :class="{'toast-error':/失败|失效|未能|未找到/.test(notice)}">
+        <AlertTriangle v-if="/失败|失效|未能|未找到/.test(notice)" :size="16" class="toast-icon"/>
+        <Info v-else :size="16" class="toast-icon"/>
+        <div class="toast-body">
+          <span class="toast-text">{{notice}}</span>
+          <a v-if="home && status==='未连接'" class="toast-link" :href="home" target="_blank" rel="noopener noreferrer">
+            检查中枢 <ExternalLink :size="12"/>
+          </a>
+        </div>
+        <button class="toast-close" aria-label="关闭提示" @click="dismissNotice"><X :size="14"/></button>
       </div>
     </div>
-  </div>
+  </Teleport>
 
   <!-- Login / Hub setup -->
   <section v-if="!hasSession" class="hero-card login-hero">
@@ -743,8 +876,8 @@ function choose(event:Event,id:string,current:string) {
                   <b>{{p.name}}</b>
                   <small>{{p.count}} 台设备</small>
                 </span>
-                <span v-if="p.builtin" class="status-chip" :class="{readonly:p.id==='ecovacs'}">
-                  {{p.id==='ecovacs'?'已接入 · 只读':'已接入'}}
+                <span v-if="p.builtin" class="status-chip">
+                  已接入
                 </span>
                 <span v-else class="switch-wrap">
                   <input
@@ -900,7 +1033,7 @@ function choose(event:Event,id:string,current:string) {
           >
             <OverviewCard plugs :id="entry.id" title="智能插座"
               :summary="allPlugs.summary" :active="allPlugs.active" :disabled="allPlugs.disabled" :groups="plugRooms"
-              @open="inPlugs=true" @power="powerPlugs"
+              @open="openPlugs" @power="powerPlugs"
               :card-size="draggingCardId===entry.id && previewCardSize ? previewCardSize : cardSizeOf(entry)"
               :card-editing="cardEditing"
               :card-selected="cardSelected.has(entry.id)"
@@ -970,28 +1103,48 @@ function choose(event:Event,id:string,current:string) {
       </button>
     </div>
 
-    <!-- Floating Mi-Home style Tabbar -->
-    <nav v-else-if="!managing && !managingDisplay && !inLights" class="tabbar" :data-tab="tab" aria-label="主导航">
-      <span class="tab-slider" aria-hidden="true"></span>
-      <button class="tab-btn" :aria-current="tab==='home'?'page':undefined" @click="switchTab('home')">
-        <svg class="tab-glyph" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-          <path d="M10.7 3.5a2.2 2.2 0 0 1 2.6 0l6.4 5c.72.56 1.15 1.42 1.15 2.34V18a2.8 2.8 0 0 1-2.8 2.8H5.95A2.8 2.8 0 0 1 3.15 18v-7.16c0-.92.43-1.78 1.15-2.34l6.4-5Z" fill="currentColor"/>
-          <circle cx="12" cy="14" r="2.7" :fill="tab==='home' ? '#f5a623' : '#ffffff'"/>
-        </svg>
-        <span>栖光</span>
+    <!-- Floating Mi-Home style Tabbar + Local Voice Control Button -->
+    <div v-else-if="!managing && !managingDisplay && !inLights" class="bottom-dock">
+      <nav class="tabbar" :data-tab="tab" aria-label="主导航">
+        <span class="tab-slider" aria-hidden="true"></span>
+        <button class="tab-btn" :aria-current="tab==='home'?'page':undefined" @click="switchTab('home')">
+          <svg class="tab-glyph" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path d="M10.7 3.5a2.2 2.2 0 0 1 2.6 0l6.4 5c.72.56 1.15 1.42 1.15 2.34V18a2.8 2.8 0 0 1-2.8 2.8H5.95A2.8 2.8 0 0 1 3.15 18v-7.16c0-.92.43-1.78 1.15-2.34l6.4-5Z" fill="currentColor"/>
+            <circle cx="12" cy="14" r="2.7" :fill="tab==='home' ? '#f5a623' : '#ffffff'"/>
+          </svg>
+          <span>栖光</span>
+        </button>
+        <button class="tab-btn" :aria-current="tab==='me'?'page':undefined" @click="switchTab('me')">
+          <svg class="tab-glyph" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <circle cx="12" cy="12" r="9.1" fill="currentColor"/>
+            <path d="M8.6 13.5c.95 1.55 2.15 2.3 3.4 2.3s2.45-.75 3.4-2.3" stroke="#ffffff" stroke-width="1.9" stroke-linecap="round"/>
+          </svg>
+          <span>我的</span>
+        </button>
+      </nav>
+      <button
+        type="button"
+        class="voice-fab"
+        :disabled="!online"
+        aria-label="语音控制"
+        title="语音控制"
+        @click="inVoice=true"
+      >
+        <Mic :size="20" :stroke-width="2.1"/>
       </button>
-      <button class="tab-btn" :aria-current="tab==='me'?'page':undefined" @click="switchTab('me')">
-        <svg class="tab-glyph" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-          <circle cx="12" cy="12" r="9.1" fill="currentColor"/>
-          <path d="M8.6 13.5c.95 1.55 2.15 2.3 3.4 2.3s2.45-.75 3.4-2.3" stroke="#ffffff" stroke-width="1.9" stroke-linecap="round"/>
-        </svg>
-        <span>我的</span>
-      </button>
-    </nav>
+    </div>
+
+    <VoiceAssistant
+      v-if="inVoice && !inLights"
+      :cards="viewCards"
+      :rooms="rooms"
+      :online="online"
+      @close="inVoice=false"
+    />
 
     <!-- Card Size Picker Sheet -->
     <div v-if="cardSizeSheet && cardEditing" class="sheet-mask" @click.self="cardSizeSheet=false">
-      <div class="sheet-box" role="dialog" aria-modal="true" aria-label="切换卡片大小">
+      <div v-sheet-dismiss="() => { cardSizeSheet = false }" class="sheet-box" role="dialog" aria-modal="true" aria-label="切换卡片大小">
         <div class="sheet-grabber" aria-hidden="true"></div>
         <div class="sheet-head">
           <b>切换大小（已选 {{chosenCardIds.length}}）</b>
@@ -1015,7 +1168,7 @@ function choose(event:Event,id:string,current:string) {
     </div>
 
     <div v-if="inPresence && !detailCard" class="sheet-mask device-sheet-mask" @click.self="inPresence=false">
-      <section class="sheet-box" role="dialog" aria-modal="true" aria-label="人在传感器">
+      <section v-sheet-dismiss="() => { inPresence = false }" class="sheet-box" role="dialog" aria-modal="true" aria-label="人在传感器">
         <div class="sheet-grabber" aria-hidden="true"></div>
         <div class="sheet-head">
           <div class="sheet-title-group">
@@ -1045,7 +1198,7 @@ function choose(event:Event,id:string,current:string) {
     </div>
 
     <div v-if="inPlugs && !detailCard" class="sheet-mask device-sheet-mask" @click.self="inPlugs=false">
-      <section class="sheet-box" role="dialog" aria-modal="true" aria-label="智能插座">
+      <section v-sheet-dismiss="() => { inPlugs = false }" class="sheet-box" role="dialog" aria-modal="true" aria-label="智能插座">
         <div class="sheet-grabber" aria-hidden="true"></div>
         <div class="sheet-head">
           <div class="sheet-title-group">
@@ -1054,9 +1207,8 @@ function choose(event:Event,id:string,current:string) {
           </div>
           <button class="sheet-close" aria-label="关闭插座列表" @click="inPlugs=false"><X :size="18"/></button>
         </div>
-        <p v-if="notice" role="status" class="detail-notice">{{notice}}</p>
         <div class="plug-groups">
-          <section v-for="g in plugRooms" :key="g.id" class="plug-group">
+          <section v-for="g in plugRooms" :key="g.id" class="plug-group" :ref="el=>setPlugSection(g.id,el)">
             <div class="plug-group-head">
               <h4>{{g.name}}</h4>
               <small :class="{lit:g.active}">{{g.summary}}</small>
@@ -1091,8 +1243,11 @@ function choose(event:Event,id:string,current:string) {
     <!-- Device Detail Drawer -->
     <WallSwitch v-if="detailCard?.rockers.length && !inLights && !wallProperties" :card="detailCard"
       @back="closeDetail" @properties="wallProperties=true"/>
+    <VacuumPanel v-else-if="detailCard?.isVacuum && !inLights" :card="detailCard" @close="closeDetail"/>
+    <LockPanel v-else-if="detailCard?.isLock && !inLights" :card="detailCard" @close="closeDetail"/>
+    <AppliancePanel v-else-if="detailCard?.isAppliance && !inLights" :card="detailCard" @close="closeDetail"/>
     <div v-else-if="detailCard && !inLights" class="sheet-mask device-sheet-mask" @click.self="backFromDetail">
-      <div class="sheet-box detail-sheet" role="dialog" aria-modal="true" :aria-label="detailCard.name">
+      <div v-sheet-dismiss="backFromDetail" class="sheet-box detail-sheet" role="dialog" aria-modal="true" :aria-label="detailCard.name">
         <div class="sheet-grabber" aria-hidden="true"></div>
         <div class="detail-head">
           <span class="detail-icon" :class="{active:detailCard.active}">
@@ -1104,8 +1259,6 @@ function choose(event:Event,id:string,current:string) {
           </div>
           <button class="sheet-close" aria-label="关闭设备详情" @click="backFromDetail"><X :size="18"/></button>
         </div>
-
-        <p v-if="notice" role="status" class="detail-notice">{{notice}}</p>
 
         <!-- Lamp quick controls when opened from a LightCard -->
         <div v-if="detailLamp" class="lamp-detail-controls">
@@ -1337,58 +1490,7 @@ function choose(event:Event,id:string,current:string) {
   color: #00b884;
 }
 
-/* Banners */
-.banners {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin: 4px 0 10px;
-}
-
-.banner {
-  display: flex;
-  align-items: flex-start;
-  gap: 9px;
-  margin: 0;
-  padding: 11px 14px;
-  border-radius: 16px;
-  font-size: 13.5px;
-  line-height: 1.5;
-  box-shadow: var(--shadow-xs);
-}
-
-.banner-icon {
-  flex: none;
-  margin-top: 2px;
-}
-
-.banner-warn {
-  background: var(--warn-bg);
-  color: var(--warn-text);
-  border: 1px solid rgba(217, 119, 6, 0.22);
-}
-
-.banner-info {
-  background: var(--surface-glass-strong);
-  color: var(--teal-800);
-  border: 1px solid rgba(20, 110, 99, 0.16);
-}
-
-.banner-body {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 10px;
-  min-width: 0;
-}
-
-.banner-link {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-weight: 600;
-  color: var(--teal-700);
-}
+/* Global floating toast styles live in theme.css */
 
 /* Reconnect bar */
 .reconnect-bar {
@@ -1927,16 +2029,16 @@ button.setting-row:hover:not(:disabled) {
 }
 
 .rooms-sticky.stuck {
-  background: rgba(242, 246, 245, 0.86);
-  backdrop-filter: blur(20px) saturate(160%);
-  -webkit-backdrop-filter: blur(20px) saturate(160%);
-  box-shadow: 0 1px 0 rgba(14, 59, 64, 0.06), 0 6px 18px rgba(10, 44, 48, 0.05);
+  background: rgba(220, 232, 231, 0.84);
+  backdrop-filter: blur(20px) saturate(150%);
+  -webkit-backdrop-filter: blur(20px) saturate(150%);
+  box-shadow: 0 1px 0 rgba(20, 56, 60, 0.06), 0 6px 18px rgba(14, 42, 46, 0.045);
 }
 
 .rooms-sticky.stuck::before {
-  background: rgba(242, 246, 245, 0.86);
-  backdrop-filter: blur(20px) saturate(160%);
-  -webkit-backdrop-filter: blur(20px) saturate(160%);
+  background: rgba(220, 232, 231, 0.84);
+  backdrop-filter: blur(20px) saturate(150%);
+  -webkit-backdrop-filter: blur(20px) saturate(150%);
 }
 
 @media (min-width: 964px) {
@@ -2000,18 +2102,18 @@ button.setting-row:hover:not(:disabled) {
   opacity: 0.7;
 }
 
-/* Weather & Sun Conditions Strip */
+/* Weather & Sun Conditions Strip — frameless calm ambient bar */
 .conditions-card {
   display: flex;
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 6px 10px;
-  padding: 9px 12px;
-  margin-bottom: 10px;
-  border-radius: 14px;
-  background: var(--surface);
-  box-shadow: var(--shadow-sm);
+  gap: 6px 12px;
+  padding: 4px 6px 10px;
+  margin-bottom: 4px;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
 }
 
 .weather-main {
@@ -2022,13 +2124,14 @@ button.setting-row:hover:not(:disabled) {
 }
 
 .weather-icon {
-  color: var(--teal-700);
+  color: var(--teal-800);
+  opacity: 0.82;
   flex: none;
 }
 
 .weather-temp {
   font-size: 14.5px;
-  font-weight: 700;
+  font-weight: 600;
   letter-spacing: -0.01em;
   color: var(--ink-primary);
 }
@@ -2043,30 +2146,28 @@ button.setting-row:hover:not(:disabled) {
   display: inline-flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 10px;
 }
 
 .sun-pill {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 3px 8px;
-  border-radius: var(--radius-pill);
+  padding: 0;
+  border-radius: 0;
   font-size: 12px;
   font-weight: 500;
-  background: var(--surface-soft);
+  background: transparent;
   color: var(--ink-secondary);
   white-space: nowrap;
 }
 
-.sun-pill.rise {
-  background: var(--amber-50);
-  color: #b4690e;
+.sun-pill.rise svg {
+  color: #bd7d1f;
 }
 
-.sun-pill.set {
-  background: #fff2eb;
-  color: #b8562b;
+.sun-pill.set svg {
+  color: #b56845;
 }
 
 /* Empty state */
@@ -2190,13 +2291,20 @@ button.setting-row:hover:not(:disabled) {
   color: var(--danger-text);
 }
 
-/* Floating Mi-Home Style Bottom Tabbar */
-.tabbar {
+/* Floating Mi-Home Style Bottom Dock (Tabbar + Voice Button) */
+.bottom-dock {
   position: fixed;
   z-index: 5;
   bottom: calc(14px + env(safe-area-inset-bottom));
   left: 50%;
   transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.tabbar {
+  position: relative;
   display: grid;
   grid-template-columns: 1fr 1fr;
   width: 196px;
@@ -2206,6 +2314,25 @@ button.setting-row:hover:not(:disabled) {
   backdrop-filter: blur(20px);
   -webkit-backdrop-filter: blur(20px);
   box-shadow: 0 8px 28px rgba(0, 0, 0, 0.09), 0 1px 4px rgba(0, 0, 0, 0.04);
+}
+
+.voice-fab {
+  display: grid;
+  place-items: center;
+  width: 54px;
+  height: 54px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.94);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  color: var(--teal-700);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.09), 0 1px 4px rgba(0, 0, 0, 0.04);
+  flex: none;
+}
+
+.voice-fab:hover:not(:disabled) {
+  background: #ffffff;
+  color: var(--teal-800);
 }
 
 .tab-slider {
@@ -2623,15 +2750,6 @@ button.setting-row:hover:not(:disabled) {
   margin-top: 2px;
   font-size: 12.5px;
   color: var(--ink-muted);
-}
-
-.detail-notice {
-  margin: 0 0 12px;
-  padding: 9px 12px;
-  border-radius: 12px;
-  background: var(--teal-50);
-  color: var(--teal-800);
-  font-size: 13px;
 }
 
 .lamp-detail-controls {

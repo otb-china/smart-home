@@ -18,7 +18,7 @@ const props=defineProps<{
   cardSelected:boolean
 }>()
 const emit=defineEmits<{
-  open:[]
+  open:[roomId?:string]
   power:[id:string]
   detail:[id:string]
   edit:[]
@@ -124,22 +124,31 @@ onBeforeUnmount(cancelOverviewHold)
     </button>
 
     <div v-if="cardSize==='wide' && !presence" class="strip room-strip" @click.stop>
-      <button
+      <div
         v-for="g in groups"
         :key="g.id"
         class="room-chip"
         :class="{bright:g.active}"
-        :disabled="cardEditing || g.disabled"
-        :aria-label="presence ? g.label+g.state : (g.active?'关闭':'开启')+g.name+title"
-        :aria-pressed="presence?undefined:g.active"
-        @click.stop="presence?emit('detail',g.id):emit('power',g.id)"
       >
-        <span v-if="presence" class="reading" :class="{unknown:!g.active && g.state!=='无人'}">{{g.state}}</span>
-        <span v-else class="bulb mini-bulb" :class="{lit:g.active}">
+        <button
+          type="button"
+          class="bulb mini-bulb"
+          :class="{lit:g.active}"
+          :disabled="cardEditing || g.disabled"
+          :aria-label="(g.active?'关闭':'开启')+g.name+title"
+          :aria-pressed="g.active"
+          @click.stop="emit('power',g.id)"
+        >
           <component :is="switches || plugs?Power:Lightbulb" :size="14" :fill="!switches && !plugs && g.active?'currentColor':'none'" :stroke-width="2.1"/>
-        </span>
-        <span class="room-chip-name">{{g.label}}</span>
-      </button>
+        </button>
+        <button
+          type="button"
+          class="room-chip-name"
+          :disabled="cardEditing"
+          :aria-label="'查看'+g.name+title"
+          @click.stop="emit('open',g.id)"
+        >{{g.label}}</button>
+      </div>
     </div>
 
     <button
@@ -161,7 +170,9 @@ onBeforeUnmount(cancelOverviewHold)
   min-width: 0;
   border-radius: 18px;
   background: var(--surface);
-  box-shadow: var(--shadow-sm);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  box-shadow: var(--card-ring), var(--shadow-sm);
   color: var(--ink-primary);
   font-size: 15px;
   user-select: none;
@@ -427,23 +438,48 @@ small.lit {
 }
 
 .mini-bulb {
-  width: 26px;
-  height: 26px;
+  width: 28px;
+  height: 28px;
+}
+
+.overview .mini-bulb:active:not(:disabled) {
+  transform: scale(0.9);
 }
 
 .bulb.lit {
-  background: #ffb900;
+  background: linear-gradient(135deg, #e59d28, #f0b84b);
   color: #ffffff;
+  box-shadow: 0 3px 10px rgba(229, 157, 40, 0.26);
+}
+
+.mini-bulb.lit {
+  background: #fbf0d3;
+  color: #c87e12;
+  box-shadow: none;
 }
 
 .plugs .bulb.lit {
-  background: #0d9478;
+  background: linear-gradient(135deg, #17826f, #229c87);
   color: #ffffff;
+  box-shadow: 0 3px 10px rgba(23, 130, 111, 0.24);
+}
+
+.plugs .mini-bulb.lit {
+  background: #e1f3ee;
+  color: #157662;
+  box-shadow: none;
 }
 
 .switches .bulb.lit {
-  background: #3b82f6;
+  background: linear-gradient(135deg, #3b7be0, #5593f2);
   color: #ffffff;
+  box-shadow: 0 3px 10px rgba(59, 123, 224, 0.24);
+}
+
+.switches .mini-bulb.lit {
+  background: #e6effd;
+  color: #2f6dd0;
+  box-shadow: none;
 }
 
 /* Editing selection & resize handle */
@@ -521,46 +557,38 @@ small.lit {
   flex: none;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 5px 12px 5px 5px;
+  padding: 3px 3px 3px 4px;
   border-radius: 999px;
-  background: #f2f4f5;
+  background: rgba(235, 240, 241, 0.72);
   font-size: 13px;
   font-weight: 500;
-  color: #4b5563;
+  color: var(--ink-secondary);
 }
 
 .room-chip.bright {
-  background: #ffffff;
-  color: #1a1a1a;
-  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.06);
+  background: rgba(255, 255, 255, 0.96);
+  color: var(--ink-primary);
+  box-shadow: 0 1px 6px rgba(18, 45, 49, 0.06), inset 0 0 0 0.5px rgba(229, 157, 40, 0.22);
 }
 
-.reading {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  height: 26px;
-  padding: 0 9px;
-  border-radius: 999px;
-  background: #e5eaec;
-  color: #55646b;
-  font-size: 11.5px;
-  font-weight: 600;
-  line-height: 1;
+.plugs .room-chip.bright {
+  box-shadow: 0 1px 6px rgba(18, 45, 49, 0.06), inset 0 0 0 0.5px rgba(21, 118, 98, 0.2);
 }
 
-.bright .reading {
-  background: #0d9478;
-  color: #ffffff;
-}
-
-.reading.unknown {
-  background: #fef3dc;
-  color: #9e6312;
+.switches .room-chip.bright {
+  box-shadow: 0 1px 6px rgba(18, 45, 49, 0.06), inset 0 0 0 0.5px rgba(47, 109, 208, 0.2);
 }
 
 .room-chip-name {
+  padding: 5px 9px 5px 6px;
+  border-radius: 0 999px 999px 0;
   white-space: nowrap;
+  color: inherit;
+  font-weight: inherit;
+  line-height: 1.2;
+}
+
+.overview .room-chip-name:active:not(:disabled) {
+  opacity: 0.65;
 }
 </style>

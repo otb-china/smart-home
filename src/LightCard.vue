@@ -189,11 +189,14 @@ function input(event:Event,field:Adjustment,commit=false) {
 .lamp.elevated {
   border-radius: 18px;
   background: var(--surface);
-  box-shadow: var(--shadow-sm);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  box-shadow: var(--card-ring), var(--shadow-sm);
 }
 
 .lamp.elevated.on {
-  box-shadow: 0 4px 16px rgba(0, 196, 140, 0.1), 0 2px 10px rgba(0, 0, 0, 0.04);
+  background: rgba(255, 255, 255, 0.94);
+  box-shadow: var(--card-ring), 0 4px 16px rgba(0, 196, 140, 0.09), 0 2px 10px rgba(18, 45, 49, 0.04);
 }
 
 .lamp.editing {

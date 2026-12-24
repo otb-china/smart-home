@@ -4,12 +4,12 @@ import {
   ArrowLeft,Check,Move,MousePointerClick,
   CircleEllipsis,ArrowLeftRight,Hexagon,X,Power,Sun,Thermometer,Plus
 } from 'lucide-vue-next'
-import {preferenceWarning as warning} from './preferences'
 import OverviewCard from './OverviewCard.vue'
 import LightCard from './LightCard.vue'
-import {home,notice,status,toggleRoomLights,adjustLight,type cards,type LightItem} from './home'
+import {home,status,toggleRoomLights,adjustLight,type cards,type LightItem} from './home'
 import {useLampLayout,type Size} from './lampLayout'
 import {LIGHTING_CARD_ID} from './cardLayout'
+import {vSheetDismiss} from './sheetDismiss'
 
 type Card=(typeof cards.value)[number] & {roomKey:string}
 type Lamp={item:LightItem,name:string}
@@ -88,7 +88,7 @@ const labels=computed(()=>{
 function short(name:string){return labels.value.get(name) ?? name}
 const overviewGroups=computed(()=>Array.from(groups.value,([id,g])=>({
   id,name:g.name,label:short(g.name),active:lit(g.lamps)>0,disabled:blocked(g.lamps)
-})))
+})).sort((a,b)=>Number(b.active)-Number(a.active)))
 function size(item:LightItem):Size{
   return layout.value.sizes[item.id] ?? (item.light.dimmable || item.light.temperature?'wide':'square')
 }
@@ -166,9 +166,10 @@ function setSection(id:string,el:unknown){
 }
 function jump(id:string){sections.get(id)?.scrollIntoView({block:'start',behavior:'smooth'})}
 let previousY=0
-function open(){
+function open(roomId?:string){
   previousY=window.scrollY
   opened.value=true
+  if(roomId) nextTick(()=>sections.get(roomId)?.scrollIntoView({block:'start'}))
 }
 function back(){
   if(active.value){cancelDrag();return}
@@ -330,7 +331,6 @@ onBeforeUnmount(()=>{cancelDrag();window.removeEventListener('keydown',escape)})
             {{short(g.name)}}
           </button>
         </div>
-        <p v-if="warning || notice || status!=='已连接'" role="status" class="panel-status">{{warning || notice || status}}</p>
       </div>
 
       <div v-for="[id,g] in groups" :key="id" class="zone" :ref="el=>setSection(id,el)">
@@ -374,7 +374,7 @@ onBeforeUnmount(()=>{cancelDrag();window.removeEventListener('keydown',escape)})
 
     <!-- Modal Sheet -->
     <div v-if="sheet" class="mask" :class="{full:sheet==='move'}" @click.self="sheet=''">
-      <div class="sheet" role="dialog" aria-modal="true">
+      <div v-sheet-dismiss="sheet==='move' ? false : () => { sheet = '' }" class="sheet" role="dialog" aria-modal="true">
         <div v-if="sheet!=='move'" class="sheet-grabber" aria-hidden="true"></div>
         <div class="row sheet-head">
           <button class="sheet-back" aria-label="返回灯光" @click="sheet=''"><ArrowLeft :size="20" :stroke-width="1.8"/></button>
@@ -505,8 +505,6 @@ onBeforeUnmount(()=>{cancelDrag();window.removeEventListener('keydown',escape)})
                 <span class="temp-scale"><span>暖光</span><span>自然</span><span>冷白</span></span>
               </div>
             </fieldset>
-
-            <p v-if="notice" class="detail-notice">{{notice}}</p>
           </div>
         </template>
       </div>
@@ -702,15 +700,6 @@ small.lit {
 
 .anchor-pill.bright::after {
   background: #00c48c;
-}
-
-.panel-status {
-  margin: 8px 12px 0;
-  padding: 8px 12px;
-  border-radius: 12px;
-  background: #ffffff;
-  color: #8c6b26;
-  font-size: 12.5px;
 }
 
 .anchor + .zone::before {
@@ -1071,15 +1060,6 @@ small.lit {
   justify-content: space-between;
   font-size: 11.5px;
   color: #8c8e94;
-}
-
-.detail-notice {
-  margin: 0;
-  padding: 9px 12px;
-  border-radius: 12px;
-  background: #f5f6f8;
-  color: #8c6b26;
-  font-size: 13px;
 }
 
 @keyframes fade-in {

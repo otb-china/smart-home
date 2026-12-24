@@ -111,14 +111,16 @@ function splitChip(text:string){
     @keydown.enter.shift.prevent.stop="emit('edit')"
   >
     <template v-if="card.rockers.length">
-      <span class="plate" aria-hidden="true"><i v-for="key in card.rockers" :key="key.id"/></span>
+      <span class="plate" aria-hidden="true">
+        <span v-for="key in card.rockers" :key="key.id" class="plate-key" :class="{on:key.value==='on'}"><i/></span>
+      </span>
       <div class="title-block switch-title"><b>{{card.name}}</b><small>{{card.room}}</small></div>
       <div v-if="size!=='mini'" class="keys" :class="{locked:editing}" @pointerdown.stop @click.stop @keydown.stop>
-        <button v-for="key in card.rockers" :key="key.id" :class="{on:key.value==='on'}"
+        <button v-for="key in card.rockers" :key="key.id" :class="{on:key.value==='on', wireless:key.rocker?.mode==='无线开关'}"
           :aria-pressed="key.value==='on'" :aria-label="card.room+card.name+key.rocker!.label+' '+key.display"
           :title="key.rocker!.label+' · '+(key.rocker!.mode || '模式未知')"
           :disabled="editing || !key.toggle || !!busy || status!=='已连接'" @click.stop="toggle(key.id)">
-          <Power :size="19" :stroke-width="2"/>
+          <Power :size="size==='square' && card.rockers.length>=3 ? 16 : 18" :stroke-width="2.1"/>
         </button>
       </div>
     </template>
@@ -447,16 +449,109 @@ function splitChip(text:string){
   cursor: nwse-resize;
   transform: rotate(45deg);
 }
-.plate{position:absolute;left:15px;top:17px;width:34px;height:34px;display:flex;border:1px solid #d6d7da;border-radius:4px;overflow:hidden;box-shadow:0 2px 3px #0001}
-.plate i{flex:1;background:linear-gradient(115deg,#fafafa,#e6e6e6 72%,#dcdcdc)}
-.plate i+i{border-left:1px solid #ccc}
-.square .switch-title{top:15px;bottom:auto;left:56px;right:10px}
-.square.editing .switch-title{right:34px}
-.mini .plate{top:14px;left:11px}
-.keys{position:absolute;inset:auto 12px 12px;display:flex;gap:10px}
-.keys.locked{pointer-events:none}
-.keys button{flex:1;min-width:0;height:43px;border-radius:30px;background:#e0e7eb;color:#203039;display:grid;place-items:center}
-.keys button.on{background:#458bec;color:white}
-.square .keys{gap:5px;inset-inline:8px}
-.square .keys button{height:38px}
+/* Wall Switch DeviceCard styling */
+.plate {
+  position: absolute;
+  left: 14px;
+  top: 14px;
+  width: 38px;
+  height: 38px;
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 10px;
+  background: #e7eaee;
+  box-shadow: inset 0 1px 1px rgba(0, 0, 0, 0.05);
+}
+
+.plate-key {
+  flex: 1;
+  display: flex;
+  justify-content: center;
+  padding-top: 5px;
+  border-radius: 5px;
+  background: linear-gradient(180deg, #ffffff 0%, #f3f5f7 100%);
+  box-shadow: 0 1px 1.5px rgba(0, 0, 0, 0.08);
+}
+
+.plate-key i {
+  display: block;
+  width: 5px;
+  height: 2px;
+  border-radius: 2px;
+  background: #d0d5dc;
+  transition: background-color 180ms ease;
+}
+
+.plate-key.on i {
+  background: #3b82f6;
+}
+
+.square .switch-title {
+  top: 15px;
+  bottom: auto;
+  left: 60px;
+  right: 12px;
+}
+
+.square.editing .switch-title {
+  right: 36px;
+}
+
+.mini .plate {
+  top: 50%;
+  left: 10px;
+  transform: translateY(-50%);
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  padding: 2.5px;
+}
+
+.keys {
+  position: absolute;
+  inset: auto 12px 12px;
+  display: flex;
+  gap: 8px;
+}
+
+.keys.locked {
+  pointer-events: none;
+}
+
+.keys button {
+  flex: 1;
+  min-width: 0;
+  height: 40px;
+  border-radius: 999px;
+  background: #eef1f4;
+  color: #364150;
+  display: grid;
+  place-items: center;
+  transition: transform 140ms var(--ease-out), background-color 180ms ease, color 180ms ease;
+}
+
+.keys button:active:not(:disabled) {
+  transform: scale(0.93);
+}
+
+.keys button.on {
+  background: #3b82f6;
+  color: #ffffff;
+  box-shadow: 0 3px 10px rgba(59, 130, 246, 0.24);
+}
+
+.keys button.wireless {
+  background: #f3f5f7;
+  color: #9aa3ae;
+}
+
+.square .keys {
+  gap: 6px;
+  inset-inline: 10px;
+}
+
+.square .keys button {
+  height: 36px;
+}
 </style>

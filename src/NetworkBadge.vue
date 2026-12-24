@@ -1,20 +1,22 @@
 <script setup lang="ts">
 import {computed,ref,watch} from 'vue'
-import {status,home} from './home'
+import {usingLan} from './haRoute'
+import {status,home,miotLink} from './home'
 import {Cloud,Radio,WifiOff} from 'lucide-vue-next'
 
-const link=ref('unknown')
+const fallback=ref('unknown')
 const local=home==='http://homeassistant.local:8123'
-const remote=home==='https://ha.otblab.cc'
-const probe=computed(()=>import.meta.env.DEV && local && status.value==='已连接')
+const remote=computed(()=>!usingLan.value && home==='https://ha.otblab.cc')
+const probe=computed(()=>import.meta.env.DEV && local && !miotLink.value && status.value==='已连接')
+const link=computed(()=>miotLink.value ?? fallback.value)
 const label=computed(()=>{
   if(status.value!=='已连接') return status.value
-  if(remote) return '远程已连接'
-  if(!local) return status.value
-  if(link.value==='gateway') return '已连接 · 米家网关'
-  if(link.value==='cloud') return '已连接 · 米家云端'
-  if(link.value==='offline') return '已连接 · 米家离线'
-  return probe.value ? '已连接 · 米家待确认' : '本地已连接'
+  const route=remote.value?'远程':local || usingLan.value?'本地':'已连接'
+  if(link.value==='gateway') return route+' · 米家网关'
+  if(link.value==='cloud') return route+' · 米家云端'
+  if(link.value==='offline') return route+' · 米家离线'
+  if(miotLink.value || probe.value) return route+' · 米家待确认'
+  return route==='已连接'?route:route+'已连接'
 })
 const tone=computed(()=>{
   if(status.value==='连接中' || status.value==='重连中' || status.value==='退出中') return 'pending'
@@ -34,9 +36,9 @@ async function refresh() {
     if(!response.ok) throw Error()
     const data=await response.json()
     if(request!==controller) return
-    link.value=data.link ?? 'unknown'
+    fallback.value=data.link ?? 'unknown'
   } catch {
-    if(request===controller) link.value='unknown'
+    if(request===controller) fallback.value='unknown'
   } finally {
     window.clearTimeout(timeout)
   }
@@ -52,7 +54,7 @@ watch(probe,(enabled,_,cleanup)=>{
   cleanup(()=>{
     request?.abort()
     request=undefined
-    link.value='unknown'
+    fallback.value='unknown'
     window.clearInterval(timer)
     document.removeEventListener('visibilitychange',visible)
   })

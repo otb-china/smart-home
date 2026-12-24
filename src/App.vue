@@ -601,9 +601,22 @@ function choose(event:Event,id:string,current:string) {
 
         <div class="settings-card">
           <div class="setting-row" role="status">
-            <span class="setting-icon"><RefreshCw :size="19"/></span>
-            <span class="setting-title">个性化同步</span>
-            <span class="setting-meta">{{accountName ? accountName+' · ' : ''}}{{online ? syncLabel : '等待连接'}}</span>
+            <span class="setting-icon"><RefreshCw :size="18" :class="{spinning:online && syncLabel==='同步中'}"/></span>
+            <div class="setting-copy">
+              <span class="setting-title">个性化同步</span>
+              <small v-if="accountName" class="setting-sub">{{accountName}}</small>
+            </div>
+            <span
+              class="sync-pill"
+              :class="{
+                ok:online && syncLabel==='已同步',
+                busy:online && syncLabel==='同步中',
+                warn:online && syncLabel==='等待重试'
+              }"
+            >
+              <i class="sync-dot" aria-hidden="true"/>
+              {{online ? syncLabel : '等待连接'}}
+            </span>
           </div>
           <button class="setting-row" :disabled="!online || !accountName" :aria-expanded="brandsOpen" @click="brandsOpen=!brandsOpen">
             <span class="setting-icon"><Layers :size="19"/></span>
@@ -873,39 +886,75 @@ function choose(event:Event,id:string,current:string) {
 
     <div v-if="inPresence && !detailCard" class="sheet-mask device-sheet-mask" @click.self="inPresence=false">
       <section class="sheet-box" role="dialog" aria-modal="true" aria-label="人在传感器">
-        <div class="sheet-grabber"></div>
+        <div class="sheet-grabber" aria-hidden="true"></div>
         <div class="sheet-head">
-          <b>人在传感器 · {{sensors.length}} 台</b>
+          <div class="sheet-title-group">
+            <b>人在传感器</b>
+            <small>{{presenceSummary}} · 共 {{sensors.length}} 台</small>
+          </div>
           <button class="sheet-close" aria-label="关闭人在传感器" @click="inPresence=false"><X :size="18"/></button>
         </div>
-        <button v-for="s in sensors" :key="s.id" class="sensor-row" :class="{occupied:s.active}" @click="openDeviceDetail(s.id)">
-          <Radar :size="23"/>
-          <span><b>{{s.label}}</b><small>{{s.details || s.name}}</small></span>
-          <strong>{{s.state}}</strong><ChevronRight :size="16"/>
-        </button>
+        <div class="sensor-list">
+          <button
+            v-for="s in sensors"
+            :key="s.id"
+            class="sensor-row"
+            :class="{occupied:s.active, unknown:!s.active && s.state!=='无人'}"
+            @click="openDeviceDetail(s.id)"
+          >
+            <span class="sensor-icon" aria-hidden="true"><Radar :size="19" :stroke-width="1.95"/></span>
+            <span class="sensor-copy">
+              <b>{{s.label}}</b>
+              <small>{{s.details || s.name}}</small>
+            </span>
+            <span class="sensor-pill">{{s.state}}</span>
+            <ChevronRight :size="16" class="sensor-arrow"/>
+          </button>
+        </div>
       </section>
     </div>
 
     <div v-if="inPlugs && !detailCard" class="sheet-mask device-sheet-mask" @click.self="inPlugs=false">
       <section class="sheet-box" role="dialog" aria-modal="true" aria-label="智能插座">
-        <div class="sheet-grabber"></div>
+        <div class="sheet-grabber" aria-hidden="true"></div>
         <div class="sheet-head">
-          <b>智能插座 · {{plugs.length}} 台</b>
+          <div class="sheet-title-group">
+            <b>智能插座</b>
+            <small>{{allPlugs.summary}} · 共 {{plugs.length}} 台</small>
+          </div>
           <button class="sheet-close" aria-label="关闭插座列表" @click="inPlugs=false"><X :size="18"/></button>
         </div>
         <p v-if="notice" role="status" class="detail-notice">{{notice}}</p>
-        <section v-for="g in plugRooms" :key="g.id" class="plug-group">
-          <h4>{{g.name}} · {{g.summary}}</h4>
-          <div v-for="c in g.list" :key="c.id" class="plug-row">
-            <button class="plug-name" @click="openDeviceDetail(c.id)">
-              <PlugZap :size="20"/><span>{{c.name}}<small>{{online ? c.plug?.display ?? '电源未知' : '未知'}}</small></span>
-              <ChevronRight :size="16"/>
-            </button>
-            <button class="plug-power" :class="{on:c.active}" :disabled="!online || !!busy || !c.plug?.toggle"
-              :aria-label="g.name+c.name+'电源'" :aria-pressed="c.active"
-              @click="setPlugPower([c.id],c.active?'off':'on')"><Power :size="20"/></button>
-          </div>
-        </section>
+        <div class="plug-groups">
+          <section v-for="g in plugRooms" :key="g.id" class="plug-group">
+            <div class="plug-group-head">
+              <h4>{{g.name}}</h4>
+              <small :class="{lit:g.active}">{{g.summary}}</small>
+            </div>
+            <div class="plug-card">
+              <div v-for="c in g.list" :key="c.id" class="plug-row">
+                <button class="plug-name" @click="openDeviceDetail(c.id)">
+                  <span class="plug-icon" :class="{on:c.active}" aria-hidden="true"><PlugZap :size="18" :stroke-width="1.95"/></span>
+                  <span class="plug-copy">
+                    <b>{{c.name}}</b>
+                    <small :class="{on:c.active}">{{online ? c.plug?.display ?? '电源未知' : '未知'}}</small>
+                  </span>
+                  <ChevronRight :size="15" class="plug-arrow"/>
+                </button>
+                <button
+                  class="plug-power"
+                  :class="{on:c.active}"
+                  :disabled="!online || !!busy || !c.plug?.toggle"
+                  :aria-label="g.name+c.name+'电源'"
+                  :aria-pressed="c.active"
+                  @click="setPlugPower([c.id],c.active?'off':'on')"
+                >
+                  <Power :size="18" :stroke-width="2.1"/>
+                </button>
+              </div>
+            </div>
+          </section>
+        </div>
       </section>
     </div>
 
@@ -1455,9 +1504,8 @@ function choose(event:Event,id:string,current:string) {
 
 /* Settings & Profile */
 .settings-card {
-  border-radius: var(--radius-lg);
+  border-radius: 20px;
   background: var(--surface);
-  border: 1px solid var(--border-subtle);
   box-shadow: var(--shadow-sm);
   overflow: hidden;
 }
@@ -1467,7 +1515,7 @@ function choose(event:Event,id:string,current:string) {
   align-items: center;
   gap: 12px;
   width: 100%;
-  padding: 16px 18px;
+  padding: 15px 16px;
   text-align: left;
   color: var(--ink-primary);
   font-size: 15px;
@@ -1494,14 +1542,69 @@ button.setting-row:hover:not(:disabled) {
   flex: none;
 }
 
+.setting-icon .spinning {
+  animation: sync-spin 1.1s linear infinite;
+}
+
+.setting-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
 .setting-title {
   flex: 1;
 }
 
-.setting-row[role="status"] .setting-meta {
-  max-width: 55%;
-  overflow-wrap: anywhere;
-  text-align: right;
+.setting-sub {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sync-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+  background: #f2f4f5;
+  color: var(--ink-muted);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  flex: none;
+}
+
+.sync-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.sync-pill.ok {
+  background: var(--ok-bg);
+  color: var(--ok-text);
+}
+
+.sync-pill.busy {
+  background: var(--amber-50);
+  color: var(--warn-text);
+}
+
+.sync-pill.warn {
+  background: var(--danger-bg);
+  color: var(--danger-text);
+}
+
+@keyframes sync-spin {
+  to { transform: rotate(360deg); }
 }
 
 .setting-meta {
@@ -2035,21 +2138,241 @@ button.setting-row:hover:not(:disabled) {
   animation: sheet-rise 220ms var(--ease-out);
 }
 
-.plug-group{flex:none;margin-top:10px}
-.plug-group h4{font-size:13px;color:var(--ink-secondary);margin:0 0 6px}
-.plug-row,.plug-name{display:flex;align-items:center;gap:14px}
-.plug-row{border-top:1px solid #edf1f2;padding:8px 0}
-.plug-name{flex:1;text-align:left;min-height:48px}
-.plug-name span{flex:1}
-.plug-name small{display:block;color:#637377;margin-top:3px}
-.plug-power{display:grid;place-items:center;width:44px;height:44px;border-radius:50%;background:#e7edef}
-.plug-power.on{background:#087765;color:white}
-.sensor-row{display:flex;align-items:center;gap:10px;padding:17px 4px;text-align:left;border-top:1px solid #edf1f2;color:#637377}
-.sensor-row span{flex:1;min-width:0}
-.sensor-row b{display:block;color:var(--ink-primary)}
-.sensor-row small{display:block;margin-top:4px;font-size:12px}
-.sensor-row strong{font-size:14px}
-.sensor-row.occupied strong,.sensor-row.occupied svg{color:#087765}
+/* Presence & Smart Plug Drawers */
+.sheet-title-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.sheet-title-group small {
+  font-size: 12.5px;
+  color: var(--ink-muted);
+}
+
+.sensor-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sensor-row {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  width: 100%;
+  padding: 12px;
+  border-radius: 16px;
+  background: #f5f7f8;
+  text-align: left;
+  transition: background-color 160ms ease, transform 140ms var(--ease-out);
+}
+
+.sensor-row.occupied {
+  background: #eff9f6;
+}
+
+.sensor-icon {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 12px;
+  background: #ffffff;
+  color: #7c8a8f;
+  flex: none;
+}
+
+.sensor-row.occupied .sensor-icon {
+  background: #dcf3ec;
+  color: #0b846d;
+}
+
+.sensor-row.unknown .sensor-icon {
+  background: #fef3dc;
+  color: #9e6312;
+}
+
+.sensor-copy {
+  flex: 1;
+  min-width: 0;
+}
+
+.sensor-copy b {
+  display: block;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ink-primary);
+}
+
+.sensor-copy small {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--ink-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sensor-pill {
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: #e6ebed;
+  color: #55646b;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  flex: none;
+}
+
+.sensor-row.occupied .sensor-pill {
+  background: #0d9478;
+  color: #ffffff;
+}
+
+.sensor-row.unknown .sensor-pill {
+  background: #fef3dc;
+  color: #9e6312;
+}
+
+.sensor-arrow {
+  color: #a0aab0;
+  flex: none;
+}
+
+.plug-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.plug-group {
+  flex: none;
+}
+
+.plug-group-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 4px 6px;
+}
+
+.plug-group-head h4 {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ink-primary);
+}
+
+.plug-group-head small {
+  font-size: 12px;
+  color: var(--ink-muted);
+}
+
+.plug-group-head small.lit {
+  color: #0b846d;
+  font-weight: 500;
+}
+
+.plug-card {
+  padding: 2px 12px;
+  border-radius: 16px;
+  background: #f5f7f8;
+}
+
+.plug-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 0;
+}
+
+.plug-row + .plug-row {
+  border-top: 1px solid rgba(14, 59, 64, 0.06);
+}
+
+.plug-name {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  text-align: left;
+  min-height: 44px;
+}
+
+.plug-icon {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 11px;
+  background: #ffffff;
+  color: #7c8a8f;
+  flex: none;
+}
+
+.plug-icon.on {
+  background: #dcf3ec;
+  color: #0b846d;
+}
+
+.plug-copy {
+  flex: 1;
+  min-width: 0;
+}
+
+.plug-copy b {
+  display: block;
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--ink-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.plug-copy small {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--ink-muted);
+}
+
+.plug-copy small.on {
+  color: #0b846d;
+  font-weight: 500;
+}
+
+.plug-arrow {
+  color: #a0aab0;
+  flex: none;
+}
+
+.plug-power {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  background: #e5eaec;
+  color: #2c353d;
+  flex: none;
+  transition: transform 140ms var(--ease-out), background-color 180ms ease, color 180ms ease, box-shadow 180ms ease;
+}
+
+.plug-power:active:not(:disabled) {
+  transform: scale(0.92);
+}
+
+.plug-power.on {
+  background: #0d9478;
+  color: #ffffff;
+  box-shadow: 0 3px 10px rgba(13, 148, 120, 0.28);
+}
 
 .sheet-grabber {
   width: 36px;

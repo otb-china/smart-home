@@ -61,6 +61,7 @@ function activateOverview(){
 }
 onBeforeUnmount(cancelOverviewHold)
 </script>
+
 <template>
   <!-- Home Dashboard Overview Card -->
   <div
@@ -75,11 +76,18 @@ onBeforeUnmount(cancelOverviewHold)
     @contextmenu.prevent
     @click="activateOverview"
   >
-    <span class="fixture-icon" aria-hidden="true">
-      <PlugZap v-if="plugs" class="scan"/>
-      <Radar v-else-if="presence" class="scan"/>
-      <span v-else-if="switches" class="plate"><i/><i/><i/></span>
-      <svg v-else viewBox="0 0 40 40" fill="none">
+    <!-- Unified 38x38 icon slot -->
+    <span v-if="plugs || presence" class="icon-tile" :class="{active}" aria-hidden="true">
+      <PlugZap v-if="plugs" :size="cardSize==='mini'?17:20" :stroke-width="1.95"/>
+      <Radar v-else :size="cardSize==='mini'?17:20" :stroke-width="1.95"/>
+    </span>
+    <span v-else-if="switches" class="plate-icon" :class="{active}" aria-hidden="true">
+      <span class="plate-key"><i/></span>
+      <span class="plate-key"><i/></span>
+      <span class="plate-key"><i/></span>
+    </span>
+    <span v-else class="fixture-icon" aria-hidden="true">
+      <svg viewBox="0 0 40 40" fill="none">
         <path d="M20 5v5" stroke="#5b6166" stroke-width="1.8" stroke-linecap="round"/>
         <path d="M9 26.5C9 18.5 13.8 11.5 20 11.5s11 7 11 15H9Z" :fill="active ? '#2c3135' : '#3a4045'"/>
         <ellipse cx="20" cy="27" rx="10.5" ry="2.6" :fill="active ? '#ffcf5c' : '#d8dce0'"/>
@@ -101,7 +109,9 @@ onBeforeUnmount(cancelOverviewHold)
     >
       <Check v-if="cardSelected" :size="13" :stroke-width="3"/>
     </button>
-    <ChevronRight v-else-if="presence" class="more" :size="18" aria-hidden="true"/>
+    <span v-else-if="presence" class="more-badge" aria-hidden="true">
+      <ChevronRight :size="16" :stroke-width="2.1"/>
+    </span>
     <button
       v-else
       class="bulb master-bulb"
@@ -141,28 +151,9 @@ onBeforeUnmount(cancelOverviewHold)
       <ChevronsUpDown :size="13" :stroke-width="2.6"/>
     </button>
   </div>
-
 </template>
-<style scoped>
-.scan,.more{color:#81908f}
-.more{position:absolute;right:16px;top:24px}
-.presence.mini .more{display:none}
-.presence.mini:not(.editing) .entry-copy{right:8px}
-.presence.lit-any .scan,.presence small.lit{color:#087765}
-.reading{padding:4px 8px;border-radius:18px;background:#e2e7e9;color:#56636a;font-size:12px;line-height:18px}
-.bright .reading{background:#087765;color:white}
-.reading.unknown{background:#fff0d7;color:#865511}
 
-.overview { color:#1a1a1a; font-size:15px }
-.strip { display:flex; align-items:center; touch-action:pan-x pan-y }
-.plate { display:flex; margin:2px; height:calc(100% - 4px); border:1px solid #d6d7da; border-radius:4px; overflow:hidden; box-shadow:0 2px 3px #0001 }
-.plate i { flex:1; background:linear-gradient(115deg,#fafafa,#e6e6e6 72%,#dcdcdc) }
-.plate i+i { border-left:1px solid #ccc }
-.plugs .bulb.lit { background:#087765 }
-.plugs.lit-any .scan,.plugs small.lit { color:#087765 }
-.switches .bulb.lit { background:#458bec }
-.switches small.lit { color:#276cc9 }
-/* Home Dashboard Overview Card */
+<style scoped>
 .overview {
   position: relative;
   width: 100%;
@@ -171,6 +162,8 @@ onBeforeUnmount(cancelOverviewHold)
   border-radius: 18px;
   background: var(--surface);
   box-shadow: var(--shadow-sm);
+  color: var(--ink-primary);
+  font-size: 15px;
   user-select: none;
   -webkit-user-select: none;
   -webkit-touch-callout: none;
@@ -188,12 +181,18 @@ onBeforeUnmount(cancelOverviewHold)
   transform: none;
 }
 
-.fixture-icon {
+/* Unified top-left icon containers */
+.fixture-icon,
+.icon-tile,
+.plate-icon {
   position: absolute;
   top: 14px;
   left: 14px;
   width: 38px;
   height: 38px;
+}
+
+.fixture-icon {
   display: block;
 }
 
@@ -201,6 +200,72 @@ onBeforeUnmount(cancelOverviewHold)
   width: 100%;
   height: 100%;
   display: block;
+}
+
+.icon-tile {
+  display: grid;
+  place-items: center;
+  border-radius: 12px;
+  background: #f2f4f6;
+  color: #6b7b7e;
+  transition: background-color 200ms ease, color 200ms ease;
+}
+
+.icon-tile.active {
+  background: #e2f5f0;
+  color: #0b846d;
+}
+
+/* Minimal matte ceramic 3-gang switch thumbnail */
+.plate-icon {
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 10px;
+  background: #e7eaee;
+  box-shadow: inset 0 1px 1px rgba(0, 0, 0, 0.05);
+}
+
+.plate-key {
+  flex: 1;
+  display: flex;
+  justify-content: center;
+  padding-top: 5px;
+  border-radius: 5px;
+  background: linear-gradient(180deg, #ffffff 0%, #f3f5f7 100%);
+  box-shadow: 0 1px 1.5px rgba(0, 0, 0, 0.08);
+}
+
+.plate-key i {
+  display: block;
+  width: 5px;
+  height: 2px;
+  border-radius: 2px;
+  background: #d0d5dc;
+  transition: background-color 180ms ease;
+}
+
+.plate-icon.active .plate-key:first-child i {
+  background: #3b82f6;
+}
+
+.overview.mini .fixture-icon,
+.overview.mini .icon-tile,
+.overview.mini .plate-icon {
+  top: 50%;
+  left: 10px;
+  transform: translateY(-50%);
+  width: 32px;
+  height: 32px;
+}
+
+.overview.mini .icon-tile {
+  border-radius: 10px;
+}
+
+.overview.mini .plate-icon {
+  border-radius: 8px;
+  padding: 2.5px;
 }
 
 .entry-copy {
@@ -236,14 +301,6 @@ onBeforeUnmount(cancelOverviewHold)
   right: 14px;
 }
 
-.overview.mini .fixture-icon {
-  top: 50%;
-  left: 10px;
-  transform: translateY(-50%);
-  width: 32px;
-  height: 32px;
-}
-
 .overview.mini .entry-copy {
   left: 48px;
   right: 48px;
@@ -253,6 +310,10 @@ onBeforeUnmount(cancelOverviewHold)
 
 .overview.mini.editing .entry-copy {
   right: 38px;
+}
+
+.overview.presence.mini:not(.editing) .entry-copy {
+  right: 12px;
 }
 
 .overview.mini .entry-copy b {
@@ -271,13 +332,40 @@ small.lit {
   font-weight: 500;
 }
 
+.presence small.lit,
+.plugs small.lit {
+  color: #0b846d;
+}
+
+.switches small.lit {
+  color: #2f74de;
+}
+
+/* Top-right controls */
+.more-badge {
+  position: absolute;
+  top: 17px;
+  right: 14px;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: #f2f4f6;
+  color: #7c8b8e;
+}
+
+.presence.mini .more-badge {
+  display: none;
+}
+
 .bulb {
   display: grid;
   place-items: center;
   border-radius: 50%;
   flex: none;
-  background: #e6e7ea;
-  color: #6b7280;
+  background: #e8eaee;
+  color: #5c6570;
   transition: background-color 180ms ease, color 180ms ease, transform 140ms var(--ease-out);
 }
 
@@ -320,6 +408,17 @@ small.lit {
   color: #ffffff;
 }
 
+.plugs .bulb.lit {
+  background: #0d9478;
+  color: #ffffff;
+}
+
+.switches .bulb.lit {
+  background: #3b82f6;
+  color: #ffffff;
+}
+
+/* Editing selection & resize handle */
 .overview-tick {
   position: absolute;
   top: 13px;
@@ -361,9 +460,13 @@ small.lit {
   transform: rotate(45deg);
 }
 
+/* Horizontal room strip */
 .strip {
+  display: flex;
+  align-items: center;
   overflow-x: auto;
   scrollbar-width: none;
+  touch-action: pan-x pan-y;
 }
 
 .strip::-webkit-scrollbar {
@@ -405,8 +508,31 @@ small.lit {
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.06);
 }
 
+.reading {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 999px;
+  background: #e5eaec;
+  color: #55646b;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.bright .reading {
+  background: #0d9478;
+  color: #ffffff;
+}
+
+.reading.unknown {
+  background: #fef3dc;
+  color: #9e6312;
+}
+
 .room-chip-name {
   white-space: nowrap;
 }
-
 </style>

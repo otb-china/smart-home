@@ -193,9 +193,8 @@ h2 {
 .empty-card {
   text-align: center;
   padding: 40px 22px;
-  border-radius: var(--radius-lg);
+  border-radius: 20px;
   background: var(--surface);
-  border: 1px solid var(--border-subtle);
   box-shadow: var(--shadow-sm);
 }
 
@@ -225,10 +224,9 @@ h2 {
 
 .group-card,
 .form-card {
-  padding: 14px 15px;
-  border-radius: 18px;
+  padding: 15px 16px;
+  border-radius: 20px;
   background: var(--surface);
-  border: 1px solid var(--border-subtle);
   box-shadow: var(--shadow-sm);
   margin-bottom: 10px;
 }

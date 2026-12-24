@@ -28,6 +28,7 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Build site
         env:
+          VITE_HA_LAN_URL: ${{ vars.VITE_HA_LAN_URL }}
           VITE_HA_URL: ${{ vars.VITE_HA_URL || (github.repository == 'otb-china/smart-home' && 'https://ha.otblab.cc') || '' }}
         run: pnpm run build
       - uses: actions/upload-pages-artifact@v4

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {computed} from 'vue'
+import {computed,ref,watch} from 'vue'
 import {ArrowLeft,ChevronRight,Power} from 'lucide-vue-next'
 import OverviewCard from './OverviewCard.vue'
 import {SWITCHES_CARD_ID,type Size} from './cardLayout'
@@ -23,8 +23,17 @@ const emit=defineEmits<{
 }>()
 const opened=defineModel<boolean>('opened',{required:true})
 const locked=computed(()=>!!busy.value || status.value!=='已连接')
+const panel=ref<HTMLElement>()
+const compact=ref(false)
+watch(opened,()=>{compact.value=false})
+const sections=new Map<string,Element>()
+function setSection(id:string,el:unknown){
+  if(el instanceof Element) sections.set(id,el)
+  else sections.delete(id)
+}
+function jump(id:string){sections.get(id)?.scrollIntoView({block:'start',behavior:'smooth'})}
 function describe(key:Rocker){
-  if(key.rocker?.mode==='无线开关') return '已转无线'
+  if(key.rocker?.mode==='无线开关') return '无线开关'
   if(!key.toggle) return ['on','off'].includes(key.value)?'模式未知':key.display
   return key.display
 }
@@ -58,52 +67,437 @@ function power(id:string){
   void setWallGroupPower(g.cards.map(c=>c.id),g.active?'off':'on')
 }
 </script>
+
 <template>
   <OverviewCard :id="SWITCHES_CARD_ID" title="开关" switches :active="all.active"
     :summary="all.summary" :disabled="all.disabled" :groups="groups"
     :card-size="cardSize" :card-editing="cardEditing" :card-selected="cardSelected"
     @open="opened=true" @power="power" @edit="emit('edit')" @select="emit('select')"
     @resize="emit('resize')" @drag="(event,resize,el)=>emit('drag',event,resize,el)"/>
+
   <Teleport to="body">
-    <section v-if="opened" :inert="detailOpen" class="switch-panel device-sheet-mask" role="dialog" aria-modal="true" aria-label="全屋开关">
-      <header>
-        <button aria-label="返回首页" @click="opened=false"><ArrowLeft/></button>
-        <div><b>开关</b><small>{{all.summary}}</small></div>
-        <button class="power" :class="{on:all.active}" :disabled="all.disabled"
-          :aria-label="all.active?'关闭全屋开关':'开启全屋开关'" @click="power('')"><Power :size="21"/></button>
-      </header>
-      <p v-if="notice" role="status">{{notice}}</p>
-      <article v-for="g in groups" :key="g.id">
-        <div class="room">
-          <div><b>{{g.label}}</b><small>{{g.summary}}</small></div>
-          <button class="power" :class="{on:g.active}" :disabled="g.disabled"
-            :aria-label="(g.active?'关闭':'开启')+g.name+'开关'" @click="power(g.id)"><Power :size="19"/></button>
+    <section
+      v-if="opened"
+      ref="panel"
+      :inert="detailOpen"
+      class="switch-panel device-sheet-mask"
+      role="dialog"
+      aria-modal="true"
+      aria-label="全屋开关"
+      @scroll="compact=!!panel && panel.scrollTop>46"
+    >
+      <div class="content">
+        <header class="top">
+          <button class="nav-icon" aria-label="返回首页" @click="opened=false">
+            <ArrowLeft :size="22" :stroke-width="1.8"/>
+          </button>
+          <b v-if="compact" class="top-title">开关</b>
+          <span class="nav-spacer" aria-hidden="true"></span>
+        </header>
+
+        <div class="title-row">
+          <div>
+            <h1>开关</h1>
+            <small :class="{lit:all.active}">{{all.summary}}</small>
+          </div>
+          <button
+            class="power master-power"
+            :class="{on:all.active}"
+            :disabled="all.disabled"
+            :aria-label="all.active?'关闭全屋开关':'开启全屋开关'"
+            @click="power('')"
+          >
+            <Power :size="20" :stroke-width="2.1"/>
+          </button>
         </div>
-        <div v-for="card in g.cards" :key="card.id" class="switch">
-          <button class="name" @click="emit('detail',card.id)">{{card.name}}<ChevronRight :size="18"/></button>
-          <div class="keys">
-            <button v-for="k in card.rockers" :key="k.id" :disabled="locked || !k.toggle"
-              :class="{on:k.toggle && k.value==='on'}" :aria-pressed="k.toggle && k.value==='on'" @click="toggle(k.id)">
-              <Power :size="18"/>{{k.rocker!.label}}<small>{{describe(k)}}</small>
+
+        <div v-if="groups.length>1" class="anchor">
+          <div class="strip">
+            <button v-for="g in groups" :key="g.id" class="anchor-pill" :class="{bright:g.active}" @click="jump(g.id)">
+              {{g.label}}
             </button>
           </div>
         </div>
-      </article>
+
+        <p v-if="notice" role="status" class="panel-notice">{{notice}}</p>
+
+        <article v-for="g in groups" :key="g.id" class="zone" :ref="el=>setSection(g.id,el)">
+          <div class="room-head">
+            <div>
+              <b>{{g.label}}</b>
+              <small :class="{lit:g.active}">{{g.summary}}</small>
+            </div>
+            <button
+              class="power room-power"
+              :class="{on:g.active}"
+              :disabled="g.disabled"
+              :aria-label="(g.active?'关闭':'开启')+g.name+'开关'"
+              @click="power(g.id)"
+            >
+              <Power :size="17" :stroke-width="2.1"/>
+            </button>
+          </div>
+
+          <div class="switch-list">
+            <div v-for="card in g.cards" :key="card.id" class="switch-card">
+              <button class="switch-head" @click="emit('detail',card.id)">
+                <span class="mini-plate" aria-hidden="true">
+                  <span v-for="k in card.rockers" :key="k.id" class="mini-key" :class="{on:k.toggle && k.value==='on'}"><i/></span>
+                </span>
+                <span class="switch-name">{{card.name}}</span>
+                <ChevronRight :size="17" class="switch-arrow"/>
+              </button>
+
+              <div class="keys">
+                <button
+                  v-for="k in card.rockers"
+                  :key="k.id"
+                  class="key-btn"
+                  :disabled="locked || !k.toggle"
+                  :class="{on:k.toggle && k.value==='on', wireless:k.rocker?.mode==='无线开关'}"
+                  :aria-pressed="k.toggle && k.value==='on'"
+                  @click="toggle(k.id)"
+                >
+                  <span class="key-top">
+                    <Power :size="15" :stroke-width="2.2"/>
+                    <span class="key-label">{{k.rocker!.label}}</span>
+                  </span>
+                  <small class="key-state">{{describe(k)}}</small>
+                </button>
+              </div>
+            </div>
+          </div>
+        </article>
+      </div>
     </section>
   </Teleport>
 </template>
+
 <style scoped>
-.switch-panel{position:fixed;inset:0;z-index:15;overflow:auto;overscroll-behavior:contain;background:#f2f3f5;color:#191d23;padding:0 max(15px,calc((100% - 540px)/2)) calc(32px + env(safe-area-inset-bottom))}
-header,.room,.name,.keys{display:flex;align-items:center;justify-content:space-between;gap:10px}
-header{position:sticky;top:0;background:#f2f3f5;text-align:center;padding:calc(10px + env(safe-area-inset-top)) 0 10px;font-size:18px}
-header button,.power{display:grid;place-items:center;width:42px;height:42px;border-radius:50%}
-.power,.keys button{background:#e1e8ed;color:#263444}
-small{display:block;font-size:12px;color:#737b84;margin-top:3px}
-.room{padding:18px 4px 10px}
-.switch,p{background:white;border-radius:18px;padding:14px;margin-bottom:8px}
-.name{width:100%;font-size:15px;font-weight:600;padding-bottom:14px}
-.keys button{flex:1;min-width:0;border-radius:16px;padding:12px 2px;font-size:14px}
-.keys svg{vertical-align:middle;margin-right:5px}
-.keys .on,.power.on{background:#458bec;color:white}
-.on small{color:white}
+.switch-panel {
+  --safe: env(safe-area-inset-top, 0px);
+  position: fixed;
+  inset: 0;
+  z-index: 15;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: #f2f3f5;
+  color: #1a1a1a;
+  scrollbar-width: none;
+}
+
+.switch-panel::-webkit-scrollbar {
+  display: none;
+}
+
+.content {
+  max-width: 720px;
+  margin: auto;
+  padding: 0 12px calc(44px + env(safe-area-inset-bottom));
+}
+
+.top,
+.anchor {
+  position: sticky;
+  margin: 0 -12px;
+  background: #f2f3f5;
+}
+
+.top {
+  top: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: calc(48px + var(--safe));
+  padding: var(--safe) 4px 0;
+}
+
+.nav-icon,
+.nav-spacer {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  color: #1f1f1f;
+}
+
+.top-title {
+  font-size: 17px;
+  font-weight: 500;
+  color: #1a1a1a;
+}
+
+.title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 4px 14px;
+}
+
+.title-row h1 {
+  margin: 0;
+  font-size: 30px;
+  font-weight: 400;
+  letter-spacing: -0.01em;
+  line-height: 1.2;
+  color: #1a1a1a;
+}
+
+small {
+  display: block;
+  font-size: 12.5px;
+  color: #8c8e94;
+  margin-top: 3px;
+}
+
+small.lit {
+  color: #2f74de;
+  font-weight: 500;
+}
+
+.power {
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: #e5e6e9;
+  color: #2c333d;
+  flex: none;
+  transition: transform 140ms var(--ease-out), background-color 180ms ease, color 180ms ease, box-shadow 180ms ease;
+}
+
+.master-power {
+  width: 42px;
+  height: 42px;
+}
+
+.room-power {
+  width: 34px;
+  height: 34px;
+}
+
+.power.on {
+  background: #3b82f6;
+  color: #ffffff;
+  box-shadow: 0 4px 12px rgba(59, 130, 246, 0.28);
+}
+
+.anchor {
+  top: calc(48px + var(--safe));
+  z-index: 4;
+  padding: 4px 0 12px;
+}
+
+.strip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding: 0 12px;
+}
+
+.strip::-webkit-scrollbar {
+  display: none;
+}
+
+.anchor-pill {
+  flex: none;
+  min-width: calc((100% - 24px) / 4);
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 10px 12px 15px;
+  border-radius: 14px;
+  background: #ffffff;
+  font-size: 14px;
+  font-weight: 400;
+  color: #222222;
+}
+
+.anchor-pill::after {
+  content: '';
+  position: absolute;
+  bottom: 6px;
+  width: 12px;
+  height: 3px;
+  border-radius: 3px;
+  background: #e2e3e6;
+  transition: background-color 180ms ease;
+}
+
+.anchor-pill.bright::after {
+  background: #3b82f6;
+}
+
+.anchor + .zone::before {
+  content: '';
+  display: block;
+  height: 1px;
+  margin: 2px 2px 0;
+  background: #e3e4e7;
+}
+
+.panel-notice {
+  margin: 4px 0 10px;
+  padding: 10px 14px;
+  border-radius: 14px;
+  background: #ffffff;
+  color: #4b5563;
+  font-size: 13px;
+}
+
+.zone {
+  scroll-margin-top: calc(108px + var(--safe));
+}
+
+.room-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 20px 4px 10px;
+}
+
+.room-head b {
+  font-size: 16px;
+  font-weight: 500;
+  color: #1a1a1a;
+}
+
+.switch-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.switch-card {
+  background: #ffffff;
+  border-radius: 20px;
+  padding: 14px;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.03);
+}
+
+.switch-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding-bottom: 12px;
+  text-align: left;
+}
+
+.mini-plate {
+  display: flex;
+  gap: 1.5px;
+  width: 28px;
+  height: 28px;
+  padding: 2.5px;
+  border-radius: 7px;
+  background: #e7eaee;
+  flex: none;
+}
+
+.mini-key {
+  flex: 1;
+  display: flex;
+  justify-content: center;
+  padding-top: 4px;
+  border-radius: 4px;
+  background: linear-gradient(180deg, #ffffff 0%, #f3f5f7 100%);
+}
+
+.mini-key i {
+  display: block;
+  width: 4px;
+  height: 1.5px;
+  border-radius: 2px;
+  background: #cfd5dc;
+}
+
+.mini-key.on i {
+  background: #3b82f6;
+}
+
+.switch-name {
+  flex: 1;
+  font-size: 15px;
+  font-weight: 600;
+  color: #1a1a1a;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.switch-arrow {
+  color: #9ca3af;
+  flex: none;
+}
+
+.keys {
+  display: flex;
+  gap: 8px;
+}
+
+.key-btn {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 11px 6px;
+  border-radius: 14px;
+  background: #f2f4f6;
+  color: #27303a;
+  transition: transform 140ms var(--ease-out), background-color 180ms ease, color 180ms ease, box-shadow 180ms ease;
+}
+
+.key-btn:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+.key-top {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+}
+
+.key-label {
+  font-size: 13.5px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.key-state {
+  margin: 0;
+  font-size: 11.5px;
+  color: #7c8591;
+}
+
+.key-btn.on {
+  background: #3b82f6;
+  color: #ffffff;
+  box-shadow: 0 4px 12px rgba(59, 130, 246, 0.24);
+}
+
+.key-btn.on .key-state {
+  color: rgba(255, 255, 255, 0.86);
+}
+
+.key-btn.wireless {
+  opacity: 0.78;
+  background: #f6f7f9;
+  color: #6b7684;
+}
+
+.key-btn.wireless .key-state {
+  color: #3b82f6;
+}
 </style>

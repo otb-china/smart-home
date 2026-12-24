@@ -1,3 +1,4 @@
+import {createRoute} from './haRoute'
 import {clearPreferences,connectPreferences,refreshPreferences,extras,savePreference} from './preferences'
 export {extras} from './preferences'
 import {home, hubAddress, selectHub} from './hub'
@@ -14,6 +15,8 @@ const devices = ref<Device[]>([])
 const entities = ref<Entity[]>([])
 const areas = ref<Area[]>([])
 const states = shallowRef<HassEntities>({})
+export const miotLink=computed(()=>states.value['sensor.qiguang_miot_link']?.state)
+let stopRoute:(()=>void)|undefined
 const weatherLabels:Record<string,string> = {
   'clear-night':'晴夜', sunny:'晴', cloudy:'阴', partlycloudy:'多云', fog:'雾', hail:'冰雹',
   lightning:'雷电', 'lightning-rainy':'雷雨', pouring:'大雨', rainy:'雨', snowy:'雪',
@@ -266,6 +269,8 @@ function saveTokens(data: AuthData | null) {
 }
 
 function clearSession(remove = true) {
+  stopRoute?.()
+  stopRoute=undefined
   clearPreferences()
   cancelSync()
   syncError.value = ''
@@ -332,9 +337,11 @@ export async function login(input = home) {
     }
     if (current.expired) await current.refreshAccessToken()
     if (current !== auth) return
-    const c = await createConnection({auth: current})
+    const route=createRoute()
+    const c = await createConnection({auth: current,createSocket:route.open})
     if (current !== auth) return c.close()
     connection = c
+    stopRoute=route.watchRoute(c,()=>!busy.value && !lightCommands.pending.size)
     c.addEventListener('disconnected',()=>{
       if (connection !== c) return
       cancelSync()

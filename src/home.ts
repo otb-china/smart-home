@@ -3,14 +3,40 @@ import {createLightCommands} from './lightCommands'
 import { computed, ref, shallowRef } from 'vue'
 import { Auth, ERR_INVALID_AUTH, genClientId, getAuth, createConnection, subscribeEntities, callService, type AuthData, type Connection, type HassEntities } from 'home-assistant-js-websocket'
 
-interface Device { id:string; name:string; name_by_user?:string; area_id?:string; model?:string }
+interface Device { entry_type?:string; manufacturer?:string; id:string; name:string; name_by_user?:string; area_id?:string; model?:string }
 interface Entity { original_name?:string; entity_id:string; platform:string; device_id:string; area_id?:string; disabled_by?:string }
 interface Area { area_id:string; name:string }
-const brands:Record<string,string> = { xiaomi_home:'米家', haier:'海尔智家' }
+const brands:Record<string,string> = { xiaomi_home:'米家', haier:'海尔智家', ecovacs:'科沃斯' }
+const services = new Set(['sun','backup','google_translate','met','hassio','radio_browser','shopping_list'])
 const devices = ref<Device[]>([])
 const entities = ref<Entity[]>([])
 const areas = ref<Area[]>([])
 const states = shallowRef<HassEntities>({})
+const weatherLabels:Record<string,string> = {
+  'clear-night':'晴夜', sunny:'晴', cloudy:'阴', partlycloudy:'多云', fog:'雾', hail:'冰雹',
+  lightning:'雷电', 'lightning-rainy':'雷雨', pouring:'大雨', rainy:'雨', snowy:'雪',
+  'snowy-rainy':'雨夹雪', windy:'有风', 'windy-variant':'多云有风', exceptional:'异常天气'
+}
+const sunTime = new Intl.DateTimeFormat('zh-CN',{hour:'2-digit',minute:'2-digit',hour12:false})
+const weatherIds = computed(()=>entities.value.filter(e=>e.platform==='met' && !e.disabled_by &&
+  e.entity_id.startsWith('weather.')).map(e=>e.entity_id))
+export const conditions = computed(()=>{
+  const parts:string[]=[]
+  const weather=weatherIds.value.map(id=>states.value[id]).find(w=>w && !['unknown','unavailable'].includes(w.state))
+  if(weather){
+    const {temperature,temperature_unit}=weather.attributes
+    if(weatherLabels[weather.state]) parts.push(weatherLabels[weather.state])
+    if(typeof temperature==='number' && temperature_unit) parts.push(temperature+' '+temperature_unit)
+  }
+  const sun=states.value['sun.sun']
+  if(sun && ['above_horizon','below_horizon'].includes(sun.state)){
+    for(const [key,label] of [['next_rising','日出'],['next_setting','日落']] as const){
+      const date=Date.parse(sun.attributes[key])
+      if(Number.isFinite(date)) parts.push(label+' '+sunTime.format(date))
+    }
+  }
+  return parts
+})
 export const status = ref('未连接')
 export const busy = ref('')
 export const notice = ref('')
@@ -26,16 +52,26 @@ function loadPlatforms():string[] {
   return []
 }
 export const extras = ref(loadPlatforms())
+// Use the same device eligibility for brand discovery and the dashboard.
+const deviceEntities = computed(()=>{
+  const ids = new Set(devices.value.filter(d=>d.entry_type!=='service').map(d=>d.id))
+  return entities.value.filter(e=>e.platform && !services.has(e.platform) && !e.disabled_by && ids.has(e.device_id))
+})
 export const platforms = computed(()=>{
   const available = new Map<string,Set<string>>()
-  for (const e of entities.value) {
-    if (!e.device_id || !e.platform || e.disabled_by) continue
+  const manufacturers = new Map(devices.value.map(d=>[d.id,d.manufacturer?.trim()]))
+  for (const e of deviceEntities.value) {
     const ids = available.get(e.platform) ?? new Set<string>()
     ids.add(e.device_id)
     available.set(e.platform,ids)
   }
-  return Array.from(available, ([id, ids])=>({id,name:brands[id] || id,count:ids.size,builtin:!!brands[id]}))
+  return Array.from(available, ([id, ids])=>{
+    const names = new Set(Array.from(ids,device=>manufacturers.get(device)))
+    const manufacturer = names.size===1 ? [...names][0] : undefined
+    return {id,name:brands[id] || manufacturer || id,count:ids.size,builtin:!!brands[id]}
+  }).sort((a,b)=>Number(b.builtin)-Number(a.builtin))
 })
+const platformNames = computed(()=>new Map(platforms.value.map(p=>[p.id,p.name])))
 export function showPlatform(id:string, enabled:boolean) {
   extras.value = enabled ? [...new Set([...extras.value,id])] : extras.value.filter(p=>p!==id)
   write(extraKey,JSON.stringify(extras.value),true)
@@ -67,8 +103,8 @@ function lightSettings(attrs: Record<string,unknown>) {
 
 const entitiesByDevice = computed(()=>{
   const map = new Map<string, Entity[]>()
-  for (const e of entities.value) {
-    if ((!brands[e.platform] && !extras.value.includes(e.platform)) || e.disabled_by) continue
+  for (const e of deviceEntities.value) {
+    if (!brands[e.platform] && !extras.value.includes(e.platform)) continue
     const list = map.get(e.device_id) ?? []
     list.push(e)
     map.set(e.device_id,list)
@@ -97,7 +133,10 @@ export const cards = computed(() => devices.value.flatMap(device => {
     const hoodSwitch = hood && domain==='switch' && ['开关机状态','照明状态','智能换气功能状态'].includes(field)
     const choices = hood && state && value!=='unavailable' ? hoodChoices(domain,field,state.attributes) : []
     const label:Record<string,string> = {on:'开启',off:'关闭',unavailable:'不可用',unknown:'未知'}
-    return { id:e.entity_id, switching:!!pending?.power, powerBusy:!!(pending?.power || pending?.sending), choices, priority:hoodSwitch ? (field==='开关机状态'?4:field==='照明状态'?3:2) : choices.length?1:0, name:state?.attributes.friendly_name || e.entity_id,
+    if(e.platform==='ecovacs' && domain==='vacuum') {
+      Object.assign(label,{docked:'已停靠',cleaning:'清扫中',returning:'回充中',idle:'空闲',paused:'已暂停',error:'故障'})
+    }
+    return { battery:state?.attributes.device_class==='battery' && domain==='sensor', id:e.entity_id, switching:!!pending?.power, powerBusy:!!(pending?.power || pending?.sending), choices, priority:hoodSwitch ? (field==='开关机状态'?4:field==='照明状态'?3:2) : choices.length?1:0, name:state?.attributes.friendly_name || e.entity_id,
       light: domain==='light' && e.platform==='xiaomi_home' && (kind==='light' || kind==='bhf_light')
         ? lightSettings({...state?.attributes,...pending?.settings}) : null,
       value, display:domain === 'binary_sensor' && ['on','off'].includes(value) ? (value==='on'?'是':'否') : label[value] ?? value + (state?.attributes.unit_of_measurement || ''),
@@ -108,10 +147,11 @@ export const cards = computed(() => devices.value.flatMap(device => {
     isLamp:items.some(i=>i.light),
     areaId:device.area_id || first.area_id,
     room:areas.value.find(a=>a.area_id === (device.area_id || first.area_id))?.name || '未分区',
-    brand:brands[first.platform] || first.platform, items, active:items.some(i=>i.toggle && i.value==='on')}]
+    brandKey:first.platform, brand:platformNames.value.get(first.platform) || first.platform, items, active:items.some(i=>i.toggle && i.value==='on')}]
 }))
 export const syncError = ref('')
 export const subscriptionWarning = ref('')
+export const registryLoaded = ref(false)
 let pendingSync: number | undefined
 let syncVersion = 0
 
@@ -131,16 +171,18 @@ function watchRegistries(c: Connection) {
   // The websocket client restores subscriptions on reconnect.
   for (const registry of ['device', 'entity', 'area']) {
     void c.subscribeEvents(() => scheduleSync(c), registry + '_registry_updated').catch(() => {
-      if (connection === c) subscriptionWarning.value = '部分变更无法自动接收，请手动刷新设备。'
+      if (connection === c) subscriptionWarning.value = '部分设备变更无法实时接收，切回栖光时会自动同步。'
     })
   }
 }
 
-document.addEventListener('visibilitychange', () => {
+export function syncOnReturn() {
   if (document.visibilityState === 'visible' && connection) scheduleSync(connection)
-})
+}
+document.addEventListener('visibilitychange', syncOnReturn)
+window.addEventListener('focus', syncOnReturn)
 
-export async function sync() {
+async function sync() {
   const c = connection
   if (!c || status.value !== '已连接') return
   cancelSync()
@@ -150,9 +192,10 @@ export async function sync() {
     const result = await Promise.all([list<Device>('device'),list<Entity>('entity'),list<Area>('area')])
     if (version !== syncVersion) return
     ;[devices.value,entities.value,areas.value] = result
+    registryLoaded.value = true
     syncError.value = ''
   } catch {
-    if (version === syncVersion) syncError.value = '读取设备列表失败，请检查权限并刷新'
+    if (version === syncVersion) syncError.value = '读取设备列表失败，请检查权限，切回栖光时会自动重试。'
   }
 }
 const hassUrl = home.replace(/\/$/, '')
@@ -198,6 +241,7 @@ function clearSession(remove = true) {
   const old = connection
   connection = undefined
   old?.close()
+  registryLoaded.value = false
   devices.value = []
   entities.value = []
   areas.value = []
@@ -287,16 +331,17 @@ export async function login(input = home) {
 export type LightItem = (typeof cards.value)[number]['items'][number] & {light: ReturnType<typeof lightSettings>}
 export type Adjustment = 'brightness' | 'color_temp_kelvin'
 
-export async function toggleRoomLights(ids:string[]) {
+export async function toggleRoomLights(ids:string[], target?:'on'|'off') {
   if (!connection || status.value!=='已连接') return
   const requested = new Set(ids)
   const lights = cards.value.flatMap(card=>card.items)
     .filter(item=>item.light && item.toggle && requested.has(item.id))
   if (!lights.length) return
-  const lit = lights.filter(item=>item.value==='on')
-  const targets = (lit.length ? lit : lights).map(item=>item.id)
+  const desired=target ?? (lights.some(item=>item.value==='on')?'off':'on')
+  const targets=lights.filter(item=>item.value!==desired).map(item=>item.id)
+  if(!targets.length || lights.some(item=>item.powerBusy)) return
   notice.value=''
-  await lightCommands.power(connection,targets,lit.length?'off':'on')
+  await lightCommands.power(connection,targets,desired)
 }
 
 export async function adjustLight(id:string, field:Adjustment, value:number) {
@@ -346,6 +391,7 @@ export async function toggle(id:string, choice?:string) {
   finally {busy.value=''}
 }
 window.addEventListener('pageshow', event=>{
+  if (event.persisted) syncOnReturn()
   if (event.persisted && !auth && status.value==='连接中') status.value='未连接'
 })
 if (new URLSearchParams(location.search).has('auth_callback')) {

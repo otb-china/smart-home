@@ -50,7 +50,7 @@ function split(group:Group) {
 
 <template>
   <div class="manager">
-    <button @click="editing===null ? emit('back') : editing=null"><ChevronLeft :size="17"/>{{editing===null?'返回首页':'取消编辑'}}</button>
+    <button @click="editing===null ? emit('back') : editing=null"><ChevronLeft :size="17"/>{{editing===null?'返回我的':'取消编辑'}}</button>
     <template v-if="editing===null">
       <div class="line">
         <h2>合并房间</h2>
@@ -61,7 +61,7 @@ function split(group:Group) {
       <div v-for="(group,index) in groups" :key="group.name" class="panel">
         <strong><Combine :size="19"/>{{group.name}}</strong>
         <div class="line member" v-for="m in group.members" :key="m.key">
-          <span>{{m.brand}} · {{sources.get(m.key)?.name ?? m.name}}</span>
+          <span>{{sources.get(m.key)?.brand ?? m.brand}} · {{sources.get(m.key)?.name ?? m.name}}</span>
           <small>{{sources.has(m.key)?sources.get(m.key)?.count+' 台':'暂未找到'}}</small>
         </div>
         <div class="actions">

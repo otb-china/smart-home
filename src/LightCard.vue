@@ -1,36 +1,44 @@
 <script setup lang="ts">
 import {computed,ref,onBeforeUnmount,watch} from 'vue'
-import {Power,Lightbulb,LampDesk,LampCeiling,Sun,SunDim,Maximize2,Minimize2} from 'lucide-vue-next'
+import {Power,Lightbulb,LampDesk,LampCeiling,Check,ChevronsUpDown} from 'lucide-vue-next'
+import type {Size} from './lampLayout'
 import {toggle,adjustLight,status,type LightItem,type Adjustment} from './home'
 
-const props=defineProps<{item:LightItem,name:string,large:boolean,editing:boolean}>()
-const emit=defineEmits<{resize:[],edit:[]}>()
+const props=defineProps<{item:LightItem,name:string,room:string,size:Size,editing:boolean,selected:boolean}>()
+const emit=defineEmits<{edit:[],select:[],detail:[],drag:[event:PointerEvent,resize:boolean]}>()
 let hold:number|undefined
-function cancelHold() {
-  window.clearTimeout(hold)
-}
-function startHold(event:PointerEvent) {
+let held=false
+function cancelHold(){ window.clearTimeout(hold) }
+function start(event:PointerEvent){
+  if(!event.isPrimary || event.button!==0) return
+  held=false
+  if(props.editing){
+    emit('drag',event,!!(event.target as Element).closest('.handle'))
+    return
+  }
+  if((event.target as Element).closest('input,button')) return
+  const el=event.currentTarget as HTMLElement
+  el.setPointerCapture(event.pointerId)
+  origin=[event.clientX,event.clientY]
   cancelHold()
-  if(props.editing || event.button!==0 || (event.target as Element).closest('button')) return
-  hold=window.setTimeout(()=>emit('edit'),550)
+  hold=window.setTimeout(()=>{held=true;emit('edit')},500)
+}
+let origin=[0,0] as [number,number]
+function moving(event:PointerEvent){
+  if(Math.hypot(event.clientX-origin[0],event.clientY-origin[1])>8) cancelHold()
+}
+function activate(){
+  if(held){held=false;return}
+  if(props.editing) emit('select')
+  else if(props.size==='mini' && !disabled.value && !props.item.powerBusy) void toggle(props.item.id)
+  else emit('detail')
 }
 onBeforeUnmount(cancelHold)
 const on=computed(()=>props.item.value==='on')
 const disabled=computed(()=>!props.item.toggle || props.item.switching || status.value!=='已连接')
 const icon=computed(()=>/台灯|桌灯/.test(props.name)?LampDesk:/吊灯|顶灯/.test(props.name)?LampCeiling:Lightbulb)
 const preview=ref<{field:Adjustment,value:number}>()
-const sliders=computed(()=>{
-  const {dimmable,percent,temperature}=props.item.light
-  const rows:{field:Adjustment,label:string,min:number,max:number,value:number|null,unit:string}[]=[]
-  if(dimmable) rows.push({field:'brightness',label:'亮度',min:1,max:100,value:percent,unit:'%'})
-  if(temperature) rows.push({field:'color_temp_kelvin',label:'色温',...temperature,unit:' K'})
-  return rows.map(row=>{
-    const value=preview.value?.field===row.field ? preview.value.value : row.value
-    const position=value ?? row.min
-    return {...row,position,fill:(position-row.min)*100/(row.max-row.min)+'%',
-      text:on.value && value!==null ? value+row.unit : '—'}
-  })
-})
+const percent=computed(()=>preview.value?.value ?? props.item.light.percent ?? 100)
 let lastSent=0
 function stopPreview() {
   preview.value=undefined
@@ -52,55 +60,60 @@ function input(event:Event,field:Adjustment,commit=false) {
 </script>
 
 <template>
-  <div class="lamp" :class="{large,on}">
-    <div class="head" @pointerdown="startHold" @pointerup="cancelHold"
-      @pointercancel="cancelHold" @pointerleave="cancelHold" @contextmenu.prevent>
-      <component :is="icon" class="symbol" :size="30" :stroke-width="1.7"/>
-      <div class="title">
-        <b>{{name}}</b>
-        <small>{{item.switching ? (on?'开启中':'关闭中') : item.display}}<template v-if="on && item.light.percent && item.light.dimmable"> · {{item.light.percent}}%</template></small>
-      </div>
-      <button v-if="editing" class="resize" @click="$emit('resize')" :aria-label="name+(large?'切换小卡':'切换大卡')">
-        <component :is="large?Minimize2:Maximize2" :size="15"/>{{large?'缩小':'放大'}}
-      </button>
-      <button v-else class="power" :disabled="disabled || item.powerBusy" :aria-busy="item.switching" :aria-label="(on?'关闭':'开启')+name" :aria-pressed="on" @click="toggle(item.id)">
-        <Power :size="19"/>
-      </button>
+  <div class="lamp" :class="[size,{on,editing,selected}]" :data-lamp="item.id"
+    @pointerdown="start" @pointermove="moving" @pointercancel="cancelHold" @pointerup="cancelHold"
+    @contextmenu.prevent @click="activate">
+    <div class="symbol" aria-hidden="true">
+      <i v-if="/射灯|卧灯|卧室灯|客厅灯|餐厅灯/.test(name)" class="moon"/>
+      <i v-else-if="/灯带/.test(name)" class="spot"/>
+      <component v-else :is="icon" :size="31" :stroke-width="1.5"/>
     </div>
-    <template v-if="large && !editing">
-      <label v-for="row in sliders" :key="row.field" :class="{muted:!on}">
-        <span><component :is="row.field==='brightness'?Sun:SunDim" :size="15"/>{{row.label}}<b>{{row.text}}</b></span>
-        <input type="range" :class="{temp:row.field==='color_temp_kelvin'}" :style="{'--fill':row.fill}"
-          :min="row.min" :max="row.max" :value="row.position" :disabled="disabled || !on"
-          :aria-label="name+row.label" :aria-valuetext="row.text"
-          @input="input($event,row.field)" @change="input($event,row.field,true)" @pointercancel="stopPreview" @blur="stopPreview"/>
-      </label>
-    </template>
+    <button class="title" @keydown.enter.shift.prevent.stop="emit('edit')" @click.stop="activate">
+      <b>{{name}}</b>
+      <small>{{room}}<template v-if="!item.toggle"> · {{item.display}}</template><template v-else-if="on && !editing && item.light.dimmable && item.light.percent!=null"> · {{percent}}%</template></small>
+    </button>
+    <button v-if="editing" class="tick" :aria-label="'选择'+name" :aria-pressed="selected" @click.stop="activate"><Check v-if="selected" :size="14" :stroke-width="3"/></button>
+    <button v-else-if="size!=='mini'" class="power" :disabled="disabled || item.powerBusy" :aria-busy="item.switching" :aria-label="(on?'关闭':'开启')+name" :aria-pressed="on" @click.stop="toggle(item.id)">
+      <Power :size="17"/>
+    </button>
+    <input v-if="size==='wide' && item.light.dimmable" type="range" min="1" max="100" :value="percent"
+      :style="{'--fill':percent+'%'}" :disabled="editing || disabled || !on" :aria-label="name+'亮度'"
+      @click.stop @input="input($event,'brightness')" @change="input($event,'brightness',true)" @pointercancel="stopPreview" @blur="stopPreview"/>
+    <button v-if="editing" class="handle" :aria-label="'调整'+name+'大小'" @click.stop="emit('select')">
+      <ChevronsUpDown :size="13" :stroke-width="3"/>
+    </button>
   </div>
 </template>
-
 <style scoped>
-.lamp{min-width:0;background:#f8fafa;border:1px solid #e8eeee;border-radius:22px;padding:14px;box-shadow:0 3px 12px #183b4005}
-.on{background:white;border-color:#fff;box-shadow:0 5px 18px #163a440a}
-.large{grid-column:span 2}
-.head{user-select:none;-webkit-touch-callout:none;display:grid;grid-template-columns:1fr auto;align-items:center;gap:12px 5px}
-.large .head{grid-template-columns:auto 1fr auto;gap:12px}
-.symbol{color:#90a2a6}
-.on .symbol{color:#e79b09;fill:#ffe298}
-.title{grid-area:2/1/3/-1;overflow-wrap:anywhere}
-.large .title{grid-area:auto;min-width:0}
-small{display:block;margin-top:4px;font-size:13px}
-button{padding:0;justify-content:center;background:#e6ecec;color:#526566}
-.power{width:40px;height:40px}
-.on .power{background:#00b887;color:white}
-.resize{font-size:13px;gap:4px;padding:10px;color:#087965;background:#def5ed}
-label{margin:13px 0 0;color:#4e6667;font-size:13px}
-label span{display:flex;align-items:center;gap:5px}
-label b{margin-left:auto;font-variant-numeric:tabular-nums}
-input{display:block;appearance:none;cursor:pointer;margin:3px 0 0;width:100%;height:36px;border:5px solid transparent;border-width:6px 0;border-radius:22px;background:linear-gradient(90deg,#ffbd0b var(--fill),#eef1f1 var(--fill)) padding-box}
-input.temp{background:linear-gradient(90deg,#ffaf53,#fff0c5,#cee9ff,#85bcff) padding-box}
-input::-webkit-slider-thumb{appearance:none;background:white;border-radius:50%;width:20px;height:20px;box-shadow:0 1px 5px #54401144}
-input::-moz-range-thumb{background:white;border-radius:50%;width:20px;height:20px;border:none;box-shadow:0 1px 5px #54401144}
-.muted input{background:#e6ebeb padding-box;cursor:default}
-@media(max-width:370px){.lamp{padding:10px}.resize{padding:9px 6px}}
+.lamp{position:relative;min-width:0;border-radius:20px;background:#eee;color:#141414;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;touch-action:pan-y;cursor:pointer}
+.on,.editing{background:#fff}
+.editing.selected{touch-action:none}
+.lamp button{padding:0;background:transparent;color:inherit}
+.symbol,.power,.tick,.handle{position:absolute;display:grid;place-items:center;border-radius:50%}
+.symbol{top:12px;left:12px;width:36px;height:36px;color:#aaa}
+.on .symbol{color:#e0ae42}
+.moon,.spot{display:block;width:100%;height:100%;border-radius:50%}
+.moon{background:radial-gradient(circle at 19% 50%,#fafafa 47%,#f1deae 50%)}
+.spot{background:radial-gradient(circle,#d5a164 12%,#382c22 24%,#101010 43%,#ddd 58%,transparent 68%)}
+.lamp .title{position:absolute;left:56px;top:12px;right:52px;display:block;text-align:left;min-height:36px;overflow:hidden;border-radius:0}
+.title b,small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.title b{font-size:14px}
+small{font-size:12px;color:#888;margin-top:2px}
+.square .title{left:14px;top:auto;bottom:13px;right:16px}
+.mini .title{right:8px;left:46px}
+.mini.editing .title{right:36px}
+.mini .symbol{left:7px;top:50%;transform:translateY(-50%);width:32px;height:32px}
+.mini b{font-size:13px}
+.lamp .power{width:36px;height:36px;top:12px;right:12px;background:#ddd}
+.lamp .tick{top:13px;right:13px;width:22px;height:22px;background:#eee}
+.mini .tick{top:9px;right:9px}
+.on .power,.selected .tick{background:#00c795;color:white}
+.lamp .handle{right:-2px;bottom:-2px;width:28px;height:28px;background:white;border:1px solid #eee;color:#00be8e;touch-action:none;cursor:nwse-resize;transform:rotate(45deg)}
+input{position:absolute;bottom:10px;left:12px;width:calc(100% - 24px);height:44px;margin:0;appearance:none;border:10px solid transparent;border-width:10px 0;border-radius:24px;background:linear-gradient(90deg,#ffb800 var(--fill),#eee var(--fill)) padding-box;cursor:pointer;touch-action:pan-y}
+input:disabled{background:#dadada padding-box;pointer-events:none}
+input::-webkit-slider-thumb{appearance:none;width:15px;height:15px;background:white;border-radius:50%;box-shadow:0 1px 3px #0001}
+input::-moz-range-thumb{width:15px;height:15px;background:white;border:none;border-radius:50%}
+input:disabled::-webkit-slider-thumb{background:#e6e6e6}
+.editing input{opacity:.44}
+.editing.on input{background:linear-gradient(90deg,#ffca52 var(--fill),#eee var(--fill)) padding-box}
 </style>

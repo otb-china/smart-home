@@ -23,12 +23,13 @@ function load(): Group[] | null {
   return null
 }
 
-export function useRooms(cards: ComputedRef<readonly {room:string, brand:string, areaId?:string}[]>) {
+export function useRooms(cards: ComputedRef<readonly {room:string, brand:string, brandKey:string, areaId?:string}[]>) {
   const stored = load()
   const groups = ref<Group[]>(stored ?? [])
   const warning = ref('')
   const sourceKey = (card: typeof cards.value[number]) =>
-    JSON.stringify([card.brand, card.areaId ? 'area' : 'fallback', card.areaId || card.room])
+    // Keep the original room keys when a platform gains a localized name.
+    JSON.stringify([['xiaomi_home','haier'].includes(card.brandKey) ? card.brand : card.brandKey, card.areaId ? 'area' : 'fallback', card.areaId || card.room])
   const sources = computed(() => {
     const map = new Map<string, Source & {count:number}>()
     for (const card of cards.value) {

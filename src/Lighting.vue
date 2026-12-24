@@ -1,18 +1,69 @@
 <script setup lang="ts">
 import {computed,nextTick,ref,watch,onBeforeUnmount} from 'vue'
 import {
-  ArrowLeft,Check,Lightbulb,Move,MousePointerClick,
+  ArrowLeft,Check,ChevronsUpDown,Lightbulb,Move,MousePointerClick,
   CircleEllipsis,ArrowLeftRight,Hexagon,X,Power,Sun,Thermometer,Plus
 } from 'lucide-vue-next'
 import LightCard from './LightCard.vue'
 import {home,notice,status,toggleRoomLights,adjustLight,type cards,type LightItem} from './home'
 import {useLampLayout,type Size} from './lampLayout'
+import {LIGHTING_CARD_ID} from './cardLayout'
 
 type Card=(typeof cards.value)[number] & {roomKey:string}
 type Lamp={item:LightItem,name:string}
 type Room={name:string,lamps:Lamp[]}
-const props=defineProps<{cards:Card[],rooms:Map<string,string>}>()
+const props=withDefaults(defineProps<{
+  cards:Card[]
+  rooms:Map<string,string>
+  cardSize?:Size
+  cardEditing?:boolean
+  cardSelected?:boolean
+}>(),{
+  cardSize:'wide',
+  cardEditing:false,
+  cardSelected:false
+})
+const emit=defineEmits<{
+  edit:[]
+  select:[]
+  resize:[]
+  drag:[event:PointerEvent,resize:boolean,el:HTMLElement]
+}>()
 const opened=defineModel<boolean>('opened',{required:true})
+
+let overviewHold:number|undefined
+let overviewHeld=false
+let overviewOrigin:[number,number]=[0,0]
+function cancelOverviewHold(){ window.clearTimeout(overviewHold) }
+function startOverview(event:PointerEvent){
+  if(!event.isPrimary || event.button!==0){ cancelOverviewHold(); return }
+  overviewHeld=false
+  const el=event.currentTarget as HTMLElement
+  overviewOrigin=[event.clientX,event.clientY]
+  if(props.cardEditing){
+    emit('drag',event,!!(event.target as Element).closest('.handle'),el)
+    return
+  }
+  if((event.target as Element).closest('.master-bulb,.room-chip')) return
+  el.setPointerCapture(event.pointerId)
+  cancelOverviewHold()
+  overviewHold=window.setTimeout(()=>{
+    overviewHeld=true
+    emit('edit')
+    emit('drag',event,false,el)
+  },500)
+}
+function moveOverview(event:PointerEvent){
+  if(event.buttons && Math.hypot(event.clientX-overviewOrigin[0],event.clientY-overviewOrigin[1])>8){
+    cancelOverviewHold()
+    overviewHeld=true
+  }
+}
+function activateOverview(){
+  if(overviewHeld){ overviewHeld=false; return }
+  if(props.cardEditing) emit('select')
+  else open()
+}
 const {layout,warning,begin,finish}=useLampLayout()
 const destinations=computed(()=>{
   const rooms=new Map(props.rooms)
@@ -263,48 +314,68 @@ function stopDrag(){
   window.removeEventListener('pointercancel',cancelDrag)
   window.removeEventListener('blur',cancelDrag)
 }
-onBeforeUnmount(()=>{cancelDrag();window.removeEventListener('keydown',escape)})
+onBeforeUnmount(()=>{cancelOverviewHold();cancelDrag();window.removeEventListener('keydown',escape)})
 </script>
 
 <template>
   <!-- Home Dashboard Overview Card -->
-  <div v-if="!opened" class="overview" :class="{'lit-any':litRooms>0}">
-    <div class="row overview-head">
-      <button class="entry" @click="open">
-        <span class="fixture-icon" aria-hidden="true">
-          <svg viewBox="0 0 40 40" fill="none">
-            <path d="M20 5v5" stroke="#5b6166" stroke-width="1.8" stroke-linecap="round"/>
-            <path d="M9 26.5C9 18.5 13.8 11.5 20 11.5s11 7 11 15H9Z" :fill="litRooms>0 ? '#2c3135' : '#3a4045'"/>
-            <ellipse cx="20" cy="27" rx="10.5" ry="2.6" :fill="litRooms>0 ? '#ffcf5c' : '#d8dce0'"/>
-            <ellipse v-if="litRooms>0" cx="20" cy="29.5" rx="7.5" ry="2.2" fill="#ffe699" opacity="0.7"/>
-          </svg>
-        </span>
-        <span class="entry-copy">
-          <b>灯光</b>
-          <small :class="{lit:litRooms>0}">{{summary(all,true)}}</small>
-        </span>
-      </button>
-      <button
-        class="bulb master-bulb"
-        :class="{lit:litRooms>0}"
-        :disabled="blocked(all)"
-        :aria-label="litRooms?'关闭全屋灯光':'开启全屋灯光'"
-        @click="power(all)"
-      >
-        <Lightbulb :size="18" :fill="litRooms>0?'currentColor':'none'" :stroke-width="2"/>
-      </button>
-    </div>
+  <div
+    v-if="!opened"
+    class="overview"
+    :class="[cardSize,{'lit-any':litRooms>0,editing:cardEditing,selected:cardSelected}]"
+    :data-card="LIGHTING_CARD_ID"
+    @pointerdown="startOverview"
+    @pointermove="moveOverview"
+    @pointercancel="cancelOverviewHold"
+    @pointerup="cancelOverviewHold"
+    @touchmove="overviewHeld && cardEditing && cardSelected && $event.cancelable && $event.preventDefault()"
+    @contextmenu.prevent
+    @click="activateOverview"
+  >
+    <span class="fixture-icon" aria-hidden="true">
+      <svg viewBox="0 0 40 40" fill="none">
+        <path d="M20 5v5" stroke="#5b6166" stroke-width="1.8" stroke-linecap="round"/>
+        <path d="M9 26.5C9 18.5 13.8 11.5 20 11.5s11 7 11 15H9Z" :fill="litRooms>0 ? '#2c3135' : '#3a4045'"/>
+        <ellipse cx="20" cy="27" rx="10.5" ry="2.6" :fill="litRooms>0 ? '#ffcf5c' : '#d8dce0'"/>
+        <ellipse v-if="litRooms>0" cx="20" cy="29.5" rx="7.5" ry="2.2" fill="#ffe699" opacity="0.7"/>
+      </svg>
+    </span>
 
-    <div class="strip room-strip">
+    <button class="entry-copy" @keydown.enter.shift.prevent.stop="emit('edit')" @click.stop="activateOverview">
+      <b>灯光</b>
+      <small :class="{lit:litRooms>0}">{{summary(all,true)}}</small>
+    </button>
+
+    <button
+      v-if="cardEditing"
+      class="overview-tick"
+      :aria-label="'选择灯光卡片'"
+      :aria-pressed="cardSelected"
+      @click.stop="activateOverview"
+    >
+      <Check v-if="cardSelected" :size="13" :stroke-width="3"/>
+    </button>
+    <button
+      v-else
+      class="bulb master-bulb"
+      :class="{lit:litRooms>0}"
+      :disabled="blocked(all)"
+      :aria-label="litRooms?'关闭全屋灯光':'开启全屋灯光'"
+      @click.stop="power(all)"
+    >
+      <Lightbulb :size="cardSize==='mini'?15:18" :fill="litRooms>0?'currentColor':'none'" :stroke-width="2"/>
+    </button>
+
+    <div v-if="cardSize==='wide'" class="strip room-strip" @click.stop>
       <button
         v-for="[id,g] in groups"
         :key="id"
         class="room-chip"
         :class="{bright:lit(g.lamps)>0}"
-        :disabled="blocked(g.lamps)"
+        :disabled="cardEditing || blocked(g.lamps)"
         :aria-label="(lit(g.lamps)?'关闭':'开启')+g.name+'灯光'"
         :aria-pressed="!!lit(g.lamps)"
-        @click="power(g.lamps)"
+        @click.stop="power(g.lamps)"
       >
         <span class="bulb mini-bulb" :class="{lit:lit(g.lamps)>0}">
           <Lightbulb :size="14" :fill="lit(g.lamps)>0?'currentColor':'none'" :stroke-width="2.1"/>
@@ -312,6 +383,15 @@ onBeforeUnmount(()=>{cancelDrag();window.removeEventListener('keydown',escape)})
         <span class="room-chip-name">{{short(g.name)}}</span>
       </button>
     </div>
+
+    <button
+      v-if="cardEditing"
+      class="handle"
+      aria-label="调整灯光卡片大小"
+      @click.stop="emit('resize')"
+    >
+      <ChevronsUpDown :size="13" :stroke-width="2.6"/>
+    </button>
   </div>
 
   <!-- Full-screen Lighting Screen (Clean Mi Home proportions) -->
@@ -550,29 +630,36 @@ onBeforeUnmount(()=>{cancelDrag();window.removeEventListener('keydown',escape)})
 
 /* Home Dashboard Overview Card */
 .overview {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
   border-radius: 18px;
-  margin-bottom: 10px;
-  padding: 12px 13px;
   background: var(--surface);
   box-shadow: var(--shadow-sm);
-  transition: box-shadow 220ms ease;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  touch-action: pan-y;
+  cursor: pointer;
+  transition: box-shadow 200ms ease, background-color 200ms ease;
 }
 
-.overview-head {
-  gap: 10px;
+.overview.editing.selected {
+  touch-action: none;
+  box-shadow: inset 0 0 0 2px #00c48c, 0 4px 16px rgba(0, 196, 140, 0.14);
 }
 
-.entry {
-  flex: 1;
-  min-width: 0;
-  text-align: left;
-  gap: 11px;
+.overview button:active:not(:disabled) {
+  transform: none;
 }
 
 .fixture-icon {
+  position: absolute;
+  top: 14px;
+  left: 14px;
   width: 38px;
   height: 38px;
-  flex: none;
   display: block;
 }
 
@@ -583,20 +670,64 @@ onBeforeUnmount(()=>{cancelDrag();window.removeEventListener('keydown',escape)})
 }
 
 .entry-copy {
-  display: flex;
-  flex-direction: column;
+  position: absolute;
+  left: 62px;
+  top: 15px;
+  right: 60px;
+  display: block;
+  text-align: left;
   min-width: 0;
+  overflow: hidden;
+}
+
+.entry-copy b,
+.entry-copy small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .entry-copy b {
-  font-size: 16px;
+  font-size: 15.5px;
   font-weight: 600;
+  line-height: 1.3;
   color: var(--ink-primary);
+}
+
+.overview.square .entry-copy {
+  left: 14px;
+  top: auto;
+  bottom: 14px;
+  right: 14px;
+}
+
+.overview.mini .fixture-icon {
+  top: 50%;
+  left: 10px;
+  transform: translateY(-50%);
+  width: 32px;
+  height: 32px;
+}
+
+.overview.mini .entry-copy {
+  left: 48px;
+  right: 48px;
+  top: 50%;
+  transform: translateY(-50%);
+}
+
+.overview.mini.editing .entry-copy {
+  right: 38px;
+}
+
+.overview.mini .entry-copy b {
+  font-size: 14px;
 }
 
 small {
   display: block;
-  font-size: 12.5px;
+  font-size: 12px;
   color: #8c8e94;
   margin-top: 2px;
 }
@@ -617,8 +748,32 @@ small.lit {
 }
 
 .master-bulb {
+  position: absolute;
+  top: 14px;
+  right: 14px;
   width: 38px;
   height: 38px;
+}
+
+.overview.square .master-bulb {
+  width: 36px;
+  height: 36px;
+}
+
+.overview.mini .master-bulb {
+  top: 50%;
+  right: 10px;
+  transform: translateY(-50%);
+  width: 32px;
+  height: 32px;
+}
+
+.overview .master-bulb:active:not(:disabled) {
+  transform: scale(0.92);
+}
+
+.overview.mini .master-bulb:active:not(:disabled) {
+  transform: translateY(-50%) scale(0.92);
 }
 
 .mini-bulb {
@@ -631,6 +786,47 @@ small.lit {
   color: #ffffff;
 }
 
+.overview-tick {
+  position: absolute;
+  top: 13px;
+  right: 13px;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: #eceef0;
+}
+
+.overview.mini .overview-tick {
+  top: 50%;
+  transform: translateY(-50%);
+  right: 10px;
+}
+
+.overview.selected .overview-tick {
+  background: #00c48c;
+  color: #ffffff;
+}
+
+.overview .handle {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: #ffffff;
+  border: 1px solid #e5e7eb;
+  color: #00c48c;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.1);
+  touch-action: none;
+  cursor: nwse-resize;
+  transform: rotate(45deg);
+}
+
 .strip {
   overflow-x: auto;
   scrollbar-width: none;
@@ -641,11 +837,19 @@ small.lit {
 }
 
 .room-strip {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 13px;
   gap: 7px;
-  margin: 10px -13px 0;
-  padding: 2px 13px 2px;
+  padding: 0 14px;
   -webkit-mask-image: linear-gradient(90deg, #000 94%, transparent);
   mask-image: linear-gradient(90deg, #000 94%, transparent);
+}
+
+.overview.editing .room-strip {
+  opacity: 0.45;
+  pointer-events: none;
 }
 
 .room-chip {

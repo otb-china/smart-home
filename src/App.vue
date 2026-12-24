@@ -4,14 +4,19 @@ import NetworkBadge from './NetworkBadge.vue'
 import RoomManager from "./RoomManager.vue"
 import {useRooms} from "./rooms"
 import Lighting from "./Lighting.vue"
+import LightCard from './LightCard.vue'
+import DeviceCard from './DeviceCard.vue'
+import {useCardLayout,LIGHTING_CARD_ID,type Size} from './cardLayout'
 import logo from './assets/qiguang.png'
 import {
   Combine, LogOut, ChevronRight, Power, ChevronDown,
   Bot, CloudSun, Sunrise, Sunset, Layers, LampDesk, Refrigerator,
-  WashingMachine, Wind, Flame, Fan, AlertTriangle, Info, ExternalLink, RefreshCw
+  WashingMachine, Wind, Flame, Fan, AlertTriangle, Info, ExternalLink,
+  RefreshCw, X, Check, ArrowLeftRight, CheckSquare, RotateCcw, ListRestart,
+  Sun, Thermometer
 } from 'lucide-vue-next'
 import {securePage,hubAddress} from './hub'
-import {home,cards,conditions,login,platforms,extras,showPlatform,logout,remember,hasSession,storageWarning,status,registryLoaded,syncOnReturn,syncError,subscriptionWarning,toggle,notice,busy} from './home'
+import {home,cards,conditions,login,platforms,extras,showPlatform,logout,remember,hasSession,storageWarning,status,registryLoaded,syncOnReturn,syncError,subscriptionWarning,toggle,adjustLight,notice,busy,type LightItem} from './home'
 
 const editing=ref(false)
 const address=ref(home)
@@ -21,6 +26,8 @@ const tab=ref<'home'|'me'>('home')
 let homeScroll=0
 function switchTab(next:typeof tab.value){
   if(tab.value===next) return
+  if(cardEditing.value) finishCardEdit(false)
+  closeDetail()
   if(next==='me') homeScroll=window.scrollY
   else syncOnReturn()
   tab.value=next
@@ -50,7 +57,7 @@ const roomsBar=ref<HTMLElement>()
 const roomsStuck=ref(false)
 function updateRoomsStuck(){
   const s=roomsSentinel.value, b=roomsBar.value
-  if(!s || !b || tab.value!=='home' || inLights.value){ roomsStuck.value=false; return }
+  if(!s || !b || tab.value!=='home' || inLights.value || cardEditing.value){ roomsStuck.value=false; return }
   roomsStuck.value=b.getBoundingClientRect().top > s.getBoundingClientRect().top + 1
 }
 function selectRoom(id:string){
@@ -60,8 +67,6 @@ function selectRoom(id:string){
     window.scrollTo({top:Math.max(0,roomsSentinel.value.offsetTop - safeTop),behavior:'smooth'})
   }
 }
-onMounted(()=>window.addEventListener('scroll',updateRoomsStuck,{passive:true}))
-onBeforeUnmount(()=>window.removeEventListener('scroll',updateRoomsStuck))
 const managing=ref(false)
 const haierProfiles = [
   { name:'洗衣机', room:'干区', icon:WashingMachine, fields:['运行状态','剩余时间'] },
@@ -110,9 +115,269 @@ const showLighting=computed(()=>!room.value && viewCards.value.some(c=>c.isLamp)
 const inLights=ref(false)
 watch(showLighting, visible=>{if(!visible) inLights.value=false})
 const shown=computed(()=>viewCards.value.filter(c=>room.value ? room.value===c.roomKey : !c.isLamp))
+
+/* Home & Room Cards Layout (wide / square / mini + drag reorder & corner resize) */
+const {layout:cardLayout,warning:cardLayoutWarning,begin:beginCardLayout,finish:finishCardLayout}=useCardLayout()
+
+type GridEntry =
+  | {kind:'lighting', id:string}
+  | {kind:'lamp', id:string, name:string, item:LightItem, card:(typeof viewCards.value)[number]}
+  | {kind:'device', id:string, card:(typeof viewCards.value)[number]}
+
+const homeEntries=computed<GridEntry[]>(()=>{
+  const list:GridEntry[]=[]
+  if(showLighting.value) list.push({kind:'lighting',id:LIGHTING_CARD_ID})
+  for(const card of shown.value){
+    if(card.isLamp){
+      const lightItems=card.items.filter((i):i is LightItem=>!!i.light)
+      for(const item of lightItems){
+        list.push({kind:'lamp',id:item.id,name:lightItems.length===1?card.name:item.name,item,card})
+      }
+    } else {
+      list.push({kind:'device',id:card.id,card})
+    }
+  }
+  const rank=new Map(cardLayout.value.order.map((id,idx)=>[id,idx]))
+  return list.sort((a,b)=>{
+    const ra=rank.get(a.id) ?? (a.kind==='lighting' ? -1 : Infinity)
+    const rb=rank.get(b.id) ?? (b.kind==='lighting' ? -1 : Infinity)
+    return ra-rb
+  })
+})
+
+function cardSizeOf(entry:GridEntry):Size{
+  const saved=cardLayout.value.sizes[entry.id]
+  if(saved) return saved
+  if(entry.kind==='lighting') return 'wide'
+  if(entry.kind==='lamp') return entry.item.light.dimmable || entry.item.light.temperature ? 'wide' : 'square'
+  return entry.card.highlights.length>0 ? 'wide' : 'square'
+}
+
+const cardEditing=ref(false)
+const cardSelected=ref(new Set<string>())
+const cardSizeSheet=ref(false)
+const detailCardId=ref('')
+const detailLampId=ref('')
+const detailCard=computed(()=>viewCards.value.find(c=>c.id===detailCardId.value))
+const detailLamp=computed(()=>{
+  if(!detailLampId.value || !detailCard.value) return undefined
+  return detailCard.value.items.find((i):i is LightItem=>i.id===detailLampId.value && !!i.light)
+})
+watch(detailCard, found=>{if(!found){ detailCardId.value=''; detailLampId.value='' }})
+
+const detailBright=ref<number>()
+const detailTemp=ref<number>()
+function clearLampPreview(){ detailBright.value=undefined; detailTemp.value=undefined }
+watch([detailLampId,()=>detailLamp.value?.value],clearLampPreview)
+const detailBrightPercent=computed(()=>detailBright.value ?? detailLamp.value?.light.percent ?? 100)
+const detailBrightRatio=computed(()=>Math.max(0,Math.min(1,(detailBrightPercent.value-1)/99)))
+const detailTempRatio=computed(()=>{
+  const temp=detailLamp.value?.light.temperature
+  if(!temp || temp.max<=temp.min) return 0.5
+  const current=detailTemp.value ?? temp.value ?? Math.round((temp.min+temp.max)/2)
+  return Math.max(0,Math.min(1,(current-temp.min)/(temp.max-temp.min)))
+})
+function previewLampDetail(event:Event,field:'brightness'|'color_temp_kelvin'){
+  const value=(event.target as HTMLInputElement).valueAsNumber
+  if(field==='brightness') detailBright.value=value
+  else detailTemp.value=value
+}
+function commitLampDetail(event:Event,field:'brightness'|'color_temp_kelvin'){
+  clearLampPreview()
+  if(detailLamp.value) void adjustLight(detailLamp.value.id,field,(event.target as HTMLInputElement).valueAsNumber)
+}
+function openDeviceDetail(cardId:string,lampId=''){
+  detailCardId.value=cardId
+  detailLampId.value=lampId
+}
+function closeDetail(){
+  detailCardId.value=''
+  detailLampId.value=''
+}
+
+const visibleIds=computed(()=>homeEntries.value.map(e=>e.id))
+const chosenCardIds=computed(()=>visibleIds.value.filter(id=>cardSelected.value.has(id)))
+
+function enterCardEdit(id:string){
+  if(cardEditing.value) return
+  closeDetail()
+  beginCardLayout()
+  cardSelected.value=new Set([id])
+  cardEditing.value=true
+  roomsStuck.value=false
+}
+
+function toggleSelectCard(id:string){
+  if(cardSelected.value.has(id)) cardSelected.value.delete(id)
+  else cardSelected.value.add(id)
+}
+
+function toggleSelectAllCards(){
+  const ids=visibleIds.value
+  const allPicked=ids.length>0 && ids.every(id=>cardSelected.value.has(id))
+  if(allPicked) cardSelected.value.clear()
+  else cardSelected.value=new Set(ids)
+}
+
+function finishCardEdit(saveChanges:boolean){
+  cancelCardDrag()
+  finishCardLayout(saveChanges)
+  cardSelected.value.clear()
+  cardSizeSheet.value=false
+  cardEditing.value=false
+  nextTick(updateRoomsStuck)
+}
+
+function applyCardSize(value?:Size){
+  for(const id of chosenCardIds.value){
+    if(value) cardLayout.value.sizes[id]=value
+    else delete cardLayout.value.sizes[id]
+  }
+  cardSizeSheet.value=false
+}
+
+function resetCardOrder(){
+  cardLayout.value.order=[]
+}
+
+const CARD_GAP=10
+const CARD_ROW_H=62
+const CARD_FULL_H=CARD_ROW_H*2+CARD_GAP
+type CardDrag={
+  id:string,pointer:number,resize:boolean,x:number,y:number,rect:DOMRect,
+  col:number,right:number,order:string[],el:HTMLElement
+}
+let cardDrag:CardDrag|undefined
+const draggingCardId=ref('')
+const previewCardSize=ref<Size>()
+let cardDragFrame=0
+let cardLastX=0
+let cardLastY=0
+
+function startCardDrag(event:PointerEvent,resize:boolean,id:string,el:HTMLElement){
+  if(cardDrag || !cardEditing.value) return
+  const grid=el.closest<HTMLElement>('.home-grid')
+  if(!grid) return
+  const cols=Math.max(2,getComputedStyle(grid).gridTemplateColumns.split(' ').filter(Boolean).length)
+  const col=(grid.clientWidth - CARD_GAP*(cols-1))/cols
+  cardDrag={
+    id,resize,pointer:event.pointerId,x:event.clientX,y:event.clientY,rect:el.getBoundingClientRect(),
+    col,right:grid.getBoundingClientRect().right,order:cardLayout.value.order,el
+  }
+  window.addEventListener('pointermove',moveCardDrag)
+  window.addEventListener('pointerup',releaseCardDrag)
+  window.addEventListener('pointercancel',cancelCardDrag)
+  window.addEventListener('blur',cancelCardDrag)
+}
+
+function autoScrollCards(){
+  if(!cardDrag || cardDrag.resize) return
+  const step=cardLastY<110?-7:cardLastY>window.innerHeight-110?7:0
+  if(step){
+    window.scrollBy(0,step)
+    reorderCards(cardDrag)
+  }
+  cardDragFrame=requestAnimationFrame(autoScrollCards)
+}
+
+function reorderCards(d:CardDrag){
+  const ids=visibleIds.value.slice()
+  const index=ids.indexOf(d.id)
+  const hit=document.elementFromPoint(cardLastX,cardLastY)?.closest<HTMLElement>('[data-card]')?.dataset.card
+  if(!hit || index<0) return
+  const to=ids.indexOf(hit)
+  if(to<0 || to===index) return
+  ids.splice(index,1)
+  ids.splice(to,0,d.id)
+  cardLayout.value.order=[...ids,...d.order.filter(id=>!ids.includes(id))]
+}
+
+function moveCardDrag(event:PointerEvent){
+  const d=cardDrag
+  if(!d || event.pointerId!==d.pointer) return
+  const dx=event.clientX-d.x, dy=event.clientY-d.y
+  if(!d.el.isConnected){ cancelCardDrag(); return }
+  if(!draggingCardId.value){
+    if(Math.hypot(dx,dy)<7) return
+    if(event.pointerType==='touch' && !d.resize && !cardSelected.value.has(d.id)){ cancelCardDrag(); return }
+    draggingCardId.value=d.id
+    cardSelected.value.add(d.id)
+    d.el.setPointerCapture(event.pointerId)
+    if(!d.resize) cardDragFrame=requestAnimationFrame(autoScrollCards)
+  }
+  cardLastX=event.clientX
+  cardLastY=event.clientY
+  const width=d.resize ? Math.max(d.col,Math.min(d.col*2+CARD_GAP,d.rect.width+dx)) : d.rect.width
+  const left=d.resize ? Math.min(d.rect.left,d.right-width) : d.rect.left+dx
+  const height=d.resize
+    ? (width>d.col*1.5 ? CARD_FULL_H : Math.max(CARD_ROW_H,Math.min(CARD_FULL_H,d.rect.height+dy)))
+    : d.rect.height
+  if(d.resize) previewCardSize.value=width>d.col*1.5 ? 'wide' : height<(CARD_ROW_H+CARD_FULL_H)/2 ? 'mini' : 'square'
+  else reorderCards(d)
+  Object.assign(d.el.style,{
+    position:'fixed',left:left+'px',top:d.rect.top+(d.resize?0:dy)+'px',
+    width:width+'px',height:height+'px',zIndex:'12',pointerEvents:'none',
+    boxShadow:'0 12px 30px rgba(0,0,0,0.14)'
+  })
+}
+
+function swallowClick(event:MouseEvent){event.preventDefault();event.stopImmediatePropagation()}
+
+function releaseCardDrag(event:PointerEvent){
+  if(event.pointerId!==cardDrag?.pointer) return
+  if(draggingCardId.value && previewCardSize.value) cardLayout.value.sizes[cardDrag.id]=previewCardSize.value
+  stopCardDrag()
+}
+
+function cancelCardDrag(){
+  if(cardDrag && draggingCardId.value) cardLayout.value.order=cardDrag.order
+  stopCardDrag()
+}
+
+function stopCardDrag(){
+  cancelAnimationFrame(cardDragFrame)
+  if(draggingCardId.value && cardDrag){
+    cardDrag.el.removeAttribute('style')
+    window.addEventListener('click',swallowClick,{capture:true,once:true})
+    window.setTimeout(()=>window.removeEventListener('click',swallowClick,true),100)
+  }
+  draggingCardId.value=''
+  previewCardSize.value=undefined
+  cardDrag=undefined
+  window.removeEventListener('pointermove',moveCardDrag)
+  window.removeEventListener('pointerup',releaseCardDrag)
+  window.removeEventListener('pointercancel',cancelCardDrag)
+  window.removeEventListener('blur',cancelCardDrag)
+}
+
+function onEscape(event:KeyboardEvent){
+  if(event.key!=='Escape' || inLights.value) return
+  if(draggingCardId.value){ cancelCardDrag(); return }
+  if(cardSizeSheet.value){ cardSizeSheet.value=false; return }
+  if(detailCardId.value){ closeDetail(); return }
+  if(cardEditing.value){ finishCardEdit(false) }
+}
+
+onMounted(()=>{
+  window.addEventListener('scroll',updateRoomsStuck,{passive:true})
+  window.addEventListener('keydown',onEscape)
+})
+onBeforeUnmount(()=>{
+  cancelCardDrag()
+  window.removeEventListener('scroll',updateRoomsStuck)
+  window.removeEventListener('keydown',onEscape)
+})
+
+watch(room,()=>{
+  if(cardEditing.value) cancelCardDrag()
+  closeDetail()
+})
+
 watch(hasSession, active=>{
   editing.value=false
   if(active) return
+  if(cardEditing.value) finishCardEdit(false)
+  closeDetail()
   managing.value=brandsOpen.value=inLights.value=false
   tab.value='home'
   room.value=''
@@ -133,15 +398,11 @@ const weatherView=computed(()=>{
 })
 const alerts=computed(()=>[
   warning.value && hasSession.value ? warning.value : '',
+  cardLayoutWarning.value,
   storageWarning.value,
   subscriptionWarning.value,
   syncError.value
 ].filter(Boolean))
-function splitChip(text:string){
-  const idx=text.indexOf(' ')
-  if(idx<0) return {label:'',value:text}
-  return {label:text.slice(0,idx),value:text.slice(idx+1)}
-}
 function choose(event:Event,id:string,current:string) {
   const select=event.target as HTMLSelectElement
   const next=select.value
@@ -151,8 +412,19 @@ function choose(event:Event,id:string,current:string) {
 </script>
 
 <template>
-<main class="shell">
-  <header v-if="!inLights" class="topbar">
+<main class="shell" :class="{'card-editing':cardEditing,'card-dragging':!!draggingCardId,'card-resizing':!!previewCardSize}">
+  <!-- Card Editing Fixed Header (prevents layout jump on long-press) -->
+  <header v-if="cardEditing && !inLights" class="edit-topbar">
+    <button class="edit-nav-btn" aria-label="取消编辑" @click="finishCardEdit(false)">
+      <X :size="21" :stroke-width="2"/>
+    </button>
+    <b class="edit-title">已选择 {{chosenCardIds.length}}</b>
+    <button class="edit-nav-btn edit-done" aria-label="完成" @click="finishCardEdit(true)">
+      <Check :size="22" :stroke-width="2.4"/>
+    </button>
+  </header>
+
+  <header v-if="!inLights" class="topbar" :class="{'edit-dim':cardEditing}">
     <div class="brand-mark">
       <img class="brand-logo" :src="logo" alt="" width="28" height="28">
       <strong>{{tab==='home'?'栖光':'我的'}}</strong>
@@ -160,12 +432,12 @@ function choose(event:Event,id:string,current:string) {
     <NetworkBadge/>
   </header>
 
-  <div v-if="alerts.length || (notice && !inLights)" class="banners">
+  <div v-if="(alerts.length || (notice && !inLights && !detailCard)) && !cardEditing" class="banners">
     <p v-for="msg in alerts" :key="msg" role="alert" class="banner banner-warn">
       <AlertTriangle :size="16" class="banner-icon"/>
       <span>{{msg}}</span>
     </p>
-    <div v-if="notice && !inLights" role="status" class="banner banner-info">
+    <div v-if="notice && !inLights && !detailCard" role="status" class="banner banner-info">
       <Info :size="16" class="banner-icon"/>
       <div class="banner-body">
         <span>{{notice}}</span>
@@ -224,7 +496,7 @@ function choose(event:Event,id:string,current:string) {
 
   <!-- Authenticated workspace -->
   <template v-else>
-    <div v-if="status==='未连接' && !inLights" class="reconnect-bar">
+    <div v-if="status==='未连接' && !inLights && !cardEditing" class="reconnect-bar">
       <div class="reconnect-text">
         <b>与中枢连接已断开</b>
         <span>网络恢复后可重新建立实时连接</span>
@@ -305,19 +577,20 @@ function choose(event:Event,id:string,current:string) {
     <div v-show="tab==='home'" class="home-view">
       <template v-if="!inLights">
         <div ref="roomsSentinel" class="rooms-sentinel" aria-hidden="true"></div>
-        <div ref="roomsBar" class="rooms-sticky" :class="{stuck:roomsStuck}">
+        <div ref="roomsBar" class="rooms-sticky" :class="{stuck:roomsStuck,'edit-dim':cardEditing}">
           <nav class="rooms-nav" aria-label="房间">
             <button
               v-for="[id,name] in rooms"
               :key="id"
               class="room-tab"
               :class="{selected:id===room}"
+              :disabled="cardEditing"
               @click="selectRoom(id)"
             >{{name}}</button>
           </nav>
         </div>
 
-        <article v-if="online && !room && conditions.length" class="conditions-card" aria-label="天气及下次日出日落">
+        <article v-if="online && !room && conditions.length" class="conditions-card" :class="{'edit-dim':cardEditing}" aria-label="天气及下次日出日落">
           <div v-if="weatherView.temp || weatherView.sky" class="weather-main">
             <CloudSun :size="16" class="weather-icon" aria-hidden="true"/>
             <strong v-if="weatherView.temp" class="weather-temp">{{weatherView.temp}}</strong>
@@ -332,7 +605,7 @@ function choose(event:Event,id:string,current:string) {
           </div>
         </article>
 
-        <article v-if="online && registryLoaded && !shown.length && !showLighting && !syncError" class="empty-state">
+        <article v-if="online && registryLoaded && !homeEntries.length && !syncError" class="empty-state">
           <span class="empty-badge"><Layers :size="30"/></span>
           <h3>暂未找到设备</h3>
           <p>请前往品牌管理确认已勾选需要展示的设备集成。</p>
@@ -340,42 +613,218 @@ function choose(event:Event,id:string,current:string) {
         </article>
       </template>
 
-      <Lighting v-if="showLighting" v-model:opened="inLights" :cards="viewCards" :rooms="rooms"/>
+      <!-- Unified Resizable Cards Grid -->
+      <div v-if="homeEntries.length" class="home-grid">
+        <template v-for="entry in homeEntries" :key="entry.id">
+          <div
+            v-if="entry.kind==='lighting'"
+            class="home-slot"
+            :class="[cardSizeOf(entry),{moving:draggingCardId===entry.id}]"
+          >
+            <Lighting
+              v-model:opened="inLights"
+              :cards="viewCards"
+              :rooms="rooms"
+              :card-size="draggingCardId===entry.id && previewCardSize ? previewCardSize : cardSizeOf(entry)"
+              :card-editing="cardEditing"
+              :card-selected="cardSelected.has(entry.id)"
+              @edit="enterCardEdit(entry.id)"
+              @select="toggleSelectCard(entry.id)"
+              @resize="cardSelected.add(entry.id); cardSizeSheet=true"
+              @drag="(event,resize,el)=>startCardDrag(event,resize,entry.id,el)"
+            />
+          </div>
+          <div
+            v-else-if="entry.kind==='lamp' && !inLights"
+            class="home-slot"
+            :class="[cardSizeOf(entry),{moving:draggingCardId===entry.id}]"
+          >
+            <LightCard
+              :item="entry.item"
+              :name="entry.name"
+              :room="entry.card.room"
+              :size="draggingCardId===entry.id && previewCardSize ? previewCardSize : cardSizeOf(entry)"
+              :editing="cardEditing"
+              :selected="cardSelected.has(entry.id)"
+              elevated
+              @detail="openDeviceDetail(entry.card.id,entry.item.id)"
+              @edit="enterCardEdit(entry.id)"
+              @select="toggleSelectCard(entry.id)"
+              @resize="cardSelected.add(entry.id); cardSizeSheet=true"
+              @drag="(event,resize,el)=>startCardDrag(event,resize,entry.id,el)"
+            />
+          </div>
+          <div
+            v-else-if="entry.kind==='device' && !inLights"
+            class="home-slot"
+            :class="[cardSizeOf(entry),{moving:draggingCardId===entry.id}]"
+          >
+            <DeviceCard
+              :card="entry.card"
+              :size="draggingCardId===entry.id && previewCardSize ? previewCardSize : cardSizeOf(entry)"
+              :editing="cardEditing"
+              :selected="cardSelected.has(entry.id)"
+              @open="openDeviceDetail(entry.card.id)"
+              @edit="enterCardEdit(entry.id)"
+              @select="toggleSelectCard(entry.id)"
+              @resize="cardSelected.add(entry.id); cardSizeSheet=true"
+              @drag="(event,resize,el)=>startCardDrag(event,resize,entry.id,el)"
+            />
+          </div>
+        </template>
+      </div>
+    </div>
 
-      <div v-if="!inLights && shown.length" class="device-grid">
-        <details v-for="c in shown" :key="c.id" class="device-card" :class="{active:c.active}">
-          <summary class="device-summary">
-            <div class="device-top">
-              <span class="device-icon" :class="{active:c.active}">
-                <component :is="c.icon" :size="21" :stroke-width="1.9"/>
-              </span>
-              <div class="device-meta">
-                <h3>{{c.name}}</h3>
-                <small>{{c.room}} · {{c.brand}}</small>
+    <!-- Editing Bottom Toolbar -->
+    <div v-if="cardEditing && !inLights" class="card-tools">
+      <button :disabled="!chosenCardIds.length" @click="cardSizeSheet=true">
+        <ArrowLeftRight :size="20" :stroke-width="1.8"/><span>切换大小</span>
+      </button>
+      <button @click="toggleSelectAllCards">
+        <CheckSquare :size="20" :stroke-width="1.8"/><span>{{chosenCardIds.length===visibleIds.length && visibleIds.length ? '取消全选' : '全选'}}</span>
+      </button>
+      <button :disabled="!chosenCardIds.length" @click="applyCardSize()">
+        <RotateCcw :size="20" :stroke-width="1.8"/><span>默认大小</span>
+      </button>
+      <button @click="resetCardOrder">
+        <ListRestart :size="20" :stroke-width="1.8"/><span>默认排序</span>
+      </button>
+    </div>
+
+    <!-- Floating Mi-Home style Tabbar -->
+    <nav v-else-if="!managing && !inLights" class="tabbar" :data-tab="tab" aria-label="主导航">
+      <span class="tab-slider" aria-hidden="true"></span>
+      <button class="tab-btn" :aria-current="tab==='home'?'page':undefined" @click="switchTab('home')">
+        <svg class="tab-glyph" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <path d="M10.7 3.5a2.2 2.2 0 0 1 2.6 0l6.4 5c.72.56 1.15 1.42 1.15 2.34V18a2.8 2.8 0 0 1-2.8 2.8H5.95A2.8 2.8 0 0 1 3.15 18v-7.16c0-.92.43-1.78 1.15-2.34l6.4-5Z" fill="currentColor"/>
+          <circle cx="12" cy="14" r="2.7" :fill="tab==='home' ? '#f5a623' : '#ffffff'"/>
+        </svg>
+        <span>栖光</span>
+      </button>
+      <button class="tab-btn" :aria-current="tab==='me'?'page':undefined" @click="switchTab('me')">
+        <svg class="tab-glyph" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <circle cx="12" cy="12" r="9.1" fill="currentColor"/>
+          <path d="M8.6 13.5c.95 1.55 2.15 2.3 3.4 2.3s2.45-.75 3.4-2.3" stroke="#ffffff" stroke-width="1.9" stroke-linecap="round"/>
+        </svg>
+        <span>我的</span>
+      </button>
+    </nav>
+
+    <!-- Card Size Picker Sheet -->
+    <div v-if="cardSizeSheet && cardEditing" class="sheet-mask" @click.self="cardSizeSheet=false">
+      <div class="sheet-box" role="dialog" aria-modal="true" aria-label="切换卡片大小">
+        <div class="sheet-grabber" aria-hidden="true"></div>
+        <div class="sheet-head">
+          <b>切换大小（已选 {{chosenCardIds.length}}）</b>
+          <button class="sheet-close" aria-label="关闭" @click="cardSizeSheet=false"><X :size="18"/></button>
+        </div>
+        <div class="size-options">
+          <button class="size-option" @click="applyCardSize('wide')">
+            <b>通栏大卡</b>
+            <small>横跨两列，展示更多状态摘要或房间快捷栏</small>
+          </button>
+          <button class="size-option" @click="applyCardSize('square')">
+            <b>半宽中卡</b>
+            <small>双列并排标准卡片，兼顾清晰度与屏效</small>
+          </button>
+          <button class="size-option" @click="applyCardSize('mini')">
+            <b>半宽小卡</b>
+            <small>紧凑单行高度，适合传感器等精简展示</small>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Device Detail Drawer -->
+    <div v-if="detailCard && !inLights" class="sheet-mask device-sheet-mask" @click.self="closeDetail">
+      <div class="sheet-box detail-sheet" role="dialog" aria-modal="true" :aria-label="detailCard.name">
+        <div class="sheet-grabber" aria-hidden="true"></div>
+        <div class="detail-head">
+          <span class="detail-icon" :class="{active:detailCard.active}">
+            <component :is="detailCard.icon" :size="20" :stroke-width="1.9"/>
+          </span>
+          <div class="detail-meta">
+            <h3>{{detailCard.name}}</h3>
+            <small>{{detailCard.room}} · {{detailCard.brand}} · {{detailCard.items.length}} 项</small>
+          </div>
+          <button class="sheet-close" aria-label="关闭设备详情" @click="closeDetail"><X :size="18"/></button>
+        </div>
+
+        <p v-if="notice" role="status" class="detail-notice">{{notice}}</p>
+
+        <!-- Lamp quick controls when opened from a LightCard -->
+        <div v-if="detailLamp" class="lamp-detail-controls">
+          <button
+            class="lamp-power-btn"
+            :class="{on:detailLamp.value==='on'}"
+            :disabled="!online || !detailLamp.toggle || detailLamp.powerBusy"
+            @click="toggle(detailLamp.id)"
+          >
+            <Power :size="18" :stroke-width="2.1"/>
+            <span>{{detailLamp.value==='on'?'灯光已开启 · 点击关闭':'灯光已关闭 · 点击开启'}}</span>
+          </button>
+
+          <fieldset
+            v-if="detailLamp.light.dimmable || detailLamp.light.temperature"
+            class="lamp-sliders"
+            :disabled="!online || !detailLamp.toggle || detailLamp.powerBusy || detailLamp.value!=='on'"
+          >
+            <div v-if="detailLamp.light.dimmable" class="lamp-slider-group">
+              <div class="lamp-slider-head">
+                <span class="lamp-slider-label"><Sun :size="15"/>亮度</span>
+                <b class="lamp-slider-val">{{detailBright ?? detailLamp.light.percent ?? '—'}}%</b>
               </div>
-              <span v-if="c.active" class="active-dot" aria-hidden="true"></span>
-              <span class="expand-btn" aria-hidden="true"><ChevronDown :size="17"/></span>
+              <div class="lamp-slider">
+                <div class="lamp-track" :style="{'--ratio':String(detailBrightRatio)}">
+                  <div class="lamp-fill"></div>
+                  <div class="lamp-thumb"></div>
+                </div>
+                <input
+                  class="lamp-native"
+                  type="range"
+                  min="1"
+                  max="100"
+                  :value="detailBrightPercent"
+                  aria-label="亮度"
+                  @input="previewLampDetail($event,'brightness')"
+                  @change="commitLampDetail($event,'brightness')"
+                  @pointercancel="clearLampPreview"
+                  @blur="clearLampPreview"
+                />
+              </div>
             </div>
 
-            <div v-if="c.highlights.length" class="highlight-chips">
-              <span v-for="hl in c.highlights" :key="hl" class="hl-chip">
-                <template v-if="splitChip(hl).label">
-                  <em class="hl-k">{{splitChip(hl).label}}</em>
-                  <b class="hl-v">{{splitChip(hl).value}}</b>
-                </template>
-                <b v-else class="hl-v">{{hl}}</b>
-              </span>
+            <div v-if="detailLamp.light.temperature" class="lamp-slider-group">
+              <div class="lamp-slider-head">
+                <span class="lamp-slider-label"><Thermometer :size="15"/>色温</span>
+                <b class="lamp-slider-val">{{detailTemp ?? detailLamp.light.temperature.value ?? '—'}} K</b>
+              </div>
+              <div class="lamp-slider">
+                <div class="lamp-track temp-track" :style="{'--ratio':String(detailTempRatio)}">
+                  <div class="lamp-thumb"></div>
+                </div>
+                <input
+                  class="lamp-native"
+                  type="range"
+                  :min="detailLamp.light.temperature.min"
+                  :max="detailLamp.light.temperature.max"
+                  :value="detailTemp ?? detailLamp.light.temperature.value"
+                  aria-label="色温"
+                  @input="previewLampDetail($event,'color_temp_kelvin')"
+                  @change="commitLampDetail($event,'color_temp_kelvin')"
+                  @pointercancel="clearLampPreview"
+                  @blur="clearLampPreview"
+                />
+              </div>
+              <span class="temp-scale"><span>暖光</span><span>自然</span><span>冷白</span></span>
             </div>
-            <div v-else class="device-foot">
-              <span class="state-pill" :class="{on:c.active}">
-                {{c.items.find(i=>i.toggle)?.display || c.items[0]?.display || '—'}}
-              </span>
-              <span class="item-count">{{c.items.length}} 项</span>
-            </div>
-          </summary>
+          </fieldset>
+        </div>
 
+        <details v-if="detailLamp" class="more-entities">
+          <summary>全部设备属性（{{detailCard.items.length}} 项）<ChevronDown :size="16"/></summary>
           <div class="entity-list">
-            <div class="entity-row" v-for="i in c.items" :key="i.id">
+            <div class="entity-row" v-for="i in detailCard.items" :key="i.id">
               <div class="entity-label">
                 <span class="entity-name">{{i.name}}</span>
                 <span v-if="i.toggle" class="entity-sub" :class="{on:i.value==='on'}">{{i.display}}</span>
@@ -405,36 +854,67 @@ function choose(event:Event,id:string,current:string) {
             </div>
           </div>
         </details>
+
+        <div v-else class="entity-list">
+          <div class="entity-row" v-for="i in detailCard.items" :key="i.id">
+            <div class="entity-label">
+              <span class="entity-name">{{i.name}}</span>
+              <span v-if="i.toggle" class="entity-sub" :class="{on:i.value==='on'}">{{i.display}}</span>
+            </div>
+            <button
+              v-if="i.toggle"
+              class="entity-toggle"
+              :class="{on:i.value==='on', busy:i.id.startsWith('light.') ? i.powerBusy : busy===i.id}"
+              :disabled="!online || (i.id.startsWith('light.') ? i.powerBusy : !!busy)"
+              @click="toggle(i.id)"
+            >
+              <Power :size="14" :stroke-width="2.3"/>
+              <span>{{i.value==='on'?'关闭':'开启'}}</span>
+            </button>
+            <select
+              v-else-if="i.choices.length"
+              class="entity-select"
+              :aria-label="i.name"
+              :disabled="!!busy||!online"
+              :value="i.value"
+              @change="choose($event,i.id,i.value)"
+            >
+              <option v-if="!i.choices.includes(i.value)" disabled :value="i.value">{{i.display}}</option>
+              <option v-for="choice in i.choices" :key="choice" :value="choice">{{choice}}</option>
+            </select>
+            <b v-else class="entity-val">{{i.display}}</b>
+          </div>
+        </div>
       </div>
     </div>
-
-    <!-- Floating Mi-Home style Tabbar -->
-    <nav v-if="!managing && !inLights" class="tabbar" :data-tab="tab" aria-label="主导航">
-      <span class="tab-slider" aria-hidden="true"></span>
-      <button class="tab-btn" :aria-current="tab==='home'?'page':undefined" @click="switchTab('home')">
-        <svg class="tab-glyph" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-          <path d="M10.7 3.5a2.2 2.2 0 0 1 2.6 0l6.4 5c.72.56 1.15 1.42 1.15 2.34V18a2.8 2.8 0 0 1-2.8 2.8H5.95A2.8 2.8 0 0 1 3.15 18v-7.16c0-.92.43-1.78 1.15-2.34l6.4-5Z" fill="currentColor"/>
-          <circle cx="12" cy="14" r="2.7" :fill="tab==='home' ? '#f5a623' : '#ffffff'"/>
-        </svg>
-        <span>栖光</span>
-      </button>
-      <button class="tab-btn" :aria-current="tab==='me'?'page':undefined" @click="switchTab('me')">
-        <svg class="tab-glyph" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-          <circle cx="12" cy="12" r="9.1" fill="currentColor"/>
-          <path d="M8.6 13.5c.95 1.55 2.15 2.3 3.4 2.3s2.45-.75 3.4-2.3" stroke="#ffffff" stroke-width="1.9" stroke-linecap="round"/>
-        </svg>
-        <span>我的</span>
-      </button>
-    </nav>
   </template>
 </main>
 </template>
 
 <style scoped>
+:global(body:has(.device-sheet-mask)) {
+  overflow: hidden;
+}
+
 .shell {
   margin: 0 auto;
   max-width: 940px;
   padding: calc(12px + env(safe-area-inset-top)) 12px calc(94px + env(safe-area-inset-bottom));
+}
+
+.shell.card-editing {
+  padding-bottom: calc(96px + env(safe-area-inset-bottom));
+}
+
+.edit-dim {
+  opacity: 0.35;
+  pointer-events: none;
+  transition: opacity 180ms ease;
+}
+
+.shell.card-dragging {
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 /* Header */
@@ -465,6 +945,41 @@ function choose(event:Event,id:string,current:string) {
   font-weight: 700;
   letter-spacing: -0.02em;
   color: var(--ink-primary);
+}
+
+/* Card Editing Fixed Topbar */
+.edit-topbar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: calc(8px + env(safe-area-inset-top)) 10px 8px;
+  background: rgba(246, 249, 249, 0.94);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.edit-title {
+  font-size: 16.5px;
+  font-weight: 600;
+  color: var(--ink-primary);
+}
+
+.edit-nav-btn {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  color: var(--ink-primary);
+}
+
+.edit-done {
+  color: #00b884;
 }
 
 /* Banners */
@@ -908,7 +1423,6 @@ function choose(event:Event,id:string,current:string) {
   color: var(--ink-secondary);
 }
 
-/* Modern toggle switch */
 .switch-wrap {
   display: inline-flex;
   align-items: center;
@@ -969,7 +1483,7 @@ function choose(event:Event,id:string,current:string) {
   background: var(--danger-bg);
 }
 
-/* Rooms Sticky Bar & Horizontal Pills */
+/* Rooms Sticky Bar & Underline Tabs */
 .rooms-sentinel {
   height: 1px;
   margin-bottom: -1px;
@@ -1147,7 +1661,6 @@ function choose(event:Event,id:string,current:string) {
   margin-bottom: 14px;
   border-radius: var(--radius-lg);
   background: var(--surface);
-  border: 1px solid var(--border-subtle);
   box-shadow: var(--shadow-sm);
 }
 
@@ -1175,72 +1688,266 @@ function choose(event:Event,id:string,current:string) {
   color: var(--ink-secondary);
 }
 
-/* Device Cards Grid */
-.device-grid {
+/* Unified 2-col (4-col wide) Free-size Cards Grid */
+.home-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 285px), 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-auto-rows: 62px;
   gap: 10px;
-  align-items: start;
+  grid-auto-flow: row;
 }
 
-.device-card {
+@media (min-width: 720px) {
+  .home-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+.home-slot {
+  min-width: 0;
+  grid-row: span 2;
+}
+
+.home-slot.wide {
+  grid-column: span 2;
+}
+
+.home-slot.mini {
+  grid-row: span 1;
+}
+
+.home-slot > :deep(.overview),
+.home-slot > :deep(.dcard),
+.home-slot > :deep(.lamp) {
+  width: 100%;
+  height: 100%;
+}
+
+.home-slot.moving {
   border-radius: 18px;
-  background: var(--surface);
-  box-shadow: var(--shadow-sm);
-  overflow: hidden;
-  transition: box-shadow var(--t-base) var(--ease-out);
+  outline: 1.5px dashed rgba(0, 0, 0, 0.16);
+  outline-offset: -2px;
 }
 
-.device-card.active {
-  box-shadow: 0 4px 18px rgba(17, 94, 89, 0.08);
+.card-resizing .home-slot:not(.moving) {
+  opacity: 0.25;
 }
 
-.device-card[open] {
-  box-shadow: var(--shadow-md);
+/* Card Editing Bottom Toolbar */
+.card-tools {
+  position: fixed;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  z-index: 9;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 9px 6px calc(12px + env(safe-area-inset-bottom));
+  background: rgba(250, 251, 251, 0.94);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border-top: 1px solid #e6e7ea;
 }
 
-.device-summary {
-  list-style: none;
-  cursor: pointer;
-  padding: 13px 14px;
+.card-tools button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  width: 25%;
+  max-width: 120px;
+  padding: 4px 0;
+  color: #1a1a1a;
+  font-size: 11px;
+  font-weight: 500;
 }
 
-.device-summary::-webkit-details-marker {
-  display: none;
+/* Floating Mi-Home Style Bottom Tabbar */
+.tabbar {
+  position: fixed;
+  z-index: 5;
+  bottom: calc(14px + env(safe-area-inset-bottom));
+  left: 50%;
+  transform: translateX(-50%);
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  width: 196px;
+  padding: 4px;
+  border-radius: var(--radius-pill);
+  background: rgba(255, 255, 255, 0.94);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.09), 0 1px 4px rgba(0, 0, 0, 0.04);
 }
 
-.device-top {
+.tab-slider {
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  left: 4px;
+  width: calc(50% - 4px);
+  border-radius: var(--radius-pill);
+  background: #eff1f3;
+  transition: transform 260ms cubic-bezier(0.32, 0.72, 0, 1);
+  pointer-events: none;
+}
+
+.tabbar[data-tab="me"] .tab-slider {
+  transform: translateX(100%);
+}
+
+.tab-btn {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  height: 48px;
+  border-radius: var(--radius-pill);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  color: #555960;
+}
+
+.tab-glyph {
+  width: 22px;
+  height: 22px;
+  display: block;
+}
+
+.tab-btn[aria-current] {
+  color: #16181a;
+  font-weight: 600;
+}
+
+.tab-btn:active:not(:disabled) {
+  transform: scale(0.95);
+}
+
+/* Bottom Sheets (Size Picker & Device Detail Drawer) */
+.sheet-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.36);
+  animation: mask-fade 160ms ease;
+}
+
+.sheet-box {
+  width: min(100%, 600px);
+  max-height: 82dvh;
+  display: flex;
+  flex-direction: column;
+  background: #ffffff;
+  border-radius: 24px 24px 0 0;
+  padding: 10px 18px calc(20px + env(safe-area-inset-bottom));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  animation: sheet-rise 220ms var(--ease-out);
+}
+
+.sheet-grabber {
+  width: 36px;
+  height: 4px;
+  border-radius: 4px;
+  background: #e2e4e7;
+  margin: 0 auto 12px;
+  flex: none;
+}
+
+.sheet-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.sheet-head b {
+  font-size: 16.5px;
+  font-weight: 600;
+  color: var(--ink-primary);
+}
+
+.sheet-close {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: #f2f3f5;
+  color: var(--ink-secondary);
+  flex: none;
+}
+
+.size-options {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.size-option {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  width: 100%;
+  padding: 13px 15px;
+  border-radius: 14px;
+  background: #f5f6f8;
+  text-align: left;
+}
+
+.size-option b {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ink-primary);
+}
+
+.size-option small {
+  margin-top: 2px;
+  font-size: 12.5px;
+  color: var(--ink-muted);
+}
+
+/* Device Detail Drawer */
+.detail-head {
   display: flex;
   align-items: center;
   gap: 12px;
+  margin-bottom: 14px;
 }
 
-.device-icon {
+.detail-icon {
   display: grid;
   place-items: center;
-  width: 42px;
-  height: 42px;
-  border-radius: 14px;
+  width: 40px;
+  height: 40px;
+  border-radius: 13px;
   background: var(--surface-soft);
   color: var(--ink-secondary);
   flex: none;
-  transition: background-color var(--t-base) ease, color var(--t-base) ease, box-shadow var(--t-base) ease;
 }
 
-.device-icon.active {
+.detail-icon.active {
   background: linear-gradient(135deg, var(--teal-700), var(--teal-500));
   color: #ffffff;
-  box-shadow: 0 4px 12px rgba(24, 134, 118, 0.28);
 }
 
-.device-meta {
+.detail-meta {
   flex: 1;
   min-width: 0;
 }
 
-.device-meta h3 {
+.detail-meta h3 {
   margin: 0;
-  font-size: 15.5px;
+  font-size: 16.5px;
   font-weight: 700;
   color: var(--ink-primary);
   overflow: hidden;
@@ -1248,113 +1955,182 @@ function choose(event:Event,id:string,current:string) {
   white-space: nowrap;
 }
 
-.device-meta small {
+.detail-meta small {
   display: block;
   margin-top: 2px;
   font-size: 12.5px;
   color: var(--ink-muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
-.active-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--teal-500);
-  box-shadow: 0 0 0 3px rgba(29, 161, 139, 0.18);
-  flex: none;
+.detail-notice {
+  margin: 0 0 12px;
+  padding: 9px 12px;
+  border-radius: 12px;
+  background: var(--teal-50);
+  color: var(--teal-800);
+  font-size: 13px;
 }
 
-.expand-btn {
-  display: grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  border-radius: 50%;
-  background: var(--surface-soft);
-  color: var(--ink-muted);
-  flex: none;
-  transition: transform var(--t-base) var(--ease-out), background-color var(--t-fast) ease, color var(--t-fast) ease;
-}
-
-.device-card[open] .expand-btn {
-  transform: rotate(180deg);
-  background: var(--teal-100);
-  color: var(--teal-700);
-}
-
-/* Highlights & Footer pills */
-.highlight-chips {
+.lamp-detail-controls {
   display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 10px;
+  flex-direction: column;
+  gap: 12px;
+  margin-bottom: 12px;
 }
 
-.hl-chip {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 5px;
-  padding: 5px 10px;
-  border-radius: 10px;
-  background: var(--surface-soft);
-  font-size: 12.5px;
-  line-height: 1.3;
-}
-
-.hl-k {
-  font-style: normal;
-  color: var(--ink-muted);
-}
-
-.hl-v {
+.lamp-power-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  padding: 13px 16px;
+  border-radius: 15px;
+  background: #f2f3f5;
+  color: #1a1a1a;
+  font-size: 15px;
   font-weight: 600;
-  color: var(--ink-primary);
 }
 
-.device-foot {
+.lamp-power-btn.on {
+  background: #00c48c;
+  color: #ffffff;
+}
+
+.lamp-sliders {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 0;
+  margin: 0;
+  border: 0;
+}
+
+.lamp-sliders:disabled {
+  opacity: 0.45;
+}
+
+.lamp-slider-group {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 13px 14px;
+  border-radius: 16px;
+  background: #f5f6f8;
+}
+
+.lamp-slider-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  margin-top: 10px;
 }
 
-.state-pill {
+.lamp-slider-label {
   display: inline-flex;
   align-items: center;
-  padding: 4px 10px;
-  border-radius: 9px;
-  background: var(--surface-soft);
-  color: var(--ink-secondary);
-  font-size: 12.5px;
+  gap: 6px;
+  font-size: 13.5px;
+  font-weight: 500;
+  color: #55585e;
+}
+
+.lamp-slider-val {
+  font-size: 14px;
   font-weight: 600;
-  max-width: 72%;
+  color: #1a1a1a;
+}
+
+.lamp-slider {
+  position: relative;
+  height: 36px;
+  display: flex;
+  align-items: center;
+}
+
+.lamp-track {
+  position: relative;
+  width: 100%;
+  height: 28px;
+  border-radius: 999px;
+  background: #e6e7ea;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  pointer-events: none;
 }
 
-.state-pill.on {
-  background: var(--teal-100);
-  color: var(--teal-700);
+.lamp-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: calc(28px + (100% - 28px) * var(--ratio));
+  border-radius: 999px;
+  background: linear-gradient(90deg, #ffbd2e, #ffca4d);
 }
 
-.item-count {
-  font-size: 12px;
-  color: var(--ink-muted);
-  white-space: nowrap;
+.temp-track {
+  background: linear-gradient(90deg, #ffb157 0%, #ffe8bf 40%, #fffdf8 68%, #cbe4ff 100%);
 }
 
-/* Expanded Entities List */
-.entity-list {
-  margin: 0 10px 10px;
-  padding: 4px 11px;
+.lamp-thumb {
+  position: absolute;
+  top: 3px;
+  left: calc(3px + (100% - 28px) * var(--ratio));
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.16);
+}
+
+.lamp-native {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.temp-scale {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11.5px;
+  color: #8c8e94;
+}
+
+.more-entities summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 11px 14px;
   border-radius: 14px;
   background: var(--surface-soft);
-  border: 1px solid var(--border-subtle);
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+  list-style: none;
+  cursor: pointer;
+}
+
+.more-entities summary::-webkit-details-marker {
+  display: none;
+}
+
+.more-entities summary svg {
+  transition: transform 200ms var(--ease-out);
+}
+
+.more-entities[open] summary {
+  margin-bottom: 8px;
+}
+
+.more-entities[open] summary svg {
+  transform: rotate(180deg);
+}
+
+.entity-list {
+  padding: 4px 12px;
+  border-radius: 16px;
+  background: var(--surface-soft);
 }
 
 .entity-row {
@@ -1362,7 +2138,7 @@ function choose(event:Event,id:string,current:string) {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 10px 0;
+  padding: 11px 0;
   font-size: 13.5px;
 }
 
@@ -1447,68 +2223,13 @@ function choose(event:Event,id:string,current:string) {
   flex-shrink: 0;
 }
 
-/* Floating Mi-Home Style Bottom Tabbar */
-.tabbar {
-  position: fixed;
-  z-index: 5;
-  bottom: calc(14px + env(safe-area-inset-bottom));
-  left: 50%;
-  transform: translateX(-50%);
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  width: 196px;
-  padding: 4px;
-  border-radius: var(--radius-pill);
-  background: rgba(255, 255, 255, 0.94);
-  backdrop-filter: blur(20px);
-  -webkit-backdrop-filter: blur(20px);
-  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.09), 0 1px 4px rgba(0, 0, 0, 0.04);
+@keyframes mask-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 
-.tab-slider {
-  position: absolute;
-  top: 4px;
-  bottom: 4px;
-  left: 4px;
-  width: calc(50% - 4px);
-  border-radius: var(--radius-pill);
-  background: #eff1f3;
-  transition: transform 260ms cubic-bezier(0.32, 0.72, 0, 1);
-  pointer-events: none;
-}
-
-.tabbar[data-tab="me"] .tab-slider {
-  transform: translateX(100%);
-}
-
-.tab-btn {
-  position: relative;
-  z-index: 1;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 3px;
-  height: 48px;
-  border-radius: var(--radius-pill);
-  font-size: 11px;
-  font-weight: 500;
-  line-height: 1;
-  color: #555960;
-}
-
-.tab-glyph {
-  width: 22px;
-  height: 22px;
-  display: block;
-}
-
-.tab-btn[aria-current] {
-  color: #16181a;
-  font-weight: 600;
-}
-
-.tab-btn:active:not(:disabled) {
-  transform: scale(0.95);
+@keyframes sheet-rise {
+  from { transform: translateY(24px); opacity: 0.7; }
+  to { transform: translateY(0); opacity: 1; }
 }
 </style>

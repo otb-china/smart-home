@@ -4,7 +4,7 @@ import {Power,Check,ChevronsUpDown} from 'lucide-vue-next'
 import type {Size} from './lampLayout'
 import {toggle,adjustLight,status,type LightItem,type Adjustment} from './home'
 
-const props=defineProps<{item:LightItem,name:string,room:string,size:Size,editing:boolean,selected:boolean}>()
+const props=defineProps<{item:LightItem,name:string,room:string,size:Size,editing:boolean,selected:boolean,elevated?:boolean}>()
 const emit=defineEmits<{edit:[],select:[],detail:[],resize:[],drag:[event:PointerEvent,resize:boolean,el:HTMLElement]}>()
 let hold:number|undefined
 let held=false
@@ -74,7 +74,7 @@ function input(event:Event,field:Adjustment,commit=false) {
 </script>
 
 <template>
-  <div class="lamp" :class="[size,{on,editing,selected,switching:item.switching}]" :data-lamp="item.id"
+  <div class="lamp" :class="[size,{on,editing,selected,elevated,switching:item.switching}]" :data-lamp="item.id" :data-card="item.id"
     @pointerdown="start" @pointermove="moving" @pointercancel="cancelHold" @pointerup="cancelHold"
     @touchmove="held && editing && selected && $event.cancelable && $event.preventDefault()" @contextmenu.prevent @click="activate">
 
@@ -184,6 +184,16 @@ function input(event:Event,field:Adjustment,commit=false) {
 .lamp.on {
   background: #ffffff;
   box-shadow: 0 3px 14px rgba(0, 0, 0, 0.045);
+}
+
+.lamp.elevated {
+  border-radius: 18px;
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+}
+
+.lamp.elevated.on {
+  box-shadow: 0 4px 16px rgba(0, 196, 140, 0.1), 0 2px 10px rgba(0, 0, 0, 0.04);
 }
 
 .lamp.editing {

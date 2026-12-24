@@ -2,7 +2,7 @@
 
 ## HA 账号个性化 v1
 
-- 栖光通过 HA WebSocket 的 `auth/current_user` 识别当前用户。每个 HA 用户独立保存 `qiguang_v1_cards`（首页布局）、`qiguang_v1_lamps`（灯光布局）、`qiguang_v1_rooms`（房间合并）、`qiguang_v1_platforms`（额外品牌）。数据结构沿用下方旧版本说明。不同入口连接同一台 HA 的同一账号时共享设置。授权令牌、记住设备、中枢地址、设备状态均不写入这些偏好。
+- 栖光通过 HA WebSocket 的 `auth/current_user` 识别当前用户。每个 HA 用户独立保存 `qiguang_v1_cards`（首页布局，含 `sizes`、`order` 与可选的首页隐藏卡片列表 `hidden`）、`qiguang_v1_lamps`（灯光布局）、`qiguang_v1_rooms`（房间合并）、`qiguang_v1_platforms`（额外品牌）。数据结构沿用下方旧版本说明。`hidden` 仅控制全屋首页是否显示对应聚合卡（`__lighting__`、`__switches__`、`__presence__`、`__plugs__`）或设备卡，不影响设备在各自房间页中的展示。不同入口连接同一台 HA 的同一账号时共享设置。授权令牌、记住设备、中枢地址、设备状态均不写入这些偏好。
 - 使用 `frontend/subscribe_user_data` 获取初值与变更，不支持订阅时使用 `frontend/get_user_data`。重连、切回前台时重新拉取。显式保存后按类别串行调用 `frontend/set_user_data`，同一类别以最后一次写入为准。编辑中的卡片草稿独立，取消时显示最新同步值。合并房间的空数组表示已全部解除，未配置时在本地推断默认分组。
 - 浏览器 localStorage 缓存键为 `smart-home:account:v1:<中枢地址>:<HA 用户 ID>:<类别>`，包含 `value` 和 `pending`。登录后按账号读取，退出清空内存并保留各自缓存。写入失败时保留待提交的本地值，自动重试，已确认的缓存以 HA 为准。未同步前清除浏览器数据会丢失待提交修改。共享浏览器上的本地缓存没有加密。
 - 旧配置不含用户 ID。首次识别账号时用 `smart-home:migrated:v1:<页面路径>:<中枢地址>` 记录归属，只有这个账号可导入当前浏览器的旧配置。HA 已有值优先，包括空数组。仅在 HA 对应类别为空且本地有有效旧数据时迁移。旧键保留用于回退，新版不再写入。不同设备旧布局有差异时，先成功迁移的该类设置优先。

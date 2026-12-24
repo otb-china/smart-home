@@ -3,5 +3,5 @@ command_line:
       name: Qiguang Miot Link
       unique_id: qiguang_miot_link
       command: "python3 /config/qiguang_miot.py"
-      scan_interval: 30
+      scan_interval: 300
       command_timeout: 12

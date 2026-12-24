@@ -1,14 +1,19 @@
 <script setup lang="ts">
-import {computed,ref,watch} from 'vue'
+import {computed,onBeforeUnmount,ref,watch} from 'vue'
 import {usingLan} from './haRoute'
-import {status,home,miotLink} from './home'
-import {Cloud,Radio,WifiOff} from 'lucide-vue-next'
+import {status,home,miotLink,syncing,manualSync} from './home'
+import {Cloud,Radio,WifiOff,RefreshCw,Check} from 'lucide-vue-next'
 
 const fallback=ref('unknown')
+const probing=ref(false)
+const syncedHint=ref(false)
+let hintTimer:number|undefined
 const local=home==='http://homeassistant.local:8123'
 const remote=computed(()=>!usingLan.value && home==='https://ha.otblab.cc')
 const probe=computed(()=>import.meta.env.DEV && local && !miotLink.value && status.value==='已连接')
 const link=computed(()=>miotLink.value ?? fallback.value)
+const online=computed(()=>status.value==='已连接')
+const busy=computed(()=>syncing.value || probing.value)
 const label=computed(()=>{
   if(status.value!=='已连接') return status.value
   const route=remote.value?'远程':local || usingLan.value?'本地':'已连接'
@@ -27,9 +32,10 @@ const tone=computed(()=>{
 })
 let request:AbortController|undefined
 
-async function refresh() {
+async function refreshLink() {
   request?.abort()
   const controller=request=new AbortController()
+  probing.value=true
   const timeout=window.setTimeout(()=>controller.abort(),10000)
   try {
     const response=await fetch('/__smart_home/network',{cache:'no-store',signal:controller.signal})
@@ -41,34 +47,59 @@ async function refresh() {
     if(request===controller) fallback.value='unknown'
   } finally {
     window.clearTimeout(timeout)
+    if(request===controller) probing.value=false
   }
 }
+
+async function triggerSync() {
+  if(!online.value || busy.value) return
+  window.clearTimeout(hintTimer)
+  syncedHint.value=false
+  const tasks:Promise<unknown>[]=[manualSync()]
+  if(probe.value) tasks.push(refreshLink())
+  await Promise.all(tasks)
+  if(online.value) {
+    syncedHint.value=true
+    hintTimer=window.setTimeout(()=>{syncedHint.value=false},1400)
+  }
+}
+
+// Only probe once on connect; subsequent updates are triggered manually or by HA entity push.
 watch(probe,(enabled,_,cleanup)=>{
   if(!enabled) return
-  function visible(){
-    if(!document.hidden) void refresh()
-  }
-  visible()
-  const timer=window.setInterval(visible,30000)
-  document.addEventListener('visibilitychange',visible)
+  void refreshLink()
   cleanup(()=>{
     request?.abort()
     request=undefined
+    probing.value=false
     fallback.value='unknown'
-    window.clearInterval(timer)
-    document.removeEventListener('visibilitychange',visible)
   })
 },{immediate:true})
+
+onBeforeUnmount(()=>window.clearTimeout(hintTimer))
 </script>
 
 <template>
-  <span role="status" class="connection" :class="tone">
+  <button
+    type="button"
+    role="status"
+    class="connection"
+    :class="[tone,{interactive:online}]"
+    :disabled="!online || busy"
+    :aria-label="online ? label+'，点击手动同步信息' : label"
+    :title="online ? '点击手动同步设备与链路信息' : label"
+    @click="triggerSync"
+  >
     <span class="dot" aria-hidden="true"></span>
     <WifiOff v-if="tone==='offline'" :size="14" :stroke-width="2.1"/>
     <Cloud v-else-if="remote || link==='cloud'" :size="14" :stroke-width="2.1"/>
     <Radio v-else :size="14" :stroke-width="2.1"/>
-    <span class="text">{{label}}</span>
-  </span>
+    <span class="text">{{busy ? '同步中…' : label}}</span>
+    <span v-if="online" class="sync-action" :class="{done:syncedHint}" aria-hidden="true">
+      <Check v-if="syncedHint && !busy" :size="12" :stroke-width="2.6"/>
+      <RefreshCw v-else :size="12" :stroke-width="2.2" :class="{spinning:busy}"/>
+    </span>
+  </button>
 </template>
 
 <style scoped>
@@ -79,13 +110,30 @@ watch(probe,(enabled,_,cleanup)=>{
   font-size: 12px;
   font-weight: 500;
   line-height: 1;
-  padding: 6px 10px 6px 8px;
+  padding: 5px 6px 5px 9px;
   border-radius: var(--radius-pill);
   background: rgba(255, 255, 255, 0.62);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
   color: var(--ink-secondary);
   white-space: nowrap;
+}
+
+.connection:not(.interactive) {
+  padding-right: 10px;
+}
+
+.connection:disabled {
+  opacity: 1;
+}
+
+.connection.offline:disabled,
+.connection.pending:disabled {
+  opacity: 0.85;
+}
+
+.connection.interactive:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.86);
 }
 
 .dot {
@@ -134,6 +182,27 @@ watch(probe,(enabled,_,cleanup)=>{
   letter-spacing: 0.01em;
 }
 
+.sync-action {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  margin-left: 2px;
+  border-radius: 50%;
+  background: rgba(14, 59, 64, 0.07);
+  color: currentColor;
+  flex: none;
+  transition: background-color 160ms ease;
+}
+
+.sync-action.done {
+  background: rgba(13, 122, 100, 0.14);
+}
+
+.spinning {
+  animation: spin 0.9s linear infinite;
+}
+
 @keyframes pulse {
   0%, 100% {
     opacity: 1;
@@ -142,6 +211,12 @@ watch(probe,(enabled,_,cleanup)=>{
   50% {
     opacity: 0.4;
     transform: scale(0.75);
+  }
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
   }
 }
 </style>

@@ -123,7 +123,7 @@ onBeforeUnmount(cancelOverviewHold)
       <component :is="switches || plugs?Power:Lightbulb" :size="cardSize==='mini'?15:18" :fill="!switches && !plugs && active?'currentColor':'none'" :stroke-width="2"/>
     </button>
 
-    <div v-if="cardSize==='wide'" class="strip room-strip" @click.stop>
+    <div v-if="cardSize==='wide' && !presence" class="strip room-strip" @click.stop>
       <button
         v-for="g in groups"
         :key="g.id"
@@ -247,6 +247,34 @@ onBeforeUnmount(cancelOverviewHold)
 
 .plate-icon.active .plate-key:first-child i {
   background: #3b82f6;
+}
+
+.overview.presence.wide .icon-tile {
+  top: 50%;
+  left: 13px;
+  transform: translateY(-50%);
+  width: 36px;
+  height: 36px;
+}
+
+.overview.presence.wide .entry-copy {
+  left: 60px;
+  right: 54px;
+  top: 50%;
+  transform: translateY(-50%);
+}
+
+.overview.presence.wide .more-badge,
+.overview.presence.wide .overview-tick {
+  top: 50%;
+  transform: translateY(-50%);
+}
+
+.overview.presence.square .entry-copy small {
+  white-space: normal;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
 }
 
 .overview.mini .fixture-icon,

@@ -4,8 +4,8 @@ import {home} from './hub'
 import type {Group,Source} from './rooms'
 
 export type Size='wide'|'square'|'mini'
-type Layout={sizes:Record<string,Size>,order:string[]}
-type Lamps=Layout & {rooms:Record<string,string>,custom:Record<string,string>}
+type Layout={sizes:Record<string,Size>,order:string[],hidden?:string[]}
+type Lamps={sizes:Record<string,Size>,order:string[],rooms:Record<string,string>,custom:Record<string,string>}
 type Values={cards:Layout,lamps:Lamps,rooms:Group[]|null,platforms:string[]}
 type Section=keyof Values
 const legacy={
@@ -31,14 +31,16 @@ function valid(k:Section,data:unknown):boolean{
     Array.isArray(g.members) && g.members.length>=2 && g.members.every((m:Source)=>
       typeof m?.key==='string' && typeof m.name==='string' && typeof m.brand==='string'))
   if(!data || typeof data!=='object') return false
-  const d=data as Lamps
+  const d=data as Layout & Lamps
   const record=(v:unknown)=>!!v && typeof v==='object' && !Array.isArray(v)
   const id=(s:unknown)=>typeof s==='string' && !!s && (k==='cards'||s.startsWith('light.'))
   return Array.isArray(d.order) && d.order.every(id) && record(d.sizes) &&
     Object.entries(d.sizes).every(([key,v])=>id(key) && ['wide','square','mini'].includes(v)) &&
-    (k==='cards'||(record(d.rooms) && record(d.custom) &&
-      Object.entries(d.rooms).every(([key,v])=>id(key) && typeof v==='string') &&
-      Object.entries(d.custom).every(([key,v])=>key.startsWith('custom:') && typeof v==='string')))
+    (k==='cards'
+      ? (d.hidden===undefined || (Array.isArray(d.hidden) && d.hidden.every(id)))
+      : (record(d.rooms) && record(d.custom) &&
+        Object.entries(d.rooms).every(([key,v])=>id(key) && typeof v==='string') &&
+        Object.entries(d.custom).every(([key,v])=>key.startsWith('custom:') && typeof v==='string')))
 }
 function read(key:string){
   try {return JSON.parse(localStorage.getItem(key) ?? 'null')}
@@ -221,5 +223,12 @@ export function useLayout<K extends 'cards'|'lamps'>(k:K){
     if(save && draft.value && JSON.stringify(draft.value)!==initial) savePreference(k,draft.value)
     draft.value=undefined
   }
-  return {layout,begin,finish}
+  function patch(updater:(next:Values[K])=>void){
+    if(!session) return false
+    const next=JSON.parse(JSON.stringify(values.value[k])) as Values[K]
+    updater(next)
+    if(JSON.stringify(next)!==JSON.stringify(values.value[k])) savePreference(k,next)
+    return true
+  }
+  return {layout,begin,finish,patch}
 }

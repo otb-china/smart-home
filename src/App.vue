@@ -3,21 +3,22 @@ import {ref,computed,watch,nextTick,onMounted,onBeforeUnmount} from 'vue'
 import {accountName,preferenceWarning,syncLabel} from './preferences'
 import NetworkBadge from './NetworkBadge.vue'
 import RoomManager from "./RoomManager.vue"
+import HomeDisplayManager, {type AggregateOption, type DeviceDisplayOption} from './HomeDisplayManager.vue'
 import {useRooms} from "./rooms"
 import Lighting from "./Lighting.vue"
 import LightCard from './LightCard.vue'
 import DeviceCard from './DeviceCard.vue'
 import OverviewCard from './OverviewCard.vue'
-import Switches from './Switches.vue'
+import Switches, {type WirelessSwitch} from './Switches.vue'
 import WallSwitch from './WallSwitch.vue'
 import {useCardLayout,PLUGS_CARD_ID,PRESENCE_CARD_ID,SWITCHES_CARD_ID,LIGHTING_CARD_ID,type Size} from './cardLayout'
 import logo from './assets/qiguang.png'
 import {
-  PlugZap, Radar, Combine, LogOut, ChevronRight, Power, ChevronDown,
+  PlugZap, Radar, Radio, Combine, LogOut, ChevronRight, Power, ChevronDown,
   Bot, CloudSun, Sunrise, Sunset, Layers, LampDesk, Refrigerator,
   WashingMachine, Wind, Flame, Fan, AlertTriangle, Info, ExternalLink,
   RefreshCw, X, Check, ArrowLeftRight, CheckSquare, RotateCcw, ListRestart,
-  Sun, Thermometer
+  Sun, Thermometer, SlidersHorizontal, EyeOff
 } from 'lucide-vue-next'
 import {securePage,hubAddress} from './hub'
 import {home,cards,conditions,login,platforms,extras,showPlatform,logout,remember,hasSession,storageWarning,status,registryLoaded,syncOnReturn,syncError,subscriptionWarning,setPlugPower,toggle,adjustLight,notice,busy,type LightItem} from './home'
@@ -73,6 +74,10 @@ function selectRoom(id:string){
   }
 }
 const managing=ref(false)
+const managingDisplay=ref(false)
+/* Home & Room Cards Layout (wide / square / mini + hidden home cards + drag reorder & corner resize) */
+const {layout:cardLayout,begin:beginCardLayout,finish:finishCardLayout,patch:patchCardLayout}=useCardLayout()
+const hiddenHomeIds=computed(()=>new Set(cardLayout.value.hidden ?? []))
 const haierProfiles = [
   { name:'洗衣机', room:'干区', icon:WashingMachine, fields:['运行状态','剩余时间'] },
   { name:'干衣机', room:'干区', icon:Wind, fields:['运行状态','干燥程序'] },
@@ -85,6 +90,14 @@ const rawCards=computed(()=>cards.value.map(card=>{
   if(card.isPlug) return {...card,icon:PlugZap,highlights:[] as string[],
     plugStatus:online.value ? card.plug?.display ?? '电源未知' : '未知'}
   if(card.presence) return {...card,icon:Radar,active:card.presence==='有人',highlights:[] as string[]}
+  if(card.isWirelessSwitch){
+    const validItem=(match:(i:(typeof card.items)[number])=>boolean)=>
+      card.items.find(i=>match(i) && !['unknown','unavailable'].includes(i.value))
+    const battery=validItem(i=>i.battery || i.name.endsWith('电池电量'))
+    const mode=validItem(i=>i.name.endsWith('模式'))
+    const highlights=online.value ? [battery && '电量 '+battery.display,mode?.display].filter((v):v is string=>Boolean(v)) : []
+    return {...card,icon:Radio,highlights}
+  }
   if(card.brandKey==='ecovacs'){
     const vacuum=card.items.find(i=>i.id.startsWith('vacuum.'))
     const battery=card.items.find(i=>i.battery)
@@ -120,12 +133,46 @@ const rooms=computed(()=>{
 watch(rooms, available => {
   if (!available.has(room.value)) room.value = ''
 })
-const showLighting=computed(()=>!room.value && viewCards.value.some(c=>c.isLamp))
+const showLighting=computed(()=>!room.value && viewCards.value.some(c=>c.isLamp) && !hiddenHomeIds.value.has(LIGHTING_CARD_ID))
 const inLights=ref(false)
 watch(showLighting, visible=>{if(!visible) inLights.value=false})
 const wallCards=computed(()=>viewCards.value.filter(c=>c.rockers.length))
+const eventClock=new Intl.DateTimeFormat('zh-CN',{hour:'2-digit',minute:'2-digit',hour12:false})
+const wirelessSwitches=computed<WirelessSwitch[]>(()=>viewCards.value.filter(c=>c.isWirelessSwitch).map(card=>{
+  const validItem=(match:(i:(typeof card.items)[number])=>boolean)=>
+    card.items.find(i=>match(i) && !['unknown','unavailable'].includes(i.value))
+  const batteryItem=online.value ? validItem(i=>i.battery || i.name.endsWith('电池电量')) : undefined
+  const batteryNum=batteryItem ? Number.parseFloat(batteryItem.value) : NaN
+  const lowItem=online.value ? validItem(i=>i.name.endsWith('电量低')) : undefined
+  const lowBattery=(Number.isFinite(batteryNum) && batteryNum<=20) || lowItem?.value==='on'
+  const mode=online.value ? validItem(i=>i.name.endsWith('模式'))?.display : undefined
+  let latest:{label:string,time:number}|undefined
+  if(online.value){
+    for(const item of card.items){
+      if(!item.id.startsWith('event.') || ['unknown','unavailable'].includes(item.value)) continue
+      const action=item.name.match(/(单击|双击|长按|三击)$/)?.[1]
+      const ts=Date.parse(item.value)
+      if(action && Number.isFinite(ts) && (!latest || ts>latest.time)) latest={label:action,time:ts}
+    }
+  }
+  const roomLabel=rooms.value.get(card.roomKey) || card.room
+  const details=[
+    roomLabel,
+    mode,
+    latest ? '最近 '+latest.label+' '+eventClock.format(latest.time) : ''
+  ].filter(Boolean).join(' · ')
+  return {
+    id:card.id,
+    name:card.name,
+    room:roomLabel,
+    battery:batteryItem?.display,
+    lowBattery,
+    details:details || card.brand
+  }
+}))
+const showSwitches=computed(()=>!room.value && (wallCards.value.length>0 || wirelessSwitches.value.length>0) && !hiddenHomeIds.value.has(SWITCHES_CARD_ID))
 const inSwitches=ref(false)
-watch(wallCards, list=>{if(!list.length) inSwitches.value=false})
+watch(showSwitches, visible=>{if(!visible) inSwitches.value=false})
 const inPresence=ref(false)
 const sensors=computed(()=>{
   const list=viewCards.value.filter(c=>c.presence)
@@ -144,17 +191,23 @@ const sensors=computed(()=>{
     return {id:card.id,name:card.name,label,state,active,disabled:false,details}
   }).sort((a,b)=>rank(b)-rank(a))
 })
-watch(sensors,list=>{if(!list.length) inPresence.value=false})
+const showPresence=computed(()=>!room.value && sensors.value.length>0 && !hiddenHomeIds.value.has(PRESENCE_CARD_ID))
+watch(showPresence,visible=>{if(!visible) inPresence.value=false})
 const occupied=computed(()=>sensors.value.filter(s=>s.active).length)
 const presenceSummary=computed(()=>{
+  const activeLabels=sensors.value.filter(s=>s.active).map(s=>s.label)
   const unknown=sensors.value.filter(s=>!s.active && s.state!=='无人').length
   if(!online.value) return '连接中断，状态未知'
-  if(!unknown && !occupied.value) return '未检测到有人'
-  return [occupied.value && occupied.value+' 处有人',unknown && unknown+' 处状态未知'].filter(Boolean).join(' · ')
+  if(!unknown && !activeLabels.length) return '未检测到有人'
+  return [
+    activeLabels.length ? activeLabels.join('、')+' 有人' : '',
+    unknown ? unknown+' 处状态未知' : ''
+  ].filter(Boolean).join(' · ')
 })
 const inPlugs=ref(false)
 const plugs=computed(()=>viewCards.value.filter(c=>c.isPlug))
-watch(plugs,list=>{if(!list.length) inPlugs.value=false})
+const showPlugs=computed(()=>!room.value && plugs.value.length>0 && !hiddenHomeIds.value.has(PLUGS_CARD_ID))
+watch(showPlugs,visible=>{if(!visible) inPlugs.value=false})
 function plugGroup(id:string,name:string,list:typeof plugs.value){
   const on=list.filter(c=>c.active).length
   const available=online.value?list.filter(c=>c.plug?.toggle).length:0
@@ -172,10 +225,41 @@ function powerPlugs(id:string){
   if(group && !group.disabled && !cardEditing.value)
     void setPlugPower(group.list.map(c=>c.id),group.active?'off':'on')
 }
-const shown=computed(()=>viewCards.value.filter(c=>room.value ? room.value===c.roomKey : !c.isLamp && !c.rockers.length && !c.presence && !c.isPlug))
+const homeDeviceCards=computed(()=>viewCards.value.filter(c=>!c.isLamp && !c.rockers.length && !c.isWirelessSwitch && !c.presence && !c.isPlug))
+const shown=computed(()=>room.value ? viewCards.value.filter(c=>room.value===c.roomKey) : homeDeviceCards.value)
 
-/* Home & Room Cards Layout (wide / square / mini + drag reorder & corner resize) */
-const {layout:cardLayout,begin:beginCardLayout,finish:finishCardLayout}=useCardLayout()
+const lampCount=computed(()=>viewCards.value.reduce((total,c)=>total+c.items.filter(i=>i.light).length,0))
+const aggregateOptions=computed<AggregateOption[]>(()=>[
+  {id:LIGHTING_CARD_ID,name:'灯光聚合',kind:'lighting',count:lampCount.value,unit:'盏灯',visible:!hiddenHomeIds.value.has(LIGHTING_CARD_ID)},
+  {
+    id:SWITCHES_CARD_ID,
+    name:'开关聚合',
+    kind:'switches',
+    count:wallCards.value.length+wirelessSwitches.value.length,
+    unit:wirelessSwitches.value.length ? `个开关（含 ${wirelessSwitches.value.length} 个无线）` : '个面板',
+    visible:!hiddenHomeIds.value.has(SWITCHES_CARD_ID)
+  },
+  {id:PRESENCE_CARD_ID,name:'人在传感器',kind:'presence',count:sensors.value.length,unit:'台',visible:!hiddenHomeIds.value.has(PRESENCE_CARD_ID)},
+  {id:PLUGS_CARD_ID,name:'智能插座',kind:'plugs',count:plugs.value.length,unit:'台',visible:!hiddenHomeIds.value.has(PLUGS_CARD_ID)}
+])
+const homeDeviceOptions=computed<DeviceDisplayOption[]>(()=>homeDeviceCards.value.map(c=>({
+  id:c.id,name:c.name,room:c.room,brand:c.brand,icon:c.icon,visible:!hiddenHomeIds.value.has(c.id)
+})))
+const hiddenHomeCount=computed(()=>
+  aggregateOptions.value.filter(a=>!a.visible).length + homeDeviceOptions.value.filter(d=>!d.visible).length
+)
+function setHomeCardVisible(id:string,visible:boolean){
+  patchCardLayout(next=>{
+    const set=new Set(next.hidden ?? [])
+    if(visible) set.delete(id)
+    else set.add(id)
+    if(set.size) next.hidden=[...set]
+    else delete next.hidden
+  })
+}
+function restoreAllHomeCards(){
+  patchCardLayout(next=>{delete next.hidden})
+}
 
 type GridEntry =
   | {kind:'plugs', id:string}
@@ -188,10 +272,11 @@ type GridEntry =
 const homeEntries=computed<GridEntry[]>(()=>{
   const list:GridEntry[]=[]
   if(showLighting.value) list.push({kind:'lighting',id:LIGHTING_CARD_ID})
-  if(!room.value && wallCards.value.length) list.push({kind:'switches',id:SWITCHES_CARD_ID})
-  if(!room.value && sensors.value.length) list.push({kind:'presence',id:PRESENCE_CARD_ID})
-  if(!room.value && plugs.value.length) list.push({kind:'plugs',id:PLUGS_CARD_ID})
+  if(showSwitches.value) list.push({kind:'switches',id:SWITCHES_CARD_ID})
+  if(showPresence.value) list.push({kind:'presence',id:PRESENCE_CARD_ID})
+  if(showPlugs.value) list.push({kind:'plugs',id:PLUGS_CARD_ID})
   for(const card of shown.value){
+    if(!room.value && hiddenHomeIds.value.has(card.id)) continue
     if(card.isLamp){
       const lightItems=card.items.filter((i):i is LightItem=>!!i.light)
       for(const item of lightItems){
@@ -217,6 +302,7 @@ function cardSizeOf(entry:GridEntry):Size{
   if(saved) return saved
   if(entry.kind!=='device' && entry.kind!=='lamp') return 'wide'
   if(entry.kind==='lamp') return entry.item.light.dimmable || entry.item.light.temperature ? 'wide' : 'square'
+  if(entry.card.isWirelessSwitch) return 'square'
   return entry.card.rockers.length || entry.card.highlights.length>0 ? 'wide' : 'square'
 }
 
@@ -310,6 +396,14 @@ function applyCardSize(value?:Size){
   cardSizeSheet.value=false
 }
 
+function removeSelectedFromHome(){
+  if(room.value || !chosenCardIds.value.length) return
+  const next=new Set(cardLayout.value.hidden ?? [])
+  for(const id of chosenCardIds.value) next.add(id)
+  cardLayout.value.hidden=[...next]
+  cardSelected.value.clear()
+}
+
 function resetCardOrder(){
   cardLayout.value.order=[]
 }
@@ -383,8 +477,9 @@ function moveCardDrag(event:PointerEvent){
   cardLastY=event.clientY
   const width=d.resize ? Math.max(d.col,Math.min(d.col*2+CARD_GAP,d.rect.width+dx)) : d.rect.width
   const left=d.resize ? Math.min(d.rect.left,d.right-width) : d.rect.left+dx
+  const wideHeight=d.id===PRESENCE_CARD_ID ? CARD_ROW_H : CARD_FULL_H
   const height=d.resize
-    ? (width>d.col*1.5 ? CARD_FULL_H : Math.max(CARD_ROW_H,Math.min(CARD_FULL_H,d.rect.height+dy)))
+    ? (width>d.col*1.5 ? wideHeight : Math.max(CARD_ROW_H,Math.min(CARD_FULL_H,d.rect.height+dy)))
     : d.rect.height
   if(d.resize) previewCardSize.value=width>d.col*1.5 ? 'wide' : height<(CARD_ROW_H+CARD_FULL_H)/2 ? 'mini' : 'square'
   else reorderCards(d)
@@ -432,6 +527,7 @@ function onEscape(event:KeyboardEvent){
   if(inPlugs.value){ inPlugs.value=false; return }
   if(inPresence.value){ inPresence.value=false; return }
   if(inSwitches.value){ inSwitches.value=false; return }
+  if(managingDisplay.value){ managingDisplay.value=false; return }
   if(cardEditing.value){ finishCardEdit(false) }
 }
 
@@ -456,7 +552,7 @@ watch(hasSession, active=>{
   if(active) return
   if(cardEditing.value) finishCardEdit(false)
   closeDetail()
-  managing.value=brandsOpen.value=inPlugs.value=inPresence.value=inSwitches.value=inLights.value=false
+  managing.value=managingDisplay.value=brandsOpen.value=inPlugs.value=inPresence.value=inSwitches.value=inLights.value=false
   tab.value='home'
   room.value=''
   homeScroll=0
@@ -583,6 +679,15 @@ function choose(event:Event,id:string,current:string) {
     <!-- Profile / Me tab -->
     <div v-if="tab==='me'" class="me-view">
       <RoomManager v-if="managing" :groups="groups" :sources="sources" @save="save" @back="managing=false"/>
+      <HomeDisplayManager
+        v-else-if="managingDisplay"
+        :aggregates="aggregateOptions"
+        :devices="homeDeviceOptions"
+        :disabled="!online || !accountName"
+        @toggle="setHomeCardVisible"
+        @restore-all="restoreAllHomeCards"
+        @back="managingDisplay=false"
+      />
       <template v-else>
         <section class="hero-card house-hero">
           <div class="hero-glow" aria-hidden="true"></div>
@@ -653,6 +758,13 @@ function choose(event:Event,id:string,current:string) {
             </div>
           </div>
 
+          <button class="setting-row" :disabled="!online || !accountName" @click="managingDisplay=true">
+            <span class="setting-icon"><SlidersHorizontal :size="19"/></span>
+            <span class="setting-title">首页展示</span>
+            <span class="setting-meta">{{hiddenHomeCount ? '已隐藏 '+hiddenHomeCount+' 项' : '全部展示'}}</span>
+            <ChevronRight :size="18" class="chevron"/>
+          </button>
+
           <button class="setting-row" :disabled="!online || !accountName" @click="managing=true">
             <span class="setting-icon"><Combine :size="19"/></span>
             <span class="setting-title">合并房间</span>
@@ -700,10 +812,24 @@ function choose(event:Event,id:string,current:string) {
         </article>
 
         <article v-if="online && registryLoaded && !homeEntries.length && !syncError" class="empty-state">
-          <span class="empty-badge"><Layers :size="30"/></span>
-          <h3>暂未找到设备</h3>
-          <p>请前往品牌管理确认已勾选需要展示的设备集成。</p>
-          <button class="btn-primary" @click="switchTab('me'); brandsOpen=true">前往品牌管理</button>
+          <template v-if="!room && viewCards.length">
+            <span class="empty-badge"><EyeOff :size="28"/></span>
+            <h3>{{cardEditing ? '已移出所有首页卡片' : '首页卡片已全部隐藏'}}</h3>
+            <p v-if="cardEditing">点击右上角对勾保存更改，或点击左上角取消还原。</p>
+            <template v-else>
+              <p>所有设备仍完整保留在各自房间中，可随时重新开启聚合卡片或设备展示。</p>
+              <div class="empty-actions">
+                <button class="btn-primary" :disabled="!accountName" @click="switchTab('me'); managingDisplay=true">设置首页展示</button>
+                <button class="btn-secondary" :disabled="!accountName" @click="restoreAllHomeCards">恢复全部展示</button>
+              </div>
+            </template>
+          </template>
+          <template v-else>
+            <span class="empty-badge"><Layers :size="30"/></span>
+            <h3>暂未找到设备</h3>
+            <p>请前往品牌管理确认已勾选需要展示的设备集成。</p>
+            <button class="btn-primary" @click="switchTab('me'); brandsOpen=true">前往品牌管理</button>
+          </template>
         </article>
       </template>
 
@@ -737,6 +863,7 @@ function choose(event:Event,id:string,current:string) {
               v-model:opened="inSwitches"
               @detail="openDeviceDetail($event)"
               :cards="wallCards"
+              :wireless="wirelessSwitches"
               :detail-open="!!detailCard"
               :rooms="rooms"
               :card-size="draggingCardId===entry.id && previewCardSize ? previewCardSize : cardSizeOf(entry)"
@@ -751,7 +878,7 @@ function choose(event:Event,id:string,current:string) {
           <div
             v-else-if="entry.kind==='presence' && !inLights"
             class="home-slot"
-            :class="[cardSizeOf(entry),{moving:draggingCardId===entry.id}]"
+            :class="[cardSizeOf(entry),{'compact-wide':cardSizeOf(entry)==='wide', moving:draggingCardId===entry.id}]"
           >
             <OverviewCard presence :id="entry.id" title="人在传感器"
               :summary="presenceSummary" :active="!!occupied" :disabled="false" :groups="sensors"
@@ -829,6 +956,9 @@ function choose(event:Event,id:string,current:string) {
       <button :disabled="!chosenCardIds.length" @click="cardSizeSheet=true">
         <ArrowLeftRight :size="20" :stroke-width="1.8"/><span>切换大小</span>
       </button>
+      <button v-if="!room" class="tool-danger" :disabled="!chosenCardIds.length" @click="removeSelectedFromHome">
+        <EyeOff :size="20" :stroke-width="1.8"/><span>移出首页</span>
+      </button>
       <button @click="toggleSelectAllCards">
         <CheckSquare :size="20" :stroke-width="1.8"/><span>{{chosenCardIds.length===visibleIds.length && visibleIds.length ? '取消全选' : '全选'}}</span>
       </button>
@@ -841,7 +971,7 @@ function choose(event:Event,id:string,current:string) {
     </div>
 
     <!-- Floating Mi-Home style Tabbar -->
-    <nav v-else-if="!managing && !inLights" class="tabbar" :data-tab="tab" aria-label="主导航">
+    <nav v-else-if="!managing && !managingDisplay && !inLights" class="tabbar" :data-tab="tab" aria-label="主导航">
       <span class="tab-slider" aria-hidden="true"></span>
       <button class="tab-btn" :aria-current="tab==='home'?'page':undefined" @click="switchTab('home')">
         <svg class="tab-glyph" viewBox="0 0 24 24" fill="none" aria-hidden="true">
@@ -1973,6 +2103,13 @@ button.setting-row:hover:not(:disabled) {
   color: var(--ink-secondary);
 }
 
+.empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+}
+
 /* Unified 2-col (4-col wide) Free-size Cards Grid */
 .home-grid {
   display: grid;
@@ -1997,7 +2134,8 @@ button.setting-row:hover:not(:disabled) {
   grid-column: span 2;
 }
 
-.home-slot.mini {
+.home-slot.mini,
+.home-slot.compact-wide {
   grid-row: span 1;
 }
 
@@ -2036,16 +2174,20 @@ button.setting-row:hover:not(:disabled) {
 }
 
 .card-tools button {
+  flex: 1;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 4px;
-  width: 25%;
-  max-width: 120px;
+  max-width: 112px;
   padding: 4px 0;
   color: #1a1a1a;
   font-size: 11px;
   font-weight: 500;
+}
+
+.card-tools .tool-danger {
+  color: var(--danger-text);
 }
 
 /* Floating Mi-Home Style Bottom Tabbar */

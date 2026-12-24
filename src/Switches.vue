@@ -1,13 +1,23 @@
 <script setup lang="ts">
 import {computed,ref,watch} from 'vue'
-import {ArrowLeft,ChevronRight,Power} from 'lucide-vue-next'
+import {ArrowLeft,ChevronRight,Power,Radio} from 'lucide-vue-next'
 import OverviewCard from './OverviewCard.vue'
 import {SWITCHES_CARD_ID,type Size} from './cardLayout'
 import {busy,notice,status,setWallGroupPower,toggle,type Rocker} from './home'
 
 type Wall={id:string,name:string,room:string,roomKey:string,rockers:Rocker[]}
+export type WirelessSwitch={
+  id:string
+  name:string
+  room:string
+  battery?:string
+  lowBattery?:boolean
+  details:string
+}
+
 const props=defineProps<{
   cards:Wall[]
+  wireless:WirelessSwitch[]
   rooms:Map<string,string>
   detailOpen:boolean
   cardSize:Size
@@ -27,6 +37,7 @@ const panel=ref<HTMLElement>()
 const compact=ref(false)
 watch(opened,()=>{compact.value=false})
 const sections=new Map<string,Element>()
+const WIRELESS_SECTION='__wireless__'
 function setSection(id:string,el:unknown){
   if(el instanceof Element) sections.set(id,el)
   else sections.delete(id)
@@ -51,7 +62,13 @@ function group(cards:Wall[],id:string,name:string){
   const label=names.some(n=>n!==name && (n===suffix || n.endsWith(' '+suffix)))?name:suffix
   return {id,name,label,cards,summary,active:on>0,disabled:locked.value || !available.length}
 }
-const all=computed(()=>group(props.cards,'','全屋'))
+const all=computed(()=>{
+  const base=group(props.cards,'','全屋')
+  if(!props.cards.length && props.wireless.length){
+    return {...base,summary:props.wireless.length+' 个无线开关 · 只读'}
+  }
+  return base
+})
 const groups=computed(()=>{
   const map=new Map<string,Wall[]>()
   for(const card of props.cards){
@@ -61,6 +78,12 @@ const groups=computed(()=>{
   }
   return Array.from(map,([id,list])=>group(list,id,props.rooms.get(id) ?? list[0]!.room))
 })
+const lowBatteryCount=computed(()=>props.wireless.filter(w=>w.lowBattery).length)
+const wirelessSummary=computed(()=>[
+  props.wireless.length+' 台 · 只读',
+  lowBatteryCount.value ? lowBatteryCount.value+' 台低电量' : ''
+].filter(Boolean).join(' · '))
+const showAnchor=computed(()=>groups.value.length + (props.wireless.length ? 1 : 0) > 1)
 function power(id:string){
   const g=id?groups.value.find(g=>g.id===id):all.value
   if(!g || g.disabled || props.cardEditing) return
@@ -101,6 +124,7 @@ function power(id:string){
             <small :class="{lit:all.active}">{{all.summary}}</small>
           </div>
           <button
+            v-if="cards.length"
             class="power master-power"
             :class="{on:all.active}"
             :disabled="all.disabled"
@@ -111,10 +135,13 @@ function power(id:string){
           </button>
         </div>
 
-        <div v-if="groups.length>1" class="anchor">
+        <div v-if="showAnchor" class="anchor">
           <div class="strip">
             <button v-for="g in groups" :key="g.id" class="anchor-pill" :class="{bright:g.active}" @click="jump(g.id)">
               {{g.label}}
+            </button>
+            <button v-if="wireless.length" class="anchor-pill" :class="{warn:lowBatteryCount>0}" @click="jump(WIRELESS_SECTION)">
+              无线开关
             </button>
           </div>
         </div>
@@ -166,6 +193,37 @@ function power(id:string){
                 </button>
               </div>
             </div>
+          </div>
+        </article>
+
+        <!-- Read-only Wireless Switches Section -->
+        <article v-if="wireless.length" class="zone wireless-zone" :ref="el=>setSection(WIRELESS_SECTION,el)">
+          <div class="room-head">
+            <div>
+              <b>无线开关</b>
+              <small :class="{warn:lowBatteryCount>0}">{{wirelessSummary}}</small>
+            </div>
+          </div>
+
+          <div class="wireless-card">
+            <button
+              v-for="w in wireless"
+              :key="w.id"
+              class="wireless-row"
+              @click="emit('detail',w.id)"
+            >
+              <span class="wireless-icon" :class="{low:w.lowBattery}" aria-hidden="true">
+                <Radio :size="18" :stroke-width="2"/>
+              </span>
+              <span class="wireless-copy">
+                <b>{{w.name}}</b>
+                <small>{{w.details}}</small>
+              </span>
+              <span v-if="w.battery" class="battery-pill" :class="{low:w.lowBattery}">
+                {{w.lowBattery ? '低电量 '+w.battery : w.battery}}
+              </span>
+              <ChevronRight :size="16" class="switch-arrow"/>
+            </button>
           </div>
         </article>
       </div>
@@ -257,6 +315,11 @@ small.lit {
   font-weight: 500;
 }
 
+small.warn {
+  color: #b4690e;
+  font-weight: 500;
+}
+
 .power {
   display: grid;
   place-items: center;
@@ -330,6 +393,10 @@ small.lit {
 
 .anchor-pill.bright::after {
   background: #3b82f6;
+}
+
+.anchor-pill.warn::after {
+  background: #f59e0b;
 }
 
 .anchor + .zone::before {
@@ -499,5 +566,80 @@ small.lit {
 
 .key-btn.wireless .key-state {
   color: #3b82f6;
+}
+
+/* Read-only Wireless Switches Card */
+.wireless-card {
+  background: #ffffff;
+  border-radius: 20px;
+  padding: 4px 14px;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.03);
+}
+
+.wireless-row {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  width: 100%;
+  padding: 12px 0;
+  text-align: left;
+}
+
+.wireless-row + .wireless-row {
+  border-top: 1px solid #f0f2f4;
+}
+
+.wireless-icon {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 12px;
+  background: #eef4fe;
+  color: #3b82f6;
+  flex: none;
+}
+
+.wireless-icon.low {
+  background: #fef5e7;
+  color: #c2780c;
+}
+
+.wireless-copy {
+  flex: 1;
+  min-width: 0;
+}
+
+.wireless-copy b {
+  display: block;
+  font-size: 15px;
+  font-weight: 600;
+  color: #1a1a1a;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wireless-copy small {
+  margin-top: 2px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.battery-pill {
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: #f2f4f6;
+  color: #55646b;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  flex: none;
+}
+
+.battery-pill.low {
+  background: #fef3dc;
+  color: #b4690e;
 }
 </style>

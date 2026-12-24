@@ -177,9 +177,16 @@ export const cards = computed(() => devices.value.flatMap(device => {
   const isPresence=!!occupancy || (first.platform==='xiaomi_home' &&
     [device.name,device.name_by_user].some(name=>name?.includes('人在传感器')))
   const presence=isPresence ? (status.value!=='已连接' ? '未知' : occupancy?.display ?? '未知') : undefined
-  return [{isPlug,plug,presence,id:device.id, name:device.name_by_user || device.name || device.model || '未命名设备',
-    rockers:items.filter(i=>i.rocker).sort((a,b)=>rockerOrder.indexOf(a.rocker!.label)-rockerOrder.indexOf(b.rocker!.label)),
-    isLamp:items.some(i=>i.light),
+  const rockers=items.filter(i=>i.rocker).sort((a,b)=>rockerOrder.indexOf(a.rocker!.label)-rockerOrder.indexOf(b.rocker!.label))
+  const isLamp=items.some(i=>i.light)
+  const isWirelessSwitch=first.platform==='xiaomi_home' && !isPlug && !isLamp && !isPresence && !rockers.length && (
+    ['remote','sensor_switch'].includes(kind ?? '') ||
+    items.some(i=>i.name.includes('开关传感器')) ||
+    [device.name,device.name_by_user].some(name=>name?.includes('无线开关'))
+  )
+  return [{isPlug,plug,presence,isWirelessSwitch,id:device.id, name:device.name_by_user || device.name || device.model || '未命名设备',
+    rockers,
+    isLamp,
     areaId:device.area_id || first.area_id,
     room:areas.value.find(a=>a.area_id === (device.area_id || first.area_id))?.name || '未分区',
     brandKey:first.platform, brand:platformNames.value.get(first.platform) || first.platform, items, active:isPlug ? status.value==='已连接' && plug?.value==='on' : items.some(i=>i.toggle && i.value==='on')}]
@@ -187,6 +194,9 @@ export const cards = computed(() => devices.value.flatMap(device => {
 export const syncError = ref('')
 export const subscriptionWarning = ref('')
 export const registryLoaded = ref(false)
+export const syncing = ref(false)
+export const lastSynced = ref(0)
+const SYNC_COOLDOWN = 5 * 60 * 1000
 let pendingSync: number | undefined
 let syncVersion = 0
 
@@ -206,19 +216,38 @@ function watchRegistries(c: Connection) {
   // The websocket client restores subscriptions on reconnect.
   for (const registry of ['device', 'entity', 'area']) {
     void c.subscribeEvents(() => scheduleSync(c), registry + '_registry_updated').catch(() => {
-      if (connection === c) subscriptionWarning.value = '部分设备变更无法实时接收，切回栖光时会自动同步。'
+      if (connection === c) subscriptionWarning.value = '部分设备变更无法实时接收，可点击右上角手动同步。'
     })
   }
 }
 
 export function syncOnReturn() {
-  if (document.visibilityState === 'visible' && connection && status.value==='已连接') {
-    scheduleSync(connection)
-    refreshPreferences(connection)
-  }
+  if (document.visibilityState !== 'visible' || !connection || status.value !== '已连接') return
+  const stale = !registryLoaded.value || !!syncError.value || Date.now() - lastSynced.value >= SYNC_COOLDOWN
+  if (!stale) return
+  scheduleSync(connection)
+  refreshPreferences(connection)
 }
 document.addEventListener('visibilitychange', syncOnReturn)
-window.addEventListener('focus', syncOnReturn)
+
+export async function manualSync() {
+  const c = connection
+  if (!c || status.value !== '已连接' || syncing.value) return
+  syncing.value = true
+  const start = performance.now()
+  try {
+    refreshPreferences(c)
+    const tasks: Promise<unknown>[] = [sync()]
+    if (states.value['sensor.qiguang_miot_link']) {
+      tasks.push(callService(c, 'homeassistant', 'update_entity', {}, {entity_id: 'sensor.qiguang_miot_link'}).catch(() => {}))
+    }
+    await Promise.all(tasks)
+  } finally {
+    const wait = Math.max(0, 350 - (performance.now() - start))
+    if (wait) await new Promise(resolve => window.setTimeout(resolve, wait))
+    syncing.value = false
+  }
+}
 
 async function sync() {
   const c = connection
@@ -231,9 +260,10 @@ async function sync() {
     if (version !== syncVersion) return
     ;[devices.value,entities.value,areas.value] = result
     registryLoaded.value = true
+    lastSynced.value = Date.now()
     syncError.value = ''
   } catch {
-    if (version === syncVersion) syncError.value = '读取设备列表失败，请检查权限，切回栖光时会自动重试。'
+    if (version === syncVersion) syncError.value = '读取设备列表失败，请检查权限，可点击右上角手动重试。'
   }
 }
 const hassUrl = home.replace(/\/$/, '')
@@ -283,6 +313,8 @@ function clearSession(remove = true) {
   connection = undefined
   old?.close()
   registryLoaded.value = false
+  lastSynced.value = 0
+  syncing.value = false
   devices.value = []
   entities.value = []
   areas.value = []

@@ -1,10 +1,13 @@
 <script setup lang="ts">
 import {ref,computed,watch} from 'vue'
+import NetworkBadge from './NetworkBadge.vue'
 import RoomManager from "./RoomManager.vue"
 import {useRooms} from "./rooms"
 import Lighting from "./Lighting.vue"
-import {House, Combine, RefreshCw, Power, ChevronDown, Radio, Layers, LampDesk, Refrigerator, WashingMachine, Wind, Flame, Fan} from 'lucide-vue-next'
+import logo from './assets/qiguang.png'
+import {Combine, RefreshCw, Power, ChevronDown, Radio, Layers, LampDesk, Refrigerator, WashingMachine, Wind, Flame, Fan} from 'lucide-vue-next'
 import {home,cards,login,logout,remember,hasSession,storageWarning,status,sync,syncError,subscriptionWarning,toggle,notice,busy} from './home'
+const localPreview=import.meta.env.DEV
 const room=ref('')
 const managing=ref(false)
 const haierProfiles = [
@@ -59,13 +62,14 @@ function choose(event:Event,id:string,current:string) {
 </script>
 <template>
 <main>
-  <header><strong><House/> 随手家</strong><span><Radio :size="16"/> {{status}}</span></header>
+  <header><strong><img :src="logo" alt="" width="36" height="36">栖光</strong><span><Radio :size="16"/> {{status}}</span></header>
+  <NetworkBadge v-if="localPreview"/>
   <p role="alert" v-if="warning && hasSession">{{warning}}</p>
   <RoomManager v-if="managing" :groups="groups" :sources="sources" @save="save" @back="managing=false"/>
   <template v-else>
   <template v-if="!inLights">
   <section>
-    <div class="art"><House :size="108" :stroke-width="1.2"/></div>
+    <div class="art"><img :src="logo" alt="" width="108" height="108"></div>
     <small>HOME ASSISTANT</small>
     <h1>我的家</h1>
     <p>米家 {{cards.filter(c=>c.brand==='米家').length}} 台　·　海尔智家 {{cards.filter(c=>c.brand==='海尔智家').length}} 台</p>
@@ -131,6 +135,7 @@ strong{font-size:21px}header span,small,p{color:#597075;font-size:14px}
 section{position:relative;isolation:isolate;overflow:hidden;margin:24px 0;border-radius:28px;padding:25px;background:linear-gradient(120deg,#12474e,#238578);color:white}
 section small{letter-spacing:2px;font-size:11px}section p,section small{color:#dbfaf2}
 .art{position:absolute;right:-8px;top:25px;padding:27px;border-radius:50%;background:#ffffff16;box-shadow:0 0 0 32px #ffffff0a,0 0 0 64px #ffffff08;z-index:-1;color:#ffffff50}
+.art img{display:block;filter:brightness(0) invert(1);opacity:.32}
 h1{margin:10px 0 0}h3{margin:14px 0 6px}p{line-height:1.65}
 button{font:inherit;cursor:pointer;border:0;padding:11px 17px;background:white;color:#14665a;border-radius:24px;white-space:nowrap}
 .actions{display:flex;gap:10px;flex-wrap:wrap}

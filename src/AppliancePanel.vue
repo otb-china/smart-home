@@ -4,6 +4,8 @@ import {
   X, Power, Play, Pause, Square, Minus, Plus, ChevronDown, Search,
   SkipBack, SkipForward, Volume2, VolumeX, ArrowUp, ArrowDown, Wind
 } from 'lucide-vue-next'
+import DeviceGlyph from './DeviceGlyph.vue'
+import type {DeviceGlyphKind} from './deviceGlyph'
 import {
   busy, status, toggle, pressButton, setNumberValue,
   controlClimate, controlWaterHeater, controlFan, controlHumidifier, controlCover, controlMedia,
@@ -12,7 +14,7 @@ import {
 } from './home'
 import {vSheetDismiss} from './sheetDismiss'
 
-type Card = (typeof cards.value)[number] & {icon: Component}
+type Card = (typeof cards.value)[number] & {icon: Component, glyph: DeviceGlyphKind}
 type Item = Card['items'][number]
 const props = defineProps<{card: Card}>()
 const emit = defineEmits<{close: []}>()
@@ -191,6 +193,10 @@ const previews = ref<Record<string, number>>({})
 function liveNum(id: string, fallback: number) {
   return previews.value[id] ?? fallback
 }
+function sliderRatio(val: number, min: number, max: number) {
+  if (max <= min) return 0
+  return Math.max(0, Math.min(1, (val - min) / (max - min)))
+}
 function onRangeInput(id: string, event: Event) {
   const val = Number((event.target as HTMLInputElement).value)
   if (Number.isFinite(val)) previews.value = {...previews.value, [id]: val}
@@ -270,8 +276,8 @@ const filteredItems = computed(() => {
 
       <!-- Header -->
       <div class="a-head">
-        <span class="a-icon" :class="{active: card.active}">
-          <component :is="card.icon" :size="20" :stroke-width="1.95"/>
+        <span class="a-icon">
+          <DeviceGlyph :kind="card.glyph" :active="card.active"/>
         </span>
         <div class="a-meta">
           <h3>{{card.name}}</h3>
@@ -323,17 +329,24 @@ const filteredItems = computed(() => {
               aria-label="降低温度"
               @click="controlClimate(climateItem.id, 'temperature', Math.max(climateItem.climate.minTemp, climateItem.climate.targetTemp - climateItem.climate.step))"
             ><Minus :size="16"/></button>
-            <input
-              class="range-input"
-              type="range"
-              :min="climateItem.climate.minTemp"
-              :max="climateItem.climate.maxTemp"
-              :step="climateItem.climate.step"
-              :value="liveNum(climateItem.id, climateItem.climate.targetTemp)"
-              :disabled="locked"
-              @input="onRangeInput(climateItem.id, $event)"
-              @change="controlClimate(climateItem.id, 'temperature', Number(($event.target as HTMLInputElement).value)); clearPreview(climateItem.id)"
-            >
+            <div class="pill-slider" :class="{disabled: locked}">
+              <div class="pill-track" :style="{'--ratio': String(sliderRatio(liveNum(climateItem.id, climateItem.climate.targetTemp), climateItem.climate.minTemp, climateItem.climate.maxTemp))}">
+                <div class="pill-fill"></div>
+                <div class="pill-thumb"></div>
+              </div>
+              <input
+                class="pill-native"
+                type="range"
+                :min="climateItem.climate.minTemp"
+                :max="climateItem.climate.maxTemp"
+                :step="climateItem.climate.step"
+                :value="liveNum(climateItem.id, climateItem.climate.targetTemp)"
+                :disabled="locked"
+                aria-label="目标温度"
+                @input="onRangeInput(climateItem.id, $event)"
+                @change="controlClimate(climateItem.id, 'temperature', Number(($event.target as HTMLInputElement).value)); clearPreview(climateItem.id)"
+              >
+            </div>
             <button
               type="button"
               class="step-btn"
@@ -422,17 +435,24 @@ const filteredItems = computed(() => {
               :disabled="locked || waterHeaterItem.waterHeater.targetTemp <= waterHeaterItem.waterHeater.minTemp"
               @click="controlWaterHeater(waterHeaterItem.id, 'temperature', Math.max(waterHeaterItem.waterHeater.minTemp, waterHeaterItem.waterHeater.targetTemp - 1))"
             ><Minus :size="16"/></button>
-            <input
-              class="range-input"
-              type="range"
-              :min="waterHeaterItem.waterHeater.minTemp"
-              :max="waterHeaterItem.waterHeater.maxTemp"
-              step="1"
-              :value="liveNum(waterHeaterItem.id, waterHeaterItem.waterHeater.targetTemp)"
-              :disabled="locked"
-              @input="onRangeInput(waterHeaterItem.id, $event)"
-              @change="controlWaterHeater(waterHeaterItem.id, 'temperature', Number(($event.target as HTMLInputElement).value)); clearPreview(waterHeaterItem.id)"
-            >
+            <div class="pill-slider" :class="{disabled: locked}">
+              <div class="pill-track" :style="{'--ratio': String(sliderRatio(liveNum(waterHeaterItem.id, waterHeaterItem.waterHeater.targetTemp), waterHeaterItem.waterHeater.minTemp, waterHeaterItem.waterHeater.maxTemp))}">
+                <div class="pill-fill"></div>
+                <div class="pill-thumb"></div>
+              </div>
+              <input
+                class="pill-native"
+                type="range"
+                :min="waterHeaterItem.waterHeater.minTemp"
+                :max="waterHeaterItem.waterHeater.maxTemp"
+                step="1"
+                :value="liveNum(waterHeaterItem.id, waterHeaterItem.waterHeater.targetTemp)"
+                :disabled="locked"
+                aria-label="目标水温"
+                @input="onRangeInput(waterHeaterItem.id, $event)"
+                @change="controlWaterHeater(waterHeaterItem.id, 'temperature', Number(($event.target as HTMLInputElement).value)); clearPreview(waterHeaterItem.id)"
+              >
+            </div>
             <button
               type="button"
               class="step-btn"
@@ -483,17 +503,24 @@ const filteredItems = computed(() => {
             <b>{{liveNum(fanItem.id, fanItem.fan.percentage ?? 0)}}%</b>
           </div>
           <div class="stepper-row" data-no-sheet-dismiss>
-            <input
-              class="range-input"
-              type="range"
-              min="0"
-              max="100"
-              :step="fanItem.fan.step"
-              :value="liveNum(fanItem.id, fanItem.fan.percentage ?? 0)"
-              :disabled="locked"
-              @input="onRangeInput(fanItem.id, $event)"
-              @change="controlFan(fanItem.id, 'percentage', Number(($event.target as HTMLInputElement).value)); clearPreview(fanItem.id)"
-            >
+            <div class="pill-slider" :class="{disabled: locked}">
+              <div class="pill-track" :style="{'--ratio': String(sliderRatio(liveNum(fanItem.id, fanItem.fan.percentage ?? 0), 0, 100))}">
+                <div class="pill-fill"></div>
+                <div class="pill-thumb"></div>
+              </div>
+              <input
+                class="pill-native"
+                type="range"
+                min="0"
+                max="100"
+                :step="fanItem.fan.step"
+                :value="liveNum(fanItem.id, fanItem.fan.percentage ?? 0)"
+                :disabled="locked"
+                aria-label="风速"
+                @input="onRangeInput(fanItem.id, $event)"
+                @change="controlFan(fanItem.id, 'percentage', Number(($event.target as HTMLInputElement).value)); clearPreview(fanItem.id)"
+              >
+            </div>
           </div>
         </div>
 
@@ -555,17 +582,24 @@ const filteredItems = computed(() => {
               :disabled="locked || humidifierItem.humidifier.targetHumidity <= humidifierItem.humidifier.minHumidity"
               @click="controlHumidifier(humidifierItem.id, 'humidity', Math.max(humidifierItem.humidifier.minHumidity, humidifierItem.humidifier.targetHumidity - 5))"
             ><Minus :size="16"/></button>
-            <input
-              class="range-input"
-              type="range"
-              :min="humidifierItem.humidifier.minHumidity"
-              :max="humidifierItem.humidifier.maxHumidity"
-              step="1"
-              :value="liveNum(humidifierItem.id, humidifierItem.humidifier.targetHumidity)"
-              :disabled="locked"
-              @input="onRangeInput(humidifierItem.id, $event)"
-              @change="controlHumidifier(humidifierItem.id, 'humidity', Number(($event.target as HTMLInputElement).value)); clearPreview(humidifierItem.id)"
-            >
+            <div class="pill-slider" :class="{disabled: locked}">
+              <div class="pill-track" :style="{'--ratio': String(sliderRatio(liveNum(humidifierItem.id, humidifierItem.humidifier.targetHumidity), humidifierItem.humidifier.minHumidity, humidifierItem.humidifier.maxHumidity))}">
+                <div class="pill-fill"></div>
+                <div class="pill-thumb"></div>
+              </div>
+              <input
+                class="pill-native"
+                type="range"
+                :min="humidifierItem.humidifier.minHumidity"
+                :max="humidifierItem.humidifier.maxHumidity"
+                step="1"
+                :value="liveNum(humidifierItem.id, humidifierItem.humidifier.targetHumidity)"
+                :disabled="locked"
+                aria-label="目标湿度"
+                @input="onRangeInput(humidifierItem.id, $event)"
+                @change="controlHumidifier(humidifierItem.id, 'humidity', Number(($event.target as HTMLInputElement).value)); clearPreview(humidifierItem.id)"
+              >
+            </div>
             <button
               type="button"
               class="step-btn"
@@ -611,17 +645,24 @@ const filteredItems = computed(() => {
             <b>{{liveNum(coverItem.id, coverItem.cover.position)}}%</b>
           </div>
           <div class="stepper-row" data-no-sheet-dismiss>
-            <input
-              class="range-input"
-              type="range"
-              min="0"
-              max="100"
-              step="1"
-              :value="liveNum(coverItem.id, coverItem.cover.position)"
-              :disabled="locked"
-              @input="onRangeInput(coverItem.id, $event)"
-              @change="controlCover(coverItem.id, 'set_cover_position', Number(($event.target as HTMLInputElement).value)); clearPreview(coverItem.id)"
-            >
+            <div class="pill-slider" :class="{disabled: locked}">
+              <div class="pill-track" :style="{'--ratio': String(sliderRatio(liveNum(coverItem.id, coverItem.cover.position), 0, 100))}">
+                <div class="pill-fill"></div>
+                <div class="pill-thumb"></div>
+              </div>
+              <input
+                class="pill-native"
+                type="range"
+                min="0"
+                max="100"
+                step="1"
+                :value="liveNum(coverItem.id, coverItem.cover.position)"
+                :disabled="locked"
+                aria-label="开合位置"
+                @input="onRangeInput(coverItem.id, $event)"
+                @change="controlCover(coverItem.id, 'set_cover_position', Number(($event.target as HTMLInputElement).value)); clearPreview(coverItem.id)"
+              >
+            </div>
           </div>
         </div>
       </section>
@@ -676,17 +717,24 @@ const filteredItems = computed(() => {
               <VolumeX v-if="mediaItem.media.muted" :size="16"/>
               <Volume2 v-else :size="16"/>
             </button>
-            <input
-              class="range-input"
-              type="range"
-              min="0"
-              max="100"
-              step="1"
-              :value="liveNum(mediaItem.id, mediaItem.media.volume)"
-              :disabled="locked"
-              @input="onRangeInput(mediaItem.id, $event)"
-              @change="controlMedia(mediaItem.id, 'volume_set', Number(($event.target as HTMLInputElement).value)); clearPreview(mediaItem.id)"
-            >
+            <div class="pill-slider" :class="{disabled: locked}">
+              <div class="pill-track" :style="{'--ratio': String(sliderRatio(liveNum(mediaItem.id, mediaItem.media.volume), 0, 100))}">
+                <div class="pill-fill"></div>
+                <div class="pill-thumb"></div>
+              </div>
+              <input
+                class="pill-native"
+                type="range"
+                min="0"
+                max="100"
+                step="1"
+                :value="liveNum(mediaItem.id, mediaItem.media.volume)"
+                :disabled="locked"
+                aria-label="音量"
+                @input="onRangeInput(mediaItem.id, $event)"
+                @change="controlMedia(mediaItem.id, 'volume_set', Number(($event.target as HTMLInputElement).value)); clearPreview(mediaItem.id)"
+              >
+            </div>
           </div>
         </div>
       </section>
@@ -772,17 +820,24 @@ const filteredItems = computed(() => {
               :aria-label="'减少' + shortLabel(item.name)"
               @click="stepNumber(item, -1)"
             ><Minus :size="15"/></button>
-            <input
-              class="range-input"
-              type="range"
-              :min="item.range!.min"
-              :max="item.range!.max"
-              :step="item.range!.step"
-              :value="liveNum(item.id, Number(item.value))"
-              :disabled="locked"
-              @input="onRangeInput(item.id, $event)"
-              @change="commitNumber(item, Number(($event.target as HTMLInputElement).value))"
-            >
+            <div class="pill-slider" :class="{disabled: locked}">
+              <div class="pill-track" :style="{'--ratio': String(sliderRatio(liveNum(item.id, Number(item.value)), item.range!.min, item.range!.max))}">
+                <div class="pill-fill"></div>
+                <div class="pill-thumb"></div>
+              </div>
+              <input
+                class="pill-native"
+                type="range"
+                :min="item.range!.min"
+                :max="item.range!.max"
+                :step="item.range!.step"
+                :value="liveNum(item.id, Number(item.value))"
+                :disabled="locked"
+                :aria-label="shortLabel(item.name)"
+                @input="onRangeInput(item.id, $event)"
+                @change="commitNumber(item, Number(($event.target as HTMLInputElement).value))"
+              >
+            </div>
             <button
               type="button"
               class="step-btn"
@@ -898,17 +953,10 @@ const filteredItems = computed(() => {
 .a-icon {
   display: grid;
   place-items: center;
-  width: 42px;
-  height: 42px;
+  width: 44px;
+  height: 44px;
   border-radius: 14px;
-  background: #f2f4f6;
-  color: var(--ink-secondary);
   flex: none;
-}
-
-.a-icon.active {
-  background: linear-gradient(135deg, var(--teal-700), var(--teal-500));
-  color: #ffffff;
 }
 
 .a-meta {
@@ -1221,12 +1269,64 @@ const filteredItems = computed(() => {
   flex: none;
 }
 
-.range-input {
+/* Custom inset pill slider matching LightCard / Lighting precision */
+.pill-slider {
+  position: relative;
   flex: 1;
   min-width: 0;
-  height: 28px;
-  accent-color: var(--teal-700);
+  height: 34px;
+  display: flex;
+  align-items: center;
+}
+
+.pill-track {
+  position: relative;
+  width: 100%;
+  height: 26px;
+  border-radius: 999px;
+  background: #e4eaec;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.pill-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: calc(26px + (100% - 26px) * var(--ratio));
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--teal-600), var(--teal-500));
+  transition: opacity 150ms ease;
+}
+
+.pill-thumb {
+  position: absolute;
+  top: 3px;
+  left: calc(3px + (100% - 26px) * var(--ratio));
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 1px 4px rgba(15, 36, 38, 0.18);
+}
+
+.pill-slider.disabled .pill-fill {
+  opacity: 0.45;
+}
+
+.pill-native {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
   cursor: pointer;
+  touch-action: pan-y;
+}
+
+.pill-native:disabled {
+  pointer-events: none;
+  cursor: default;
 }
 
 .range-bounds {

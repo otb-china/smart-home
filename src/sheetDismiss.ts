@@ -6,13 +6,13 @@ const cleanupMap = new WeakMap<HTMLElement, () => void>()
 
 function isBlockedTarget(target: EventTarget | null): boolean {
   if (!(target instanceof Element)) return false
-  return !!target.closest('input,select,textarea,.lamp-slider,.detail-slider,[data-no-sheet-dismiss]')
+  return !!target.closest('input,select,textarea,.lamp-slider,.detail-slider,.pill-slider,[data-no-sheet-dismiss]')
 }
 
 function isHeaderZone(sheet: HTMLElement, target: EventTarget | null, clientY: number): boolean {
   const rect = sheet.getBoundingClientRect()
   if (clientY - rect.top <= 56) return true
-  if (target instanceof Element && target.closest('.sheet-grabber,.sheet-head,.v-head,.detail-head')) {
+  if (target instanceof Element && target.closest('.sheet-grabber,.sheet-head,.v-head,.l-head,.a-head,.detail-head')) {
     return true
   }
   return false

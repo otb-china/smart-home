@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import {computed, ref, watch} from 'vue'
 import {
-  Bot, X, Play, Pause, Square, Home, Volume2, Trash2, Check, MapPin, Pencil, RotateCcw,
+  X, Play, Pause, Square, Home, Volume2, Trash2, Check, MapPin, Pencil, RotateCcw,
   BatteryCharging, Battery, Droplets, Sparkles, Power, ChevronDown, Map as MapIcon, RefreshCw,
   Wand2
 } from 'lucide-vue-next'
+import DeviceGlyph from './DeviceGlyph.vue'
 import {
   busy, status, signPath, runVacuum, cleanVacuumRooms, enableVacuumEntities, pressButton, toggle,
   fetchVacuumSegments, resolveVacuumRooms, translateRoomLabel, vacuumSegments, vacuumMapKey,
@@ -570,8 +571,8 @@ function chooseOption(event: Event, id: string, current: string) {
 
       <!-- Header -->
       <div class="v-head">
-        <span class="v-icon" :class="{active: card.active}">
-          <Bot :size="21" :stroke-width="1.9"/>
+        <span class="v-icon">
+          <DeviceGlyph kind="vacuum" :active="card.active"/>
         </span>
         <div class="v-meta">
           <h3>{{card.name}}</h3>
@@ -1216,17 +1217,10 @@ function chooseOption(event: Event, id: string, current: string) {
 .v-icon {
   display: grid;
   place-items: center;
-  width: 42px;
-  height: 42px;
+  width: 44px;
+  height: 44px;
   border-radius: 14px;
-  background: #f2f4f6;
-  color: var(--ink-secondary);
   flex: none;
-}
-
-.v-icon.active {
-  background: linear-gradient(135deg, var(--teal-700), var(--teal-500));
-  color: #ffffff;
 }
 
 .v-meta {

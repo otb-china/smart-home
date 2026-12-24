@@ -225,6 +225,8 @@ a:hover {
 
 .sheet-head,
 .v-head,
+.l-head,
+.a-head,
 .detail-head {
   touch-action: none;
 }

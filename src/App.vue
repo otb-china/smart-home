@@ -8,6 +8,8 @@ import {useRooms} from "./rooms"
 import Lighting from "./Lighting.vue"
 import LightCard from './LightCard.vue'
 import DeviceCard from './DeviceCard.vue'
+import DeviceGlyph from './DeviceGlyph.vue'
+import {resolveDeviceGlyph} from './deviceGlyph'
 import OverviewCard from './OverviewCard.vue'
 import Switches, {type WirelessSwitch} from './Switches.vue'
 import WallSwitch from './WallSwitch.vue'
@@ -94,16 +96,17 @@ const haierProfiles = [
 ]
 const online=computed(()=>status.value==='已连接')
 const rawCards=computed(()=>cards.value.map(card=>{
-  if(card.isPlug) return {...card,icon:PlugZap,highlights:[] as string[],
+  const glyph=resolveDeviceGlyph(card)
+  if(card.isPlug) return {...card,icon:PlugZap,glyph,highlights:[] as string[],
     plugStatus:online.value ? card.plug?.display ?? '电源未知' : '未知'}
-  if(card.presence) return {...card,icon:Radar,active:card.presence==='有人',highlights:[] as string[]}
+  if(card.presence) return {...card,icon:Radar,glyph,active:card.presence==='有人',highlights:[] as string[]}
   if(card.isWirelessSwitch){
     const validItem=(match:(i:(typeof card.items)[number])=>boolean)=>
       card.items.find(i=>match(i) && !['unknown','unavailable'].includes(i.value))
     const battery=validItem(i=>i.battery || i.name.endsWith('电池电量'))
     const mode=validItem(i=>i.name.endsWith('模式'))
     const highlights=online.value ? [battery && '电量 '+battery.display,mode?.display].filter((v):v is string=>Boolean(v)) : []
-    return {...card,icon:Radio,highlights}
+    return {...card,icon:Radio,glyph,highlights}
   }
   if(card.isLock){
     const validItem=(match:(i:(typeof card.items)[number])=>boolean)=>
@@ -124,13 +127,13 @@ const rawCards=computed(()=>cards.value.map(card=>{
     const highlights=online.value
       ? [stateLabel, ...batHighlights].filter((v):v is string=>Boolean(v))
       : []
-    return {...card,icon:Lock,highlights}
+    return {...card,icon:Lock,glyph,highlights}
   }
   if(card.brandKey==='ecovacs'){
     const vacuum=card.items.find(i=>i.id.startsWith('vacuum.'))
     const battery=card.items.find(i=>i.battery)
     const highlights=[vacuum?.display,battery && '电量 '+battery.display].filter((v):v is string=>Boolean(v))
-    return {...card,icon:Bot,highlights}
+    return {...card,icon:Bot,glyph,highlights}
   }
   const profile=card.brand==='海尔智家' && haierProfiles.find(p=>card.name.includes(p.name))
   if(profile){
@@ -139,7 +142,7 @@ const rawCards=computed(()=>cards.value.map(card=>{
       const item=matches.find(i=>!['unknown','unavailable'].includes(i.value)) ?? matches[0]
       return item ? [field.replace('室显示温度','')+' '+item.display] : []
     })
-    return {...card, icon:profile.icon, highlights, room:card.room==='未分区'?profile.room:card.room}
+    return {...card, icon:profile.icon, glyph, highlights, room:card.room==='未分区'?profile.room:card.room}
   }
   if(card.isAppliance){
     const validItem=(match:(i:(typeof card.items)[number])=>boolean)=>
@@ -196,7 +199,7 @@ const rawCards=computed(()=>cards.value.map(card=>{
         if(temp) hl.push(temp.display)
       }
     }
-    return {...card, icon, highlights:hl.slice(0,2)}
+    return {...card, icon, glyph, highlights:hl.slice(0,2)}
   }
   const fallbackIcon=/门锁|智能锁|锁/.test(card.name) ? Lock
     : /电视/.test(card.name) ? Tv
@@ -205,7 +208,7 @@ const rawCards=computed(()=>cards.value.map(card=>{
     : /风扇|落地扇|循环扇/.test(card.name) ? Fan
     : /净化|新风|空调/.test(card.name) ? Wind
     : card.active ? LampDesk : Layers
-  return {...card,icon:fallbackIcon, highlights:[] as string[]}
+  return {...card,icon:fallbackIcon, glyph, highlights:[] as string[]}
 }))
 const {groups,sources,save,assignments,sourceKey}=useRooms(rawCards)
 const viewCards=computed(()=>rawCards.value.map(card=>{
@@ -346,7 +349,7 @@ const aggregateOptions=computed<AggregateOption[]>(()=>[
   {id:PLUGS_CARD_ID,name:'智能插座',kind:'plugs',count:plugs.value.length,unit:'台',visible:!hiddenHomeIds.value.has(PLUGS_CARD_ID)}
 ])
 const homeDeviceOptions=computed<DeviceDisplayOption[]>(()=>homeDeviceCards.value.map(c=>({
-  id:c.id,name:c.name,room:c.room,brand:c.brand,icon:c.icon,visible:!hiddenHomeIds.value.has(c.id)
+  id:c.id,name:c.name,room:c.room,brand:c.brand,icon:c.icon,glyph:c.glyph,visible:!hiddenHomeIds.value.has(c.id)
 })))
 const hiddenHomeCount=computed(()=>
   aggregateOptions.value.filter(a=>!a.visible).length + homeDeviceOptions.value.filter(d=>!d.visible).length
@@ -1185,7 +1188,7 @@ function choose(event:Event,id:string,current:string) {
             :class="{occupied:s.active, unknown:!s.active && s.state!=='无人'}"
             @click="openDeviceDetail(s.id)"
           >
-            <span class="sensor-icon" aria-hidden="true"><Radar :size="19" :stroke-width="1.95"/></span>
+            <span class="sensor-icon" aria-hidden="true"><DeviceGlyph kind="presence" :active="s.active"/></span>
             <span class="sensor-copy">
               <b>{{s.label}}</b>
               <small>{{s.details || s.name}}</small>
@@ -1216,7 +1219,7 @@ function choose(event:Event,id:string,current:string) {
             <div class="plug-card">
               <div v-for="c in g.list" :key="c.id" class="plug-row">
                 <button class="plug-name" @click="openDeviceDetail(c.id)">
-                  <span class="plug-icon" :class="{on:c.active}" aria-hidden="true"><PlugZap :size="18" :stroke-width="1.95"/></span>
+                  <span class="plug-icon" :class="{on:c.active}" aria-hidden="true"><DeviceGlyph kind="plug" :active="c.active"/></span>
                   <span class="plug-copy">
                     <b>{{c.name}}</b>
                     <small :class="{on:c.active}">{{online ? c.plug?.display ?? '电源未知' : '未知'}}</small>
@@ -1250,8 +1253,9 @@ function choose(event:Event,id:string,current:string) {
       <div v-sheet-dismiss="backFromDetail" class="sheet-box detail-sheet" role="dialog" aria-modal="true" :aria-label="detailCard.name">
         <div class="sheet-grabber" aria-hidden="true"></div>
         <div class="detail-head">
-          <span class="detail-icon" :class="{active:detailCard.active}">
-            <component :is="detailCard.icon" :size="20" :stroke-width="1.9"/>
+          <span class="detail-icon" :class="{active:detailCard.active && !!detailLamp, glyph:!detailLamp}">
+            <DeviceGlyph v-if="!detailLamp" :kind="detailCard.glyph" :active="detailCard.active"/>
+            <component v-else :is="detailCard.icon" :size="20" :stroke-width="1.9"/>
           </span>
           <div class="detail-meta">
             <h3>{{detailCard.name}}</h3>
@@ -1738,7 +1742,9 @@ function choose(event:Event,id:string,current:string) {
 .settings-card {
   border-radius: 20px;
   background: var(--surface);
-  box-shadow: var(--shadow-sm);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  box-shadow: var(--card-ring), var(--shadow-sm);
   overflow: hidden;
 }
 
@@ -2319,8 +2325,8 @@ button.setting-row:hover:not(:disabled) {
 .voice-fab {
   display: grid;
   place-items: center;
-  width: 54px;
-  height: 54px;
+  width: 56px;
+  height: 56px;
   border-radius: 50%;
   background: rgba(255, 255, 255, 0.94);
   backdrop-filter: blur(20px);
@@ -2448,19 +2454,7 @@ button.setting-row:hover:not(:disabled) {
   width: 38px;
   height: 38px;
   border-radius: 12px;
-  background: #ffffff;
-  color: #7c8a8f;
   flex: none;
-}
-
-.sensor-row.occupied .sensor-icon {
-  background: #dcf3ec;
-  color: #0b846d;
-}
-
-.sensor-row.unknown .sensor-icon {
-  background: #fef3dc;
-  color: #9e6312;
 }
 
 .sensor-copy {
@@ -2579,14 +2573,7 @@ button.setting-row:hover:not(:disabled) {
   width: 36px;
   height: 36px;
   border-radius: 11px;
-  background: #ffffff;
-  color: #7c8a8f;
   flex: none;
-}
-
-.plug-icon.on {
-  background: #dcf3ec;
-  color: #0b846d;
 }
 
 .plug-copy {
@@ -2723,6 +2710,12 @@ button.setting-row:hover:not(:disabled) {
   background: var(--surface-soft);
   color: var(--ink-secondary);
   flex: none;
+}
+
+.detail-icon.glyph {
+  background: transparent;
+  width: 42px;
+  height: 42px;
 }
 
 .detail-icon.active {

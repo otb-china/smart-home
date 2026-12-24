@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import {computed,nextTick,ref,watch} from 'vue'
-import {ArrowLeft,ChevronRight,Power,Radio} from 'lucide-vue-next'
+import {ArrowLeft,ChevronRight,Power} from 'lucide-vue-next'
+import DeviceGlyph from './DeviceGlyph.vue'
 import OverviewCard from './OverviewCard.vue'
 import {SWITCHES_CARD_ID,type Size} from './cardLayout'
 import {busy,status,setWallGroupPower,toggle,type Rocker} from './home'
@@ -215,7 +216,7 @@ function power(id:string){
               @click="emit('detail',w.id)"
             >
               <span class="wireless-icon" :class="{low:w.lowBattery}" aria-hidden="true">
-                <Radio :size="18" :stroke-width="2"/>
+                <DeviceGlyph kind="wireless_switch"/>
               </span>
               <span class="wireless-copy">
                 <b>{{w.name}}</b>
@@ -588,8 +589,6 @@ small.warn {
   width: 38px;
   height: 38px;
   border-radius: 12px;
-  background: #eef4fe;
-  color: #3b82f6;
   flex: none;
 }
 

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import {onBeforeUnmount} from 'vue'
-import {PlugZap,Radar,ChevronRight,Check,ChevronsUpDown,Lightbulb,Power} from 'lucide-vue-next'
+import {ChevronRight,Check,ChevronsUpDown,Lightbulb,Power} from 'lucide-vue-next'
+import DeviceGlyph from './DeviceGlyph.vue'
 import type {Size} from './cardLayout'
 
 const props=defineProps<{
@@ -77,9 +78,8 @@ onBeforeUnmount(cancelOverviewHold)
     @click="activateOverview"
   >
     <!-- Unified 38x38 icon slot -->
-    <span v-if="plugs || presence" class="icon-tile" :class="{active}" aria-hidden="true">
-      <PlugZap v-if="plugs" :size="cardSize==='mini'?17:20" :stroke-width="1.95"/>
-      <Radar v-else :size="cardSize==='mini'?17:20" :stroke-width="1.95"/>
+    <span v-if="plugs || presence" class="fixture-icon" aria-hidden="true">
+      <DeviceGlyph :kind="plugs ? 'plug' : 'presence'" :active="active"/>
     </span>
     <span v-else-if="switches" class="plate-icon" :class="{active}" aria-hidden="true">
       <span class="plate-key"><i/></span>
@@ -260,7 +260,7 @@ onBeforeUnmount(cancelOverviewHold)
   background: #3b82f6;
 }
 
-.overview.presence.wide .icon-tile {
+.overview.presence.wide .fixture-icon {
   top: 50%;
   left: 13px;
   transform: translateY(-50%);

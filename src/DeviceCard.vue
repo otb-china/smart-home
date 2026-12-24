@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import {computed,onBeforeUnmount,type Component} from 'vue'
 import {Check,ChevronsUpDown,ChevronRight,Power} from 'lucide-vue-next'
+import DeviceGlyph from './DeviceGlyph.vue'
+import type {DeviceGlyphKind} from './deviceGlyph'
 import {busy,status,toggle,type Rocker} from './home'
 import type {Size} from './cardLayout'
 
@@ -14,6 +16,7 @@ export interface DeviceCardData {
   rockers:Rocker[]
   active:boolean
   icon:Component
+  glyph:DeviceGlyphKind
   highlights:string[]
   items:{id:string,name:string,value:string,display:string,toggle:boolean,choices:string[],powerBusy:boolean}[]
 }
@@ -87,6 +90,13 @@ const shortSummary=computed(()=>{
   return primaryState.value || props.card.brand
 })
 
+const squareBadge=computed(()=>{
+  if(props.card.active) return {text:props.card.presence || props.card.highlights[0] || '运行中', on:true}
+  if(props.card.highlights.length) return {text:props.card.highlights[0]!, on:false}
+  if(primaryState.value && primaryState.value.length<=6) return {text:primaryState.value, on:false}
+  return null
+})
+
 function splitChip(text:string){
   const idx=text.indexOf(' ')
   if(idx<0) return {label:'',value:text}
@@ -128,8 +138,8 @@ function splitChip(text:string){
       </div>
     </template>
     <template v-else>
-    <span class="icon-box" :class="{active:card.active}" aria-hidden="true">
-      <component :is="card.icon" :size="size==='mini'?17:20" :stroke-width="1.9"/>
+    <span class="glyph-box" :class="{active:card.active}" aria-hidden="true">
+      <DeviceGlyph :kind="card.glyph" :active="card.active"/>
     </span>
 
     <div class="title-block">
@@ -149,8 +159,7 @@ function splitChip(text:string){
       <Check v-if="selected" :size="13" :stroke-width="3"/>
     </button>
     <template v-else-if="!card.rockers.length && size==='square'">
-      <span v-if="card.active" class="status-badge on">{{card.presence || '开启'}}</span>
-      <span v-else class="count-badge">{{card.items.length}} 项</span>
+      <span v-if="squareBadge" class="status-badge" :class="{on:squareBadge.on}">{{squareBadge.text}}</span>
     </template>
     <span v-else-if="!card.rockers.length && size==='wide' && card.active" class="active-dot" aria-hidden="true"></span>
     <span v-else-if="!card.rockers.length && size==='wide'" class="wide-chevron" aria-hidden="true">
@@ -160,7 +169,7 @@ function splitChip(text:string){
     <!-- Wide card bottom bar -->
     <div v-if="!card.rockers.length && size==='wide'" class="wide-foot">
       <div v-if="card.highlights.length" class="chips">
-        <span v-for="hl in card.highlights" :key="hl" class="chip">
+        <span v-for="(hl, idx) in card.highlights" :key="hl" class="chip" :class="{primary: card.active && idx===0}">
           <template v-if="splitChip(hl).label">
             <em>{{splitChip(hl).label}}</em>
             <strong>{{splitChip(hl).value}}</strong>
@@ -170,7 +179,7 @@ function splitChip(text:string){
       </div>
       <div v-else class="state-row">
         <span v-if="primaryState" class="state-pill" :class="{on:card.active}">{{primaryState}}</span>
-        <span class="item-count">{{card.items.length}} 项状态</span>
+        <span class="item-count">{{card.brand}}</span>
       </div>
     </div>
 
@@ -222,29 +231,23 @@ function splitChip(text:string){
   transform: none;
 }
 
-.icon-box {
+.glyph-box {
   position: absolute;
-  top: 14px;
-  left: 14px;
+  top: 13px;
+  left: 13px;
   display: grid;
   place-items: center;
-  width: 38px;
-  height: 38px;
+  width: 40px;
+  height: 40px;
   border-radius: 12px;
-  background: var(--surface-soft);
-  color: var(--ink-secondary);
-}
-
-.icon-box.active {
-  background: linear-gradient(135deg, var(--teal-700), var(--teal-500));
-  color: #ffffff;
+  transition: transform 180ms ease;
 }
 
 .title-block {
   position: absolute;
   left: 62px;
   top: 15px;
-  right: 42px;
+  right: 44px;
   min-width: 0;
   overflow: hidden;
 }
@@ -280,13 +283,13 @@ function splitChip(text:string){
 }
 
 /* Mini layout: single compact row */
-.mini .icon-box {
+.mini .glyph-box {
   top: 50%;
   left: 10px;
   transform: translateY(-50%);
   width: 34px;
   height: 34px;
-  border-radius: 11px;
+  border-radius: 10px;
 }
 
 .mini .title-block {
@@ -305,27 +308,26 @@ function splitChip(text:string){
 }
 
 /* Top-right status indicators */
-.status-badge,
-.count-badge {
+.status-badge {
   position: absolute;
   top: 15px;
   right: 13px;
+  max-width: calc(100% - 76px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: 11.5px;
   font-weight: 600;
   padding: 3px 8px;
   border-radius: 999px;
   line-height: 1.3;
+  background: var(--surface-soft);
+  color: var(--ink-secondary);
 }
 
 .status-badge.on {
   background: var(--teal-100);
   color: var(--teal-700);
-}
-
-.count-badge {
-  background: var(--surface-soft);
-  color: var(--ink-muted);
-  font-weight: 500;
 }
 
 .active-dot {
@@ -385,6 +387,14 @@ function splitChip(text:string){
   font-size: 12.5px;
   line-height: 1.35;
   white-space: nowrap;
+}
+
+.chip.primary {
+  background: rgba(226, 242, 238, 0.88);
+}
+
+.chip.primary strong {
+  color: var(--teal-800);
 }
 
 .chip em {

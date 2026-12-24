@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import {computed,type Component} from 'vue'
-import {ChevronLeft,Lightbulb,ToggleRight,Radar,PlugZap,RotateCcw} from 'lucide-vue-next'
+import {ChevronLeft,RotateCcw} from 'lucide-vue-next'
+import DeviceGlyph from './DeviceGlyph.vue'
+import type {DeviceGlyphKind} from './deviceGlyph'
 
 export interface AggregateOption {
   id:string
@@ -17,6 +19,7 @@ export interface DeviceDisplayOption {
   room:string
   brand:string
   icon:Component
+  glyph:DeviceGlyphKind
   visible:boolean
 }
 
@@ -76,10 +79,18 @@ const orderedDevices=computed(()=>[...props.devices].sort((a,b)=>Number(a.visibl
           :class="{off:!agg.visible, empty:agg.count===0}"
         >
           <span class="item-icon" :class="[agg.kind,{off:!agg.visible}]" aria-hidden="true">
-            <Lightbulb v-if="agg.kind==='lighting'" :size="18" :stroke-width="2"/>
-            <ToggleRight v-else-if="agg.kind==='switches'" :size="18" :stroke-width="2"/>
-            <Radar v-else-if="agg.kind==='presence'" :size="18" :stroke-width="2"/>
-            <PlugZap v-else :size="18" :stroke-width="2"/>
+            <svg v-if="agg.kind==='lighting'" viewBox="0 0 40 40" fill="none" class="agg-svg">
+              <path d="M20 5v5" stroke="#5b6166" stroke-width="1.8" stroke-linecap="round"/>
+              <path d="M9 26.5C9 18.5 13.8 11.5 20 11.5s11 7 11 15H9Z" fill="#32383d"/>
+              <ellipse cx="20" cy="27" rx="10.5" ry="2.6" :fill="agg.visible ? '#ffcf5c' : '#d8dce0'"/>
+            </svg>
+            <span v-else-if="agg.kind==='switches'" class="mini-plate">
+              <span class="mp-key"><i/></span>
+              <span class="mp-key"><i/></span>
+              <span class="mp-key"><i/></span>
+            </span>
+            <DeviceGlyph v-else-if="agg.kind==='presence'" kind="presence" :active="agg.visible"/>
+            <DeviceGlyph v-else kind="plug" :active="agg.visible"/>
           </span>
           <span class="item-copy">
             <b>{{agg.name}}</b>
@@ -118,7 +129,7 @@ const orderedDevices=computed(()=>[...props.devices].sort((a,b)=>Number(a.visibl
           :class="{off:!d.visible}"
         >
           <span class="item-icon device" :class="{off:!d.visible}" aria-hidden="true">
-            <component :is="d.icon" :size="18" :stroke-width="1.95"/>
+            <DeviceGlyph :kind="d.glyph" :active="d.visible"/>
           </span>
           <span class="item-copy">
             <span class="name-line">
@@ -199,7 +210,9 @@ h2 {
   padding: 16px;
   border-radius: 20px;
   background: var(--surface);
-  box-shadow: var(--shadow-sm);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  box-shadow: var(--card-ring), var(--shadow-sm);
   margin-bottom: 12px;
 }
 
@@ -277,39 +290,50 @@ h2 {
 .item-icon {
   display: grid;
   place-items: center;
-  width: 36px;
-  height: 36px;
+  width: 38px;
+  height: 38px;
   border-radius: 11px;
   flex: none;
-  background: #ffffff;
-  color: var(--ink-secondary);
-  transition: background-color 180ms ease, color 180ms ease;
-}
-
-.item-icon.lighting {
-  background: #fff6dc;
-  color: #c8840c;
-}
-
-.item-icon.switches {
-  background: #e8f1fe;
-  color: #2f74de;
-}
-
-.item-icon.presence,
-.item-icon.plugs {
-  background: #e2f5f0;
-  color: #0b846d;
-}
-
-.item-icon.device {
-  background: #ffffff;
-  color: var(--teal-700);
+  transition: opacity 180ms ease;
 }
 
 .item-icon.off {
-  background: #ebeeef;
-  color: #8f9ba0;
+  opacity: 0.55;
+  filter: grayscale(0.45);
+}
+
+.agg-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.mini-plate {
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  background: #e7eaee;
+}
+
+.mp-key {
+  flex: 1;
+  display: flex;
+  justify-content: center;
+  padding-top: 4px;
+  border-radius: 4px;
+  background: #ffffff;
+  box-shadow: 0 1px 1px rgba(0, 0, 0, 0.08);
+}
+
+.mp-key i {
+  display: block;
+  width: 4px;
+  height: 2px;
+  border-radius: 2px;
+  background: #3b82f6;
 }
 
 .item-copy {

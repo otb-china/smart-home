@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import {computed, ref, watch} from 'vue'
 import {
-  Lock, LockOpen, ShieldCheck, ShieldAlert, X, ChevronDown,
+  ShieldCheck, ShieldAlert, X, ChevronDown,
   Battery, BatteryWarning, RefreshCw, Bell, Search
 } from 'lucide-vue-next'
+import DeviceGlyph from './DeviceGlyph.vue'
 import {
   status, fetchLockLogs,
   type cards, type LockLogEntry
@@ -251,9 +252,8 @@ const filteredItems = computed(() => {
 
       <!-- Header -->
       <div class="l-head">
-        <span class="l-icon" :class="heroStatus.tone">
-          <Lock v-if="heroStatus.tone !== 'warn'" :size="19" :stroke-width="1.95"/>
-          <LockOpen v-else :size="19" :stroke-width="1.95"/>
+        <span class="l-icon">
+          <DeviceGlyph kind="lock" :active="heroStatus.tone === 'safe'"/>
         </span>
         <div class="l-meta">
           <h3>{{card.name}}</h3>
@@ -418,17 +418,10 @@ const filteredItems = computed(() => {
 .l-icon {
   display: grid;
   place-items: center;
-  width: 40px;
-  height: 40px;
+  width: 42px;
+  height: 42px;
   border-radius: 13px;
-  background: #eef4f6;
-  color: var(--teal-700);
   flex: none;
-}
-
-.l-icon.warn {
-  background: #fef3e2;
-  color: #c27803;
 }
 
 .l-meta {

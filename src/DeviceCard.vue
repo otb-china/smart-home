@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import {computed,onBeforeUnmount,type Component} from 'vue'
-import {Check,ChevronsUpDown} from 'lucide-vue-next'
+import {Check,ChevronsUpDown,Power} from 'lucide-vue-next'
+import {busy,status,toggle,type Rocker} from './home'
 import type {Size} from './cardLayout'
 
 export interface DeviceCardData {
@@ -8,6 +9,9 @@ export interface DeviceCardData {
   name:string
   room:string
   brand:string
+  plugStatus?:string
+  presence?:string
+  rockers:Rocker[]
   active:boolean
   icon:Component
   highlights:string[]
@@ -69,6 +73,8 @@ function activate(){
 onBeforeUnmount(cancelHold)
 
 const primaryState=computed(()=>{
+  if(props.card.plugStatus) return props.card.plugStatus
+  if(props.card.presence) return props.card.presence
   const toggleItem=props.card.items.find(i=>i.toggle)
   return toggleItem?.display || props.card.items[0]?.display || '—'
 })
@@ -100,10 +106,23 @@ function splitChip(text:string){
     @touchmove="held && editing && selected && $event.cancelable && $event.preventDefault()"
     @contextmenu.prevent
     @click="activate"
-    @keydown.enter.prevent="activate"
+    @keydown.enter.exact.prevent="activate"
     @keydown.space.prevent="activate"
     @keydown.enter.shift.prevent.stop="emit('edit')"
   >
+    <template v-if="card.rockers.length">
+      <span class="plate" aria-hidden="true"><i v-for="key in card.rockers" :key="key.id"/></span>
+      <div class="title-block switch-title"><b>{{card.name}}</b><small>{{card.room}}</small></div>
+      <div v-if="size!=='mini'" class="keys" :class="{locked:editing}" @pointerdown.stop @click.stop @keydown.stop>
+        <button v-for="key in card.rockers" :key="key.id" :class="{on:key.value==='on'}"
+          :aria-pressed="key.value==='on'" :aria-label="card.room+card.name+key.rocker!.label+' '+key.display"
+          :title="key.rocker!.label+' · '+(key.rocker!.mode || '模式未知')"
+          :disabled="editing || !key.toggle || !!busy || status!=='已连接'" @click.stop="toggle(key.id)">
+          <Power :size="19" :stroke-width="2"/>
+        </button>
+      </div>
+    </template>
+    <template v-else>
     <span class="icon-box" :class="{active:card.active}" aria-hidden="true">
       <component :is="card.icon" :size="size==='mini'?17:20" :stroke-width="1.9"/>
     </span>
@@ -114,6 +133,7 @@ function splitChip(text:string){
       <small v-else>{{card.room}} · {{shortSummary}}</small>
     </div>
 
+    </template>
     <button
       v-if="editing"
       class="tick"
@@ -123,14 +143,14 @@ function splitChip(text:string){
     >
       <Check v-if="selected" :size="13" :stroke-width="3"/>
     </button>
-    <template v-else-if="size==='square'">
-      <span v-if="card.active" class="status-badge on">开启</span>
+    <template v-else-if="!card.rockers.length && size==='square'">
+      <span v-if="card.active" class="status-badge on">{{card.presence || '开启'}}</span>
       <span v-else class="count-badge">{{card.items.length}} 项</span>
     </template>
-    <span v-else-if="size==='wide' && card.active" class="active-dot" aria-hidden="true"></span>
+    <span v-else-if="!card.rockers.length && size==='wide' && card.active" class="active-dot" aria-hidden="true"></span>
 
     <!-- Wide card bottom bar -->
-    <div v-if="size==='wide'" class="wide-foot">
+    <div v-if="!card.rockers.length && size==='wide'" class="wide-foot">
       <div v-if="card.highlights.length" class="chips">
         <span v-for="hl in card.highlights" :key="hl" class="chip">
           <template v-if="splitChip(hl).label">
@@ -427,4 +447,16 @@ function splitChip(text:string){
   cursor: nwse-resize;
   transform: rotate(45deg);
 }
+.plate{position:absolute;left:15px;top:17px;width:34px;height:34px;display:flex;border:1px solid #d6d7da;border-radius:4px;overflow:hidden;box-shadow:0 2px 3px #0001}
+.plate i{flex:1;background:linear-gradient(115deg,#fafafa,#e6e6e6 72%,#dcdcdc)}
+.plate i+i{border-left:1px solid #ccc}
+.square .switch-title{top:15px;bottom:auto;left:56px;right:10px}
+.square.editing .switch-title{right:34px}
+.mini .plate{top:14px;left:11px}
+.keys{position:absolute;inset:auto 12px 12px;display:flex;gap:10px}
+.keys.locked{pointer-events:none}
+.keys button{flex:1;min-width:0;height:43px;border-radius:30px;background:#e0e7eb;color:#203039;display:grid;place-items:center}
+.keys button.on{background:#458bec;color:white}
+.square .keys{gap:5px;inset-inline:8px}
+.square .keys button{height:38px}
 </style>

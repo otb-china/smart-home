@@ -1,22 +1,26 @@
 <script setup lang="ts">
 import {ref,computed,watch,nextTick,onMounted,onBeforeUnmount} from 'vue'
+import {accountName,preferenceWarning,syncLabel} from './preferences'
 import NetworkBadge from './NetworkBadge.vue'
 import RoomManager from "./RoomManager.vue"
 import {useRooms} from "./rooms"
 import Lighting from "./Lighting.vue"
 import LightCard from './LightCard.vue'
 import DeviceCard from './DeviceCard.vue'
-import {useCardLayout,LIGHTING_CARD_ID,type Size} from './cardLayout'
+import OverviewCard from './OverviewCard.vue'
+import Switches from './Switches.vue'
+import WallSwitch from './WallSwitch.vue'
+import {useCardLayout,PLUGS_CARD_ID,PRESENCE_CARD_ID,SWITCHES_CARD_ID,LIGHTING_CARD_ID,type Size} from './cardLayout'
 import logo from './assets/qiguang.png'
 import {
-  Combine, LogOut, ChevronRight, Power, ChevronDown,
+  PlugZap, Radar, Combine, LogOut, ChevronRight, Power, ChevronDown,
   Bot, CloudSun, Sunrise, Sunset, Layers, LampDesk, Refrigerator,
   WashingMachine, Wind, Flame, Fan, AlertTriangle, Info, ExternalLink,
   RefreshCw, X, Check, ArrowLeftRight, CheckSquare, RotateCcw, ListRestart,
   Sun, Thermometer
 } from 'lucide-vue-next'
 import {securePage,hubAddress} from './hub'
-import {home,cards,conditions,login,platforms,extras,showPlatform,logout,remember,hasSession,storageWarning,status,registryLoaded,syncOnReturn,syncError,subscriptionWarning,toggle,adjustLight,notice,busy,type LightItem} from './home'
+import {home,cards,conditions,login,platforms,extras,showPlatform,logout,remember,hasSession,storageWarning,status,registryLoaded,syncOnReturn,syncError,subscriptionWarning,setPlugPower,toggle,adjustLight,notice,busy,type LightItem} from './home'
 
 const editing=ref(false)
 const address=ref(home)
@@ -28,6 +32,7 @@ function switchTab(next:typeof tab.value){
   if(tab.value===next) return
   if(cardEditing.value) finishCardEdit(false)
   closeDetail()
+  inPlugs.value=inPresence.value=inSwitches.value=false
   if(next==='me') homeScroll=window.scrollY
   else syncOnReturn()
   tab.value=next
@@ -75,7 +80,11 @@ const haierProfiles = [
   { name:'吸油烟机', room:'厨房', icon:Fan, fields:['开关机状态','照明状态','工作模式'] },
   { name:'冰箱', room:'厨房', icon:Refrigerator, fields:['冷藏室显示温度','冷冻室显示温度'] }
 ]
+const online=computed(()=>status.value==='已连接')
 const rawCards=computed(()=>cards.value.map(card=>{
+  if(card.isPlug) return {...card,icon:PlugZap,highlights:[] as string[],
+    plugStatus:online.value ? card.plug?.display ?? '电源未知' : '未知'}
+  if(card.presence) return {...card,icon:Radar,active:card.presence==='有人',highlights:[] as string[]}
   if(card.brandKey==='ecovacs'){
     const vacuum=card.items.find(i=>i.id.startsWith('vacuum.'))
     const battery=card.items.find(i=>i.battery)
@@ -91,7 +100,7 @@ const rawCards=computed(()=>cards.value.map(card=>{
   })
   return {...card, icon:profile.icon, highlights, room:card.room==='未分区'?profile.room:card.room}
 }))
-const {groups,warning,sources,save,assignments,sourceKey}=useRooms(rawCards)
+const {groups,sources,save,assignments,sourceKey}=useRooms(rawCards)
 const viewCards=computed(()=>rawCards.value.map(card=>{
   const source=sourceKey(card)
   const group=assignments.value.get(source)
@@ -114,12 +123,63 @@ watch(rooms, available => {
 const showLighting=computed(()=>!room.value && viewCards.value.some(c=>c.isLamp))
 const inLights=ref(false)
 watch(showLighting, visible=>{if(!visible) inLights.value=false})
-const shown=computed(()=>viewCards.value.filter(c=>room.value ? room.value===c.roomKey : !c.isLamp))
+const wallCards=computed(()=>viewCards.value.filter(c=>c.rockers.length))
+const inSwitches=ref(false)
+watch(wallCards, list=>{if(!list.length) inSwitches.value=false})
+const inPresence=ref(false)
+const sensors=computed(()=>{
+  const list=viewCards.value.filter(c=>c.presence)
+  return list.map(card=>{
+    const field=(suffix:string)=>card.items.find(i=>i.name.endsWith(suffix) && !['unknown','unavailable'].includes(i.value))?.display
+    const state=card.presence!
+    const active=state==='有人'
+    const shared=list.some(c=>c!==card && c.roomKey===card.roomKey)
+    const label=shared ? card.name.replace(/人在传感器$/, '') || card.name : rooms.value.get(card.roomKey) || card.room
+    const battery=field('电池电量')
+    const details=online.value ? [
+      field('光照度'),battery && '电量 '+battery,
+      active?field('有人持续时长'):state==='无人'?field('无人持续时长'):undefined
+    ].filter(Boolean).join(' · ') : ''
+    return {id:card.id,name:card.name,label,state,active,disabled:false,details}
+  })
+})
+watch(sensors,list=>{if(!list.length) inPresence.value=false})
+const occupied=computed(()=>sensors.value.filter(s=>s.active).length)
+const presenceSummary=computed(()=>{
+  const unknown=sensors.value.filter(s=>!s.active && s.state!=='无人').length
+  if(!online.value) return '连接中断，状态未知'
+  if(!unknown && !occupied.value) return '未检测到有人'
+  return [occupied.value && occupied.value+' 处有人',unknown && unknown+' 处状态未知'].filter(Boolean).join(' · ')
+})
+const inPlugs=ref(false)
+const plugs=computed(()=>viewCards.value.filter(c=>c.isPlug))
+watch(plugs,list=>{if(!list.length) inPlugs.value=false})
+function plugGroup(id:string,name:string,list:typeof plugs.value){
+  const on=list.filter(c=>c.active).length
+  const available=online.value?list.filter(c=>c.plug?.toggle).length:0
+  const unknown=list.length-available
+  const summary=[on?on+' 台开启':!unknown?'全部关闭':available?available+' 台关闭':'',unknown?unknown+' 台状态未知':''].filter(Boolean).join(' · ')
+  return {id,name,label:name,list,summary,active:on>0,disabled:!available || !!busy.value}
+}
+const allPlugs=computed(()=>plugGroup('','全屋',plugs.value))
+const plugRooms=computed(()=>Array.from(rooms.value).flatMap(([id,name])=>{
+  const list=plugs.value.filter(c=>c.roomKey===id)
+  return list.length?[plugGroup(id,name,list)]:[]
+}))
+function powerPlugs(id:string){
+  const group=id?plugRooms.value.find(g=>g.id===id):allPlugs.value
+  if(group && !group.disabled && !cardEditing.value)
+    void setPlugPower(group.list.map(c=>c.id),group.active?'off':'on')
+}
+const shown=computed(()=>viewCards.value.filter(c=>room.value ? room.value===c.roomKey : !c.isLamp && !c.rockers.length && !c.presence && !c.isPlug))
 
 /* Home & Room Cards Layout (wide / square / mini + drag reorder & corner resize) */
-const {layout:cardLayout,warning:cardLayoutWarning,begin:beginCardLayout,finish:finishCardLayout}=useCardLayout()
+const {layout:cardLayout,begin:beginCardLayout,finish:finishCardLayout}=useCardLayout()
 
 type GridEntry =
+  | {kind:'plugs', id:string}
+  | {kind:'presence', id:string}
+  | {kind:'switches', id:string}
   | {kind:'lighting', id:string}
   | {kind:'lamp', id:string, name:string, item:LightItem, card:(typeof viewCards.value)[number]}
   | {kind:'device', id:string, card:(typeof viewCards.value)[number]}
@@ -127,6 +187,9 @@ type GridEntry =
 const homeEntries=computed<GridEntry[]>(()=>{
   const list:GridEntry[]=[]
   if(showLighting.value) list.push({kind:'lighting',id:LIGHTING_CARD_ID})
+  if(!room.value && wallCards.value.length) list.push({kind:'switches',id:SWITCHES_CARD_ID})
+  if(!room.value && sensors.value.length) list.push({kind:'presence',id:PRESENCE_CARD_ID})
+  if(!room.value && plugs.value.length) list.push({kind:'plugs',id:PLUGS_CARD_ID})
   for(const card of shown.value){
     if(card.isLamp){
       const lightItems=card.items.filter((i):i is LightItem=>!!i.light)
@@ -138,24 +201,28 @@ const homeEntries=computed<GridEntry[]>(()=>{
     }
   }
   const rank=new Map(cardLayout.value.order.map((id,idx)=>[id,idx]))
-  return list.sort((a,b)=>{
-    const ra=rank.get(a.id) ?? (a.kind==='lighting' ? -1 : Infinity)
-    const rb=rank.get(b.id) ?? (b.kind==='lighting' ? -1 : Infinity)
-    return ra-rb
-  })
+  const switchRank=rank.get(SWITCHES_CARD_ID) ?? (rank.get(LIGHTING_CARD_ID) ?? -1)+0.5
+  const presenceRank=rank.get(PRESENCE_CARD_ID) ?? switchRank+0.25
+  const priority=(entry:GridEntry)=>rank.get(entry.id) ?? (
+    entry.kind==='lighting' ? -1 :
+    entry.kind==='switches' ? switchRank : entry.kind==='presence' ? presenceRank :
+    entry.kind==='plugs' ? presenceRank+0.125 : Infinity
+  )
+  return list.sort((a,b)=>priority(a)-priority(b))
 })
 
 function cardSizeOf(entry:GridEntry):Size{
   const saved=cardLayout.value.sizes[entry.id]
   if(saved) return saved
-  if(entry.kind==='lighting') return 'wide'
+  if(entry.kind!=='device' && entry.kind!=='lamp') return 'wide'
   if(entry.kind==='lamp') return entry.item.light.dimmable || entry.item.light.temperature ? 'wide' : 'square'
-  return entry.card.highlights.length>0 ? 'wide' : 'square'
+  return entry.card.rockers.length || entry.card.highlights.length>0 ? 'wide' : 'square'
 }
 
 const cardEditing=ref(false)
 const cardSelected=ref(new Set<string>())
 const cardSizeSheet=ref(false)
+const wallProperties=ref(false)
 const detailCardId=ref('')
 const detailLampId=ref('')
 const detailCard=computed(()=>viewCards.value.find(c=>c.id===detailCardId.value))
@@ -187,10 +254,16 @@ function commitLampDetail(event:Event,field:'brightness'|'color_temp_kelvin'){
   if(detailLamp.value) void adjustLight(detailLamp.value.id,field,(event.target as HTMLInputElement).valueAsNumber)
 }
 function openDeviceDetail(cardId:string,lampId=''){
+  wallProperties.value=false
   detailCardId.value=cardId
   detailLampId.value=lampId
 }
+function backFromDetail(){
+  if(wallProperties.value) wallProperties.value=false
+  else closeDetail()
+}
 function closeDetail(){
+  wallProperties.value=false
   detailCardId.value=''
   detailLampId.value=''
 }
@@ -201,7 +274,7 @@ const chosenCardIds=computed(()=>visibleIds.value.filter(id=>cardSelected.value.
 function enterCardEdit(id:string){
   if(cardEditing.value) return
   closeDetail()
-  beginCardLayout()
+  if(!beginCardLayout()) return
   cardSelected.value=new Set([id])
   cardEditing.value=true
   roomsStuck.value=false
@@ -354,7 +427,10 @@ function onEscape(event:KeyboardEvent){
   if(event.key!=='Escape' || inLights.value) return
   if(draggingCardId.value){ cancelCardDrag(); return }
   if(cardSizeSheet.value){ cardSizeSheet.value=false; return }
-  if(detailCardId.value){ closeDetail(); return }
+  if(detailCardId.value){ backFromDetail(); return }
+  if(inPlugs.value){ inPlugs.value=false; return }
+  if(inPresence.value){ inPresence.value=false; return }
+  if(inSwitches.value){ inSwitches.value=false; return }
   if(cardEditing.value){ finishCardEdit(false) }
 }
 
@@ -369,6 +445,7 @@ onBeforeUnmount(()=>{
 })
 
 watch(room,()=>{
+  inPlugs.value=inPresence.value=inSwitches.value=false
   if(cardEditing.value) cancelCardDrag()
   closeDetail()
 })
@@ -378,12 +455,11 @@ watch(hasSession, active=>{
   if(active) return
   if(cardEditing.value) finishCardEdit(false)
   closeDetail()
-  managing.value=brandsOpen.value=inLights.value=false
+  managing.value=brandsOpen.value=inPlugs.value=inPresence.value=inSwitches.value=inLights.value=false
   tab.value='home'
   room.value=''
   homeScroll=0
 })
-const online=computed(()=>status.value==='已连接')
 const weatherView=computed(()=>{
   const sky:string[]=[]
   let temp=''
@@ -397,8 +473,7 @@ const weatherView=computed(()=>{
   return {sky:sky.join(' · '),temp,sun}
 })
 const alerts=computed(()=>[
-  warning.value && hasSession.value ? warning.value : '',
-  cardLayoutWarning.value,
+  preferenceWarning.value,
   storageWarning.value,
   subscriptionWarning.value,
   syncError.value
@@ -412,7 +487,7 @@ function choose(event:Event,id:string,current:string) {
 </script>
 
 <template>
-<main class="shell" :class="{'card-editing':cardEditing,'card-dragging':!!draggingCardId,'card-resizing':!!previewCardSize}">
+<main class="shell" :inert="inSwitches && !detailCard" :class="{'card-editing':cardEditing,'card-dragging':!!draggingCardId,'card-resizing':!!previewCardSize}">
   <!-- Card Editing Fixed Header (prevents layout jump on long-press) -->
   <header v-if="cardEditing && !inLights" class="edit-topbar">
     <button class="edit-nav-btn" aria-label="取消编辑" @click="finishCardEdit(false)">
@@ -524,7 +599,12 @@ function choose(event:Event,id:string,current:string) {
         </section>
 
         <div class="settings-card">
-          <button class="setting-row" :disabled="!online" :aria-expanded="brandsOpen" @click="brandsOpen=!brandsOpen">
+          <div class="setting-row" role="status">
+            <span class="setting-icon"><RefreshCw :size="19"/></span>
+            <span class="setting-title">个性化同步</span>
+            <span class="setting-meta">{{accountName ? accountName+' · ' : ''}}{{online ? syncLabel : '等待连接'}}</span>
+          </div>
+          <button class="setting-row" :disabled="!online || !accountName" :aria-expanded="brandsOpen" @click="brandsOpen=!brandsOpen">
             <span class="setting-icon"><Layers :size="19"/></span>
             <span class="setting-title">品牌管理</span>
             <span class="setting-meta">{{platforms.length ? platforms.length+' 个集成' : ''}}</span>
@@ -559,7 +639,7 @@ function choose(event:Event,id:string,current:string) {
             </div>
           </div>
 
-          <button class="setting-row" :disabled="!online" @click="managing=true">
+          <button class="setting-row" :disabled="!online || !accountName" @click="managing=true">
             <span class="setting-icon"><Combine :size="19"/></span>
             <span class="setting-title">合并房间</span>
             <span class="setting-meta" v-if="groups.length">{{groups.length}} 组</span>
@@ -625,6 +705,61 @@ function choose(event:Event,id:string,current:string) {
               v-model:opened="inLights"
               :cards="viewCards"
               :rooms="rooms"
+              :card-size="draggingCardId===entry.id && previewCardSize ? previewCardSize : cardSizeOf(entry)"
+              :card-editing="cardEditing"
+              :card-selected="cardSelected.has(entry.id)"
+              @edit="enterCardEdit(entry.id)"
+              @select="toggleSelectCard(entry.id)"
+              @resize="cardSelected.add(entry.id); cardSizeSheet=true"
+              @drag="(event,resize,el)=>startCardDrag(event,resize,entry.id,el)"
+            />
+          </div>
+          <div
+            v-else-if="entry.kind==='switches' && !inLights"
+            class="home-slot"
+            :class="[cardSizeOf(entry),{moving:draggingCardId===entry.id}]"
+          >
+            <Switches
+              v-model:opened="inSwitches"
+              @detail="openDeviceDetail($event)"
+              :cards="wallCards"
+              :detail-open="!!detailCard"
+              :rooms="rooms"
+              :card-size="draggingCardId===entry.id && previewCardSize ? previewCardSize : cardSizeOf(entry)"
+              :card-editing="cardEditing"
+              :card-selected="cardSelected.has(entry.id)"
+              @edit="enterCardEdit(entry.id)"
+              @select="toggleSelectCard(entry.id)"
+              @resize="cardSelected.add(entry.id); cardSizeSheet=true"
+              @drag="(event,resize,el)=>startCardDrag(event,resize,entry.id,el)"
+            />
+          </div>
+          <div
+            v-else-if="entry.kind==='presence' && !inLights"
+            class="home-slot"
+            :class="[cardSizeOf(entry),{moving:draggingCardId===entry.id}]"
+          >
+            <OverviewCard presence :id="entry.id" title="人在传感器"
+              :summary="presenceSummary" :active="!!occupied" :disabled="false" :groups="sensors"
+              @open="inPresence=true"
+              @detail="openDeviceDetail($event)"
+              :card-size="draggingCardId===entry.id && previewCardSize ? previewCardSize : cardSizeOf(entry)"
+              :card-editing="cardEditing"
+              :card-selected="cardSelected.has(entry.id)"
+              @edit="enterCardEdit(entry.id)"
+              @select="toggleSelectCard(entry.id)"
+              @resize="cardSelected.add(entry.id); cardSizeSheet=true"
+              @drag="(event,resize,el)=>startCardDrag(event,resize,entry.id,el)"
+            />
+          </div>
+          <div
+            v-else-if="entry.kind==='plugs' && !inLights"
+            class="home-slot"
+            :class="[cardSizeOf(entry),{moving:draggingCardId===entry.id}]"
+          >
+            <OverviewCard plugs :id="entry.id" title="智能插座"
+              :summary="allPlugs.summary" :active="allPlugs.active" :disabled="allPlugs.disabled" :groups="plugRooms"
+              @open="inPlugs=true" @power="powerPlugs"
               :card-size="draggingCardId===entry.id && previewCardSize ? previewCardSize : cardSizeOf(entry)"
               :card-editing="cardEditing"
               :card-selected="cardSelected.has(entry.id)"
@@ -735,8 +870,48 @@ function choose(event:Event,id:string,current:string) {
       </div>
     </div>
 
+    <div v-if="inPresence && !detailCard" class="sheet-mask device-sheet-mask" @click.self="inPresence=false">
+      <section class="sheet-box" role="dialog" aria-modal="true" aria-label="人在传感器">
+        <div class="sheet-grabber"></div>
+        <div class="sheet-head">
+          <b>人在传感器 · {{sensors.length}} 台</b>
+          <button class="sheet-close" aria-label="关闭人在传感器" @click="inPresence=false"><X :size="18"/></button>
+        </div>
+        <button v-for="s in sensors" :key="s.id" class="sensor-row" :class="{occupied:s.active}" @click="openDeviceDetail(s.id)">
+          <Radar :size="23"/>
+          <span><b>{{s.label}}</b><small>{{s.details || s.name}}</small></span>
+          <strong>{{s.state}}</strong><ChevronRight :size="16"/>
+        </button>
+      </section>
+    </div>
+
+    <div v-if="inPlugs && !detailCard" class="sheet-mask device-sheet-mask" @click.self="inPlugs=false">
+      <section class="sheet-box" role="dialog" aria-modal="true" aria-label="智能插座">
+        <div class="sheet-grabber"></div>
+        <div class="sheet-head">
+          <b>智能插座 · {{plugs.length}} 台</b>
+          <button class="sheet-close" aria-label="关闭插座列表" @click="inPlugs=false"><X :size="18"/></button>
+        </div>
+        <p v-if="notice" role="status" class="detail-notice">{{notice}}</p>
+        <section v-for="g in plugRooms" :key="g.id" class="plug-group">
+          <h4>{{g.name}} · {{g.summary}}</h4>
+          <div v-for="c in g.list" :key="c.id" class="plug-row">
+            <button class="plug-name" @click="openDeviceDetail(c.id)">
+              <PlugZap :size="20"/><span>{{c.name}}<small>{{online ? c.plug?.display ?? '电源未知' : '未知'}}</small></span>
+              <ChevronRight :size="16"/>
+            </button>
+            <button class="plug-power" :class="{on:c.active}" :disabled="!online || !!busy || !c.plug?.toggle"
+              :aria-label="g.name+c.name+'电源'" :aria-pressed="c.active"
+              @click="setPlugPower([c.id],c.active?'off':'on')"><Power :size="20"/></button>
+          </div>
+        </section>
+      </section>
+    </div>
+
     <!-- Device Detail Drawer -->
-    <div v-if="detailCard && !inLights" class="sheet-mask device-sheet-mask" @click.self="closeDetail">
+    <WallSwitch v-if="detailCard?.rockers.length && !inLights && !wallProperties" :card="detailCard"
+      @back="closeDetail" @properties="wallProperties=true"/>
+    <div v-else-if="detailCard && !inLights" class="sheet-mask device-sheet-mask" @click.self="backFromDetail">
       <div class="sheet-box detail-sheet" role="dialog" aria-modal="true" :aria-label="detailCard.name">
         <div class="sheet-grabber" aria-hidden="true"></div>
         <div class="detail-head">
@@ -747,7 +922,7 @@ function choose(event:Event,id:string,current:string) {
             <h3>{{detailCard.name}}</h3>
             <small>{{detailCard.room}} · {{detailCard.brand}} · {{detailCard.items.length}} 项</small>
           </div>
-          <button class="sheet-close" aria-label="关闭设备详情" @click="closeDetail"><X :size="18"/></button>
+          <button class="sheet-close" aria-label="关闭设备详情" @click="backFromDetail"><X :size="18"/></button>
         </div>
 
         <p v-if="notice" role="status" class="detail-notice">{{notice}}</p>
@@ -1303,7 +1478,7 @@ function choose(event:Event,id:string,current:string) {
   border-top: 1px solid var(--border-subtle);
 }
 
-.setting-row:hover:not(:disabled) {
+button.setting-row:hover:not(:disabled) {
   background: var(--surface-soft);
 }
 
@@ -1320,6 +1495,12 @@ function choose(event:Event,id:string,current:string) {
 
 .setting-title {
   flex: 1;
+}
+
+.setting-row[role="status"] .setting-meta {
+  max-width: 55%;
+  overflow-wrap: anywhere;
+  text-align: right;
 }
 
 .setting-meta {
@@ -1852,6 +2033,22 @@ function choose(event:Event,id:string,current:string) {
   overscroll-behavior: contain;
   animation: sheet-rise 220ms var(--ease-out);
 }
+
+.plug-group{flex:none;margin-top:10px}
+.plug-group h4{font-size:13px;color:var(--ink-secondary);margin:0 0 6px}
+.plug-row,.plug-name{display:flex;align-items:center;gap:14px}
+.plug-row{border-top:1px solid #edf1f2;padding:8px 0}
+.plug-name{flex:1;text-align:left;min-height:48px}
+.plug-name span{flex:1}
+.plug-name small{display:block;color:#637377;margin-top:3px}
+.plug-power{display:grid;place-items:center;width:44px;height:44px;border-radius:50%;background:#e7edef}
+.plug-power.on{background:#087765;color:white}
+.sensor-row{display:flex;align-items:center;gap:10px;padding:17px 4px;text-align:left;border-top:1px solid #edf1f2;color:#637377}
+.sensor-row span{flex:1;min-width:0}
+.sensor-row b{display:block;color:var(--ink-primary)}
+.sensor-row small{display:block;margin-top:4px;font-size:12px}
+.sensor-row strong{font-size:14px}
+.sensor-row.occupied strong,.sensor-row.occupied svg{color:#087765}
 
 .sheet-grabber {
   width: 36px;

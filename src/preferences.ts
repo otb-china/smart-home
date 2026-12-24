@@ -1,0 +1,225 @@
+import {computed, ref, shallowRef, reactive} from 'vue'
+import {getUser, type Connection} from 'home-assistant-js-websocket'
+import {home} from './hub'
+import type {Group,Source} from './rooms'
+
+export type Size='wide'|'square'|'mini'
+type Layout={sizes:Record<string,Size>,order:string[]}
+type Lamps=Layout & {rooms:Record<string,string>,custom:Record<string,string>}
+type Values={cards:Layout,lamps:Lamps,rooms:Group[]|null,platforms:string[]}
+type Section=keyof Values
+const legacy={
+  cards:'card-layout:v1', lamps:'lamp-layout:v2', rooms:'rooms:v1', platforms:'platforms:v1'
+}
+const sections=Object.keys(legacy) as Section[]
+const suffix=location.pathname+':'+home.replace(/\/$/,'')
+const ownerKey='smart-home:migrated:v1:'+suffix
+const remoteKey=(section:Section)=>'qiguang_v1_'+section
+const defaults=():Values=>({cards:{sizes:{},order:[]},lamps:{sizes:{},order:[],rooms:{},custom:{}},rooms:null,platforms:[]})
+const values=ref<Values>(defaults())
+export const savedRooms=computed(()=>values.value.rooms)
+export const extras=computed(()=>values.value.platforms)
+export const syncLabel=ref('等待连接')
+const syncWarning=ref('')
+export const accountName=ref('')
+const cacheFailed=ref(false)
+export const preferenceWarning=computed(()=>syncWarning.value || (cacheFailed.value?'无法使用浏览器缓存，未同步的修改可能丢失。':''))
+
+function valid(k:Section,data:unknown):boolean{
+  if(k==='platforms') return Array.isArray(data) && data.every(id=>typeof id==='string')
+  if(k==='rooms') return Array.isArray(data) && data.every(g=>typeof g?.name==='string' &&
+    Array.isArray(g.members) && g.members.length>=2 && g.members.every((m:Source)=>
+      typeof m?.key==='string' && typeof m.name==='string' && typeof m.brand==='string'))
+  if(!data || typeof data!=='object') return false
+  const d=data as Lamps
+  const record=(v:unknown)=>!!v && typeof v==='object' && !Array.isArray(v)
+  const id=(s:unknown)=>typeof s==='string' && !!s && (k==='cards'||s.startsWith('light.'))
+  return Array.isArray(d.order) && d.order.every(id) && record(d.sizes) &&
+    Object.entries(d.sizes).every(([key,v])=>id(key) && ['wide','square','mini'].includes(v)) &&
+    (k==='cards'||(record(d.rooms) && record(d.custom) &&
+      Object.entries(d.rooms).every(([key,v])=>id(key) && typeof v==='string') &&
+      Object.entries(d.custom).every(([key,v])=>key.startsWith('custom:') && typeof v==='string')))
+}
+function read(key:string){
+  try {return JSON.parse(localStorage.getItem(key) ?? 'null')}
+  catch {return null}
+}
+function oldValue(k:Section){
+  const raw=read('smart-home:'+legacy[k]+':'+suffix)
+  if(raw!==null || k!=='lamps') return raw
+  const old=read('smart-home:lamp-sizes:v1:'+suffix)
+  if(!old) return null
+  const layout=defaults().lamps
+  for(const [id,v] of Object.entries(old))
+    if(id.startsWith('light.') && typeof v==='boolean') layout.sizes[id]=v?'wide':'square'
+  return layout
+}
+
+type Session={c:Connection,cache:string,dirty:Set<Section>,migrate:Set<Section>,
+  ready:Set<Section>,writing:Set<Section>,failed:Set<Section>,version:Record<Section,number>}
+let session:Session|undefined
+let current:Connection|undefined
+let loading=false
+let retry:number|undefined
+
+function cache(s:Session,k:Section){
+  try{
+    localStorage.setItem(s.cache+k,JSON.stringify({value:values.value[k],pending:s.dirty.has(k)}))
+  }catch{cacheFailed.value=true}
+}
+function report(s:Session){
+  if(session!==s) return
+  syncLabel.value=s.failed.size?'等待重试':s.ready.size<sections.length || s.dirty.size?'同步中':'已同步'
+  syncWarning.value=s.failed.size?'个性化设置同步失败，将自动重试。':''
+  if(s.failed.size && retry===undefined) retry=window.setTimeout(()=>{
+    retry=undefined
+    refreshPreferences(s.c)
+  },30000)
+}
+async function flush(s:Session,k:Section){
+  if(session!==s || !s.ready.has(k) || s.writing.has(k) || !s.dirty.has(k)) return
+  s.writing.add(k)
+  try{
+    while(session===s && s.dirty.has(k)){
+      const snapshot=JSON.stringify(values.value[k])
+      await s.c.sendMessagePromise({type:'frontend/set_user_data',key:remoteKey(k),value:JSON.parse(snapshot)})
+      if(session!==s) return
+      s.failed.delete(k)
+      if(snapshot===JSON.stringify(values.value[k])){
+        s.version[k]++
+        s.dirty.delete(k)
+        cache(s,k)
+      }
+    }
+  }catch{ s.failed.add(k) }
+  finally{ s.writing.delete(k); report(s) }
+}
+
+export function savePreference<K extends Section>(k:K,value:Values[K]){
+  const s=session
+  if(!s || !valid(k,value)){
+    syncWarning.value='个性化设置未保存，请等待账号同步后重试。'
+    return
+  }
+  values.value[k]=value
+  s.version[k]++
+  s.migrate.delete(k)
+  s.dirty.add(k)
+  cache(s,k)
+  report(s)
+  void flush(s,k)
+}
+
+function receive(s:Session,k:Section,data:unknown){
+  if(session!==s) return
+  s.version[k]++
+  if(data!==null && !valid(k,data)){
+    s.ready.delete(k)
+    s.failed.add(k)
+    report(s)
+    return
+  }
+  s.ready.add(k)
+  s.failed.delete(k)
+  if(!s.dirty.has(k)){
+    if(data===null && s.migrate.has(k)){
+      s.dirty.add(k)
+    }else{
+      const next=data ?? defaults()[k]
+      if(JSON.stringify(values.value[k])!==JSON.stringify(next)) Object.assign(values.value,{[k]:next})
+    }
+    s.migrate.delete(k)
+    cache(s,k)
+  }
+  report(s)
+  void flush(s,k)
+}
+
+async function pull(s:Session,k:Section){
+  const version=s.version[k]
+  try{
+    const result=await s.c.sendMessagePromise<{value:unknown}>({type:'frontend/get_user_data',key:remoteKey(k)})
+    if(version===s.version[k] || !s.ready.has(k)) receive(s,k,result.value)
+  }catch{if(version===s.version[k]){s.failed.add(k);report(s)}}
+}
+
+export function refreshPreferences(c:Connection){
+  if(c!==current) return
+  if(!session){void connectPreferences(c);return}
+  for(const k of sections) void pull(session,k)
+}
+export function clearPreferences(){
+  current=session=undefined
+  loading=false
+  window.clearTimeout(retry)
+  retry=undefined
+  values.value=defaults()
+  accountName.value=syncWarning.value=''
+  cacheFailed.value=false
+  syncLabel.value='等待连接'
+}
+
+export async function connectPreferences(c:Connection){
+  if(loading || session) return
+  current=c
+  loading=true
+  syncLabel.value='同步中'
+  try{
+    const user=await getUser(c)
+    if(current!==c) return
+    if(!user.id) throw new Error()
+    window.clearTimeout(retry)
+    retry=undefined
+    accountName.value=user.name || 'HA 用户'
+    const s:Session={c,cache:'smart-home:account:v1:'+home+':'+user.id+':',
+      dirty:new Set(),migrate:new Set(),writing:new Set(),ready:new Set(),failed:new Set(),
+      version:{cards:0,lamps:0,rooms:0,platforms:0}}
+    session=s
+    let migrate=false
+    try{
+      if(!localStorage.getItem(ownerKey)) localStorage.setItem(ownerKey,user.id)
+      migrate=localStorage.getItem(ownerKey)===user.id
+    }catch{cacheFailed.value=true}
+    for(const k of sections){
+      const cached=read(s.cache+k)
+      if(valid(k,cached?.value)){
+        Object.assign(values.value,{[k]:cached.value})
+        if(cached.pending===true) s.dirty.add(k)
+      }else if(migrate && !cached){
+        const old=oldValue(k)
+        if(valid(k,old)){
+          Object.assign(values.value,{[k]:old})
+          s.migrate.add(k)
+        }
+      }
+      // HA sends an initial value on subscription. Older versions can still use get/set.
+      void c.subscribeMessage<{value:unknown}>(msg=>receive(s,k,msg.value),
+        {type:'frontend/subscribe_user_data',key:remoteKey(k)}).catch(()=>{
+          if(session===s) void pull(s,k)
+        })
+    }
+  }catch{
+    if(current!==c) return
+    syncLabel.value='等待重试'
+    syncWarning.value='无法识别当前账号，暂时无法保存个性化设置。'
+    retry=window.setTimeout(()=>{retry=undefined;refreshPreferences(c)},30000)
+  }finally{if(current===c) loading=false}
+}
+
+// Edits stay private until the user taps Done. Cancel reveals the latest synced layout.
+export function useLayout<K extends 'cards'|'lamps'>(k:K){
+  const draft=shallowRef<Values[K]>()
+  const layout=computed(()=>draft.value ?? values.value[k])
+  let initial=''
+  function begin(){
+    if(!session) return false
+    initial=JSON.stringify(values.value[k])
+    draft.value=reactive(JSON.parse(initial))
+    return true
+  }
+  function finish(save:boolean){
+    if(save && draft.value && JSON.stringify(draft.value)!==initial) savePreference(k,draft.value)
+    draft.value=undefined
+  }
+  return {layout,begin,finish}
+}

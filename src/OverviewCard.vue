@@ -1,0 +1,412 @@
+<script setup lang="ts">
+import {onBeforeUnmount} from 'vue'
+import {PlugZap,Radar,ChevronRight,Check,ChevronsUpDown,Lightbulb,Power} from 'lucide-vue-next'
+import type {Size} from './cardLayout'
+
+const props=defineProps<{
+  id:string
+  title:string
+  plugs?:boolean
+  switches?:boolean
+  presence?:boolean
+  summary:string
+  active:boolean
+  disabled:boolean
+  groups:{id:string,name:string,label:string,state?:string,active:boolean,disabled:boolean}[]
+  cardSize:Size
+  cardEditing:boolean
+  cardSelected:boolean
+}>()
+const emit=defineEmits<{
+  open:[]
+  power:[id:string]
+  detail:[id:string]
+  edit:[]
+  select:[]
+  resize:[]
+  drag:[event:PointerEvent,resize:boolean,el:HTMLElement]
+}>()
+let overviewHold:number|undefined
+let overviewHeld=false
+let overviewOrigin:[number,number]=[0,0]
+function cancelOverviewHold(){ window.clearTimeout(overviewHold) }
+function startOverview(event:PointerEvent){
+  if(!event.isPrimary || event.button!==0){ cancelOverviewHold(); return }
+  overviewHeld=false
+  const el=event.currentTarget as HTMLElement
+  overviewOrigin=[event.clientX,event.clientY]
+  if(props.cardEditing){
+    emit('drag',event,!!(event.target as Element).closest('.handle'),el)
+    return
+  }
+  if((event.target as Element).closest('.master-bulb,.room-chip')) return
+  el.setPointerCapture(event.pointerId)
+  cancelOverviewHold()
+  overviewHold=window.setTimeout(()=>{
+    overviewHeld=true
+    emit('edit')
+    emit('drag',event,false,el)
+  },500)
+}
+function moveOverview(event:PointerEvent){
+  if(event.buttons && Math.hypot(event.clientX-overviewOrigin[0],event.clientY-overviewOrigin[1])>8){
+    cancelOverviewHold()
+    overviewHeld=true
+  }
+}
+function activateOverview(){
+  if(overviewHeld){ overviewHeld=false; return }
+  if(props.cardEditing) emit('select')
+  else emit('open')
+}
+onBeforeUnmount(cancelOverviewHold)
+</script>
+<template>
+  <!-- Home Dashboard Overview Card -->
+  <div
+    class="overview"
+    :class="[cardSize,{plugs,presence,switches,'lit-any':active,editing:cardEditing,selected:cardSelected}]"
+    :data-card="id"
+    @pointerdown="startOverview"
+    @pointermove="moveOverview"
+    @pointercancel="cancelOverviewHold"
+    @pointerup="cancelOverviewHold"
+    @touchmove="overviewHeld && cardEditing && cardSelected && $event.cancelable && $event.preventDefault()"
+    @contextmenu.prevent
+    @click="activateOverview"
+  >
+    <span class="fixture-icon" aria-hidden="true">
+      <PlugZap v-if="plugs" class="scan"/>
+      <Radar v-else-if="presence" class="scan"/>
+      <span v-else-if="switches" class="plate"><i/><i/><i/></span>
+      <svg v-else viewBox="0 0 40 40" fill="none">
+        <path d="M20 5v5" stroke="#5b6166" stroke-width="1.8" stroke-linecap="round"/>
+        <path d="M9 26.5C9 18.5 13.8 11.5 20 11.5s11 7 11 15H9Z" :fill="active ? '#2c3135' : '#3a4045'"/>
+        <ellipse cx="20" cy="27" rx="10.5" ry="2.6" :fill="active ? '#ffcf5c' : '#d8dce0'"/>
+        <ellipse v-if="active" cx="20" cy="29.5" rx="7.5" ry="2.2" fill="#ffe699" opacity="0.7"/>
+      </svg>
+    </span>
+
+    <button class="entry-copy" @keydown.enter.shift.prevent.stop="emit('edit')" @click.stop="activateOverview">
+      <b>{{cardSize==='mini' && presence?'人在':cardSize==='mini' && plugs?'插座':title}}</b>
+      <small :class="{lit:active}">{{summary}}</small>
+    </button>
+
+    <button
+      v-if="cardEditing"
+      class="overview-tick"
+      :aria-label="'选择'+title+'卡片'"
+      :aria-pressed="cardSelected"
+      @click.stop="activateOverview"
+    >
+      <Check v-if="cardSelected" :size="13" :stroke-width="3"/>
+    </button>
+    <ChevronRight v-else-if="presence" class="more" :size="18" aria-hidden="true"/>
+    <button
+      v-else
+      class="bulb master-bulb"
+      :class="{lit:active}"
+      :disabled="disabled"
+      :aria-label="(active?'关闭':'开启')+'全屋'+title"
+      @click.stop="emit('power','')"
+    >
+      <component :is="switches || plugs?Power:Lightbulb" :size="cardSize==='mini'?15:18" :fill="!switches && !plugs && active?'currentColor':'none'" :stroke-width="2"/>
+    </button>
+
+    <div v-if="cardSize==='wide'" class="strip room-strip" @click.stop>
+      <button
+        v-for="g in groups"
+        :key="g.id"
+        class="room-chip"
+        :class="{bright:g.active}"
+        :disabled="cardEditing || g.disabled"
+        :aria-label="presence ? g.label+g.state : (g.active?'关闭':'开启')+g.name+title"
+        :aria-pressed="presence?undefined:g.active"
+        @click.stop="presence?emit('detail',g.id):emit('power',g.id)"
+      >
+        <span v-if="presence" class="reading" :class="{unknown:!g.active && g.state!=='无人'}">{{g.state}}</span>
+        <span v-else class="bulb mini-bulb" :class="{lit:g.active}">
+          <component :is="switches || plugs?Power:Lightbulb" :size="14" :fill="!switches && !plugs && g.active?'currentColor':'none'" :stroke-width="2.1"/>
+        </span>
+        <span class="room-chip-name">{{g.label}}</span>
+      </button>
+    </div>
+
+    <button
+      v-if="cardEditing"
+      class="handle"
+      :aria-label="'调整'+title+'卡片大小'"
+      @click.stop="emit('resize')"
+    >
+      <ChevronsUpDown :size="13" :stroke-width="2.6"/>
+    </button>
+  </div>
+
+</template>
+<style scoped>
+.scan,.more{color:#81908f}
+.more{position:absolute;right:16px;top:24px}
+.presence.mini .more{display:none}
+.presence.mini:not(.editing) .entry-copy{right:8px}
+.presence.lit-any .scan,.presence small.lit{color:#087765}
+.reading{padding:4px 8px;border-radius:18px;background:#e2e7e9;color:#56636a;font-size:12px;line-height:18px}
+.bright .reading{background:#087765;color:white}
+.reading.unknown{background:#fff0d7;color:#865511}
+
+.overview { color:#1a1a1a; font-size:15px }
+.strip { display:flex; align-items:center; touch-action:pan-x pan-y }
+.plate { display:flex; margin:2px; height:calc(100% - 4px); border:1px solid #d6d7da; border-radius:4px; overflow:hidden; box-shadow:0 2px 3px #0001 }
+.plate i { flex:1; background:linear-gradient(115deg,#fafafa,#e6e6e6 72%,#dcdcdc) }
+.plate i+i { border-left:1px solid #ccc }
+.plugs .bulb.lit { background:#087765 }
+.plugs.lit-any .scan,.plugs small.lit { color:#087765 }
+.switches .bulb.lit { background:#458bec }
+.switches small.lit { color:#276cc9 }
+/* Home Dashboard Overview Card */
+.overview {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  border-radius: 18px;
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  touch-action: manipulation;
+  cursor: pointer;
+  transition: box-shadow 200ms ease, background-color 200ms ease;
+}
+
+.overview.editing.selected {
+  touch-action: none;
+  box-shadow: inset 0 0 0 2px #00c48c, 0 4px 16px rgba(0, 196, 140, 0.14);
+}
+
+.overview button:active:not(:disabled) {
+  transform: none;
+}
+
+.fixture-icon {
+  position: absolute;
+  top: 14px;
+  left: 14px;
+  width: 38px;
+  height: 38px;
+  display: block;
+}
+
+.fixture-icon svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.entry-copy {
+  position: absolute;
+  left: 62px;
+  top: 15px;
+  right: 60px;
+  display: block;
+  text-align: left;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.entry-copy b,
+.entry-copy small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.entry-copy b {
+  font-size: 15.5px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--ink-primary);
+}
+
+.overview.square .entry-copy {
+  left: 14px;
+  top: auto;
+  bottom: 14px;
+  right: 14px;
+}
+
+.overview.mini .fixture-icon {
+  top: 50%;
+  left: 10px;
+  transform: translateY(-50%);
+  width: 32px;
+  height: 32px;
+}
+
+.overview.mini .entry-copy {
+  left: 48px;
+  right: 48px;
+  top: 50%;
+  transform: translateY(-50%);
+}
+
+.overview.mini.editing .entry-copy {
+  right: 38px;
+}
+
+.overview.mini .entry-copy b {
+  font-size: 14px;
+}
+
+small {
+  display: block;
+  font-size: 12px;
+  color: #8c8e94;
+  margin-top: 2px;
+}
+
+small.lit {
+  color: #c28012;
+  font-weight: 500;
+}
+
+.bulb {
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  flex: none;
+  background: #e6e7ea;
+  color: #6b7280;
+  transition: background-color 180ms ease, color 180ms ease, transform 140ms var(--ease-out);
+}
+
+.master-bulb {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  width: 38px;
+  height: 38px;
+}
+
+.overview.square .master-bulb {
+  width: 36px;
+  height: 36px;
+}
+
+.overview.mini .master-bulb {
+  top: 50%;
+  right: 10px;
+  transform: translateY(-50%);
+  width: 32px;
+  height: 32px;
+}
+
+.overview .master-bulb:active:not(:disabled) {
+  transform: scale(0.92);
+}
+
+.overview.mini .master-bulb:active:not(:disabled) {
+  transform: translateY(-50%) scale(0.92);
+}
+
+.mini-bulb {
+  width: 26px;
+  height: 26px;
+}
+
+.bulb.lit {
+  background: #ffb900;
+  color: #ffffff;
+}
+
+.overview-tick {
+  position: absolute;
+  top: 13px;
+  right: 13px;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: #eceef0;
+}
+
+.overview.mini .overview-tick {
+  top: 50%;
+  transform: translateY(-50%);
+  right: 10px;
+}
+
+.overview.selected .overview-tick {
+  background: #00c48c;
+  color: #ffffff;
+}
+
+.overview .handle {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: #ffffff;
+  border: 1px solid #e5e7eb;
+  color: #00c48c;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.1);
+  touch-action: none;
+  cursor: nwse-resize;
+  transform: rotate(45deg);
+}
+
+.strip {
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.strip::-webkit-scrollbar {
+  display: none;
+}
+
+.room-strip {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 13px;
+  gap: 7px;
+  padding: 0 14px;
+  -webkit-mask-image: linear-gradient(90deg, #000 94%, transparent);
+  mask-image: linear-gradient(90deg, #000 94%, transparent);
+}
+
+.overview.editing .room-strip {
+  opacity: 0.45;
+  pointer-events: none;
+}
+
+.room-chip {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px 5px 5px;
+  border-radius: 999px;
+  background: #f2f4f5;
+  font-size: 13px;
+  font-weight: 500;
+  color: #4b5563;
+}
+
+.room-chip.bright {
+  background: #ffffff;
+  color: #1a1a1a;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.06);
+}
+
+.room-chip-name {
+  white-space: nowrap;
+}
+
+</style>

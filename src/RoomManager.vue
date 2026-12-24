@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {computed,ref} from 'vue'
+import {computed,ref,watch} from 'vue'
 import {ChevronLeft, Plus, Combine, Pencil, Unlink} from 'lucide-vue-next'
 import type {Group,Source} from './rooms'
 
@@ -20,6 +20,7 @@ const options=computed(()=>{
   }))
 })
 const problem=computed(()=>{
+  if(changed.value) return '房间分组已更新，请返回后重新编辑。'
   const label=name.value.trim()
   if (!label) return '请输入新房间名称'
   if (label==='全屋' || others.value.some(g=>g.name===label)) return '这个名称已使用，请换一个名称'
@@ -27,7 +28,13 @@ const problem=computed(()=>{
   if (selected.value.some(key=>!options.value.some(s=>s.key===key && !s.owner))) return '来源房间已变化，请重新选择'
   return ''
 })
+// A remote change can reorder the array while the editor holds an index.
+const changed=ref(false)
+watch(()=>JSON.stringify(props.groups),()=>{
+  if(editing.value!==null) changed.value=true
+})
 function edit(index:number) {
+  changed.value=false
   const group=props.groups[index]
   name.value=group?.name ?? ''
   selected.value=group?.members.map(m=>m.key) ?? []
@@ -61,7 +68,7 @@ function split(group:Group) {
         <h2>合并房间</h2>
         <button class="btn-primary add-btn" @click="edit(groups.length)"><Plus :size="17"/>新建合并</button>
       </div>
-      <p class="subtitle">将不同平台的同一空间放在一起。设置仅保存在此浏览器，不改变原平台分区。</p>
+      <p class="subtitle">将不同平台的同一空间放在一起。设置随 HA 账号同步，不改变原平台分区。</p>
 
       <div v-if="!groups.length" class="empty-card">
         <div class="empty-icon"><Combine :size="26"/></div>

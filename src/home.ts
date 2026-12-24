@@ -1,3 +1,5 @@
+import {clearPreferences,connectPreferences,refreshPreferences,extras,savePreference} from './preferences'
+export {extras} from './preferences'
 import {home, hubAddress, selectHub} from './hub'
 import {createLightCommands} from './lightCommands'
 import { computed, ref, shallowRef } from 'vue'
@@ -43,15 +45,6 @@ export const notice = ref('')
 const lightCommands = createLightCommands(message=>{notice.value=message})
 let connection:Connection | undefined
 export {home}
-const extraKey = 'smart-home:platforms:v1:' + location.pathname + ':' + home
-function loadPlatforms():string[] {
-  try {
-    const list = JSON.parse(read(extraKey,true) || '[]')
-    if (Array.isArray(list)) return list.filter(id=>typeof id==='string')
-  } catch { /* Ignore malformed preferences. */ }
-  return []
-}
-export const extras = ref(loadPlatforms())
 // Use the same device eligibility for brand discovery and the dashboard.
 const deviceEntities = computed(()=>{
   const ids = new Set(devices.value.filter(d=>d.entry_type!=='service').map(d=>d.id))
@@ -73,8 +66,7 @@ export const platforms = computed(()=>{
 })
 const platformNames = computed(()=>new Map(platforms.value.map(p=>[p.id,p.name])))
 export function showPlatform(id:string, enabled:boolean) {
-  extras.value = enabled ? [...new Set([...extras.value,id])] : extras.value.filter(p=>p!==id)
-  write(extraKey,JSON.stringify(extras.value),true)
+  savePreference('platforms',enabled ? [...new Set([...extras.value,id])] : extras.value.filter(p=>p!==id))
 }
 // Only expose the controls registered for this hood. Read choices from live HA attributes.
 function hoodChoices(domain:string, name:string, attrs:Record<string,unknown>):string[] {
@@ -112,14 +104,41 @@ const entitiesByDevice = computed(()=>{
   return map
 })
 
+// Match the relay and its mode by the full channel name, never by list position.
+const rockerOrder=['按键','左键','中键','右键']
+function wallKeys(entries:Entity[]){
+  const keys=new Map<string,{label:string,mode:string,room?:string}>()
+  const modes=new Map<string,string>()
+  const name=(e:Entity)=>(states.value[e.entity_id]?.attributes.friendly_name || e.original_name || '').trim()
+  for(const e of entries){
+    if(e.platform!=='xiaomi_home' || !/^(select|sensor)\./.test(e.entity_id)) continue
+    const match=name(e).match(/^(.+)\s+模式$/)
+    if(match){
+      const channel=match[1]!
+      modes.set(channel,modes.has(channel)?'':states.value[e.entity_id]?.state ?? '')
+    }
+  }
+  for(const e of entries){
+    if(e.platform!=='xiaomi_home' || !e.entity_id.startsWith('switch.')) continue
+    const match=name(e).match(/^(.+)\s+(左键|中键|右键|按键)$/)
+    if(!match || match[1]!.includes('*')) continue
+    keys.set(e.entity_id,{label:match[2]!,mode:modes.get(match[1]!) ?? '',
+      room:areas.value.find(a=>a.area_id===e.area_id)?.name})
+  }
+  return keys
+}
+
 export const cards = computed(() => devices.value.flatMap(device => {
   const entries = entitiesByDevice.value.get(device.id) ?? []
   const first = entries.find(e=>brands[e.platform]) ?? entries[0]
   if (!first) return []
   // Switch entities can also be lock settings and alarm controls.
   const kind = device.model?.split('.')[1]
+  const isPlug=first.platform==='xiaomi_home' && kind==='plug'
+  const wall=first.platform==='xiaomi_home' && kind==='switch'
+  const keys=wall ? wallKeys(entries) : undefined
   const controls: Record<string,string[]> = {
-    light:['light'], switch:['switch','light'], plug:['switch'],
+    light:['light'], plug:['switch'],
     fan:['fan'], airp:['fan'], humidifier:['humidifier'], bhf_light:['light']
   }
   const allowed = first.platform === 'xiaomi_home' && kind ? controls[kind] : []
@@ -136,18 +155,31 @@ export const cards = computed(() => devices.value.flatMap(device => {
     if(e.platform==='ecovacs' && domain==='vacuum') {
       Object.assign(label,{docked:'已停靠',cleaning:'清扫中',returning:'回充中',idle:'空闲',paused:'已暂停',error:'故障'})
     }
-    return { battery:state?.attributes.device_class==='battery' && domain==='sensor', id:e.entity_id, switching:!!pending?.power, powerBusy:!!(pending?.power || pending?.sending), choices, priority:hoodSwitch ? (field==='开关机状态'?4:field==='照明状态'?3:2) : choices.length?1:0, name:state?.attributes.friendly_name || e.entity_id,
+    const plugPower=isPlug && e.platform==='xiaomi_home' && domain==='switch' &&
+      [field,state?.attributes.friendly_name].some(name=>name && !name.includes('*') && /(?:^|\s)开关\s+开关(?:状态)?$/.test(name.trim()))
+    const presence=e.platform==='xiaomi_home' && domain==='binary_sensor' &&
+      [field,state?.attributes.friendly_name].some(name=>name?.trim().endsWith('有人无人状态'))
+    const rocker=keys?.get(e.entity_id)
+    const wired=rocker && ['有线和无线开关','有线开关','普通开关'].includes(rocker.mode)
+    return { plugPower, presence, rocker, battery:state?.attributes.device_class==='battery' && domain==='sensor', id:e.entity_id, switching:!!pending?.power, powerBusy:!!(pending?.power || pending?.sending), choices, priority:hoodSwitch ? (field==='开关机状态'?4:field==='照明状态'?3:2) : choices.length?1:0, name:state?.attributes.friendly_name || e.entity_id,
       light: domain==='light' && e.platform==='xiaomi_home' && (kind==='light' || kind==='bhf_light')
         ? lightSettings({...state?.attributes,...pending?.settings}) : null,
-      value, display:domain === 'binary_sensor' && ['on','off'].includes(value) ? (value==='on'?'是':'否') : label[value] ?? value + (state?.attributes.unit_of_measurement || ''),
-      toggle: (hoodSwitch || (e.platform==='xiaomi_home' && !!allowed?.includes(domain))) && ['on','off'].includes(value) }
+      value, display:domain === 'binary_sensor' && ['on','off'].includes(value) ? (presence ? (value==='on'?'有人':'无人') : (value==='on'?'是':'否')) : label[value] ?? value + (state?.attributes.unit_of_measurement || ''),
+      toggle: (wall ? !!wired : hoodSwitch || (e.platform==='xiaomi_home' && !!allowed?.includes(domain))) && ['on','off'].includes(value) }
   })
   items.sort((a,b)=>b.priority-a.priority || Number(b.toggle)-Number(a.toggle))
-  return [{id:device.id, name:device.name_by_user || device.name || device.model || '未命名设备',
+  const mains=items.filter(i=>i.plugPower)
+  const plug=mains.length===1 ? mains[0] : undefined
+  const occupancy=items.find(i=>i.presence)
+  const isPresence=!!occupancy || (first.platform==='xiaomi_home' &&
+    [device.name,device.name_by_user].some(name=>name?.includes('人在传感器')))
+  const presence=isPresence ? (status.value!=='已连接' ? '未知' : occupancy?.display ?? '未知') : undefined
+  return [{isPlug,plug,presence,id:device.id, name:device.name_by_user || device.name || device.model || '未命名设备',
+    rockers:items.filter(i=>i.rocker).sort((a,b)=>rockerOrder.indexOf(a.rocker!.label)-rockerOrder.indexOf(b.rocker!.label)),
     isLamp:items.some(i=>i.light),
     areaId:device.area_id || first.area_id,
     room:areas.value.find(a=>a.area_id === (device.area_id || first.area_id))?.name || '未分区',
-    brandKey:first.platform, brand:platformNames.value.get(first.platform) || first.platform, items, active:items.some(i=>i.toggle && i.value==='on')}]
+    brandKey:first.platform, brand:platformNames.value.get(first.platform) || first.platform, items, active:isPlug ? status.value==='已连接' && plug?.value==='on' : items.some(i=>i.toggle && i.value==='on')}]
 }))
 export const syncError = ref('')
 export const subscriptionWarning = ref('')
@@ -177,7 +209,10 @@ function watchRegistries(c: Connection) {
 }
 
 export function syncOnReturn() {
-  if (document.visibilityState === 'visible' && connection) scheduleSync(connection)
+  if (document.visibilityState === 'visible' && connection && status.value==='已连接') {
+    scheduleSync(connection)
+    refreshPreferences(connection)
+  }
 }
 document.addEventListener('visibilitychange', syncOnReturn)
 window.addEventListener('focus', syncOnReturn)
@@ -231,6 +266,7 @@ function saveTokens(data: AuthData | null) {
 }
 
 function clearSession(remove = true) {
+  clearPreferences()
   cancelSync()
   syncError.value = ''
   subscriptionWarning.value = ''
@@ -309,6 +345,7 @@ export async function login(input = home) {
     c.addEventListener('ready',()=>{
       if (connection !== c) return
       status.value='已连接'
+      refreshPreferences(c)
       void sync()
     })
     c.addEventListener('reconnect-error',()=>{if (connection === c) expired()})
@@ -318,6 +355,7 @@ export async function login(input = home) {
       lightCommands.reconcile(data)
     })
     status.value='已连接'
+    void connectPreferences(c)
     watchRegistries(c)
     await sync()
   } catch (error) {
@@ -358,6 +396,38 @@ export async function adjustLight(id:string, field:Adjustment, value:number) {
   await lightCommands.adjust(connection,id,{[field]:value},()=>states.value)
 }
 
+export type Rocker=(typeof cards.value)[number]['rockers'][number]
+export function setWallPower(deviceId:string,target:'on'|'off'){
+  return setWallGroupPower([deviceId],target)
+}
+
+export async function setWallGroupPower(deviceIds:string[],target:'on'|'off'){
+  if(!connection || status.value!=='已连接' || busy.value) return
+  const ids=new Set(deviceIds)
+  const targets=cards.value.filter(c=>ids.has(c.id)).flatMap(c=>c.rockers)
+    .filter(i=>i.toggle && i.value!==target)
+  if(!targets.length) return
+  return sendSwitchPower(targets,target)
+}
+
+export function setPlugPower(deviceIds:string[],target:'on'|'off'){
+  if(!connection || status.value!=='已连接' || busy.value) return
+  const ids=new Set(deviceIds)
+  const targets=cards.value.flatMap(c=>ids.has(c.id) && c.plug?.toggle && c.plug.value!==target
+    ? [c.plug] : [])
+  return sendSwitchPower(targets,target)
+}
+
+async function sendSwitchPower(targets:{id:string}[],target:'on'|'off'){
+  if(!connection || status.value!=='已连接' || busy.value || !targets.length) return
+  busy.value=targets[0]!.id
+  notice.value=''
+  try{
+    await callService(connection,'switch',target==='on'?'turn_on':'turn_off',{}, {entity_id:targets.map(i=>i.id)})
+  }catch{notice.value='操作失败，请检查设备连接'}
+  finally{busy.value=''}
+}
+
 export async function toggle(id:string, choice?:string) {
   const item = cards.value.flatMap(c=>c.items).find(i=>i.id===id)
   if (!connection || !item || status.value!=='已连接') return
@@ -381,12 +451,12 @@ export async function toggle(id:string, choice?:string) {
     service=on?'turn_on':'turn_off'
     prompt=(on?'开启':'关闭')+'「'+item.name+'」'
   }
-  if (!confirm('确认'+prompt+'？')) return
+  const directPower=choice===undefined && (item.rocker || cards.value.some(c=>c.plug?.id===id))
+  if (!directPower && !confirm('确认'+prompt+'？')) return
   busy.value=id
   notice.value=''
   try {
     await callService(connection,domain,service,data, {entity_id:id})
-    notice.value='指令已发送，请以设备回报状态为准'
   } catch { notice.value='操作失败，请检查设备连接' }
   finally {busy.value=''}
 }

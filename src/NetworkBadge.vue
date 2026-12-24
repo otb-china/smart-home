@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {computed,ref,watch} from 'vue'
 import {status,home} from './home'
-import {Cloud,Radio} from 'lucide-vue-next'
+import {Cloud,Radio,WifiOff} from 'lucide-vue-next'
 
 const link=ref('unknown')
 const local=home==='http://homeassistant.local:8123'
@@ -15,6 +15,13 @@ const label=computed(()=>{
   if(link.value==='cloud') return '已连接 · 米家云端'
   if(link.value==='offline') return '已连接 · 米家离线'
   return probe.value ? '已连接 · 米家待确认' : '本地已连接'
+})
+const tone=computed(()=>{
+  if(status.value==='连接中' || status.value==='重连中' || status.value==='退出中') return 'pending'
+  if(status.value!=='已连接') return 'offline'
+  if(link.value==='gateway') return 'gateway'
+  if(link.value==='offline') return 'warn'
+  return 'online'
 })
 let request:AbortController|undefined
 
@@ -53,14 +60,86 @@ watch(probe,(enabled,_,cleanup)=>{
 </script>
 
 <template>
-  <span role="status" class="connection" :class="status==='已连接' ? link : ''">
-    <Cloud v-if="remote || link==='cloud'" :size="15"/><Radio v-else :size="15"/>
-    {{label}}
+  <span role="status" class="connection" :class="tone">
+    <span class="dot" aria-hidden="true"></span>
+    <WifiOff v-if="tone==='offline'" :size="14" :stroke-width="2.1"/>
+    <Cloud v-else-if="remote || link==='cloud'" :size="14" :stroke-width="2.1"/>
+    <Radio v-else :size="14" :stroke-width="2.1"/>
+    <span class="text">{{label}}</span>
   </span>
 </template>
 
 <style scoped>
-.connection{gap:5px;font-size:13px;padding:7px 10px;border-radius:22px;background:#ffffffad}
-.gateway{color:#1464c7}
-.cloud,.unknown{color:#08765c}
+.connection {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  padding: 6px 10px 6px 8px;
+  border-radius: var(--radius-pill);
+  background: rgba(255, 255, 255, 0.62);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  color: var(--ink-secondary);
+  white-space: nowrap;
+}
+
+.dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex: none;
+  background: currentColor;
+}
+
+.online {
+  color: var(--ok-text);
+  background: rgba(255, 255, 255, 0.68);
+}
+.online .dot {
+  box-shadow: 0 0 0 2.5px rgba(13, 122, 100, 0.16);
+}
+
+.gateway {
+  color: var(--local-text);
+  background: rgba(255, 255, 255, 0.72);
+}
+.gateway .dot {
+  box-shadow: 0 0 0 2.5px rgba(21, 98, 201, 0.16);
+}
+
+.warn {
+  color: var(--warn-text);
+  background: var(--warn-bg);
+}
+
+.pending {
+  color: var(--warn-text);
+  background: rgba(255, 251, 235, 0.85);
+}
+.pending .dot {
+  animation: pulse 1.3s ease-in-out infinite;
+}
+
+.offline {
+  color: var(--ink-muted);
+  background: rgba(255, 255, 255, 0.72);
+}
+
+.text {
+  letter-spacing: 0.01em;
+}
+
+@keyframes pulse {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.4;
+    transform: scale(0.75);
+  }
+}
 </style>

@@ -17,7 +17,9 @@ function savedAddress() {
   } catch { return '' }
 }
 
-export const home = savedAddress() || hubAddress(import.meta.env.VITE_HA_URL ||
+// HA serves its www/qiguang directory at /local/qiguang/.
+const localHub = location.pathname.startsWith('/local/qiguang/') ? hubAddress(location.origin) : ''
+export const home = savedAddress() || localHub || hubAddress(import.meta.env.VITE_HA_URL ||
   (import.meta.env.DEV ? 'http://homeassistant.local:8123' : ''))
 
 export function selectHub(address: string, persist: boolean) {

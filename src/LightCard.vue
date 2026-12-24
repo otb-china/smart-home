@@ -5,27 +5,34 @@ import type {Size} from './lampLayout'
 import {toggle,adjustLight,status,type LightItem,type Adjustment} from './home'
 
 const props=defineProps<{item:LightItem,name:string,room:string,size:Size,editing:boolean,selected:boolean}>()
-const emit=defineEmits<{edit:[],select:[],detail:[],drag:[event:PointerEvent,resize:boolean]}>()
+const emit=defineEmits<{edit:[],select:[],detail:[],resize:[],drag:[event:PointerEvent,resize:boolean,el:HTMLElement]}>()
 let hold:number|undefined
 let held=false
 function cancelHold(){ window.clearTimeout(hold) }
 function start(event:PointerEvent){
-  if(!event.isPrimary || event.button!==0) return
+  if(!event.isPrimary || event.button!==0){cancelHold();return}
   held=false
+  const el=event.currentTarget as HTMLElement
+  origin=[event.clientX,event.clientY]
   if(props.editing){
-    emit('drag',event,!!(event.target as Element).closest('.handle'))
+    emit('drag',event,!!(event.target as Element).closest('.handle'),el)
     return
   }
-  if((event.target as Element).closest('input,button')) return
-  const el=event.currentTarget as HTMLElement
+  if((event.target as Element).closest('input,.power')) return
   el.setPointerCapture(event.pointerId)
-  origin=[event.clientX,event.clientY]
   cancelHold()
-  hold=window.setTimeout(()=>{held=true;emit('edit')},500)
+  hold=window.setTimeout(()=>{
+    held=true
+    emit('edit')
+    emit('drag',event,false,el)
+  },500)
 }
 let origin=[0,0] as [number,number]
 function moving(event:PointerEvent){
-  if(Math.hypot(event.clientX-origin[0],event.clientY-origin[1])>8) cancelHold()
+  if(event.buttons && Math.hypot(event.clientX-origin[0],event.clientY-origin[1])>8){
+    cancelHold()
+    held=true
+  }
 }
 function activate(){
   if(held){held=false;return}
@@ -37,8 +44,8 @@ onBeforeUnmount(cancelHold)
 const on=computed(()=>props.item.value==='on')
 const disabled=computed(()=>!props.item.toggle || props.item.switching || status.value!=='已连接')
 const icon=computed(()=>/台灯|桌灯/.test(props.name)?LampDesk:/吊灯|顶灯/.test(props.name)?LampCeiling:Lightbulb)
-const preview=ref<{field:Adjustment,value:number}>()
-const percent=computed(()=>preview.value?.value ?? props.item.light.percent ?? 100)
+const preview=ref<number>()
+const percent=computed(()=>preview.value ?? props.item.light.percent ?? 100)
 let lastSent=0
 function stopPreview() {
   preview.value=undefined
@@ -51,7 +58,7 @@ function input(event:Event,field:Adjustment,commit=false) {
   if(commit) {
     stopPreview()
   } else {
-    preview.value={field,value}
+    preview.value=value
     if(lastSent && now-lastSent<160) return
     lastSent=now
   }
@@ -62,7 +69,7 @@ function input(event:Event,field:Adjustment,commit=false) {
 <template>
   <div class="lamp" :class="[size,{on,editing,selected}]" :data-lamp="item.id"
     @pointerdown="start" @pointermove="moving" @pointercancel="cancelHold" @pointerup="cancelHold"
-    @contextmenu.prevent @click="activate">
+    @touchmove="held && editing && selected && $event.cancelable && $event.preventDefault()" @contextmenu.prevent @click="activate">
     <div class="symbol" aria-hidden="true">
       <i v-if="/射灯|卧灯|卧室灯|客厅灯|餐厅灯/.test(name)" class="moon"/>
       <i v-else-if="/灯带/.test(name)" class="spot"/>
@@ -79,14 +86,14 @@ function input(event:Event,field:Adjustment,commit=false) {
     <input v-if="size==='wide' && item.light.dimmable" type="range" min="1" max="100" :value="percent"
       :style="{'--fill':percent+'%'}" :disabled="editing || disabled || !on" :aria-label="name+'亮度'"
       @click.stop @input="input($event,'brightness')" @change="input($event,'brightness',true)" @pointercancel="stopPreview" @blur="stopPreview"/>
-    <button v-if="editing" class="handle" :aria-label="'调整'+name+'大小'" @click.stop="emit('select')">
+    <button v-if="editing" class="handle" :aria-label="'调整'+name+'大小'" @click.stop="emit('resize')">
       <ChevronsUpDown :size="13" :stroke-width="3"/>
     </button>
   </div>
 </template>
 <style scoped>
 .lamp{position:relative;min-width:0;border-radius:20px;background:#eee;color:#141414;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;touch-action:pan-y;cursor:pointer}
-.on,.editing{background:#fff}
+.on,.editing{background:#fff;color:#141414}
 .editing.selected{touch-action:none}
 .lamp button{padding:0;background:transparent;color:inherit}
 .symbol,.power,.tick,.handle{position:absolute;display:grid;place-items:center;border-radius:50%}

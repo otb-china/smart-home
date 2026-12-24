@@ -103,12 +103,12 @@ function choose(event:Event,id:string,current:string) {
 </script>
 <template>
 <main>
-  <header><strong><img :src="logo" alt="" width="36" height="36">{{tab==='home'?'栖光':'我的'}}</strong><NetworkBadge/></header>
+  <header v-if="!inLights"><strong><img :src="logo" alt="" width="36" height="36">{{tab==='home'?'栖光':'我的'}}</strong><NetworkBadge/></header>
   <p role="alert" v-if="warning && hasSession">{{warning}}</p>
   <p v-if="storageWarning" role="alert">{{storageWarning}}</p>
   <p v-if="subscriptionWarning" role="alert">{{subscriptionWarning}}</p>
   <p v-if="syncError" role="alert">{{syncError}}</p>
-  <p role="status" v-if="notice">{{notice}}</p>
+  <p role="status" v-if="notice && !inLights">{{notice}}</p>
   <p v-if="home && status==='未连接' && notice"><a :href="home" target="_blank" rel="noopener noreferrer">检查中枢是否可访问 ↗</a></p>
   <section v-if="!hasSession">
     <div class="art"><img :src="logo" alt="" width="108" height="108"></div>

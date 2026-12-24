@@ -129,6 +129,7 @@ watch(wallCards, list=>{if(!list.length) inSwitches.value=false})
 const inPresence=ref(false)
 const sensors=computed(()=>{
   const list=viewCards.value.filter(c=>c.presence)
+  const rank=(s:{active:boolean,state:string})=>s.active ? 2 : s.state==='无人' ? 1 : 0
   return list.map(card=>{
     const field=(suffix:string)=>card.items.find(i=>i.name.endsWith(suffix) && !['unknown','unavailable'].includes(i.value))?.display
     const state=card.presence!
@@ -141,7 +142,7 @@ const sensors=computed(()=>{
       active?field('有人持续时长'):state==='无人'?field('无人持续时长'):undefined
     ].filter(Boolean).join(' · ') : ''
     return {id:card.id,name:card.name,label,state,active,disabled:false,details}
-  })
+  }).sort((a,b)=>rank(b)-rank(a))
 })
 watch(sensors,list=>{if(!list.length) inPresence.value=false})
 const occupied=computed(()=>sensors.value.filter(s=>s.active).length)

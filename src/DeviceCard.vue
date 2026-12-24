@@ -3,7 +3,7 @@ import {computed,onBeforeUnmount,type Component} from 'vue'
 import {Check,ChevronsUpDown,ChevronRight,Power} from 'lucide-vue-next'
 import DeviceGlyph from './DeviceGlyph.vue'
 import type {DeviceGlyphKind} from './deviceGlyph'
-import {busy,status,toggle,type Rocker} from './home'
+import {busy,status,toggle,setPlugPower,type Rocker} from './home'
 import type {Size} from './cardLayout'
 
 export interface DeviceCardData {
@@ -11,6 +11,8 @@ export interface DeviceCardData {
   name:string
   room:string
   brand:string
+  isPlug?:boolean
+  plug?:{id:string,toggle:boolean,value:string,display:string}
   plugStatus?:string
   presence?:string
   rockers:Rocker[]
@@ -51,6 +53,7 @@ function start(event:PointerEvent){
     emit('drag',event,!!(event.target as Element).closest('.handle'),el)
     return
   }
+  if((event.target as Element).closest('.plug-power-btn')) return
   el.setPointerCapture(event.pointerId)
   cancelHold()
   hold=window.setTimeout(()=>{
@@ -97,6 +100,13 @@ const squareBadge=computed(()=>{
   return null
 })
 
+const hasPlugPower=computed(()=>!!(props.card.isPlug && props.card.plug))
+
+function togglePlug(){
+  if(!props.card.plug?.toggle || props.editing || !!busy.value || status.value!=='已连接') return
+  void setPlugPower([props.card.id], props.card.active ? 'off' : 'on')
+}
+
 function splitChip(text:string){
   const idx=text.indexOf(' ')
   if(idx<0) return {label:'',value:text}
@@ -107,7 +117,7 @@ function splitChip(text:string){
 <template>
   <div
     class="dcard"
-    :class="[size,{active:card.active,editing,selected}]"
+    :class="[size,{active:card.active,editing,selected,'has-power':hasPlugPower}]"
     :data-card="card.id"
     role="button"
     tabindex="0"
@@ -157,6 +167,20 @@ function splitChip(text:string){
       @click.stop="activate"
     >
       <Check v-if="selected" :size="13" :stroke-width="3"/>
+    </button>
+    <button
+      v-else-if="hasPlugPower"
+      type="button"
+      class="plug-power-btn"
+      :class="{on:card.active}"
+      :disabled="!card.plug?.toggle || !!busy || status!=='已连接'"
+      :aria-label="(card.active?'关闭':'开启')+card.room+card.name"
+      :aria-pressed="card.active"
+      @pointerdown.stop
+      @keydown.stop
+      @click.stop="togglePlug"
+    >
+      <Power :size="size==='mini'?15:17" :stroke-width="2.1"/>
     </button>
     <template v-else-if="!card.rockers.length && size==='square'">
       <span v-if="squareBadge" class="status-badge" :class="{on:squareBadge.on}">{{squareBadge.text}}</span>
@@ -301,6 +325,55 @@ function splitChip(text:string){
 
 .mini.editing .title-block {
   right: 38px;
+}
+
+.mini.has-power:not(.editing) .title-block {
+  right: 50px;
+}
+
+.wide.has-power:not(.editing) .title-block {
+  right: 60px;
+}
+
+.dcard .plug-power-btn {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  background: #e6e7ea;
+  color: #222222;
+  transition: transform 140ms var(--ease-out), background-color 180ms ease, color 180ms ease, box-shadow 180ms ease;
+}
+
+.dcard.square .plug-power-btn {
+  width: 36px;
+  height: 36px;
+}
+
+.dcard.mini .plug-power-btn {
+  top: 50%;
+  right: 10px;
+  transform: translateY(-50%);
+  width: 32px;
+  height: 32px;
+}
+
+.dcard .plug-power-btn:active:not(:disabled) {
+  transform: scale(0.91);
+}
+
+.dcard.mini .plug-power-btn:active:not(:disabled) {
+  transform: translateY(-50%) scale(0.91);
+}
+
+.dcard .plug-power-btn.on {
+  background: linear-gradient(135deg, #17826f, #229c87);
+  color: #ffffff;
+  box-shadow: 0 3px 10px rgba(23, 130, 111, 0.24);
 }
 
 .mini .title-block b {

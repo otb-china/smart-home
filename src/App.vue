@@ -47,7 +47,7 @@ import {
   CookingPot, Coffee, AirVent, Blinds, Speaker, Download
 } from 'lucide-vue-next'
 import {securePage,hubAddress} from './hub'
-import {home,cards,conditions,haScenes,activateScene,login,platforms,extras,showPlatform,logout,remember,hasSession,storageWarning,status,registryLoaded,statesLoaded,syncOnReturn,syncError,subscriptionWarning,syncing,manualSync,setPlugPower,toggle,adjustLight,lampDisplayName,notice,busy,exportDevDeviceSnapshot,type LightItem} from './home'
+import {home,cards,conditions,haScenes,activateScene,login,platforms,extras,showPlatform,logout,remember,hasSession,storageWarning,status,registryLoaded,statesLoaded,statesVisible,syncOnReturn,syncError,subscriptionWarning,syncing,manualSync,setPlugPower,toggle,adjustLight,lampDisplayName,notice,busy,exportDevDeviceSnapshot,type LightItem} from './home'
 
 const runningSceneId=ref('')
 let scenePulseTimer:number|undefined
@@ -558,13 +558,13 @@ const eventClock=new Intl.DateTimeFormat('zh-CN',{hour:'2-digit',minute:'2-digit
 const wirelessSwitches=computed<WirelessSwitch[]>(()=>viewCards.value.filter(c=>c.isWirelessSwitch).map(card=>{
   const validItem=(match:(i:(typeof card.items)[number])=>boolean)=>
     card.items.find(i=>match(i) && !['unknown','unavailable'].includes(i.value))
-  const batteryItem=online.value ? validItem(i=>i.battery || i.name.endsWith('电池电量')) : undefined
+  const batteryItem=statesVisible.value ? validItem(i=>i.battery || i.name.endsWith('电池电量')) : undefined
   const batteryNum=batteryItem ? Number.parseFloat(batteryItem.value) : NaN
-  const lowItem=online.value ? validItem(i=>i.name.endsWith('电量低')) : undefined
+  const lowItem=statesVisible.value ? validItem(i=>i.name.endsWith('电量低')) : undefined
   const lowBattery=(Number.isFinite(batteryNum) && batteryNum<=20) || lowItem?.value==='on'
-  const mode=online.value ? validItem(i=>i.name.endsWith('模式'))?.display : undefined
+  const mode=statesVisible.value ? validItem(i=>i.name.endsWith('模式'))?.display : undefined
   let latest:{label:string,time:number}|undefined
-  if(online.value){
+  if(statesVisible.value){
     for(const item of card.items){
       if(!item.id.startsWith('event.') || ['unknown','unavailable'].includes(item.value)) continue
       const action=item.name.match(/(单击|双击|长按|三击)$/)?.[1]
@@ -601,7 +601,7 @@ const sensors=computed(()=>{
     const shared=list.some(c=>c!==card && c.roomKey===card.roomKey)
     const label=shared ? card.name.replace(/人在传感器$/, '') || card.name : rooms.value.get(card.roomKey) || card.room
     const battery=field('电池电量')
-    const details=online.value ? [
+    const details=statesVisible.value ? [
       field('光照度'),battery && '电量 '+battery,
       active?field('有人持续时长'):state==='无人'?field('无人持续时长'):undefined
     ].filter(Boolean).join(' · ') : ''
@@ -615,7 +615,7 @@ const presenceSummary=computed(()=>{
   if(syncingStates.value) return '同步状态中…'
   const activeLabels=sensors.value.filter(s=>s.active).map(s=>s.label)
   const unknown=sensors.value.filter(s=>!s.active && s.state!=='无人').length
-  if(!online.value) return '连接中断，状态未知'
+  if(!statesVisible.value) return '连接中断，状态未知'
   if(!unknown && !activeLabels.length) return '未检测到有人'
   return [
     activeLabels.length ? activeLabels.join('、')+' 有人' : '',
@@ -638,10 +638,10 @@ watch(showPlugs,visible=>{if(!visible) inPlugs.value=false})
 function plugGroup(id:string,name:string,list:typeof plugs.value){
   if(syncingStates.value) return {id,name,label:name,list,summary:'同步状态中…',active:false,disabled:true}
   const on=list.filter(c=>c.active).length
-  const available=online.value?list.filter(c=>c.plug?.toggle).length:0
+  const available=statesVisible.value?list.filter(c=>c.plug?.toggle).length:0
   const unknown=list.length-available
   const summary=[on?on+' 台开启':!unknown?'全部关闭':available?available+' 台关闭':'',unknown?unknown+' 台状态未知':''].filter(Boolean).join(' · ')
-  return {id,name,label:name,list,summary,active:on>0,disabled:!available || !!busy.value}
+  return {id,name,label:name,list,summary,active:on>0,disabled:!online.value || !available || !!busy.value}
 }
 const allPlugs=computed(()=>plugGroup('','全屋',plugs.value))
 const plugRooms=computed(()=>Array.from(rooms.value).flatMap(([id,name])=>{
@@ -1447,7 +1447,7 @@ function choose(event:Event,id:string,current:string) {
 
       <div class="room-stage" :class="[roomSlideAnim,{swiping:swipingRoom}]" :style="roomStageStyle">
       <template v-if="!inLights">
-        <article v-if="online && !room && conditions.length" class="conditions-bar" :class="{'edit-dim':cardEditing}" aria-label="天气及下次日出日落">
+        <article v-if="statesVisible && !room && conditions.length" class="conditions-bar" :class="{'edit-dim':cardEditing}" aria-label="天气及下次日出日落">
           <div v-if="weatherView.temp || weatherView.sky" class="weather-main">
             <CloudSun :size="15" :stroke-width="2" class="weather-icon" aria-hidden="true"/>
             <strong v-if="weatherView.temp" class="weather-temp">{{weatherView.temp}}</strong>
@@ -1466,21 +1466,21 @@ function choose(event:Event,id:string,current:string) {
         </article>
 
         <HomeStatusStrip
-          v-if="online && registryLoaded && (!room ? showEnvStrip : true)"
+          v-if="statesVisible && registryLoaded && (!room ? showEnvStrip : true)"
           :cards="envCards"
-          :online="online"
+          :online="statesVisible"
           :dimmed="cardEditing"
           @open-device="openDeviceDetail($event)"
         />
 
-        <div v-if="online && !room && haScenes.length" class="scenes-strip" :class="{'edit-dim':cardEditing}" role="group" aria-label="一键场景">
+        <div v-if="statesVisible && !room && haScenes.length" class="scenes-strip" :class="{'edit-dim':cardEditing}" role="group" aria-label="一键场景">
           <button
             v-for="sc in haScenes"
             :key="sc.id"
             type="button"
             class="scene-pill"
             :class="{running: runningSceneId === sc.id}"
-            :disabled="!!busy || cardEditing"
+            :disabled="!online || !!busy || cardEditing"
             @click="triggerScene(sc.id)"
           >
             <Sparkles :size="13" :stroke-width="2" class="scene-ico"/>

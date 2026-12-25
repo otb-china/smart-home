@@ -57,25 +57,37 @@ export function createRoute(){
     const local=prepared?.readyState===WebSocket.OPEN ? prepared : await localSocket(options)
     return local || createSocket(options)
   }
-  function watchRoute(c:Connection,idle:()=>boolean){
+  function watchRoute(c:Connection, idle:()=>boolean, lastTraffic:()=>number){
     let readyAt=Date.now()
+    let hiddenAt=0
+    let resumeTimer:number|undefined
     function update(){
       readyAt=Date.now()
       usingLan.value=!!lan && c.socket?.url===lan.replace(/^https:/,'wss:')+'/api/websocket'
     }
     update()
     c.addEventListener('ready',update)
-    async function check(periodic=false){
+
+    async function check(reason:'tick'|'resume'|'online'){
       if(document.hidden || probing || !c.connected || c.closeRequested) return
       // Avoid racing right after initial connect/reconnect while large startup payloads arrive.
-      if(periodic && !idle() && Date.now()-readyAt<20000) return
+      if(reason==='tick' && !idle() && Date.now()-readyAt<20000) return
+      // Skip periodic ping if HA already pushed live traffic recently (keeps Cloudflare Tunnel warm without noise).
+      if(reason==='tick' && Date.now()-Math.max(readyAt, lastTraffic())<25000) return
       probing=true
       const previous=c.socket
       try{
-        // Mobile network switches or Cloudflare Tunnel idle drops can leave an apparently open zombie socket.
-        const alive=await probeConnection(c,periodic && !idle() ? 8000 : 5000)
+        const openNow=previous?.readyState===WebSocket.OPEN
+        let alive=openNow && await probeConnection(c, reason==='tick' ? 6000 : 4000)
+        // Never tear down a healthy mobile/tunnel socket on a single jittery ping timeout; confirm once first.
+        if(!alive && c.socket===previous && !c.closeRequested && previous?.readyState===WebSocket.OPEN){
+          await new Promise(resolve=>window.setTimeout(resolve, 600))
+          if(c.socket===previous && !c.closeRequested && !document.hidden){
+            alive=await probeConnection(c, reason==='tick' ? 5000 : 3500)
+          }
+        }
         if(!alive){
-          if(c.socket===previous && !c.closeRequested) c.reconnect(true)
+          if(c.socket===previous && !c.closeRequested && !document.hidden) c.reconnect(true)
           return
         }
         if(!lan || usingLan.value || !idle() || Date.now()-lastAttempt<15000 || c.closeRequested) return
@@ -87,18 +99,42 @@ export function createRoute(){
         c.reconnect(true)
       }finally{probing=false}
     }
-    const onResume=()=>void check(false)
-    const onTick=()=>void check(true)
-    const timer=window.setInterval(onTick,25000)
-    window.addEventListener('online',onResume)
-    document.addEventListener('visibilitychange',onResume)
+
+    const onVisibility=()=>{
+      window.clearTimeout(resumeTimer)
+      resumeTimer=undefined
+      if(document.hidden){
+        hiddenAt=Date.now()
+        return
+      }
+      const awayMs=hiddenAt ? Date.now()-hiddenAt : 0
+      hiddenAt=0
+      // Short app glance (<12s) with an open socket rarely drops; give mobile network 350ms to wake after longer sleep.
+      if(awayMs<12000 && c.socket?.readyState===WebSocket.OPEN) return
+      resumeTimer=window.setTimeout(()=>{
+        resumeTimer=undefined
+        void check('resume')
+      }, 350)
+    }
+    const onOnline=()=>{
+      window.clearTimeout(resumeTimer)
+      resumeTimer=window.setTimeout(()=>{
+        resumeTimer=undefined
+        void check('online')
+      }, 400)
+    }
+    const onTick=()=>void check('tick')
+    const timer=window.setInterval(onTick,35000)
+    window.addEventListener('online',onOnline)
+    document.addEventListener('visibilitychange',onVisibility)
     return ()=>{
+      window.clearTimeout(resumeTimer)
       c.removeEventListener('ready',update)
       usingLan.value=false
       spare?.close()
       window.clearInterval(timer)
-      window.removeEventListener('online',onResume)
-      document.removeEventListener('visibilitychange',onResume)
+      window.removeEventListener('online',onOnline)
+      document.removeEventListener('visibilitychange',onVisibility)
     }
   }
   return {open,watchRoute}

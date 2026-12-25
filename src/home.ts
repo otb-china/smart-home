@@ -1,6 +1,6 @@
 import {createRoute,probeConnection} from './haRoute'
 import {clearVacuumMapCache} from './vacuumMap'
-import {clearPreferences,connectPreferences,preloadCachedPreferences,refreshPreferences,extras,savedVacuumMaps,savePreference} from './preferences'
+import {clearPreferences,connectPreferences,preloadCachedPreferences,refreshPreferences,accountName,preferenceWarning,extras,savedVacuumMaps,savePreference} from './preferences'
 export {extras,savedVacuumMaps,saveVacuumMap,vacuumPrefsReady,type VacuumRoomMeta} from './preferences'
 import {home, hubAddress, selectHub} from './hub'
 import {createLightCommands} from './lightCommands'
@@ -56,6 +56,7 @@ export const conditions = computed(()=>{
   return parts
 })
 export const status = ref('未连接')
+export const statesVisible = computed(() => status.value === '已连接' || (status.value === '重连中' && statesLoaded.value))
 export const busy = ref('')
 export const notice = ref('')
 const lightCommands = createLightCommands(message=>{notice.value=message})
@@ -667,7 +668,7 @@ export const cards = computed(() => devices.value.flatMap(device => {
   const occupancy=items.find(i=>i.presence)
   const isPresence=!!occupancy || (first.platform==='xiaomi_home' &&
     [device.name,device.name_by_user].some(name=>name?.includes('人在传感器')))
-  const presence=isPresence ? (status.value!=='已连接' ? '未知' : occupancy?.display ?? '未知') : undefined
+  const presence=isPresence ? (!statesVisible.value ? '未知' : occupancy?.display ?? '未知') : undefined
   const rockers=items.filter(i=>i.rocker).sort((a,b)=>rockerOrder.indexOf(a.rocker!.label)-rockerOrder.indexOf(b.rocker!.label))
   const hasLamp=items.some(i=>i.light)
   const isLamp=!rockers.length && hasLamp
@@ -700,7 +701,7 @@ export const cards = computed(() => devices.value.flatMap(device => {
     /天然气|燃气|可燃气体|烟雾卫士|烟感/.test(deviceLabel) ||
     items.some(i => /(天然气浓度|燃气浓度|%LEL|烟雾浓度)/i.test(i.name))
   )
-  const gasGuardActive = isGasGuard && status.value==='已连接' && items.some(i => {
+  const gasGuardActive = isGasGuard && statesVisible.value && items.some(i => {
     if (i.id.startsWith('event.') || ['unknown','unavailable'].includes(i.value)) return false
     if (/(工作状态|监测状态|状态$)/.test(i.name)) return /(报警|告警|泄漏|超标|异常|故障|alarm|leak|warning)/i.test(i.display)
     if (/(天然气浓度|燃气浓度|%LEL)/i.test(i.name)) {
@@ -710,7 +711,7 @@ export const cards = computed(() => devices.value.flatMap(device => {
     return false
   })
   const hasPrimaryApplianceDomain = items.some(i => !!(i.climate || i.waterHeater || i.fan || i.humidifier || i.cover || i.media))
-  const applianceActive = isAppliance && status.value==='已连接' && (
+  const applianceActive = isAppliance && statesVisible.value && (
     hasPrimaryApplianceDomain
       ? (
           items.some(i => i.climate && !['off','unavailable','unknown'].includes(i.value)) ||
@@ -725,7 +726,7 @@ export const cards = computed(() => devices.value.flatMap(device => {
           items.some(i => !i.id.startsWith('event.') && /(运行状态|工作状态|烹饪状态|加热状态|洗涤状态|烘干状态)/.test(i.name) && /(运行|洗涤|漂洗|脱水|烘干|干燥|加热|烧水|沸腾|保温|定温|降温|烹饪|煮饭|工作|预约)/.test(i.display))
         )
   )
-  const bathHeaterActive = isBathHeater && status.value==='已连接' && (
+  const bathHeaterActive = isBathHeater && statesVisible.value && (
     items.some(i => i.climate && !['off','unavailable','unknown'].includes(i.value)) ||
     items.some(i => i.light && i.value==='on') ||
     items.some(i => i.toggle && /小夜灯|夜灯/.test(i.name) && i.value==='on')
@@ -744,16 +745,16 @@ export const cards = computed(() => devices.value.flatMap(device => {
     room:areas.value.find(a=>a.area_id === (device.area_id || first.area_id))?.name || '未分区',
     brandKey:first.platform, brand:platformNames.value.get(first.platform) || first.platform, items,
     active:vacuumItem
-      ? status.value==='已连接' && ['cleaning','returning'].includes(vacuumItem.value)
+      ? statesVisible.value && ['cleaning','returning'].includes(vacuumItem.value)
       : isGasGuard
         ? gasGuardActive
       : isBathHeater
         ? bathHeaterActive
         : isGateway
-          ? status.value==='已连接' && items.some(i=>!['unknown','unavailable'].includes(i.value))
+          ? statesVisible.value && items.some(i=>!['unknown','unavailable'].includes(i.value))
           : isAppliance
             ? applianceActive
-            : isPlug ? status.value==='已连接' && plug?.value==='on' : items.some(i=>i.toggle && i.value==='on')}]
+            : isPlug ? statesVisible.value && plug?.value==='on' : items.some(i=>i.toggle && i.value==='on')}]
 }))
 export const syncError = ref('')
 export const subscriptionWarning = ref('')
@@ -1362,8 +1363,22 @@ export async function login(input = home) {
     let fullStarted = false
     let fastUnsub: (() => Promise<void>) | undefined
     let fastFallbackTimer: number | undefined
+    let staleStatesTimer: number | undefined
+    let lastTrafficAt = Date.now()
     const fastStates: HassEntities = {}
-    stopRoute=route.watchRoute(c,()=>fullReady && !busy.value && !lightCommands.pending.size && !activeSync)
+    const clearStaleTimer = () => {
+      window.clearTimeout(staleStatesTimer)
+      staleStatesTimer = undefined
+    }
+    const stopWatch = route.watchRoute(
+      c,
+      () => fullReady && !busy.value && !lightCommands.pending.size && !activeSync,
+      () => lastTrafficAt
+    )
+    stopRoute = () => {
+      clearStaleTimer()
+      stopWatch()
+    }
 
     const stopFast = () => {
       window.clearTimeout(fastFallbackTimer)
@@ -1380,6 +1395,8 @@ export async function login(input = home) {
       fullStarted = true
       subscribeEntities(c, data => {
         if (connection !== c) return
+        lastTrafficAt = Date.now()
+        clearStaleTimer()
         fullReady = true
         stopFast()
         states.value = data
@@ -1393,20 +1410,37 @@ export async function login(input = home) {
       stopFast()
       fullReady = false
       cancelSync()
-      resetStatesArrival()
       status.value='重连中'
       lightCommands.reset()
-      states.value={}
+      // Preserve last-known states across brief mobile/tunnel reconnects so the page never flashes blank;
+      // only clear stale values if offline continuously for >25s.
+      clearStaleTimer()
+      if (!statesLoaded.value) {
+        resetStatesArrival()
+        states.value={}
+      } else {
+        staleStatesTimer = window.setTimeout(() => {
+          staleStatesTimer = undefined
+          if (connection !== c || status.value === '已连接') return
+          resetStatesArrival()
+          states.value = {}
+        }, 25000)
+      }
     })
     c.addEventListener('ready',()=>{
       if (connection !== c) return
+      lastTrafficAt = Date.now()
+      clearStaleTimer()
       status.value='已连接'
       if (!fullStarted) startFull()
       void (async () => {
         // Let HA's auto-resubscribed entity states arrive first on narrow remote tunnels.
         await waitForInitialStates(c, 5000)
         if (connection !== c || !c.connected) return
-        void refreshPreferences(c).catch(() => {})
+        // User-data subscriptions auto-restore on reconnect; only force-pull if missing or previously failed.
+        if (!accountName.value || !!preferenceWarning.value) {
+          void refreshPreferences(c).catch(() => {})
+        }
         if (!registryLoaded.value || !!syncError.value || Date.now() - lastSynced.value >= REGISTRY_STALE_MS) {
           await sync()
         }
@@ -1427,6 +1461,7 @@ export async function login(input = home) {
             stopFast()
             return
           }
+          lastTrafficAt = Date.now()
           if (updates.a) {
             for (const [eid, raw] of Object.entries(updates.a)) {
               fastStates[eid] = decodeCompressedState(eid, raw)

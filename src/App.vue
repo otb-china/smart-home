@@ -17,6 +17,7 @@ import VacuumPanel from './VacuumPanel.vue'
 import LockPanel from './LockPanel.vue'
 import AppliancePanel from './AppliancePanel.vue'
 import VoiceAssistant from './VoiceAssistant.vue'
+import SiriOrb from './SiriOrb.vue'
 import {vSheetDismiss} from './sheetDismiss'
 import {useCardLayout,PLUGS_CARD_ID,PRESENCE_CARD_ID,SWITCHES_CARD_ID,LIGHTING_CARD_ID,type Size} from './cardLayout'
 import logo from './assets/qiguang.png'
@@ -25,7 +26,7 @@ import {
   Bot, CloudSun, Sunrise, Sunset, Layers, LampDesk, Refrigerator,
   WashingMachine, Wind, Flame, Fan, AlertTriangle, Info, ExternalLink,
   RefreshCw, X, Check, ArrowLeftRight, CheckSquare, RotateCcw, ListRestart,
-  Sun, Thermometer, SlidersHorizontal, EyeOff, Lock, Tv, Router, Droplets, Mic,
+  Sun, Thermometer, SlidersHorizontal, EyeOff, Lock, Tv, Router, Droplets, Sparkles,
   CookingPot, Coffee, AirVent, Blinds, Speaker
 } from 'lucide-vue-next'
 import {securePage,hubAddress} from './hub'
@@ -87,6 +88,14 @@ const inVoice=ref(false)
 /* Home & Room Cards Layout (wide / square / mini + hidden home cards + drag reorder & corner resize) */
 const {layout:cardLayout,begin:beginCardLayout,finish:finishCardLayout,patch:patchCardLayout}=useCardLayout()
 const hiddenHomeIds=computed(()=>new Set(cardLayout.value.hidden ?? []))
+const showVoiceOrb=computed(()=>cardLayout.value.voiceOrb!==false)
+function setVoiceOrb(visible:boolean){
+  if(!visible) inVoice.value=false
+  patchCardLayout(next=>{
+    if(visible) delete next.voiceOrb
+    else next.voiceOrb=false
+  })
+}
 const haierProfiles = [
   { name:'洗衣机', room:'干区', icon:WashingMachine, fields:['运行状态','剩余时间'] },
   { name:'干衣机', room:'干区', icon:Wind, fields:['运行状态','干燥程序'] },
@@ -730,7 +739,10 @@ function choose(event:Event,id:string,current:string) {
   <header v-if="!inLights" class="topbar" :class="{'edit-dim':cardEditing}">
     <div class="brand-mark">
       <img class="brand-logo" :src="logo" alt="" width="28" height="28">
-      <strong>{{tab==='home'?'栖光':'我的'}}</strong>
+      <span class="brand-title">
+        <strong>{{tab==='home'?'栖光':'我的'}}</strong>
+        <span v-if="tab==='home'" class="brand-pinyin" aria-hidden="true">Qīguāng</span>
+      </span>
     </div>
     <NetworkBadge/>
   </header>
@@ -915,6 +927,23 @@ function choose(event:Event,id:string,current:string) {
             <span class="setting-meta" v-if="groups.length">{{groups.length}} 组</span>
             <ChevronRight :size="18" class="chevron"/>
           </button>
+
+          <label class="setting-row setting-toggle" :class="{disabled:!online || !accountName}">
+            <span class="setting-icon"><Sparkles :size="19"/></span>
+            <div class="setting-copy">
+              <span class="setting-title">AI 对话光环</span>
+              <small class="setting-sub">底部导航中间显示语音对话入口</small>
+            </div>
+            <span class="switch-wrap">
+              <input
+                class="switch-input"
+                type="checkbox"
+                :checked="showVoiceOrb"
+                :disabled="!online || !accountName"
+                @change="setVoiceOrb(!showVoiceOrb)"
+              >
+            </span>
+          </label>
         </div>
 
         <button class="signout-card" :disabled="status==='连接中' || status==='退出中'" @click="logout">
@@ -1135,9 +1164,9 @@ function choose(event:Event,id:string,current:string) {
       </button>
     </div>
 
-    <!-- Floating Mi-Home style Tabbar + Local Voice Control Button -->
+    <!-- Floating Dock with Optional Centered AI Voice Ring -->
     <div v-else-if="!managing && !managingDisplay && !inLights" class="bottom-dock">
-      <nav class="tabbar" :data-tab="tab" aria-label="主导航">
+      <nav class="tabbar" :class="{'no-orb':!showVoiceOrb}" :data-tab="tab" aria-label="主导航">
         <span class="tab-slider" aria-hidden="true"></span>
         <button class="tab-btn" :aria-current="tab==='home'?'page':undefined" @click="switchTab('home')">
           <svg class="tab-glyph" viewBox="0 0 24 24" fill="none" aria-hidden="true">
@@ -1146,6 +1175,19 @@ function choose(event:Event,id:string,current:string) {
           </svg>
           <span>栖光</span>
         </button>
+        <div v-if="showVoiceOrb" class="orb-slot">
+          <button
+            type="button"
+            class="siri-btn"
+            :class="{active: inVoice}"
+            :disabled="!online"
+            aria-label="语音控制"
+            title="语音控制"
+            @click="inVoice=true"
+          >
+            <SiriOrb :size="46" :active="inVoice" :disabled="!online"/>
+          </button>
+        </div>
         <button class="tab-btn" :aria-current="tab==='me'?'page':undefined" @click="switchTab('me')">
           <svg class="tab-glyph" viewBox="0 0 24 24" fill="none" aria-hidden="true">
             <circle cx="12" cy="12" r="9.1" fill="currentColor"/>
@@ -1154,16 +1196,6 @@ function choose(event:Event,id:string,current:string) {
           <span>我的</span>
         </button>
       </nav>
-      <button
-        type="button"
-        class="voice-fab"
-        :disabled="!online"
-        aria-label="语音控制"
-        title="语音控制"
-        @click="inVoice=true"
-      >
-        <Mic :size="20" :stroke-width="2.1"/>
-      </button>
     </div>
 
     <VoiceAssistant
@@ -1470,7 +1502,7 @@ function choose(event:Event,id:string,current:string) {
 .brand-mark {
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: 8px;
   min-width: 0;
 }
 
@@ -1481,11 +1513,30 @@ function choose(event:Event,id:string,current:string) {
   flex: none;
 }
 
+.brand-title {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
 .brand-mark strong {
   font-size: 21px;
   font-weight: 700;
   letter-spacing: -0.02em;
+  line-height: 1.1;
   color: var(--ink-primary);
+  white-space: nowrap;
+}
+
+.brand-pinyin {
+  font-size: 10.5px;
+  font-weight: 500;
+  letter-spacing: 0.05em;
+  line-height: 1;
+  color: var(--ink-muted);
+  opacity: 0.76;
+  white-space: nowrap;
 }
 
 /* Card Editing Fixed Topbar */
@@ -1794,8 +1845,22 @@ function choose(event:Event,id:string,current:string) {
   border-top: 1px solid var(--border-subtle);
 }
 
-button.setting-row:hover:not(:disabled) {
+button.setting-row:hover:not(:disabled),
+.setting-toggle:not(.disabled):hover {
   background: var(--surface-soft);
+}
+
+.setting-toggle {
+  cursor: pointer;
+}
+
+.setting-toggle.disabled {
+  opacity: 0.48;
+  cursor: default;
+}
+
+.setting-toggle.disabled .switch-input {
+  cursor: default;
 }
 
 .setting-icon {
@@ -2331,7 +2396,7 @@ button.setting-row:hover:not(:disabled) {
   color: var(--danger-text);
 }
 
-/* Floating Mi-Home Style Bottom Dock (Tabbar + Voice Button) */
+/* Floating Dock with Centered Siri-style Voice Orb */
 .bottom-dock {
   position: fixed;
   z-index: 5;
@@ -2340,15 +2405,18 @@ button.setting-row:hover:not(:disabled) {
   transform: translateX(-50%);
   display: flex;
   align-items: center;
-  gap: 10px;
 }
 
 .tabbar {
+  --side-w: 84px;
+  --orb-slot: 56px;
+  --pill-w: 16px;
+  --pad-x: 8px;
   position: relative;
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  width: 196px;
-  padding: 4px;
+  grid-template-columns: var(--side-w) var(--orb-slot) var(--side-w);
+  align-items: center;
+  padding: 4px var(--pad-x);
   border-radius: var(--radius-pill);
   background: rgba(255, 255, 255, 0.94);
   backdrop-filter: blur(20px);
@@ -2356,39 +2424,57 @@ button.setting-row:hover:not(:disabled) {
   box-shadow: 0 8px 28px rgba(0, 0, 0, 0.09), 0 1px 4px rgba(0, 0, 0, 0.04);
 }
 
-.voice-fab {
-  display: grid;
-  place-items: center;
-  width: 56px;
-  height: 56px;
-  border-radius: 50%;
-  background: rgba(255, 255, 255, 0.94);
-  backdrop-filter: blur(20px);
-  -webkit-backdrop-filter: blur(20px);
-  color: var(--teal-700);
-  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.09), 0 1px 4px rgba(0, 0, 0, 0.04);
-  flex: none;
-}
-
-.voice-fab:hover:not(:disabled) {
-  background: #ffffff;
-  color: var(--teal-800);
+.tabbar.no-orb {
+  --side-w: 70px;
+  --orb-slot: 0px;
+  --pad-x: 10px;
+  grid-template-columns: var(--side-w) var(--side-w);
 }
 
 .tab-slider {
   position: absolute;
-  top: 4px;
-  bottom: 4px;
-  left: 4px;
-  width: calc(50% - 4px);
+  bottom: 5px;
+  left: calc(var(--pad-x) + (var(--side-w) - var(--pill-w)) / 2);
+  width: var(--pill-w);
+  height: 2.6px;
   border-radius: var(--radius-pill);
-  background: #eff1f3;
-  transition: transform 260ms cubic-bezier(0.32, 0.72, 0, 1);
+  background: var(--teal-700);
+  transition: transform 280ms cubic-bezier(0.32, 0.72, 0, 1);
   pointer-events: none;
 }
 
 .tabbar[data-tab="me"] .tab-slider {
-  transform: translateX(100%);
+  transform: translateX(calc(var(--side-w) + var(--orb-slot)));
+}
+
+.orb-slot {
+  position: relative;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  height: 48px;
+}
+
+.siri-btn {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.siri-btn:hover:not(:disabled) {
+  transform: scale(1.05);
+}
+
+.siri-btn:active:not(:disabled) {
+  transform: scale(0.92);
+}
+
+.siri-btn:disabled {
+  opacity: 1;
 }
 
 .tab-btn {
@@ -2400,21 +2486,22 @@ button.setting-row:hover:not(:disabled) {
   justify-content: center;
   gap: 3px;
   height: 48px;
+  padding-bottom: 4px;
   border-radius: var(--radius-pill);
   font-size: 11px;
   font-weight: 500;
   line-height: 1;
-  color: #555960;
+  color: #8c9da1;
 }
 
 .tab-glyph {
-  width: 22px;
-  height: 22px;
+  width: 21px;
+  height: 21px;
   display: block;
 }
 
 .tab-btn[aria-current] {
-  color: #16181a;
+  color: var(--ink-primary);
   font-weight: 600;
 }
 

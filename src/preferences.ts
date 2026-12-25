@@ -6,7 +6,7 @@ import type {Group,Source} from './rooms'
 export type Size='wide'|'square'|'mini'
 export type VacuumRoomMeta={x?:number,y?:number,name?:string}
 export type VacuumMaps=Record<string,Record<string,VacuumRoomMeta>>
-type Layout={sizes:Record<string,Size>,order:string[],hidden?:string[]}
+type Layout={sizes:Record<string,Size>,order:string[],hidden?:string[],voiceOrb?:boolean}
 type Lamps={sizes:Record<string,Size>,order:string[],rooms:Record<string,string>,custom:Record<string,string>}
 type Values={cards:Layout,lamps:Lamps,rooms:Group[]|null,platforms:string[],vacuum:VacuumMaps}
 type Section=keyof Values
@@ -50,7 +50,8 @@ function valid(k:Section,data:unknown):boolean{
   return Array.isArray(d.order) && d.order.every(id) && record(d.sizes) &&
     Object.entries(d.sizes).every(([key,v])=>id(key) && ['wide','square','mini'].includes(v)) &&
     (k==='cards'
-      ? (d.hidden===undefined || (Array.isArray(d.hidden) && d.hidden.every(id)))
+      ? ((d.hidden===undefined || (Array.isArray(d.hidden) && d.hidden.every(id))) &&
+         (d.voiceOrb===undefined || typeof d.voiceOrb==='boolean'))
       : (record(d.rooms) && record(d.custom) &&
         Object.entries(d.rooms).every(([key,v])=>id(key) && typeof v==='string') &&
         Object.entries(d.custom).every(([key,v])=>key.startsWith('custom:') && typeof v==='string')))

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import {computed,nextTick,onBeforeUnmount,ref} from 'vue'
-import {Mic,MicOff,SendHorizontal,X,Sparkles,Trash2} from 'lucide-vue-next'
+import {Mic,MicOff,SendHorizontal,X,Trash2} from 'lucide-vue-next'
+import SiriOrb from './SiriOrb.vue'
 import {runVoiceCommand,type VoiceCard,type VoiceReply,type VoiceSuggestion} from './voice'
 import {vSheetDismiss} from './sheetDismiss'
 
@@ -171,7 +172,7 @@ onBeforeUnmount(() => {
       <div class="sheet-grabber" aria-hidden="true"></div>
 
       <div class="v-head">
-        <span class="v-badge" aria-hidden="true"><Sparkles :size="18"/></span>
+        <SiriOrb :size="36" :active="listening || running" :disabled="!online"/>
         <div class="v-title">
           <b>语音控制</b>
           <small>本地解析 · 不上传家庭数据</small>
@@ -306,17 +307,6 @@ onBeforeUnmount(() => {
   gap: 10px;
   padding-bottom: 10px;
   border-bottom: 1px solid #f0f3f4;
-  flex: none;
-}
-
-.v-badge {
-  display: grid;
-  place-items: center;
-  width: 36px;
-  height: 36px;
-  border-radius: 12px;
-  background: var(--teal-100);
-  color: var(--teal-700);
   flex: none;
 }
 

@@ -1,14 +1,11 @@
 <script setup lang="ts">
-import {computed, ref, watch} from 'vue'
+import {computed, ref} from 'vue'
 import {
   ShieldCheck, ShieldAlert, X, ChevronDown,
-  Battery, BatteryWarning, RefreshCw, Bell, Search
+  Battery, BatteryWarning, Search
 } from 'lucide-vue-next'
 import DeviceGlyph from './DeviceGlyph.vue'
-import {
-  status, fetchLockLogs,
-  type cards, type LockLogEntry
-} from './home'
+import {status, type cards} from './home'
 import {vSheetDismiss} from './sheetDismiss'
 
 type Card = (typeof cards.value)[number]
@@ -27,6 +24,13 @@ function shortLabel(raw: string) {
   let s = raw.startsWith(prefix) ? raw.slice(prefix.length) : raw
   s = s.replace(/^.*?(?:智能)?门锁\s*/, '').trim()
   return s || raw
+}
+
+function cleanBasicLabel(raw: string) {
+  let s = shortLabel(raw)
+  s = s.replace(/^(?:\*\s*)?(?:设置自定义\s*wifi\s*服务|wifi自定义服务|自定义\s*wifi\s*服务)\s*/i, '')
+  s = s.replace(/^门\s+(?=门)/, '')
+  return s.replace(/\s+/g, ' ').trim() || shortLabel(raw)
 }
 
 // 1. Batteries (supports dual batteries: 干电池 + 锂电池)
@@ -127,114 +131,14 @@ const basicInfoCards = computed(() => {
     if (batIds.has(i.id) || seen.has(i.id) || !isValid(i) || i.id.startsWith('event.')) continue
     if (!/(门状态|门开关|门磁|锁舌|反锁|童锁|离家|布防|勿扰|防撬|虚掩|充电)/.test(i.name)) continue
     seen.add(i.id)
-    const label = shortLabel(i.name).replace(/\s+/g, ' ')
+    const label = cleanBasicLabel(i.name)
     const warn = /(防撬|虚掩|未关|异常)/.test(label + i.display) && (i.value === 'on' || /异常|未关|虚掩/.test(i.display))
     list.push({id: i.id, label, value: i.display, warn})
   }
   return list.slice(0, 6)
 })
 
-// 4. Concise Door Lock Logs (Today / 3d / 7d)
-const logDays = ref<1 | 3 | 7>(1)
-const logsLoading = ref(false)
-const fetchedLogs = ref<LockLogEntry[]>([])
-let logReqSeq = 0
-
-const logSourceItems = computed(() =>
-  props.card.items.filter(i => {
-    const domain = i.id.split('.')[0]
-    if (domain === 'event' || domain === 'lock') return true
-    if (domain !== 'binary_sensor' && domain !== 'sensor') return false
-    if (/(电量|电池|电压|信号|RSSI|温度|音量|亮度|版本|固件|SSID|IP)/.test(i.name)) return false
-    return /(门|锁|开|关|访客|逗留|门铃|按铃|告警|报警|异常|指纹|人脸|密码|NFC|钥匙|反锁|童锁|布防|徘徊|防撬|敲门)/.test(i.name)
-  })
-)
-
-async function loadLogs() {
-  if (!online.value || !logSourceItems.value.length) {
-    fetchedLogs.value = []
-    return
-  }
-  const seq = ++logReqSeq
-  logsLoading.value = true
-  const nameMap: Record<string, string> = {}
-  for (const item of logSourceItems.value) nameMap[item.id] = item.name
-  const res = await fetchLockLogs(logSourceItems.value.map(i => i.id), nameMap, logDays.value)
-  if (seq !== logReqSeq) return
-  fetchedLogs.value = res
-  logsLoading.value = false
-}
-
-watch([online, logDays, () => props.card.id], () => {
-  void loadLogs()
-}, {immediate: true})
-
-const mergedLogs = computed(() => {
-  const start = new Date()
-  if (logDays.value > 1) start.setDate(start.getDate() - (logDays.value - 1))
-  start.setHours(0, 0, 0, 0)
-  const startMs = start.getTime()
-
-  const combined = [...fetchedLogs.value]
-  for (const item of props.card.items) {
-    if (!item.id.startsWith('event.') || !isValid(item)) continue
-    const ts = Date.parse(item.value)
-    if (!Number.isFinite(ts) || ts < startMs) continue
-    if (combined.some(e => e.entityId === item.id && Math.abs(e.time - ts) <= 3000)) continue
-    const base = shortLabel(item.name)
-    const title = item.eventType && !/^(unknown|unavailable|triggered)$/i.test(item.eventType)
-      ? (base && !item.eventType.includes(base) ? `${base} · ${item.eventType}` : item.eventType)
-      : base
-    const kind: LockLogEntry['kind'] = /(告警|报警|异常|撬|试错|胁迫|未关|虚掩)/.test(title + item.eventDetails)
-      ? 'alert'
-      : /(访客|逗留|门铃|按铃|徘徊)/.test(title + item.eventDetails)
-        ? 'visitor'
-        : /(开锁|解锁|人脸|指纹|密码|NFC|蓝牙|钥匙|上锁|反锁)/.test(title + item.eventDetails)
-          ? 'unlock'
-          : /(开门|关门)/.test(title)
-            ? 'door'
-            : 'other'
-    combined.push({
-      id: `live:${item.id}:${ts}`,
-      time: ts,
-      entityId: item.id,
-      title,
-      detail: item.eventDetails || '',
-      kind
-    })
-  }
-  return combined.sort((a, b) => b.time - a.time)
-})
-
-const timeFmt = new Intl.DateTimeFormat('zh-CN', {hour: '2-digit', minute: '2-digit', hour12: false})
-const dateFmt = new Intl.DateTimeFormat('zh-CN', {month: 'numeric', day: 'numeric'})
-
-function dayHeading(ts: number) {
-  const now = new Date()
-  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()
-  const yesterdayStart = todayStart - 86400000
-  if (ts >= todayStart) return '今天'
-  if (ts >= yesterdayStart) return '昨天'
-  return dateFmt.format(ts)
-}
-
-const groupedLogs = computed(() => {
-  const groups: {day: string, items: (LockLogEntry & {clock: string})[]}[] = []
-  const byDay = new Map<string, (LockLogEntry & {clock: string})[]>()
-  for (const log of mergedLogs.value) {
-    const day = dayHeading(log.time)
-    let bucket = byDay.get(day)
-    if (!bucket) {
-      bucket = []
-      byDay.set(day, bucket)
-      groups.push({day, items: bucket})
-    }
-    bucket.push({...log, clock: timeFmt.format(log.time)})
-  }
-  return groups
-})
-
-// 5. Optional collapsible all entities with search
+// 4. Optional collapsible all entities with search
 const entityFilter = ref('')
 const filteredItems = computed(() => {
   const q = entityFilter.value.trim().toLowerCase()
@@ -297,58 +201,6 @@ const filteredItems = computed(() => {
           <div v-for="item in basicInfoCards" :key="item.id" class="info-tile" :class="{warn: item.warn}">
             <span class="info-name">{{item.label}}</span>
             <b class="info-val">{{item.value}}</b>
-          </div>
-        </div>
-      </section>
-
-      <!-- Concise Activity Timeline -->
-      <section class="block-card">
-        <div class="logs-head">
-          <h4 class="block-title">门锁记录</h4>
-          <div class="logs-actions">
-            <div class="day-tabs" role="tablist" aria-label="记录时间范围">
-              <button
-                v-for="d in ([{v: 1, l: '今天'}, {v: 3, l: '近3天'}, {v: 7, l: '近7天'}] as const)"
-                :key="d.v"
-                type="button"
-                class="day-tab"
-                :class="{active: logDays === d.v}"
-                @click="logDays = d.v"
-              >{{d.l}}</button>
-            </div>
-            <button
-              type="button"
-              class="icon-refresh"
-              :disabled="!online || logsLoading"
-              aria-label="刷新记录"
-              @click="loadLogs"
-            >
-              <RefreshCw :size="13" :class="{spinning: logsLoading}"/>
-            </button>
-          </div>
-        </div>
-
-        <div v-if="logsLoading && !groupedLogs.length" class="logs-empty">正在读取记录…</div>
-        <div v-else-if="!groupedLogs.length" class="logs-empty">
-          {{logDays === 1 ? '今天暂无记录，可切换「近3天 / 近7天」查看' : `近 ${logDays} 天暂无记录`}}
-        </div>
-        <div v-else class="timeline-groups">
-          <div v-for="g in groupedLogs" :key="g.day" class="timeline-group">
-            <div class="day-label">{{g.day}}</div>
-            <div class="timeline-list">
-              <div v-for="entry in g.items" :key="entry.id" class="t-row" :class="entry.kind">
-                <span class="t-time">{{entry.clock}}</span>
-                <span class="t-axis" aria-hidden="true"><i class="t-dot"/></span>
-                <div class="t-content">
-                  <div class="t-title">
-                    <Bell v-if="entry.kind === 'visitor'" :size="13" class="t-kind-icon"/>
-                    <ShieldAlert v-else-if="entry.kind === 'alert'" :size="13" class="t-kind-icon"/>
-                    <b>{{entry.title}}</b>
-                  </div>
-                  <small v-if="entry.detail" class="t-detail">{{entry.detail}}</small>
-                </div>
-              </div>
-            </div>
           </div>
         </div>
       </section>
@@ -613,183 +465,6 @@ const filteredItems = computed(() => {
   color: #c27803;
 }
 
-/* Timeline Logs */
-.logs-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 10px;
-}
-
-.logs-head .block-title {
-  margin: 0;
-}
-
-.logs-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.day-tabs {
-  display: inline-flex;
-  padding: 2px;
-  border-radius: 999px;
-  background: #e7ecee;
-  gap: 2px;
-}
-
-.day-tab {
-  padding: 3.5px 9px;
-  border-radius: 999px;
-  background: transparent;
-  color: var(--ink-secondary);
-  font-size: 11.5px;
-  font-weight: 600;
-}
-
-.day-tab.active {
-  background: #ffffff;
-  color: var(--teal-800);
-  box-shadow: 0 1px 2px rgba(15, 36, 38, 0.08);
-}
-
-.icon-refresh {
-  display: grid;
-  place-items: center;
-  width: 26px;
-  height: 26px;
-  border-radius: 50%;
-  background: #ffffff;
-  color: var(--ink-secondary);
-}
-
-.spinning {
-  animation: lock-spin 0.9s linear infinite;
-}
-
-.logs-empty {
-  padding: 16px 8px;
-  text-align: center;
-  font-size: 12.5px;
-  color: var(--ink-muted);
-}
-
-.timeline-groups {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.day-label {
-  font-size: 12px;
-  font-weight: 700;
-  color: var(--ink-muted);
-  margin-bottom: 6px;
-}
-
-.timeline-list {
-  display: flex;
-  flex-direction: column;
-}
-
-.t-row {
-  display: grid;
-  grid-template-columns: 44px 16px minmax(0, 1fr);
-  align-items: start;
-  gap: 8px;
-  padding-bottom: 11px;
-  position: relative;
-}
-
-.t-row:last-child {
-  padding-bottom: 2px;
-}
-
-.t-time {
-  font-size: 12.5px;
-  font-weight: 600;
-  color: var(--ink-secondary);
-  font-variant-numeric: tabular-nums;
-  line-height: 1.45;
-}
-
-.t-axis {
-  position: relative;
-  display: flex;
-  justify-content: center;
-  height: 100%;
-  padding-top: 6px;
-}
-
-.t-row:not(:last-child) .t-axis::after {
-  content: '';
-  position: absolute;
-  top: 13px;
-  bottom: -13px;
-  width: 1.5px;
-  background: #dce3e5;
-}
-
-.t-dot {
-  display: block;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: #a5b4b8;
-  position: relative;
-  z-index: 1;
-}
-
-.t-row.unlock .t-dot {
-  background: var(--teal-600);
-}
-
-.t-row.visitor .t-dot {
-  background: #3b82f6;
-}
-
-.t-row.alert .t-dot {
-  background: #d97706;
-}
-
-.t-content {
-  min-width: 0;
-}
-
-.t-title {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  font-size: 13.5px;
-  line-height: 1.4;
-  color: var(--ink-primary);
-}
-
-.t-title b {
-  font-weight: 600;
-  overflow-wrap: anywhere;
-}
-
-.t-kind-icon {
-  flex: none;
-  color: var(--teal-700);
-}
-
-.t-row.alert .t-kind-icon {
-  color: #d97706;
-}
-
-.t-detail {
-  display: block;
-  margin-top: 2px;
-  font-size: 11.5px;
-  line-height: 1.4;
-  color: var(--ink-muted);
-  overflow-wrap: anywhere;
-}
-
 /* Collapsible Raw Entities */
 .all-entities {
   border-radius: 16px;
@@ -871,10 +546,6 @@ const filteredItems = computed(() => {
   flex-shrink: 0;
   max-width: 52%;
   word-break: break-word;
-}
-
-@keyframes lock-spin {
-  to { transform: rotate(360deg); }
 }
 
 @keyframes mask-fade {

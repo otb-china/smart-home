@@ -24,6 +24,7 @@ export const savedRooms=computed(()=>values.value.rooms)
 export const extras=computed(()=>values.value.platforms)
 export const savedVacuumMaps=computed(()=>values.value.vacuum)
 export const syncLabel=ref('等待连接')
+export const vacuumPrefsReady=ref(false)
 const syncWarning=ref('')
 export const accountName=ref('')
 const cacheFailed=ref(false)
@@ -108,6 +109,7 @@ function cache(s:Session,k:Section){
 }
 function report(s:Session){
   if(session!==s) return
+  vacuumPrefsReady.value=s.ready.has('vacuum')
   if(!s.failed.size){
     sectionRetries=0
     window.clearTimeout(retry)
@@ -242,6 +244,7 @@ export function clearPreferences(forgetUser=false){
   window.clearTimeout(fallbackTimer)
   fallbackTimer=undefined
   values.value=defaults()
+  vacuumPrefsReady.value=false
   accountName.value=syncWarning.value=''
   cacheFailed.value=false
   syncLabel.value='等待连接'

@@ -46,7 +46,7 @@ const hiddenCount=computed(()=>props.aggregates.filter(a=>!a.visible).length)
     </div>
 
     <section class="list-card">
-      <label
+      <div
         v-for="agg in aggregates"
         :key="agg.id"
         class="toggle-row"
@@ -74,12 +74,13 @@ const hiddenCount=computed(()=>props.aggregates.filter(a=>!a.visible).length)
         <input
           class="switch-input"
           type="checkbox"
+          role="switch"
           :checked="agg.visible"
           :disabled="disabled"
           :aria-label="'在首页展示'+agg.name"
           @change="emit('toggle',agg.id,!agg.visible)"
         >
-      </label>
+      </div>
     </section>
 
     <p class="foot-note">在各房间长按设备卡片可加到首页，在首页长按可移出，尺寸与排序彼此独立。</p>
@@ -144,16 +145,11 @@ const hiddenCount=computed(()=>props.aggregates.filter(a=>!a.visible).length)
   align-items: center;
   gap: 12px;
   padding: 13px 16px;
-  cursor: pointer;
-  transition: background-color var(--t-fast) ease, opacity var(--t-fast) ease;
+  transition: opacity var(--t-fast) ease;
 }
 
 .toggle-row + .toggle-row {
   border-top: 1px solid var(--border-subtle);
-}
-
-.toggle-row:hover {
-  background: var(--surface-soft);
 }
 
 .toggle-row.off {

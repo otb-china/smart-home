@@ -1330,7 +1330,7 @@ function choose(event:Event,id:string,current:string) {
                 <p>检测到 Home Assistant 中的新设备集成，勾选后即可在首页只读查看。</p>
               </div>
               <div class="platform-list">
-                <label class="platform-row interactive" v-for="p in extraPlatforms" :key="p.id">
+                <div class="platform-row" v-for="p in extraPlatforms" :key="p.id">
                   <span class="platform-info">
                     <b>{{p.name}}</b>
                     <small>{{p.count}} 台设备</small>
@@ -1339,11 +1339,13 @@ function choose(event:Event,id:string,current:string) {
                     <input
                       class="switch-input"
                       type="checkbox"
+                      role="switch"
+                      :aria-label="p.name"
                       :checked="extras.includes(p.id)"
                       @change="showPlatform(p.id, !extras.includes(p.id))"
                     >
                   </span>
-                </label>
+                </div>
               </div>
             </div>
           </template>
@@ -1362,7 +1364,7 @@ function choose(event:Event,id:string,current:string) {
             <ChevronRight :size="18" class="chevron"/>
           </button>
 
-          <label class="setting-row setting-toggle" :class="{disabled:!online || !accountName}">
+          <div class="setting-row setting-toggle" :class="{disabled:!online || !accountName}">
             <span class="setting-icon"><Sparkles :size="19"/></span>
             <div class="setting-copy">
               <span class="setting-title">AI 对话光环</span>
@@ -1372,33 +1374,31 @@ function choose(event:Event,id:string,current:string) {
               <input
                 class="switch-input"
                 type="checkbox"
+                role="switch"
+                aria-label="AI 对话光环"
                 :checked="showVoiceOrb"
                 :disabled="!online || !accountName"
                 @change="setVoiceOrb(!showVoiceOrb)"
               >
             </span>
-          </label>
-
-          <button
-            v-if="isDev"
-            type="button"
-            class="setting-row"
-            :disabled="!online || exportingSnapshot"
-            @click="syncDevSnapshot"
-          >
-            <span class="setting-icon"><Download :size="19"/></span>
-            <div class="setting-copy">
-              <span class="setting-title">导出设备结构（开发用）</span>
-              <small class="setting-sub">脱敏保存全屋实体与参数到本地，免反复截图</small>
-            </div>
-            <span class="setting-meta">{{exportingSnapshot ? '导出中…' : '仅本机'}}</span>
-            <ChevronRight :size="18" class="chevron"/>
-          </button>
+          </div>
         </div>
 
         <button class="signout-card" :disabled="status==='连接中' || status==='退出中'" @click="logout">
           <LogOut :size="18"/>退出登录
         </button>
+
+        <div v-if="isDev" class="dev-tools-bar">
+          <button
+            type="button"
+            class="dev-tool-btn"
+            :disabled="!online || exportingSnapshot"
+            @click="syncDevSnapshot"
+          >
+            <Download :size="13"/>
+            <span>{{exportingSnapshot ? '正在导出设备结构…' : '导出设备结构（开发用）'}}</span>
+          </button>
+        </div>
       </template>
     </div>
 
@@ -2363,18 +2363,12 @@ function choose(event:Event,id:string,current:string) {
   border-top: 1px solid var(--border-subtle);
 }
 
-button.setting-row:hover:not(:disabled),
-.setting-toggle:not(.disabled):hover {
+button.setting-row:hover:not(:disabled) {
   background: var(--surface-soft);
-}
-
-.setting-toggle {
-  cursor: pointer;
 }
 
 .setting-toggle.disabled {
   opacity: 0.48;
-  cursor: default;
 }
 
 .setting-toggle.disabled .switch-input {
@@ -2486,10 +2480,6 @@ button.setting-row:hover:not(:disabled),
   border: 1px solid var(--border-subtle);
 }
 
-.platform-row.interactive {
-  cursor: pointer;
-}
-
 .platform-info {
   display: flex;
   flex-direction: column;
@@ -2580,6 +2570,35 @@ button.setting-row:hover:not(:disabled),
 
 .signout-card:hover:not(:disabled) {
   background: var(--danger-bg);
+}
+
+.dev-tools-bar {
+  display: flex;
+  justify-content: center;
+  margin-top: 14px;
+}
+
+.dev-tool-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 12px;
+  border-radius: var(--radius-pill);
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--ink-muted);
+  background: transparent;
+  transition: color var(--t-fast) ease, background-color var(--t-fast) ease;
+}
+
+.dev-tool-btn:hover:not(:disabled) {
+  color: var(--ink-secondary);
+  background: rgba(255, 255, 255, 0.55);
+}
+
+.dev-tool-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
 }
 
 /* Home Swipe Area & Directional Transition */

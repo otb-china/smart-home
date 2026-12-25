@@ -9,7 +9,7 @@ import DeviceGlyph from './DeviceGlyph.vue'
 import {
   busy, status, signPath, runVacuum, cleanVacuumRooms, enableVacuumEntities, toggle,
   fetchVacuumSegments, resolveVacuumRooms, translateRoomLabel, vacuumSegments, vacuumMapKey,
-  savedVacuumMaps, saveVacuumMap,
+  savedVacuumMaps, saveVacuumMap, vacuumPrefsReady,
   type cards, type VacuumItem, type VacuumRoomMeta
 } from './home'
 import {
@@ -439,34 +439,37 @@ const savedPolyRoomIds = computed(() => new Set(savedPolyRegions.value.map(item 
 
 // Auto-sync extracted room outlines (poly + aspectRatio) into HA qiguang_v1_vacuum whenever live parsing succeeds
 let lastAutoSyncedSig = ''
-watch([parsedMap, regionBindings, calibrating, online, currentMapKey], ([pm, bindings, isCalib, isOnline, mapKey]) => {
-  if (!isOnline || isCalib || !mapKey || !pm?.regions.length || !pm.aspectRatio) return
-  const saved = savedVacuumMaps.value[mapKey]
-  if (!saved || !Object.keys(saved).length) return
-  const roundedAr = Math.round(pm.aspectRatio * 1000) / 1000
-  let changed = false
-  const next: Record<string, VacuumRoomMeta> = {}
-  for (const [roomId, meta] of Object.entries(saved)) {
-    const entry: VacuumRoomMeta = {...meta}
-    const reg = bindings.roomToRegion.get(roomId)
-    if (reg?.poly && reg.poly.length >= 6) {
-      if (JSON.stringify(entry.poly) !== JSON.stringify(reg.poly)) {
-        entry.poly = reg.poly
-        changed = true
+watch(
+  [parsedMap, regionBindings, calibrating, online, vacuumPrefsReady, currentMapKey, () => savedVacuumMaps.value[currentMapKey.value]],
+  ([pm, bindings, isCalib, isOnline, prefsReady, mapKey, saved]) => {
+    if (!isOnline || !prefsReady || isCalib || !mapKey || !pm?.regions.length || !pm.aspectRatio) return
+    if (!saved || !Object.keys(saved).length) return
+    const roundedAr = Math.round(pm.aspectRatio * 1000) / 1000
+    let changed = false
+    const next: Record<string, VacuumRoomMeta> = {}
+    for (const [roomId, meta] of Object.entries(saved)) {
+      const entry: VacuumRoomMeta = {...meta}
+      const reg = bindings.roomToRegion.get(roomId)
+      if (reg?.poly && reg.poly.length >= 6) {
+        if (JSON.stringify(entry.poly) !== JSON.stringify(reg.poly)) {
+          entry.poly = reg.poly
+          changed = true
+        }
+        if (entry.ar === undefined || Math.abs(entry.ar - roundedAr) > 0.004) {
+          entry.ar = roundedAr
+          changed = true
+        }
       }
-      if (entry.ar === undefined || Math.abs(entry.ar - roundedAr) > 0.004) {
-        entry.ar = roundedAr
-        changed = true
-      }
+      next[roomId] = entry
     }
-    next[roomId] = entry
-  }
-  if (!changed) return
-  const sig = `${mapKey}:${mapEntity.value?.value || ''}:${Object.keys(next).filter(k => next[k]?.poly?.length).join(',')}`
-  if (sig === lastAutoSyncedSig) return
-  lastAutoSyncedSig = sig
-  saveVacuumMap(mapKey, next)
-})
+    if (!changed) return
+    const sig = `${mapKey}:${mapEntity.value?.value || ''}:${Object.keys(next).filter(k => next[k]?.poly?.length).join(',')}`
+    if (sig === lastAutoSyncedSig) return
+    lastAutoSyncedSig = sig
+    saveVacuumMap(mapKey, next)
+  },
+  {immediate: true}
+)
 
 const selectedRoomIds = ref<string[]>([])
 watch(baseRooms, list => {
@@ -1864,6 +1867,8 @@ function chooseOption(event: Event, id: string, current: string) {
   display: block;
   width: 100%;
   max-width: 100%;
+  border-radius: 10px;
+  overflow: hidden;
   line-height: 0;
   user-select: none;
   -webkit-user-select: none;

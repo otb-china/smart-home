@@ -1,7 +1,7 @@
 import {createRoute,probeConnection} from './haRoute'
 import {clearVacuumMapCache} from './vacuumMap'
 import {clearPreferences,connectPreferences,preloadCachedPreferences,refreshPreferences,extras,savedVacuumMaps,savePreference} from './preferences'
-export {extras,savedVacuumMaps,saveVacuumMap,type VacuumRoomMeta} from './preferences'
+export {extras,savedVacuumMaps,saveVacuumMap,vacuumPrefsReady,type VacuumRoomMeta} from './preferences'
 import {home, hubAddress, selectHub} from './hub'
 import {createLightCommands} from './lightCommands'
 import { computed, ref, shallowRef } from 'vue'

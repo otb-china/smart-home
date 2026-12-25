@@ -399,7 +399,7 @@ const filteredItems = computed(() => {
         </div>
 
         <div v-if="coreToggles.length" class="toggle-list">
-          <label
+          <div
             v-for="t in coreToggles"
             :key="t.id"
             class="toggle-row"
@@ -419,12 +419,14 @@ const filteredItems = computed(() => {
               <input
                 class="switch-input"
                 type="checkbox"
+                role="switch"
+                :aria-label="t.title"
                 :checked="t.on"
                 :disabled="locked"
                 @change="toggle(t.id)"
               >
             </span>
-          </label>
+          </div>
         </div>
       </section>
 
@@ -866,7 +868,6 @@ const filteredItems = computed(() => {
   gap: 11px;
   padding: 9px 0;
   border-top: 1px solid rgba(20, 56, 60, 0.05);
-  cursor: pointer;
 }
 
 .toggle-row:first-child {
@@ -880,7 +881,6 @@ const filteredItems = computed(() => {
 
 .toggle-row.disabled {
   opacity: 0.5;
-  cursor: default;
 }
 
 .t-icon {
@@ -958,6 +958,10 @@ const filteredItems = computed(() => {
 
 .switch-input:checked::after {
   transform: translateX(19px);
+}
+
+.switch-input:disabled {
+  cursor: default;
 }
 
 /* Slim Collapsible Raw Entities */

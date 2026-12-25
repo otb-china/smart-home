@@ -291,7 +291,7 @@ const filteredItems = computed(() => {
         </div>
 
         <!-- Auto Keep-Warm Toggle -->
-        <label class="toggle-row" :class="{first: modeTab === 'boil'}">
+        <div class="toggle-row" :class="{first: modeTab === 'boil'}">
           <div class="toggle-copy">
             <b>到达后自动定温</b>
             <small>{{activeCfg.keepWarm ? `${activeCfg.keepWarmTemp}°C · ${activeCfg.keepWarmHours}小时` : '关闭'}}</small>
@@ -300,12 +300,14 @@ const filteredItems = computed(() => {
             <input
               class="switch-input"
               type="checkbox"
+              role="switch"
+              aria-label="到达后自动定温"
               :checked="activeCfg.keepWarm"
               :disabled="locked"
               @change="activeCfg.keepWarm = !activeCfg.keepWarm"
             >
           </span>
-        </label>
+        </div>
 
         <!-- Keep-Warm Temp & Duration (only when auto keep-warm is enabled) -->
         <template v-if="activeCfg.keepWarm">
@@ -795,7 +797,6 @@ const filteredItems = computed(() => {
   gap: 10px;
   padding-top: 8px;
   border-top: 1px solid rgba(20, 56, 60, 0.06);
-  cursor: pointer;
 }
 
 .toggle-row.first {
@@ -862,6 +863,10 @@ const filteredItems = computed(() => {
 
 .switch-input:checked::after {
   transform: translateX(18px);
+}
+
+.switch-input:disabled {
+  cursor: default;
 }
 
 /* Duration Presets */

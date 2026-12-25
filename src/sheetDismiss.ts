@@ -13,6 +13,7 @@ function onEscapeKey(event: KeyboardEvent) {
     const handler = entry.getHandler()
     if (handler) {
       event.preventDefault()
+      if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
       handler()
       return
     }

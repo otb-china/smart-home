@@ -1,25 +1,10 @@
 <script setup lang="ts">
-import {computed,nextTick,onBeforeUnmount,ref} from 'vue'
-import {Mic,MicOff,SendHorizontal,Trash2} from 'lucide-vue-next'
+import {computed,nextTick,onBeforeUnmount,onMounted,ref} from 'vue'
+import {Mic,Trash2,X} from 'lucide-vue-next'
 import SiriOrb from './SiriOrb.vue'
 import {runVoiceCommand,type VoiceCard,type VoiceReply,type VoiceSuggestion} from './voice'
+import {hasNativeSpeech,hasWebSpeech,startSpeechSession,type SpeechSession} from './nativeSpeech'
 import {vSheetDismiss} from './sheetDismiss'
-
-interface SpeechResultEvent {
-  results: ArrayLike<{isFinal: boolean, 0: {transcript: string}}>
-}
-interface SpeechRecognitionLike {
-  lang: string
-  interimResults: boolean
-  continuous: boolean
-  maxAlternatives: number
-  onresult: ((event: SpeechResultEvent) => void) | null
-  onerror: ((event: {error?: string}) => void) | null
-  onend: (() => void) | null
-  start: () => void
-  stop: () => void
-  abort: () => void
-}
 
 const props=defineProps<{
   cards: readonly VoiceCard[]
@@ -33,24 +18,23 @@ type Message =
   | {id: number, role: 'bot', text: string, tone: VoiceReply['tone'], suggestions?: VoiceSuggestion[]}
 
 const messages=ref<Message[]>([])
-const inputText=ref('')
 const running=ref(false)
 const listening=ref(false)
+const holding=ref(false)
+const cancelling=ref(false)
+const stopping=ref(false)
 const liveTranscript=ref('')
 const speechHint=ref('')
 const feedEl=ref<HTMLElement>()
+const nativeReady=ref(hasNativeSpeech())
 let msgSeq=0
 
-const SpeechCtor=computed(() => {
-  const w=window as unknown as {
-    SpeechRecognition?: new () => SpeechRecognitionLike
-    webkitSpeechRecognition?: new () => SpeechRecognitionLike
-  }
-  return w.SpeechRecognition || w.webkitSpeechRecognition || null
-})
-const speechSupported=computed(() => !!SpeechCtor.value)
-
-let recognition: SpeechRecognitionLike | null = null
+let session: SpeechSession | null = null
+let abortedByUser=false
+let activePointerId: number | null = null
+let pressStartTime=0
+let pressStartY=0
+let tapStopping=false
 
 const quickPrompts: VoiceSuggestion[] = [
   {label: '哪些房间亮着灯？', command: '哪些房间亮着灯'},
@@ -62,17 +46,26 @@ const quickPrompts: VoiceSuggestion[] = [
   {label: '关闭全屋灯光', command: '关闭全屋灯光'}
 ]
 
+const barLabel=computed(() => {
+  if (!props.online) return '中枢未连接'
+  if (running.value) return '正在执行…'
+  if (stopping.value) return '识别中…'
+  if (cancelling.value) return '松开取消'
+  if (holding.value && listening.value) return '松开发送 · 上滑取消'
+  if (listening.value) return '正在聆听 · 轻点结束'
+  return '按住或轻点说话'
+})
+
 function scrollToBottom() {
   nextTick(() => {
     if (feedEl.value) feedEl.value.scrollTop = feedEl.value.scrollHeight
   })
 }
 
-async function submit(raw?: string) {
-  const command=(raw ?? inputText.value).trim()
+async function submit(raw: string) {
+  const command=raw.trim()
   if (!command || running.value) return
-  stopListening()
-  inputText.value=''
+  cancelListening()
   speechHint.value=''
   messages.value.push({id: ++msgSeq, role: 'user', text: command})
   scrollToBottom()
@@ -92,79 +85,188 @@ async function submit(raw?: string) {
   }
 }
 
-function stopListening() {
-  if (recognition) {
-    try { recognition.stop() } catch { /* ignore */ }
-    recognition=null
+function finishListening() {
+  holding.value=false
+  cancelling.value=false
+  if (session) {
+    stopping.value=true
+    session.stop()
+  }
+}
+
+function cancelListening() {
+  holding.value=false
+  cancelling.value=false
+  stopping.value=false
+  activePointerId=null
+  tapStopping=false
+  if (session) {
+    abortedByUser=true
+    const current=session
+    session=null
+    current.cancel()
   }
   listening.value=false
   liveTranscript.value=''
 }
 
-function toggleMic() {
-  if (listening.value) {
-    stopListening()
-    return
-  }
-  const Ctor=SpeechCtor.value
-  if (!Ctor) {
-    speechHint.value='当前浏览器不支持网页直连麦克风，可点输入框使用手机键盘语音输入。'
-    return
+function startListening(): boolean {
+  nativeReady.value=hasNativeSpeech()
+  if (!nativeReady.value && !hasWebSpeech()) {
+    speechHint.value='当前环境暂不支持语音识别，请更新随手开或轻点上方快捷指令。'
+    return false
   }
   speechHint.value=''
   liveTranscript.value=''
+  abortedByUser=false
   let finalText=''
+  let latestText=''
+  const useNative=nativeReady.value
   try {
-    const rec=new Ctor()
-    rec.lang='zh-CN'
-    rec.interimResults=true
-    rec.continuous=false
-    rec.maxAlternatives=1
-    rec.onresult=(event) => {
-      let combined=''
-      for (let i=0; i<event.results.length; i++) {
-        const res=event.results[i]
-        if (res?.[0]?.transcript) combined+=res[0].transcript
+    const active=startSpeechSession({
+      onPartial(text) {
+        latestText=text.trim()
+        liveTranscript.value=latestText
+      },
+      onFinal(text) {
+        const cleaned=text.trim()
+        if (!cleaned) return
+        finalText=cleaned
+        latestText=cleaned
+        liveTranscript.value=cleaned
+      },
+      onError(code, message) {
+        stopping.value=false
+        if (abortedByUser || code==='aborted') {
+          listening.value=false
+          holding.value=false
+          cancelling.value=false
+          liveTranscript.value=''
+          if (session===active) session=null
+          return
+        }
+        if (code==='not-allowed' || code==='service-not-allowed') {
+          speechHint.value=useNative
+            ? '未获得麦克风权限，请在系统设置中允许随手开使用麦克风。'
+            : '未获得麦克风权限，请在浏览器中允许录音后重试。'
+        } else if (code==='no-speech') {
+          speechHint.value='未检测到语音，请靠近麦克风再试一次。'
+        } else if (code==='not-supported') {
+          speechHint.value='当前设备暂不支持本地语音识别，可直接轻点上方快捷指令。'
+        } else if (code==='network') {
+          speechHint.value='当前浏览器语音服务连接失败，建议在随手开、Safari 或 Edge 中使用。'
+        } else {
+          speechHint.value=message || '语音识别暂不可用，可直接轻点上方快捷指令。'
+        }
+        listening.value=false
+        holding.value=false
+        cancelling.value=false
+        liveTranscript.value=''
+        if (session===active) session=null
+      },
+      onEnd() {
+        const wasAborted=abortedByUser || cancelling.value
+        const spoken=(finalText || latestText).trim()
+        abortedByUser=false
+        stopping.value=false
+        listening.value=false
+        holding.value=false
+        cancelling.value=false
+        liveTranscript.value=''
+        if (session===active) session=null
+        if (!wasAborted && spoken) void submit(spoken)
       }
-      liveTranscript.value=combined.trim()
-      if (event.results[event.results.length - 1]?.isFinal) {
-        finalText=combined.trim()
-      }
-    }
-    rec.onerror=(event) => {
-      const code=event.error || ''
-      if (code==='not-allowed' || code==='service-not-allowed') {
-        speechHint.value='未获得麦克风权限，请在浏览器中允许录音，或直接使用键盘语音输入。'
-      } else if (code==='no-speech') {
-        speechHint.value='未检测到语音，请靠近麦克风再试一次。'
-      } else if (code!=='aborted') {
-        speechHint.value='浏览器语音识别暂不可用，可直接用输入法语音转文字发送。'
-      }
-      listening.value=false
-      recognition=null
-    }
-    rec.onend=() => {
-      const spoken=(finalText || liveTranscript.value).trim()
-      listening.value=false
-      liveTranscript.value=''
-      recognition=null
-      if (spoken) void submit(spoken)
-    }
-    recognition=rec
+    }, 'zh-CN')
+    session=active
     listening.value=true
-    rec.start()
+    return true
   } catch {
     listening.value=false
-    recognition=null
-    speechHint.value='无法启动语音识别，请直接输入或使用手机键盘语音输入。'
+    holding.value=false
+    cancelling.value=false
+    session=null
+    speechHint.value='无法启动语音识别，请确认麦克风权限或轻点上方快捷指令。'
+    return false
   }
 }
 
-onBeforeUnmount(() => {
-  if (recognition) {
-    try { recognition.abort() } catch { /* ignore */ }
-    recognition=null
+function onVisibilityChange() {
+  if (document.hidden && listening.value) cancelListening()
+}
+
+onMounted(() => {
+  nativeReady.value=hasNativeSpeech()
+  document.addEventListener('visibilitychange', onVisibilityChange)
+})
+
+function onBarPointerDown(event: PointerEvent) {
+  if (!event.isPrimary || event.button!==0 || !props.online || running.value) return
+  event.preventDefault()
+  const el=event.currentTarget as HTMLElement | null
+  if (el) {
+    try { el.setPointerCapture(event.pointerId) } catch { /* ignore */ }
   }
+  activePointerId=event.pointerId
+  pressStartTime=Date.now()
+  pressStartY=event.clientY
+  cancelling.value=false
+
+  if (listening.value) {
+    tapStopping=true
+    return
+  }
+
+  tapStopping=false
+  holding.value=true
+  if (!startListening()) {
+    holding.value=false
+    activePointerId=null
+  }
+}
+
+function onBarPointerMove(event: PointerEvent) {
+  if (activePointerId!==event.pointerId || !holding.value || !listening.value) return
+  if (Date.now() - pressStartTime < 180) return
+  cancelling.value = pressStartY - event.clientY > 48
+}
+
+function onBarPointerUp(event: PointerEvent) {
+  if (activePointerId!==event.pointerId) return
+  activePointerId=null
+
+  if (tapStopping) {
+    tapStopping=false
+    finishListening()
+    return
+  }
+
+  if (!holding.value) return
+  const elapsed=Date.now() - pressStartTime
+  const shouldCancel=cancelling.value
+  holding.value=false
+  cancelling.value=false
+
+  if (shouldCancel) {
+    cancelListening()
+  } else if (elapsed >= 420) {
+    finishListening()
+  }
+  // Quick tap (<420ms): stay in hands-free listening mode until speech ends or user taps again.
+}
+
+function onBarPointerCancel(event: PointerEvent) {
+  if (activePointerId!==event.pointerId) return
+  activePointerId=null
+  tapStopping=false
+  const shouldCancel=cancelling.value
+  holding.value=false
+  cancelling.value=false
+  if (shouldCancel) cancelListening()
+}
+
+onBeforeUnmount(() => {
+  document.removeEventListener('visibilitychange', onVisibilityChange)
+  cancelListening()
 })
 </script>
 
@@ -177,7 +279,7 @@ onBeforeUnmount(() => {
         <SiriOrb :size="36" :active="listening || running" :disabled="!online"/>
         <div class="v-title">
           <b>语音控制</b>
-          <small>本地解析 · 不上传家庭数据</small>
+          <small>{{nativeReady ? '鸿蒙原生语音 · 本地解析' : '本地解析 · 不上传家庭数据'}}</small>
         </div>
         <button
           v-if="messages.length"
@@ -192,11 +294,6 @@ onBeforeUnmount(() => {
       <!-- Conversation Feed -->
       <div ref="feedEl" class="feed">
         <div v-if="!messages.length" class="welcome">
-          <p class="welcome-tip">
-            {{speechSupported
-              ? '点下方麦克风说话，或直接输入指令控制灯光、家电、浴霸、扫地机与查询状态。'
-              : '当前浏览器不支持直连麦克风，可使用手机键盘语音输入或轻点下方快捷指令。'}}
-          </p>
           <div class="prompt-chips">
             <button
               v-for="p in quickPrompts"
@@ -225,45 +322,39 @@ onBeforeUnmount(() => {
           </div>
         </template>
 
-        <div v-if="listening" class="live-wave">
+        <div v-if="listening" class="live-wave" :class="{cancel: cancelling}">
           <span class="wave-dot" aria-hidden="true"></span>
-          <span>{{liveTranscript || '正在聆听，请说出指令…'}}</span>
+          <span>{{cancelling ? '松开手指取消发送' : (liveTranscript || '正在聆听，请说出指令…')}}</span>
         </div>
         <p v-if="speechHint" class="speech-hint">{{speechHint}}</p>
       </div>
 
-      <!-- Input + Mic Bar -->
-      <form class="composer" @submit.prevent="submit()">
-        <input
-          v-model="inputText"
-          class="cmd-input"
-          type="text"
-          :disabled="!online || running"
-          :placeholder="online ? '例如：热水器调到55度、电饭锅快煮饭、小科打扫厨房' : '中枢未连接'"
-          aria-label="输入语音或文字指令"
-        >
+      <!-- Full-width Tactile Voice Bar -->
+      <div class="voice-bar-wrap">
         <button
-          v-if="inputText.trim()"
-          type="submit"
-          class="action-circle send"
-          :disabled="!online || running"
-          aria-label="发送指令"
-        >
-          <SendHorizontal :size="18"/>
-        </button>
-        <button
-          v-else
           type="button"
-          class="action-circle mic"
-          :class="{active: listening}"
-          :disabled="!online || running"
-          :aria-label="listening ? '停止收音' : '开始语音输入'"
-          @click="toggleMic"
+          class="voice-bar"
+          :class="{active: listening && !cancelling, cancel: cancelling}"
+          :disabled="!online || running || stopping"
+          :aria-pressed="listening"
+          :aria-label="barLabel"
+          data-no-sheet-dismiss
+          @pointerdown="onBarPointerDown"
+          @pointermove="onBarPointerMove"
+          @pointerup="onBarPointerUp"
+          @pointercancel="onBarPointerCancel"
+          @keydown.enter.prevent="listening ? finishListening() : startListening()"
+          @keydown.space.prevent="listening ? finishListening() : startListening()"
+          @contextmenu.prevent
         >
-          <MicOff v-if="listening" :size="19"/>
-          <Mic v-else :size="19"/>
+          <X v-if="cancelling" :size="18" :stroke-width="2.2"/>
+          <span v-else-if="listening" class="eq-bars" aria-hidden="true">
+            <i/><i/><i/><i/>
+          </span>
+          <Mic v-else :size="19" :stroke-width="2.1"/>
+          <span>{{barLabel}}</span>
         </button>
-      </form>
+      </div>
     </div>
   </div>
 </template>
@@ -340,20 +431,13 @@ onBeforeUnmount(() => {
 
 .feed {
   flex: 1;
-  min-height: 150px;
+  min-height: 118px;
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: 14px 2px;
   display: flex;
   flex-direction: column;
   gap: 10px;
-}
-
-.welcome-tip {
-  margin: 0 0 14px;
-  font-size: 13.5px;
-  line-height: 1.55;
-  color: var(--ink-secondary);
 }
 
 .prompt-chips,
@@ -441,12 +525,22 @@ onBeforeUnmount(() => {
   font-weight: 500;
 }
 
+.live-wave.cancel {
+  background: var(--danger-bg);
+  color: var(--danger-text);
+}
+
 .wave-dot {
   width: 8px;
   height: 8px;
   border-radius: 50%;
   background: var(--teal-600);
   animation: mic-pulse 1s ease-in-out infinite;
+}
+
+.live-wave.cancel .wave-dot {
+  background: #c9473f;
+  animation: none;
 }
 
 .speech-hint {
@@ -458,48 +552,86 @@ onBeforeUnmount(() => {
   font-size: 12.5px;
 }
 
-.composer {
-  display: flex;
-  align-items: center;
-  gap: 8px;
+.voice-bar-wrap {
   padding-top: 10px;
   border-top: 1px solid #f0f3f4;
   flex: none;
 }
 
-.cmd-input {
-  flex: 1;
-  min-width: 0;
-  height: 44px;
-  padding: 0 15px;
+.voice-bar {
+  width: 100%;
+  height: 48px;
   border-radius: 999px;
-  border: 1px solid #e2e7e8;
-  background: #f5f7f8;
-  font-size: 14.5px;
-  color: var(--ink-primary);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  background: #eaf4f2;
+  color: var(--teal-800);
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  box-shadow: inset 0 0 0 1px rgba(25, 110, 102, 0.14);
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  transition: transform 140ms var(--ease-out), background 180ms ease, color 180ms ease, box-shadow 180ms ease;
 }
 
-.cmd-input:focus {
-  outline: none;
-  background: #ffffff;
-  border-color: var(--teal-600);
+.voice-bar:active:not(:disabled) {
+  transform: scale(0.985);
 }
 
-.action-circle {
-  display: grid;
-  place-items: center;
-  width: 44px;
-  height: 44px;
-  border-radius: 50%;
-  background: linear-gradient(135deg, var(--teal-700), var(--teal-600));
+.voice-bar.active {
+  background: linear-gradient(135deg, var(--teal-700), var(--teal-500));
   color: #ffffff;
-  box-shadow: var(--shadow-teal);
-  flex: none;
+  box-shadow: 0 0 0 5px rgba(31, 133, 120, 0.16), var(--shadow-teal);
 }
 
-.action-circle.mic.active {
+.voice-bar.cancel {
   background: #c9473f;
-  box-shadow: 0 0 0 6px rgba(201, 71, 63, 0.18);
+  color: #ffffff;
+  box-shadow: 0 0 0 5px rgba(201, 71, 63, 0.16);
+}
+
+.voice-bar:disabled {
+  background: #eef2f3;
+  color: var(--ink-muted);
+  box-shadow: none;
+}
+
+.eq-bars {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 16px;
+}
+
+.eq-bars i {
+  display: block;
+  width: 2.6px;
+  height: 6px;
+  border-radius: 999px;
+  background: currentColor;
+  animation: eq-bounce 760ms ease-in-out infinite;
+}
+
+.eq-bars i:nth-child(2) {
+  animation-delay: 140ms;
+}
+
+.eq-bars i:nth-child(3) {
+  animation-delay: 280ms;
+}
+
+.eq-bars i:nth-child(4) {
+  animation-delay: 420ms;
+}
+
+@keyframes eq-bounce {
+  0%, 100% { height: 5px; opacity: 0.72; }
+  50% { height: 15px; opacity: 1; }
 }
 
 @keyframes mic-pulse {

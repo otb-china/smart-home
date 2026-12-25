@@ -486,7 +486,7 @@ function splitChip(text:string){
 
 .dcard.editing.selected {
   touch-action: none;
-  box-shadow: inset 0 0 0 2px #00c48c, 0 4px 16px rgba(0, 196, 140, 0.14);
+  box-shadow: inset 0 0 0 2px var(--teal-600), 0 4px 16px rgba(25, 110, 102, 0.14);
 }
 
 .dcard button {
@@ -836,7 +836,7 @@ function splitChip(text:string){
 }
 
 .selected .tick {
-  background: #00c48c;
+  background: var(--teal-600);
   color: #ffffff;
 }
 
@@ -850,8 +850,8 @@ function splitChip(text:string){
   height: 26px;
   border-radius: 50%;
   background: #ffffff;
-  border: 1px solid #e5e7eb;
-  color: #00c48c;
+  border: 1px solid rgba(20, 56, 60, 0.12);
+  color: var(--teal-600);
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.1);
   touch-action: none;
   cursor: nwse-resize;
@@ -892,7 +892,7 @@ function splitChip(text:string){
 }
 
 .plate-key.on i {
-  background: #3b82f6;
+  background: var(--teal-600);
 }
 
 .square .switch-title {
@@ -960,9 +960,9 @@ function splitChip(text:string){
 }
 
 .keys button.on {
-  background: #3b82f6;
+  background: linear-gradient(135deg, var(--teal-700), var(--teal-600));
   color: #ffffff;
-  box-shadow: 0 3px 10px rgba(59, 130, 246, 0.24);
+  box-shadow: var(--shadow-teal);
 }
 
 .bh-quick-keys button.light.on {

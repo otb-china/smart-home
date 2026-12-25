@@ -189,19 +189,15 @@ onBeforeUnmount(cancelOverviewHold)
 }
 
 .overview.presence.lit-any,
-.overview.plugs.lit-any {
+.overview.plugs.lit-any,
+.overview.switches.lit-any {
   background: linear-gradient(135deg, rgba(246, 253, 251, 0.95) 0%, rgba(230, 247, 242, 0.9) 100%);
   box-shadow: inset 0 0 0 1px rgba(25, 134, 120, 0.18), 0 8px 22px rgba(20, 108, 98, 0.09);
 }
 
-.overview.switches.lit-any {
-  background: linear-gradient(135deg, rgba(247, 251, 255, 0.95) 0%, rgba(234, 243, 255, 0.9) 100%);
-  box-shadow: inset 0 0 0 1px rgba(59, 123, 224, 0.18), 0 8px 22px rgba(46, 103, 196, 0.09);
-}
-
 .overview.editing.selected {
   touch-action: none;
-  box-shadow: inset 0 0 0 2px #00c48c, 0 4px 16px rgba(0, 196, 140, 0.14);
+  box-shadow: inset 0 0 0 2px var(--teal-600), 0 4px 16px rgba(25, 110, 102, 0.14);
 }
 
 .overview button:active:not(:disabled) {
@@ -305,7 +301,7 @@ onBeforeUnmount(cancelOverviewHold)
 }
 
 .plate-icon.active .plate-key:first-child i {
-  background: #3b82f6;
+  background: var(--teal-600);
 }
 
 .overview.presence.wide .fixture-icon {
@@ -420,12 +416,9 @@ small.lit {
 }
 
 .presence small.lit,
-.plugs small.lit {
-  color: #0b846d;
-}
-
+.plugs small.lit,
 .switches small.lit {
-  color: #2f74de;
+  color: var(--teal-700);
 }
 
 /* Top-right controls */
@@ -519,14 +512,14 @@ small.lit {
 }
 
 .switches .bulb.lit {
-  background: linear-gradient(135deg, #3b7be0, #5593f2);
+  background: linear-gradient(135deg, var(--teal-700), var(--teal-600));
   color: #ffffff;
-  box-shadow: 0 3px 10px rgba(59, 123, 224, 0.24);
+  box-shadow: var(--shadow-teal);
 }
 
 .switches .mini-bulb.lit {
-  background: #e6effd;
-  color: #2f6dd0;
+  background: var(--teal-100);
+  color: var(--teal-700);
   box-shadow: none;
 }
 
@@ -550,7 +543,7 @@ small.lit {
 }
 
 .overview.selected .overview-tick {
-  background: #00c48c;
+  background: var(--teal-600);
   color: #ffffff;
 }
 
@@ -564,8 +557,8 @@ small.lit {
   height: 26px;
   border-radius: 50%;
   background: #ffffff;
-  border: 1px solid #e5e7eb;
-  color: #00c48c;
+  border: 1px solid rgba(20, 56, 60, 0.12);
+  color: var(--teal-600);
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.1);
   touch-action: none;
   cursor: nwse-resize;
@@ -619,12 +612,9 @@ small.lit {
   box-shadow: 0 1px 6px rgba(18, 45, 49, 0.06), inset 0 0 0 0.5px rgba(229, 157, 40, 0.22);
 }
 
-.plugs .room-chip.bright {
-  box-shadow: 0 1px 6px rgba(18, 45, 49, 0.06), inset 0 0 0 0.5px rgba(21, 118, 98, 0.2);
-}
-
+.plugs .room-chip.bright,
 .switches .room-chip.bright {
-  box-shadow: 0 1px 6px rgba(18, 45, 49, 0.06), inset 0 0 0 0.5px rgba(47, 109, 208, 0.2);
+  box-shadow: 0 1px 6px rgba(18, 45, 49, 0.06), inset 0 0 0 0.5px rgba(21, 118, 98, 0.2);
 }
 
 .room-chip-name {

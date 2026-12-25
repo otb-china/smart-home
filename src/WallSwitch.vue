@@ -296,7 +296,7 @@ const filteredItems = computed(() => {
 }
 
 .mini-key.on i {
-  background: #3b82f6;
+  background: var(--teal-600);
 }
 
 .w-meta {
@@ -395,8 +395,8 @@ const filteredItems = computed(() => {
 }
 
 .rocker.on .led {
-  background: #3b82f6;
-  box-shadow: 0 0 10px rgba(59, 130, 246, 0.65);
+  background: var(--teal-500);
+  box-shadow: 0 0 10px rgba(41, 155, 139, 0.65);
 }
 
 .rocker-copy {
@@ -462,13 +462,13 @@ const filteredItems = computed(() => {
 }
 
 .key-icon.on {
-  background: #e8f1fe;
-  color: #3b82f6;
+  background: var(--teal-100);
+  color: var(--teal-700);
 }
 
 .key-icon.wireless {
-  background: #eef4fe;
-  color: #5a8de4;
+  background: var(--teal-50);
+  color: var(--teal-600);
 }
 
 .key-info {
@@ -495,12 +495,12 @@ em {
 }
 
 em.on {
-  color: #2f74de;
+  color: var(--teal-700);
   font-weight: 500;
 }
 
 em.wireless {
-  color: #3b82f6;
+  color: var(--teal-600);
 }
 
 .key-power {
@@ -510,14 +510,14 @@ em.wireless {
   height: 36px;
   border-radius: 50%;
   background: #e5eaee;
-  color: #2c333d;
+  color: var(--ink-primary);
   flex: none;
 }
 
 .key-power.on {
-  background: #3b82f6;
+  background: linear-gradient(135deg, var(--teal-700), var(--teal-600));
   color: #ffffff;
-  box-shadow: 0 3px 10px rgba(59, 130, 246, 0.28);
+  box-shadow: var(--shadow-teal);
 }
 
 .wireless-pill {
@@ -525,8 +525,8 @@ em.wireless {
   font-weight: 500;
   padding: 4px 10px;
   border-radius: 999px;
-  background: #eef4fe;
-  color: #3b82f6;
+  background: var(--teal-100);
+  color: var(--teal-700);
   flex: none;
 }
 
@@ -628,8 +628,8 @@ em.wireless {
 }
 
 .batch-icon.on {
-  background: #e8f1fe;
-  color: #3b82f6;
+  background: var(--teal-100);
+  color: var(--teal-700);
 }
 
 .batch-icon.off {

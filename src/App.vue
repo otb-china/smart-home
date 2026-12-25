@@ -1305,11 +1305,15 @@ function choose(event:Event,id:string,current:string) {
         @back="managingDisplay=false"
       />
       <template v-else>
-        <section class="hero-card house-hero">
-          <div class="hero-glow" aria-hidden="true"></div>
-          <div class="hero-art" aria-hidden="true"><img :src="logo" alt="" width="100" height="100"></div>
+        <section class="house-hero">
+          <div class="house-aura" aria-hidden="true"></div>
+          <img class="house-watermark" :src="logo" alt="" width="112" height="112" aria-hidden="true">
+
           <div class="house-top">
-            <span class="hero-eyebrow">HOME ASSISTANT<template v-if="accountName"> · {{accountName}}</template></span>
+            <span class="house-eyebrow">
+              <i class="eyebrow-dot" :class="{online}" aria-hidden="true"></i>
+              <span>{{accountName || 'Home Assistant'}}</span>
+            </span>
             <a
               v-if="home"
               class="hero-ha-link"
@@ -1317,18 +1321,23 @@ function choose(event:Event,id:string,current:string) {
               target="_blank"
               rel="noopener noreferrer"
             >
-              管理 HA <ExternalLink :size="12"/>
+              <span>管理 HA</span>
+              <ExternalLink :size="11.5"/>
             </a>
           </div>
-          <h1>我的家</h1>
-          <div v-if="brandCounts.length" class="house-stats">
-            <div class="house-total"><b>{{totalDevices}}</b><span>台设备</span></div>
-            <p class="house-brands">
-              <template v-for="(p, idx) in brandCounts" :key="p.id">
-                <span v-if="idx" class="sep" aria-hidden="true">·</span>
-                <span>{{p.name}} {{p.count}} 台</span>
-              </template>
-            </p>
+
+          <div class="house-headline">
+            <h1>我的家</h1>
+            <span v-if="brandCounts.length" class="house-count-pill">
+              {{totalDevices}} 台设备<template v-if="rooms.size > 1"> · {{rooms.size - 1}} 个房间</template>
+            </span>
+          </div>
+
+          <div v-if="brandCounts.length" class="house-brand-strip">
+            <div v-for="p in brandCounts" :key="p.id" class="brand-metric">
+              <b>{{p.count}}</b>
+              <small>{{p.name}}</small>
+            </div>
           </div>
           <p v-else class="house-status">{{registryLoaded?'暂无设备':status}}</p>
         </section>
@@ -1336,16 +1345,13 @@ function choose(event:Event,id:string,current:string) {
         <div class="settings-card">
           <template v-if="extraPlatforms.length">
             <button class="setting-row" :disabled="!online || !accountName" :aria-expanded="brandsOpen" @click="brandsOpen=!brandsOpen">
-              <span class="setting-icon"><Layers :size="19"/></span>
+              <span class="setting-icon tone-amber"><Layers :size="17" :stroke-width="2"/></span>
               <span class="setting-title">扩展品牌</span>
               <span class="setting-meta">{{extraPlatforms.length}} 个新集成</span>
-              <ChevronDown :size="18" class="chevron" :class="{expanded:brandsOpen}"/>
+              <ChevronDown :size="16" class="chevron" :class="{expanded:brandsOpen}"/>
             </button>
 
             <div v-if="online && brandsOpen" class="brands-panel">
-              <div class="brands-intro">
-                <p>检测到 Home Assistant 中的新设备集成，勾选后即可在首页只读查看。</p>
-              </div>
               <div class="platform-list">
                 <div class="platform-row" v-for="p in extraPlatforms" :key="p.id">
                   <span class="platform-info">
@@ -1368,25 +1374,22 @@ function choose(event:Event,id:string,current:string) {
           </template>
 
           <button class="setting-row" :disabled="!online || !accountName" @click="managingDisplay=true">
-            <span class="setting-icon"><SlidersHorizontal :size="19"/></span>
+            <span class="setting-icon tone-teal"><SlidersHorizontal :size="17" :stroke-width="2"/></span>
             <span class="setting-title">首页展示</span>
             <span class="setting-meta">{{hiddenAggregateCount ? '已隐藏 '+hiddenAggregateCount+' 项' : '全部开启'}}</span>
-            <ChevronRight :size="18" class="chevron"/>
+            <ChevronRight :size="16" class="chevron"/>
           </button>
 
           <button class="setting-row" :disabled="!online || !accountName" @click="managing=true">
-            <span class="setting-icon"><Combine :size="19"/></span>
+            <span class="setting-icon tone-sky"><Combine :size="17" :stroke-width="2"/></span>
             <span class="setting-title">合并房间</span>
             <span class="setting-meta" v-if="groups.length">{{groups.length}} 组</span>
-            <ChevronRight :size="18" class="chevron"/>
+            <ChevronRight :size="16" class="chevron"/>
           </button>
 
           <div class="setting-row setting-toggle" :class="{disabled:!online || !accountName}">
-            <span class="setting-icon"><Sparkles :size="19"/></span>
-            <div class="setting-copy">
-              <span class="setting-title">AI 对话光环</span>
-              <small class="setting-sub">底部导航中间显示语音对话入口</small>
-            </div>
+            <span class="setting-icon tone-orb"><Sparkles :size="17" :stroke-width="2"/></span>
+            <span class="setting-title">AI 对话光环</span>
             <span class="switch-wrap">
               <input
                 class="switch-input"
@@ -1402,7 +1405,7 @@ function choose(event:Event,id:string,current:string) {
         </div>
 
         <button class="signout-card" :disabled="status==='连接中' || status==='退出中'" @click="logout">
-          <LogOut :size="18"/>退出登录
+          <LogOut :size="16" :stroke-width="2"/>退出登录
         </button>
 
         <div v-if="isDev" class="dev-tools-bar">
@@ -1513,7 +1516,7 @@ function choose(event:Event,id:string,current:string) {
           <template v-if="!room && viewCards.length">
             <span class="empty-badge"><EyeOff :size="28"/></span>
             <h3>首页卡片已全部隐藏</h3>
-            <p>所有设备仍完整保留在各自房间中，可随时重新开启聚合卡片或在房间长按加回首页。</p>
+            <p>可重新开启聚合卡片或切换房间查看设备。</p>
             <div class="empty-actions">
               <button class="btn-primary" :disabled="!accountName" @click="switchTab('me'); managingDisplay=true">设置首页展示</button>
               <button class="btn-secondary" :disabled="!accountName" @click="restoreAllHomeCards">恢复全部展示</button>
@@ -2288,9 +2291,40 @@ function choose(event:Event,id:string,current:string) {
   backdrop-filter: blur(8px);
 }
 
-/* My Home brand stats */
+/* My Home Hero Card (Refined Minimal Emerald Bento) */
 .house-hero {
-  margin-top: 10px;
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  margin: 8px 0 12px;
+  padding: 18px 18px 16px;
+  border-radius: 22px;
+  background: linear-gradient(142deg, #10464a 0%, #165e5b 56%, #1d766c 100%);
+  color: #ffffff;
+  box-shadow: 0 10px 26px rgba(12, 62, 65, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+}
+
+.house-aura {
+  position: absolute;
+  right: -46px;
+  bottom: -64px;
+  width: 210px;
+  height: 210px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(110, 231, 208, 0.22) 0%, rgba(110, 231, 208, 0.04) 52%, transparent 74%);
+  z-index: -1;
+  pointer-events: none;
+}
+
+.house-watermark {
+  position: absolute;
+  right: -12px;
+  top: 26px;
+  display: block;
+  filter: brightness(0) invert(1);
+  opacity: 0.075;
+  z-index: -1;
+  pointer-events: none;
 }
 
 .house-top {
@@ -2300,18 +2334,46 @@ function choose(event:Event,id:string,current:string) {
   gap: 10px;
 }
 
+.house-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  color: rgba(232, 252, 247, 0.82);
+  min-width: 0;
+}
+
+.house-eyebrow span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.eyebrow-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.45);
+  flex: none;
+}
+
+.eyebrow-dot.online {
+  background: #5eead4;
+  box-shadow: 0 0 0 2.5px rgba(94, 234, 212, 0.22);
+}
+
 .hero-ha-link {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 5px 10px;
+  height: 27px;
+  padding: 0 10px;
   border-radius: var(--radius-pill);
-  background: rgba(255, 255, 255, 0.14);
-  border: 1px solid rgba(255, 255, 255, 0.2);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
-  color: rgba(244, 253, 250, 0.94);
-  font-size: 12px;
+  background: rgba(255, 255, 255, 0.12);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.16);
+  color: rgba(246, 254, 251, 0.94);
+  font-size: 11.5px;
   font-weight: 600;
   white-space: nowrap;
   flex: none;
@@ -2319,84 +2381,122 @@ function choose(event:Event,id:string,current:string) {
 }
 
 .hero-ha-link:hover {
-  background: rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.2);
   text-decoration: none;
 }
 
-.house-stats {
+.house-headline {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
   margin-top: 12px;
 }
 
-.house-total {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 5px;
-  color: rgba(242, 253, 250, 0.92);
-}
-
-.house-total b {
-  font-size: 24px;
+.house-headline h1 {
+  margin: 0;
+  font-size: 25px;
   font-weight: 700;
-  line-height: 1.1;
   letter-spacing: -0.02em;
+  line-height: 1.15;
   color: #ffffff;
 }
 
-.house-total span {
-  font-size: 13px;
-  font-weight: 500;
-}
-
-.house-brands {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 6px;
-  margin: 6px 0 0;
+.house-count-pill {
   font-size: 12px;
-  line-height: 1.45;
-  color: rgba(226, 251, 245, 0.78);
+  font-weight: 500;
+  color: rgba(228, 251, 245, 0.82);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
-.house-brands .sep {
-  opacity: 0.55;
+.house-brand-strip {
+  display: flex;
+  align-items: stretch;
+  margin-top: 15px;
+  padding: 10px 4px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.1);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1);
+}
+
+.brand-metric {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 0 6px;
+}
+
+.brand-metric + .brand-metric {
+  border-left: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.brand-metric b {
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1.15;
+  color: #ffffff;
+  font-variant-numeric: tabular-nums;
+}
+
+.brand-metric small {
+  font-size: 11px;
+  font-weight: 500;
+  color: rgba(226, 251, 245, 0.78);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
 }
 
 .house-status {
-  margin: 12px 0 0;
-  font-size: 13px;
+  margin: 14px 0 0;
+  font-size: 12.5px;
   color: rgba(226, 251, 245, 0.8);
 }
 
 /* Settings & Profile */
 .settings-card {
-  border-radius: 20px;
-  background: var(--surface);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
-  box-shadow: var(--card-ring), var(--shadow-sm);
+  border-radius: 22px;
+  background: rgba(255, 255, 255, 0.88);
+  box-shadow: var(--card-ring), 0 4px 16px rgba(15, 42, 46, 0.045);
   overflow: hidden;
 }
 
 .setting-row {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 12px;
   width: 100%;
-  padding: 15px 16px;
+  padding: 14px 16px;
   text-align: left;
   color: var(--ink-primary);
-  font-size: 15px;
+  font-size: 14.5px;
   font-weight: 600;
+  transition: background-color 140ms ease;
 }
 
-.setting-row + .setting-row,
-.brands-panel + .setting-row {
-  border-top: 1px solid var(--border-subtle);
+.setting-row + .setting-row::before,
+.brands-panel + .setting-row::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 62px;
+  right: 16px;
+  height: 1px;
+  background: rgba(20, 56, 60, 0.065);
 }
 
 button.setting-row:hover:not(:disabled) {
-  background: var(--surface-soft);
+  background: rgba(18, 60, 64, 0.03);
+}
+
+button.setting-row:active:not(:disabled) {
+  background: rgba(18, 60, 64, 0.055);
 }
 
 .setting-toggle.disabled {
@@ -2410,37 +2510,40 @@ button.setting-row:hover:not(:disabled) {
 .setting-icon {
   display: grid;
   place-items: center;
-  width: 36px;
-  height: 36px;
-  border-radius: 11px;
-  background: var(--teal-100);
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: #e7f4f1;
   color: var(--teal-700);
   flex: none;
+}
+
+.setting-icon.tone-teal {
+  background: #e6f5f2;
+  color: #137468;
+}
+
+.setting-icon.tone-sky {
+  background: #eaf3fb;
+  color: #2c6ea6;
+}
+
+.setting-icon.tone-orb {
+  background: linear-gradient(135deg, #e5f6f4 0%, #e7f2fb 100%);
+  color: #158285;
+}
+
+.setting-icon.tone-amber {
+  background: #fbf2e1;
+  color: #b77014;
 }
 
 .spinning {
   animation: sync-spin 1.1s linear infinite;
 }
 
-.setting-copy {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-}
-
 .setting-title {
   flex: 1;
-}
-
-.setting-sub {
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--ink-muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 @keyframes sync-spin {
@@ -2448,13 +2551,14 @@ button.setting-row:hover:not(:disabled) {
 }
 
 .setting-meta {
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 500;
   color: var(--ink-muted);
 }
 
 .chevron {
   color: var(--ink-muted);
+  opacity: 0.58;
   transition: transform var(--t-base) var(--ease-out);
 }
 
@@ -2463,23 +2567,9 @@ button.setting-row:hover:not(:disabled) {
 }
 
 .brands-panel {
-  padding: 4px 18px 18px;
+  padding: 14px 18px 18px;
   background: var(--surface-soft);
   border-top: 1px solid var(--border-subtle);
-}
-
-.brands-intro {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 12px 0 14px;
-}
-
-.brands-intro p {
-  margin: 0;
-  font-size: 13px;
-  line-height: 1.55;
-  color: var(--ink-secondary);
 }
 
 .ha-link {
@@ -2553,8 +2643,8 @@ button.setting-row:hover:not(:disabled) {
   appearance: none;
   -webkit-appearance: none;
   position: relative;
-  width: 44px;
-  height: 26px;
+  width: 42px;
+  height: 24px;
   margin: 0;
   border-radius: var(--radius-pill);
   background: #d5e0e0;
@@ -2565,13 +2655,13 @@ button.setting-row:hover:not(:disabled) {
 .switch-input::after {
   content: '';
   position: absolute;
-  top: 3px;
-  left: 3px;
-  width: 20px;
-  height: 20px;
+  top: 2.5px;
+  left: 2.5px;
+  width: 19px;
+  height: 19px;
   border-radius: 50%;
   background: #ffffff;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.16);
+  box-shadow: 0 1px 3.5px rgba(0, 0, 0, 0.16);
   transition: transform var(--t-base) var(--ease-out);
 }
 
@@ -2587,27 +2677,32 @@ button.setting-row:hover:not(:disabled) {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 9px;
+  gap: 7px;
   width: 100%;
-  margin-top: 14px;
-  padding: 15px 18px;
-  border-radius: 20px;
-  background: var(--surface);
-  border: 1px solid rgba(190, 63, 57, 0.14);
-  box-shadow: var(--shadow-xs);
-  color: var(--danger-text);
-  font-size: 15px;
+  height: 48px;
+  margin-top: 12px;
+  padding: 0 18px;
+  border-radius: 18px;
+  background: rgba(255, 255, 255, 0.8);
+  box-shadow: var(--card-ring), 0 2px 10px rgba(15, 42, 46, 0.035);
+  color: #c2423c;
+  font-size: 14px;
   font-weight: 600;
+  transition: background-color 140ms ease, transform 100ms ease;
 }
 
 .signout-card:hover:not(:disabled) {
-  background: var(--danger-bg);
+  background: #fdf2f2;
+}
+
+.signout-card:active:not(:disabled) {
+  transform: scale(0.99);
 }
 
 .dev-tools-bar {
   display: flex;
   justify-content: center;
-  margin-top: 14px;
+  margin-top: 12px;
 }
 
 .dev-tool-btn {
@@ -2619,11 +2714,13 @@ button.setting-row:hover:not(:disabled) {
   font-size: 11.5px;
   font-weight: 500;
   color: var(--ink-muted);
+  opacity: 0.72;
   background: transparent;
-  transition: color var(--t-fast) ease, background-color var(--t-fast) ease;
+  transition: opacity var(--t-fast) ease, color var(--t-fast) ease, background-color var(--t-fast) ease;
 }
 
 .dev-tool-btn:hover:not(:disabled) {
+  opacity: 1;
   color: var(--ink-secondary);
   background: rgba(255, 255, 255, 0.55);
 }
@@ -3507,15 +3604,16 @@ button.setting-row:hover:not(:disabled) {
   width: 100%;
   padding: 13px 16px;
   border-radius: 15px;
-  background: #f2f3f5;
-  color: #1a1a1a;
+  background: #eef3f3;
+  color: var(--ink-primary);
   font-size: 15px;
   font-weight: 600;
 }
 
 .lamp-power-btn.on {
-  background: #00c48c;
+  background: linear-gradient(135deg, var(--teal-700), var(--teal-600));
   color: #ffffff;
+  box-shadow: var(--shadow-teal);
 }
 
 .lamp-sliders {
@@ -3537,7 +3635,7 @@ button.setting-row:hover:not(:disabled) {
   gap: 9px;
   padding: 13px 14px;
   border-radius: 16px;
-  background: #f5f6f8;
+  background: #f3f6f6;
 }
 
 .lamp-slider-head {
@@ -3552,13 +3650,13 @@ button.setting-row:hover:not(:disabled) {
   gap: 6px;
   font-size: 13.5px;
   font-weight: 500;
-  color: #55585e;
+  color: var(--ink-secondary);
 }
 
 .lamp-slider-val {
   font-size: 14px;
   font-weight: 600;
-  color: #1a1a1a;
+  color: var(--ink-primary);
 }
 
 .lamp-slider {

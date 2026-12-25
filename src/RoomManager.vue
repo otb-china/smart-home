@@ -94,7 +94,7 @@ onBeforeUnmount(()=>window.clearTimeout(confirmTimer))
     <template v-if="editing===null">
       <div v-if="!groups.length" class="empty-card">
         <span class="empty-icon"><Combine :size="22"/></span>
-        <p>把不同平台的同一空间合并展示，不影响原分区。</p>
+        <p>暂无合并房间</p>
         <button type="button" class="btn-primary compact-btn" @click="edit(groups.length)">
           <Plus :size="15"/>新建合并
         </button>
@@ -138,8 +138,6 @@ onBeforeUnmount(()=>window.clearTimeout(confirmTimer))
           </div>
         </div>
       </div>
-
-      <p v-if="groups.length" class="foot-note">轻点房间可编辑，不改变原平台分区。</p>
     </template>
 
     <form v-else class="editor" @submit.prevent="submit">
@@ -236,9 +234,9 @@ onBeforeUnmount(()=>window.clearTimeout(confirmTimer))
 .empty-card {
   text-align: center;
   padding: 32px 20px;
-  border-radius: 20px;
-  background: var(--surface);
-  box-shadow: var(--card-ring), var(--shadow-sm);
+  border-radius: 22px;
+  background: rgba(255, 255, 255, 0.88);
+  box-shadow: var(--card-ring), 0 4px 16px rgba(15, 42, 46, 0.045);
 }
 
 .empty-icon {
@@ -265,27 +263,36 @@ onBeforeUnmount(()=>window.clearTimeout(confirmTimer))
 
 .list-card,
 .panel-card {
-  border-radius: 20px;
-  background: var(--surface);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
-  box-shadow: var(--card-ring), var(--shadow-sm);
+  border-radius: 22px;
+  background: rgba(255, 255, 255, 0.88);
+  box-shadow: var(--card-ring), 0 4px 16px rgba(15, 42, 46, 0.045);
   overflow: hidden;
   margin-bottom: 10px;
 }
 
 .group-item {
+  position: relative;
   padding: 14px 16px;
   cursor: pointer;
-  transition: background-color var(--t-fast) ease;
+  transition: background-color 140ms ease;
 }
 
-.group-item + .group-item {
-  border-top: 1px solid var(--border-subtle);
+.group-item + .group-item::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 16px;
+  right: 16px;
+  height: 1px;
+  background: rgba(20, 56, 60, 0.065);
 }
 
 .group-item:hover {
-  background: var(--surface-soft);
+  background: rgba(18, 60, 64, 0.03);
+}
+
+.group-item:active {
+  background: rgba(18, 60, 64, 0.055);
 }
 
 .group-top {
@@ -381,7 +388,6 @@ onBeforeUnmount(()=>window.clearTimeout(confirmTimer))
   opacity: 0.6;
 }
 
-.foot-note,
 .form-hint {
   margin: 8px 4px 0;
   font-size: 12px;

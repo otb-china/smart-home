@@ -419,7 +419,6 @@ onBeforeUnmount(()=>{cancelDrag();window.removeEventListener('keydown',escape)})
         </div>
 
         <template v-if="sheet==='move'">
-          <p class="sheet-tip">只调整栖光灯光分组，点右上角对勾后保存。</p>
           <div class="sheet-list">
             <button v-for="[id,name] in destinations" :key="id" class="sheet-item" :disabled="currentRoom(id)" @click="moveRoom(id)">
               <span class="sheet-item-title">{{short(name)}}<em v-if="currentRoom(id)" class="current-tag">当前</em></span>
@@ -561,14 +560,14 @@ onBeforeUnmount(()=>{cancelDrag();window.removeEventListener('keydown',escape)})
 }
 
 .panel {
-  color: #1a1a1a;
+  color: var(--ink-primary);
   font-size: 15px;
 }
 
 small {
   display: block;
   font-size: 12px;
-  color: #8c8e94;
+  color: var(--ink-muted);
   margin-top: 2px;
 }
 
@@ -598,7 +597,7 @@ small.lit {
   z-index: 10;
   overflow-y: auto;
   overscroll-behavior: contain;
-  background: #f2f3f5;
+  background: var(--bg-mid);
   scrollbar-width: none;
 }
 
@@ -620,7 +619,7 @@ small.lit {
 .anchor {
   position: sticky;
   margin: 0 -12px;
-  background: #f2f3f5;
+  background: var(--bg-mid);
 }
 
 .top {
@@ -632,16 +631,16 @@ small.lit {
 }
 
 .editing .top {
-  background: #f7f8fa;
+  background: #edf4f3;
 }
 
 .top-title {
   position: absolute;
   left: 50%;
   transform: translateX(-50%);
-  font-weight: 500;
+  font-weight: 600;
   font-size: 17px;
-  color: #1a1a1a;
+  color: var(--ink-primary);
 }
 
 .nav-icon {
@@ -649,11 +648,11 @@ small.lit {
   place-items: center;
   width: 44px;
   height: 44px;
-  color: #1f1f1f;
+  color: var(--ink-primary);
 }
 
 .done-icon {
-  color: #00b884;
+  color: var(--teal-600);
 }
 
 .title {
@@ -667,7 +666,7 @@ small.lit {
   font-weight: 400;
   letter-spacing: -0.01em;
   line-height: 1.2;
-  color: #1a1a1a;
+  color: var(--ink-primary);
 }
 
 .batch-group {
@@ -685,9 +684,10 @@ small.lit {
   padding: 0 14px;
   border-radius: 999px;
   font-size: 13px;
-  font-weight: 400;
-  background: #e5e6e8;
-  color: #222222;
+  font-weight: 500;
+  background: rgba(255, 255, 255, 0.76);
+  color: var(--ink-primary);
+  box-shadow: inset 0 0 0 0.5px rgba(20, 56, 60, 0.06);
 }
 
 .batch-btn.select-btn {
@@ -718,10 +718,11 @@ small.lit {
   justify-content: center;
   padding: 10px 12px 15px;
   border-radius: 14px;
-  background: #ffffff;
+  background: rgba(255, 255, 255, 0.92);
+  box-shadow: 0 2px 8px rgba(15, 42, 46, 0.035);
   font-size: 14px;
-  font-weight: 400;
-  color: #222222;
+  font-weight: 500;
+  color: var(--ink-primary);
 }
 
 .anchor-pill::after {
@@ -731,12 +732,12 @@ small.lit {
   width: 12px;
   height: 3px;
   border-radius: 3px;
-  background: #e2e3e6;
+  background: rgba(20, 56, 60, 0.14);
   transition: background-color 180ms ease;
 }
 
 .anchor-pill.bright::after {
-  background: #00c48c;
+  background: var(--amber-500);
 }
 
 .anchor + .zone::before {
@@ -744,7 +745,7 @@ small.lit {
   display: block;
   height: 1px;
   margin: 2px 2px 0;
-  background: #e3e4e7;
+  background: rgba(20, 56, 60, 0.08);
 }
 
 .zone {
@@ -762,8 +763,8 @@ small.lit {
 
 .zone-title b {
   font-size: 16px;
-  font-weight: 500;
-  color: #1a1a1a;
+  font-weight: 600;
+  color: var(--ink-primary);
 }
 
 /* 2-col 62px-row 10px-gap grid synced with drag & resize constants */
@@ -818,10 +819,10 @@ small.lit {
   justify-content: center;
   padding: 9px 6px calc(12px + env(safe-area-inset-bottom));
   gap: 0;
-  background: rgba(250, 250, 251, 0.94);
+  background: rgba(246, 250, 250, 0.94);
   backdrop-filter: blur(18px);
   -webkit-backdrop-filter: blur(18px);
-  border-top: 1px solid #e6e7ea;
+  border-top: 1px solid rgba(20, 56, 60, 0.08);
 }
 
 .tools button,
@@ -833,7 +834,7 @@ small.lit {
   width: 20%;
   max-width: 112px;
   padding: 4px 0;
-  color: #1a1a1a;
+  color: var(--ink-primary);
   text-decoration: none;
   font-size: 11px;
   font-weight: 500;
@@ -866,7 +867,7 @@ small.lit {
   width: 36px;
   height: 4px;
   border-radius: 4px;
-  background: #e2e4e7;
+  background: rgba(20, 56, 60, 0.14);
   margin: 0 auto 10px;
 }
 
@@ -877,7 +878,7 @@ small.lit {
 .sheet-head b {
   font-size: 17px;
   font-weight: 600;
-  color: #1a1a1a;
+  color: var(--ink-primary);
 }
 
 .sheet-back {
@@ -886,14 +887,8 @@ small.lit {
   width: 36px;
   height: 36px;
   border-radius: 50%;
-  background: #f2f3f5;
-  color: #1f1f1f;
-}
-
-.sheet-tip {
-  margin: 0 0 12px;
-  font-size: 13px;
-  color: #6b7280;
+  background: #eef3f3;
+  color: var(--ink-primary);
 }
 
 .sheet-list {
@@ -909,7 +904,7 @@ small.lit {
   width: 100%;
   padding: 13px 15px;
   border-radius: 14px;
-  background: #f5f6f8;
+  background: #f3f6f6;
   text-align: left;
 }
 
@@ -919,7 +914,7 @@ small.lit {
   gap: 8px;
   font-size: 15px;
   font-weight: 500;
-  color: #1a1a1a;
+  color: var(--ink-primary);
 }
 
 .current-tag {
@@ -928,12 +923,12 @@ small.lit {
   font-weight: 600;
   padding: 2px 7px;
   border-radius: 999px;
-  background: #e2f7f0;
-  color: #009c6e;
+  background: var(--teal-100);
+  color: var(--teal-700);
 }
 
 .full {
-  background: #f2f3f5;
+  background: var(--bg-mid);
   align-items: start;
 }
 
@@ -960,16 +955,17 @@ small.lit {
   flex: 1;
   min-width: 0;
   padding: 11px 14px;
-  border: 1px solid #dfe2e6;
+  border: 1px solid var(--border-default);
   border-radius: 14px;
-  background: #f7f8fa;
+  background: #f3f6f6;
   font-size: 15px;
+  color: var(--ink-primary);
 }
 
 .new-room-form input:focus {
   outline: none;
   background: #ffffff;
-  border-color: #00c48c;
+  border-color: var(--teal-600);
 }
 
 .new-room-btn {
@@ -992,15 +988,16 @@ small.lit {
   width: 100%;
   padding: 14px 18px;
   border-radius: 16px;
-  background: #f2f3f5;
-  color: #1a1a1a;
+  background: #eef3f3;
+  color: var(--ink-primary);
   font-size: 15px;
   font-weight: 600;
 }
 
 .detail-power.on {
-  background: #00c48c;
+  background: linear-gradient(135deg, var(--teal-700), var(--teal-600));
   color: #ffffff;
+  box-shadow: var(--shadow-teal);
 }
 
 .sliders {
@@ -1022,7 +1019,7 @@ small.lit {
   gap: 10px;
   padding: 14px 15px;
   border-radius: 18px;
-  background: #f5f6f8;
+  background: #f3f6f6;
 }
 
 .slider-head {
@@ -1037,13 +1034,13 @@ small.lit {
   gap: 6px;
   font-size: 14px;
   font-weight: 500;
-  color: #55585e;
+  color: var(--ink-secondary);
 }
 
 .slider-val {
   font-size: 14px;
   font-weight: 600;
-  color: #1a1a1a;
+  color: var(--ink-primary);
 }
 
 .detail-slider {

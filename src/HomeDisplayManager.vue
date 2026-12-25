@@ -82,8 +82,6 @@ const hiddenCount=computed(()=>props.aggregates.filter(a=>!a.visible).length)
         >
       </div>
     </section>
-
-    <p class="foot-note">在各房间长按设备卡片可加到首页，在首页长按可移出，尺寸与排序彼此独立。</p>
   </div>
 </template>
 
@@ -132,24 +130,29 @@ const hiddenCount=computed(()=>props.aggregates.filter(a=>!a.visible).length)
 }
 
 .list-card {
-  border-radius: 20px;
-  background: var(--surface);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
-  box-shadow: var(--card-ring), var(--shadow-sm);
+  border-radius: 22px;
+  background: rgba(255, 255, 255, 0.88);
+  box-shadow: var(--card-ring), 0 4px 16px rgba(15, 42, 46, 0.045);
   overflow: hidden;
 }
 
 .toggle-row {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 13px 16px;
+  padding: 14px 16px;
   transition: opacity var(--t-fast) ease;
 }
 
-.toggle-row + .toggle-row {
-  border-top: 1px solid var(--border-subtle);
+.toggle-row + .toggle-row::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 64px;
+  right: 16px;
+  height: 1px;
+  background: rgba(20, 56, 60, 0.065);
 }
 
 .toggle-row.off {
@@ -255,8 +258,8 @@ const hiddenCount=computed(()=>props.aggregates.filter(a=>!a.visible).length)
   appearance: none;
   -webkit-appearance: none;
   position: relative;
-  width: 44px;
-  height: 26px;
+  width: 42px;
+  height: 24px;
   margin: 0;
   flex: none;
   border-radius: var(--radius-pill);
@@ -268,13 +271,13 @@ const hiddenCount=computed(()=>props.aggregates.filter(a=>!a.visible).length)
 .switch-input::after {
   content: '';
   position: absolute;
-  top: 3px;
-  left: 3px;
-  width: 20px;
-  height: 20px;
+  top: 2.5px;
+  left: 2.5px;
+  width: 19px;
+  height: 19px;
   border-radius: 50%;
   background: #ffffff;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.16);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.16);
   transition: transform var(--t-base) var(--ease-out);
 }
 
@@ -289,12 +292,5 @@ const hiddenCount=computed(()=>props.aggregates.filter(a=>!a.visible).length)
 .switch-input:disabled {
   opacity: 0.48;
   cursor: default;
-}
-
-.foot-note {
-  margin: 10px 4px 0;
-  font-size: 12px;
-  line-height: 1.5;
-  color: var(--ink-muted);
 }
 </style>

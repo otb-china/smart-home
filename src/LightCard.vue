@@ -183,7 +183,7 @@ function input(event:Event,field:Adjustment,commit=false) {
 
 .lamp.on {
   background: #ffffff;
-  box-shadow: 0 3px 14px rgba(0, 0, 0, 0.045);
+  box-shadow: 0 4px 16px rgba(15, 42, 46, 0.055);
 }
 
 .lamp.elevated {
@@ -196,7 +196,7 @@ function input(event:Event,field:Adjustment,commit=false) {
 
 .lamp.elevated.on {
   background: rgba(255, 255, 255, 0.94);
-  box-shadow: var(--card-ring), 0 4px 16px rgba(0, 196, 140, 0.09), 0 2px 10px rgba(18, 45, 49, 0.04);
+  box-shadow: var(--card-ring), 0 4px 16px rgba(25, 110, 102, 0.09), 0 2px 10px rgba(18, 45, 49, 0.04);
 }
 
 .lamp.editing {
@@ -205,7 +205,7 @@ function input(event:Event,field:Adjustment,commit=false) {
 
 .lamp.editing.selected {
   touch-action: none;
-  box-shadow: inset 0 0 0 2px #00c48c;
+  box-shadow: inset 0 0 0 2px var(--teal-600), 0 4px 14px rgba(25, 110, 102, 0.12);
 }
 
 .lamp button {
@@ -264,13 +264,13 @@ small {
   font-size: 15px;
   font-weight: 500;
   line-height: 1.3;
-  color: #1a1a1a;
+  color: var(--ink-primary);
 }
 
 small {
   font-size: 12.5px;
   line-height: 1.35;
-  color: #8c8e94;
+  color: var(--ink-muted);
   margin-top: 2px;
 }
 
@@ -311,9 +311,9 @@ small {
   top: 15px;
   right: 15px;
   border-radius: 50%;
-  background: #e6e7ea;
-  color: #222222;
-  transition: transform 140ms var(--ease-out), background-color 180ms ease, color 180ms ease;
+  background: rgba(218, 226, 229, 0.78);
+  color: var(--ink-primary);
+  transition: transform 140ms var(--ease-out), background-color 180ms ease, color 180ms ease, box-shadow 180ms ease;
 }
 
 .lamp .power:active:not(:disabled) {
@@ -321,8 +321,9 @@ small {
 }
 
 .on .power {
-  background: #00c48c;
+  background: linear-gradient(135deg, var(--teal-700), var(--teal-600));
   color: #ffffff;
+  box-shadow: 0 3px 10px rgba(25, 110, 102, 0.24);
 }
 
 .switching .power {
@@ -345,7 +346,7 @@ small {
 }
 
 .selected .tick {
-  background: #00c48c;
+  background: var(--teal-600);
   color: #ffffff;
 }
 
@@ -356,8 +357,8 @@ small {
   height: 26px;
   border-radius: 50%;
   background: #ffffff;
-  border: 1px solid #e5e7eb;
-  color: #00c48c;
+  border: 1px solid rgba(20, 56, 60, 0.12);
+  color: var(--teal-600);
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.1);
   touch-action: none;
   cursor: nwse-resize;
@@ -414,7 +415,7 @@ small {
 }
 
 .slider-box.disabled .slider-thumb {
-  background: #f2f3f5;
+  background: #eef2f3;
   box-shadow: none;
 }
 

@@ -16,6 +16,7 @@ const legacy:Partial<Record<Section,string>>={
 const sections:Section[]=['cards','lamps','rooms','platforms','vacuum']
 const suffix=location.pathname+':'+home.replace(/\/$/,'')
 const ownerKey='smart-home:migrated:v1:'+suffix
+const lastUserKey='smart-home:last-user:v1:'+suffix
 const remoteKey=(section:Section)=>'qiguang_v1_'+section
 const defaults=():Values=>({cards:{sizes:{},order:[]},lamps:{sizes:{},order:[],rooms:{},custom:{}},rooms:null,platforms:[],vacuum:{}})
 const values=ref<Values>(defaults())
@@ -208,7 +209,25 @@ export async function refreshPreferences(c:Connection):Promise<boolean>{
   await Promise.all(sections.map(k=>pull(s,k)))
   return session===s && !s.failed.size
 }
-export function clearPreferences(){
+export function preloadCachedPreferences(){
+  if(session) return
+  const last=read(lastUserKey)
+  if(!last || typeof last.id!=='string' || !last.id) return
+  const prefix='smart-home:account:v1:'+home+':'+last.id+':'
+  const next=defaults()
+  let hit=false
+  for(const k of sections){
+    const cached=read(prefix+k)
+    if(valid(k,cached?.value)){
+      Object.assign(next,{[k]:cached.value})
+      hit=true
+    }
+  }
+  if(hit) values.value=next
+  if(typeof last.name==='string' && last.name) accountName.value=last.name
+}
+
+export function clearPreferences(forgetUser=false){
   current=session=undefined
   authAttempts=0
   sectionRetries=0
@@ -221,6 +240,9 @@ export function clearPreferences(){
   accountName.value=syncWarning.value=''
   cacheFailed.value=false
   syncLabel.value='等待连接'
+  if(forgetUser){
+    try{ localStorage.removeItem(lastUserKey) }catch{}
+  }
 }
 
 export function connectPreferences(c:Connection):Promise<boolean>{
@@ -243,6 +265,9 @@ export function connectPreferences(c:Connection):Promise<boolean>{
       retry=undefined
       syncWarning.value=''
       accountName.value=user.name || 'HA 用户'
+      try{
+        localStorage.setItem(lastUserKey,JSON.stringify({id:user.id,name:accountName.value}))
+      }catch{}
       const s:Session={c,cache:'smart-home:account:v1:'+home+':'+user.id+':',
         dirty:new Set(),migrate:new Set(),writing:new Set(),ready:new Set(),failed:new Set(),
         version:{cards:0,lamps:0,rooms:0,platforms:0,vacuum:0}}

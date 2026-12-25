@@ -1,5 +1,5 @@
 import {createRoute,probeConnection} from './haRoute'
-import {clearPreferences,connectPreferences,refreshPreferences,extras,savedVacuumMaps,savePreference} from './preferences'
+import {clearPreferences,connectPreferences,preloadCachedPreferences,refreshPreferences,extras,savedVacuumMaps,savePreference} from './preferences'
 export {extras,savedVacuumMaps,saveVacuumMap,type VacuumRoomMeta} from './preferences'
 import {home, hubAddress, selectHub} from './hub'
 import {createLightCommands} from './lightCommands'
@@ -633,9 +633,10 @@ export const cards = computed(() => devices.value.flatMap(device => {
 export const syncError = ref('')
 export const subscriptionWarning = ref('')
 export const registryLoaded = ref(false)
+export const statesLoaded = ref(false)
 export const syncing = ref(false)
 export const lastSynced = ref(0)
-const SYNC_COOLDOWN = 5 * 60 * 1000
+const REGISTRY_STALE_MS = 24 * 60 * 60 * 1000
 let pendingSync: number | undefined
 let syncRetryTimer: number | undefined
 let syncRetryCount = 0
@@ -656,11 +657,13 @@ function withTimeout<T>(promise: Promise<T>, ms: number, label = 'timeout'): Pro
 
 function resetStatesArrival() {
   statesReceived = false
+  statesLoaded.value = false
 }
 
 function markStatesArrived() {
   if (statesReceived) return
   statesReceived = true
+  statesLoaded.value = true
   const waiters = statesWaiters
   statesWaiters = []
   for (const resolve of waiters) resolve()
@@ -713,7 +716,7 @@ function watchRegistries(c: Connection) {
 
 export function syncOnReturn() {
   if (document.visibilityState !== 'visible' || !connection || status.value !== '已连接') return
-  const stale = !registryLoaded.value || !!syncError.value || Date.now() - lastSynced.value >= SYNC_COOLDOWN
+  const stale = !registryLoaded.value || !!syncError.value || Date.now() - lastSynced.value >= REGISTRY_STALE_MS
   if (!stale) return
   if (activeSync?.c === connection && activeSync.socket === connection.socket) return
   scheduleSync(connection)
@@ -774,6 +777,7 @@ async function sync(options?: { force?: boolean }): Promise<boolean> {
       lastSynced.value = Date.now()
       syncError.value = ''
       syncRetryCount = 0
+      saveRegistryCache()
       void refreshAllVacuumSegments(c)
       return true
     } catch (err) {
@@ -807,12 +811,80 @@ async function sync(options?: { force?: boolean }): Promise<boolean> {
 }
 const hassUrl = home.replace(/\/$/, '')
 const authKey = (address:string) => `smart-home:ha:v1:${location.pathname}:${address}`
+const registryCacheKey = `smart-home:registry:v1:${location.pathname}:${hassUrl}`
 const key = authKey(hassUrl)
 const preference = key + ':remember'
 export const remember = ref(false)
 export const hasSession = ref(false)
 export const storageWarning = ref('')
 let auth: Auth | undefined
+
+function compactDevice(d: Device): Device {
+  const out: Device = {id: d.id, name: d.name}
+  if (d.name_by_user) out.name_by_user = d.name_by_user
+  if (d.area_id) out.area_id = d.area_id
+  if (d.model) out.model = d.model
+  if (d.entry_type) out.entry_type = d.entry_type
+  if (d.manufacturer) out.manufacturer = d.manufacturer
+  return out
+}
+
+function compactEntity(e: Entity): Entity {
+  const out: Entity = {entity_id: e.entity_id, platform: e.platform, device_id: e.device_id}
+  if (e.original_name) out.original_name = e.original_name
+  if (e.area_id) out.area_id = e.area_id
+  if (e.disabled_by) out.disabled_by = e.disabled_by
+  return out
+}
+
+function saveRegistryCache() {
+  if (!hassUrl || !devices.value.length) return
+  try {
+    const payload = {
+      ts: lastSynced.value || Date.now(),
+      devices: devices.value.map(compactDevice),
+      areas: areas.value.map(a => ({area_id: a.area_id, name: a.name})),
+      entities: entities.value.map(compactEntity),
+      segments: vacuumSegments.value
+    }
+    localStorage.setItem(registryCacheKey, JSON.stringify(payload))
+  } catch {}
+}
+
+function clearRegistryCache() {
+  try { localStorage.removeItem(registryCacheKey) } catch {}
+}
+
+function hydrateRegistryCache(): boolean {
+  if (!hassUrl || registryLoaded.value) return registryLoaded.value
+  try {
+    const raw = localStorage.getItem(registryCacheKey)
+    if (!raw) return false
+    const parsed = JSON.parse(raw) as {
+      ts?: unknown
+      devices?: unknown
+      areas?: unknown
+      entities?: unknown
+      segments?: unknown
+    }
+    if (
+      typeof parsed?.ts !== 'number' || !Number.isFinite(parsed.ts) ||
+      !Array.isArray(parsed.devices) || !parsed.devices.length ||
+      !Array.isArray(parsed.areas) || !Array.isArray(parsed.entities)
+    ) return false
+    devices.value = parsed.devices as Device[]
+    areas.value = parsed.areas as Area[]
+    entities.value = parsed.entities as Entity[]
+    if (parsed.segments && typeof parsed.segments === 'object' && !Array.isArray(parsed.segments)) {
+      vacuumSegments.value = parsed.segments as Record<string, VacuumSegment[]>
+    }
+    lastSynced.value = parsed.ts
+    registryLoaded.value = true
+    return true
+  } catch {
+    return false
+  }
+}
 
 function read(key: string, persistent = false) {
   try {
@@ -840,7 +912,8 @@ function saveTokens(data: AuthData | null) {
 function clearSession(remove = true) {
   stopRoute?.()
   stopRoute=undefined
-  clearPreferences()
+  clearPreferences(remove)
+  if (remove) clearRegistryCache()
   cancelSync()
   markStatesArrived()
   resetStatesArrival()
@@ -933,21 +1006,17 @@ export async function login(input = home) {
       void (async () => {
         await refreshPreferences(c).catch(() => {})
         if (connection !== c || !c.connected) return
-        // Let HA's auto-resubscribed entity states finish arriving before pulling the large entity registry.
+        // Let HA's auto-resubscribed entity states finish arriving before pulling any stale registry.
         await waitForInitialStates(c, 5000)
         if (connection !== c || !c.connected) return
-        if (!registryLoaded.value || !!syncError.value || Date.now() - lastSynced.value >= 60_000) {
+        if (!registryLoaded.value || !!syncError.value || Date.now() - lastSynced.value >= REGISTRY_STALE_MS) {
           await sync()
         }
       })()
     })
     c.addEventListener('reconnect-error',()=>{if (connection === c) expired()})
     status.value='已连接'
-    // Stagger heavy startup traffic over remote tunnels:
-    // 1. Resolve lightweight auth/current_user first so account & cached layouts load right away.
-    await connectPreferences(c).catch(() => {})
-    if (connection !== c) return
-    // 2. Subscribe to entity states and wait for its initial snapshot before pulling entity_registry/list.
+    // Start live entity states & user preferences in parallel for near-instant hydration.
     subscribeEntities(c, data=>{
       if (connection !== c) return
       states.value={...data}
@@ -955,9 +1024,15 @@ export async function login(input = home) {
       markStatesArrived()
     })
     watchRegistries(c)
+    void connectPreferences(c).catch(() => {})
     await waitForInitialStates(c, 5000)
     if (connection !== c) return
-    await sync()
+    const needRegistry = !registryLoaded.value || !!syncError.value || Date.now() - lastSynced.value >= REGISTRY_STALE_MS
+    if (needRegistry) {
+      await sync()
+    } else if (!Object.keys(vacuumSegments.value).length) {
+      void refreshAllVacuumSegments(c)
+    }
   } catch (error) {
     if (current !== auth) return
     if (callback) history.replaceState(null,'',location.pathname)
@@ -1058,6 +1133,7 @@ export async function fetchVacuumSegments(entityId: string): Promise<VacuumSegme
     })
     if (connection === c) {
       vacuumSegments.value = {...vacuumSegments.value, [entityId]: list}
+      if (list.length) saveRegistryCache()
     }
     return list
   } catch {
@@ -1368,6 +1444,8 @@ if (new URLSearchParams(location.search).has('auth_callback')) {
   if (token) {
     remember.value = !temporary
     hasSession.value = true
+    preloadCachedPreferences()
+    hydrateRegistryCache()
     auth = new Auth({
       hassUrl, clientId: genClientId(), refresh_token: token,
       access_token: '', expires: 0, expires_in: 0

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {computed,onBeforeUnmount,ref,watch} from 'vue'
 import {usingLan} from './haRoute'
-import {status,home,miotLink,syncing,manualSync} from './home'
+import {status,home,miotLink,statesLoaded,syncing,manualSync} from './home'
 import {Cloud,Radio,WifiOff,RefreshCw,Check} from 'lucide-vue-next'
 
 const fallback=ref('unknown')
@@ -10,10 +10,10 @@ const syncedHint=ref(false)
 let hintTimer:number|undefined
 const local=home==='http://homeassistant.local:8123'
 const remote=computed(()=>!usingLan.value && home==='https://ha.otblab.cc')
-const probe=computed(()=>import.meta.env.DEV && local && !miotLink.value && status.value==='已连接')
+const probe=computed(()=>import.meta.env.DEV && local && statesLoaded.value && !miotLink.value && status.value==='已连接')
 const link=computed(()=>miotLink.value ?? fallback.value)
 const online=computed(()=>status.value==='已连接')
-const busy=computed(()=>syncing.value || probing.value)
+const busy=computed(()=>syncing.value)
 const label=computed(()=>{
   if(status.value!=='已连接') return status.value
   const route=remote.value?'远程':local || usingLan.value?'本地':'已连接'

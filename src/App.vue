@@ -29,6 +29,7 @@ import FridgePanel from './FridgePanel.vue'
 import HoodPanel from './HoodPanel.vue'
 import DryerPanel from './DryerPanel.vue'
 import WasherPanel from './WasherPanel.vue'
+import SpeakerPanel from './SpeakerPanel.vue'
 import AppliancePanel from './AppliancePanel.vue'
 import VoiceAssistant from './VoiceAssistant.vue'
 import SiriOrb from './SiriOrb.vue'
@@ -462,10 +463,18 @@ const rawCards=computed(()=>cards.value.map(card=>{
         hl.push(cv.display)
         if(cv.cover.position!==null) hl.push(cv.cover.position+'%')
       } else if(mp?.media){
-        const speakerStandby=!!validItem(i=>/(是否为音箱模式|音箱模式$)/.test(i.name) && i.value==='on')
-        const sleepStandby=!!validItem(i=>/睡眠模式/.test(i.name) && i.value==='on')
-        hl.push(speakerStandby ? '音箱待机' : sleepStandby ? '睡眠待机' : mp.display)
-        if(mp.media.volume!==null) hl.push('音量 '+mp.media.volume+'%')
+        if(glyph==='speaker'){
+          const sleepOn=!!validItem(i=>/睡眠模式/.test(i.name) && i.value==='on')
+          const stateLabel=mp.value==='playing' ? '播放中' : mp.value==='paused' ? '已暂停' : sleepOn ? '睡眠中' : '待机中'
+          hl.push(stateLabel)
+          if(mp.media.muted) hl.push('已静音')
+          else if(mp.media.volume!==null) hl.push('音量 '+mp.media.volume+'%')
+        } else {
+          const speakerStandby=!!validItem(i=>/(是否为音箱模式|音箱模式$)/.test(i.name) && i.value==='on')
+          const sleepStandby=!!validItem(i=>/睡眠模式/.test(i.name) && i.value==='on')
+          hl.push(speakerStandby ? '音箱待机' : sleepStandby ? '睡眠待机' : mp.display)
+          if(mp.media.volume!==null) hl.push('音量 '+mp.media.volume+'%')
+        }
       } else if(card.applianceType==='kettle'){
         const temp=validItem(i=>i.id.startsWith('sensor.') && (i.deviceClass==='temperature' || /(当前温度|当前水温|实时温度|水温|温度$)/.test(i.name)))
         const st=validItem(i=>i.id.startsWith('sensor.') && /(工作状态|运行状态|保温|状态$)/.test(i.name))
@@ -1810,6 +1819,7 @@ function choose(event:Event,id:string,current:string) {
     <HoodPanel v-else-if="detailCard?.applianceType==='hood' && !inLights" :card="detailCard" @close="closeDetail"/>
     <DryerPanel v-else-if="detailCard?.applianceType==='dryer' && !inLights" :card="detailCard" @close="closeDetail"/>
     <WasherPanel v-else-if="detailCard?.applianceType==='washer' && !inLights" :card="detailCard" @close="closeDetail"/>
+    <SpeakerPanel v-else-if="detailCard?.applianceType==='media' && detailCard.glyph==='speaker' && !inLights" :card="detailCard" @close="closeDetail"/>
     <AppliancePanel v-else-if="detailCard?.isAppliance && !inLights" :card="detailCard" @close="closeDetail"/>
     <div v-else-if="detailCard && !inLights" class="sheet-mask device-sheet-mask" @click.self="backFromDetail">
       <div v-sheet-dismiss="backFromDetail" class="sheet-box detail-sheet" role="dialog" aria-modal="true" :aria-label="detailCard.name">

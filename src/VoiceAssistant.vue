@@ -55,9 +55,11 @@ let recognition: SpeechRecognitionLike | null = null
 const quickPrompts: VoiceSuggestion[] = [
   {label: '哪些房间亮着灯？', command: '哪些房间亮着灯'},
   {label: '现在哪有人？', command: '现在哪有人'},
-  {label: '今天天气与日落', command: '今天天气和日落时间'},
-  {label: '关闭全屋灯光', command: '关闭全屋灯光'},
-  {label: '小科打扫客厅', command: '让小科打扫客厅'}
+  {label: '热水器水温多少？', command: '电热水器现在多少度'},
+  {label: '厨房天然气正常吗？', command: '厨房天然气正常吗'},
+  {label: '小科打扫客厅', command: '让小科打扫客厅'},
+  {label: '打开主卫浴霸暖风', command: '打开主卫浴霸暖风'},
+  {label: '关闭全屋灯光', command: '关闭全屋灯光'}
 ]
 
 function scrollToBottom() {
@@ -195,7 +197,7 @@ onBeforeUnmount(() => {
         <div v-if="!messages.length" class="welcome">
           <p class="welcome-tip">
             {{speechSupported
-              ? '点下方麦克风说话，或直接输入指令控制灯光、开关、插座、扫地机与查询状态。'
+              ? '点下方麦克风说话，或直接输入指令控制灯光、家电、浴霸、扫地机与查询状态。'
               : '当前浏览器不支持直连麦克风，可使用手机键盘语音输入或轻点下方快捷指令。'}}
           </p>
           <div class="prompt-chips">
@@ -240,7 +242,7 @@ onBeforeUnmount(() => {
           class="cmd-input"
           type="text"
           :disabled="!online || running"
-          :placeholder="online ? '例如：打开客厅灯、让小科打扫厨房和餐厅' : '中枢未连接'"
+          :placeholder="online ? '例如：热水器调到55度、电饭锅快煮饭、小科打扫厨房' : '中枢未连接'"
           aria-label="输入语音或文字指令"
         >
         <button

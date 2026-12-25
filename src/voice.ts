@@ -2,6 +2,7 @@ import {
   status, conditions, toggleRoomLights, adjustLight,
   setWallGroupPower, setPlugPower, runVacuum, cleanVacuumRooms, resolveVacuumRooms, pressButton, toggle,
   setNumberValue, controlClimate, controlWaterHeater, controlFan, controlHumidifier, controlCover, controlMedia,
+  startRiceCooker, startKettleMode, hasHaService, setHaierWaterHeaterTemp,
   type cards, type LightItem, type VacuumItem, type ApplianceType
 } from './home'
 
@@ -57,6 +58,19 @@ function findMatchingRooms(text: string, rooms: Map<string, string>) {
     }
   }
   return matched
+}
+
+function isValidItem(i?: {value: string}) {
+  return !!i && !['unknown', 'unavailable'].includes(i.value)
+}
+
+function fmtMinsZh(mins: number) {
+  const mTotal = Math.max(0, Math.round(mins))
+  const h = Math.floor(mTotal / 60)
+  const m = mTotal % 60
+  if (h && m) return `${h}小时${m}分钟`
+  if (h) return `${h}小时`
+  return `${m}分钟`
 }
 
 function parsePercent(text: string): number | null {
@@ -175,6 +189,29 @@ export async function runVoiceCommand(
     return {text: parts.join('；') + '。', tone: 'info'}
   }
 
+  // 2b. Gas Guard & Indoor Thermometer queries (strictly read-only)
+  if (/(天然气|燃气|可燃气体|煤气)/.test(text)) {
+    const gas = viewCards.find(c => c.isGasGuard)
+    if (!gas) return {text: '当前未接入天然气卫士设备。', tone: 'info'}
+    const st = gas.items.find(i => i.id.startsWith('sensor.') && isValidItem(i) && /(工作状态|监测状态|状态$)/.test(i.name))
+    const conc = gas.items.find(i => i.id.startsWith('sensor.') && isValidItem(i) && /(天然气浓度|燃气浓度|浓度|%LEL)/i.test(i.name))
+    const concStr = conc ? (/lel/i.test(conc.display) ? conc.display : `${conc.display} LEL`) : ''
+    return {
+      text: `${gas.name}（${shortRoomName(gas.room)}）：${st?.display || '监测正常'}${concStr ? `，当前浓度 ${concStr}` : ''}。`,
+      tone: gas.active ? 'warn' : 'info'
+    }
+  }
+
+  if (/(温湿度计|室内温度|家里温度|室内湿度|家里湿度|玄关温度|玄关湿度)/.test(text) && !/(热水器|水壶|冰箱|空调|加湿器|浴霸)/.test(text)) {
+    const thermo = viewCards.find(c => c.isThermometer)
+    if (thermo) {
+      const t = thermo.items.find(i => i.id.startsWith('sensor.') && isValidItem(i) && (i.deviceClass === 'temperature' || /温度/.test(i.name)))
+      const h = thermo.items.find(i => i.id.startsWith('sensor.') && isValidItem(i) && (i.deviceClass === 'humidity' || /湿度/.test(i.name)))
+      const parts = [t && `温度 ${t.display}`, h && `湿度 ${h.display}`].filter(Boolean)
+      if (parts.length) return {text: `${shortRoomName(thermo.room)}${thermo.name}：${parts.join('，')}。`, tone: 'info'}
+    }
+  }
+
   // 3. Robot Vacuum (Ecovacs) control & query
   const vacuumCard = viewCards.find(c => c.isVacuum)
   const mentionsVacuum = /(扫地|扫地机|机器人|地宝|小科|集尘|清空垃圾桶|回充|回去充电|拖地|边扫边拖|先扫后拖)/.test(text) ||
@@ -291,15 +328,17 @@ export async function runVoiceCommand(
           }
         }
       }
+      const speedZh: Record<string, string> = {quiet: '静音', silent: '静音', normal: '标准', standard: '标准', max: '强劲', strong: '强劲', max_plus: '超强', 'max+': '超强', turbo: '超强'}
+      const speedLabel = (s: string) => speedZh[s.toLowerCase()] ?? s
       if (!targetSpeed) {
         return {
           text: `请选择「${vacuumCard.name}」要切换的吸力档位：`,
           tone: 'info',
-          suggestions: vItem.vacuum.fanSpeeds.map(s => ({label: `吸力设为 ${s}`, command: `${vacuumCard.name}吸力设为${s}`}))
+          suggestions: vItem.vacuum.fanSpeeds.map(s => ({label: `吸力${speedLabel(s)}`, command: `${vacuumCard.name}吸力设为${speedLabel(s)}`}))
         }
       }
       await runVacuum(vItem.id, 'set_fan_speed', targetSpeed)
-      return {text: `已将「${vacuumCard.name}」吸力档位指令下发为「${targetSpeed}」。`, tone: 'ok'}
+      return {text: `已将「${vacuumCard.name}」吸力切换为「${speedLabel(targetSpeed)}」。`, tone: 'ok'}
     }
 
     // Room-targeted or whole-house cleaning launch
@@ -349,29 +388,532 @@ export async function runVoiceCommand(
 
   // 4. All Home Appliances query & safe control
   const appliancePatterns: [RegExp, ApplianceType, string][] = [
-    [/(电水壶|烧水壶|恒温水壶|热水壶|水壶|饮水机)/, 'kettle', '电水壶'],
-    [/(电饭锅|电饭煲|饭煲|饭锅|压力锅)/, 'cooker', '电饭锅'],
-    [/(洗衣机|洗烘)/, 'washer', '洗衣机'],
-    [/(干衣机|烘干机)/, 'dryer', '干衣机'],
+    [/(浴霸)/, 'climate', '浴霸'],
     [/(电热水器|热水器)/, 'water_heater', '热水器'],
+    [/(电水壶|烧水壶|恒温水壶|热水壶|水壶|饮水机|烧开水|烧水)/, 'kettle', '电水壶'],
+    [/(电饭锅|电饭煲|饭煲|饭锅|压力锅|精煮饭|快煮饭|煮粥)/, 'cooker', '电饭锅'],
+    [/(洗衣机|洗烘)/, 'washer', '洗衣机'],
+    [/(干衣机|烘干机|空气洗)/, 'dryer', '干衣机'],
     [/(吸油烟机|抽油烟机|油烟机|烟机)/, 'hood', '吸油烟机'],
     [/(冰箱)/, 'fridge', '冰箱'],
-    [/(空调|浴霸|取暖器|暖风机)/, 'climate', '空调'],
-    [/(电风扇|落地扇|循环扇|风扇|空气净化器|净化器)/, 'fan', '风扇'],
+    [/(空调|取暖器|暖风机)/, 'climate', '空调'],
+    [/(空气净化器|净化器|空气质量|pm\s*2\.?5)/i, 'fan', '净化器'],
+    [/(电风扇|落地扇|循环扇|风扇)/, 'fan', '风扇'],
     [/(加湿器|除湿机)/, 'humidifier', '加湿器'],
     [/(窗帘|晾衣架)/, 'cover', '窗帘'],
-    [/(电视|音箱)/, 'media', '电视']
+    [/(音箱|小爱)/, 'media', '音箱'],
+    [/(电视)/, 'media', '电视']
   ]
   const hitAppliance = appliancePatterns.find(([re]) => re.test(text))
   if (hitAppliance) {
     const [, appType, label] = hitAppliance
-    const candidates = viewCards.filter(c => c.applianceType === appType || c.name.includes(label))
-    const device = (matchedRooms.length
-      ? candidates.find(c => matchedRooms.some(r => r.key === c.roomKey))
-      : undefined) ?? candidates[0]
+    const isBathIntent = label === '浴霸'
+    const isPurifierIntent = label === '净化器'
+    const candidates = isBathIntent
+      ? viewCards.filter(c => c.isBathHeater || /浴霸/.test(c.name))
+      : isPurifierIntent
+        ? viewCards.filter(c => /净化/.test(c.name))
+        : label === '音箱'
+          ? viewCards.filter(c => c.applianceType === 'media' && /音箱|小爱/.test(c.name))
+          : label === '电视'
+            ? viewCards.filter(c => c.applianceType === 'media' && /电视/.test(c.name))
+            : viewCards.filter(c => (c.applianceType === appType || c.name.includes(label)) && !c.isBathHeater)
+
+    // Disambiguate multiple devices of the same type (e.g. 主卫浴霸 vs 客卫浴霸)
+    let device = candidates.find(c => c.name.length >= 2 && text.includes(c.name))
+    if (!device && isBathIntent && candidates.length > 1) {
+      if (/主卫/.test(text)) device = candidates.find(c => c.name.includes('主卫'))
+      else if (/客卫/.test(text)) device = candidates.find(c => c.name.includes('客卫'))
+      else if (!isQuery(text)) {
+        return {
+          text: '卫生间有两台浴霸，请指定要操作哪一台：',
+          tone: 'info',
+          suggestions: candidates.map(c => ({
+            label: c.name,
+            command: text.replace(/浴霸/, c.name)
+          }))
+        }
+      }
+    }
+    if (!device && matchedRooms.length) {
+      device = candidates.find(c => matchedRooms.some(r => r.key === c.roomKey))
+    }
+    device = device ?? candidates[0]
     if (!device) return {text: `未找到「${label}」设备。`, tone: 'warn'}
 
-    // Temperature or numeric setting (e.g. "热水器调到55度", "空调调到26度", "电水壶保温调到85度")
+    // 4a. Bath Heater (AUPU climate presets + lamp + night light)
+    if (device.isBathHeater) {
+      const cli = device.items.find(i => !!i.climate && isValidItem(i))
+      const lamp = device.items.find(i => !!i.light && i.toggle)
+      const night = device.items.find(i => i.toggle && /小夜灯|夜灯/.test(i.name))
+      if (/小夜灯|夜灯/.test(text) && night) {
+        const want = action ?? (night.value === 'on' ? 'off' : 'on')
+        if (night.value === want) return {text: `${device.name}小夜灯已经是${want === 'on' ? '开启' : '关闭'}状态。`, tone: 'info'}
+        await toggle(night.id)
+        return {text: `已${want === 'on' ? '开启' : '关闭'}${device.name}小夜灯。`, tone: 'ok'}
+      }
+      if (/(浴霸灯|照明|灯)/.test(text) && lamp) {
+        const want = action ?? (lamp.value === 'on' ? 'off' : 'on')
+        if (lamp.value === want) return {text: `${device.name}照明已经是${want === 'on' ? '开启' : '关闭'}状态。`, tone: 'info'}
+        await toggle(lamp.id)
+        return {text: `已${want === 'on' ? '开启' : '关闭'}${device.name}照明。`, tone: 'ok'}
+      }
+      if (cli?.climate) {
+        const presetMap: [RegExp, RegExp, string][] = [
+          [/暖风|制热|恒温暖|取暖/, /恒温暖|暖风|取暖|制热/, '恒温暖'],
+          [/换气|排风|通风/, /换气|排风/, '换气'],
+          [/干燥|烘干|除湿/, /干燥|除湿/, '干燥'],
+          [/吹风|凉风|送风/, /吹风|送风/, '吹风'],
+          [/除臭|除味|净化/, /除臭|净化/, '除臭']
+        ]
+        for (const [zh, matchOpt, zhName] of presetMap) {
+          if (zh.test(text)) {
+            if (action === 'off') {
+              await controlClimate(cli.id, 'turn_off')
+              return {text: `已关闭${device.name}。`, tone: 'ok'}
+            }
+            const opt = cli.climate.presetModes.find(m => matchOpt.test(m))
+            if (opt) {
+              const ok = await controlClimate(cli.id, 'preset_mode', opt)
+              return ok ? {text: `已开启${device.name}「${opt}」。`, tone: 'ok'} : {text: `${device.name}切换「${zhName}」失败。`, tone: 'warn'}
+            }
+          }
+        }
+        if (action === 'off') {
+          await controlClimate(cli.id, 'turn_off')
+          return {text: `已关闭${device.name}。`, tone: 'ok'}
+        }
+      }
+      const sum = device.highlights.length ? device.highlights.join('、') : '已关闭'
+      return {
+        text: `${device.name}当前：${sum}。`,
+        tone: 'info',
+        suggestions: [
+          {label: `${device.name}开暖风`, command: `打开${device.name}暖风`},
+          {label: `${device.name}换气`, command: `打开${device.name}换气`},
+          {label: `关闭${device.name}`, command: `关闭${device.name}`}
+        ]
+      }
+    }
+
+    // 4b. Rice Cooker (notify.send_message [mode] + cancel button + pan check)
+    if (device.applianceType === 'cooker') {
+      const statusItem = device.items.find(i => i.id.startsWith('sensor.') && isValidItem(i) && /(status|工作状态|运行状态|烹饪状态)/i.test(i.id + ' ' + i.name))
+      const noPanItem = device.items.find(i => i.id.startsWith('sensor.') && isValidItem(i) && /(no_pan|无锅|有锅)/i.test(i.id + ' ' + i.name))
+      const leftItem = device.items.find(i => i.id.startsWith('sensor.') && isValidItem(i) && /(left_time|剩余时间|剩余烹饪)/i.test(i.id + ' ' + i.name))
+      const cancelBtn = device.items.find(i => i.pressable && /(cancel|停止|取消)/i.test(i.id + ' ' + i.name))
+      const startNotify = device.items.find(i => i.id.startsWith('notify.') && /(start_cook|开始烹饪)/i.test(i.id + ' ' + i.name))
+
+      if (/(取消|停止|关掉|关闭)/.test(text) && cancelBtn) {
+        await pressButton(cancelBtn.id)
+        return {text: `已取消「${device.name}」烹饪。`, tone: 'ok'}
+      }
+      const modeMatch: [RegExp, 1 | 2 | 3, string][] = [
+        [/精煮/, 1, '精煮饭'],
+        [/快煮/, 2, '快煮饭'],
+        [/煮粥|熬粥|稀饭/, 3, '煮粥'],
+        [/开始煮饭|煮饭|做饭|启动/, 1, '精煮饭']
+      ]
+      const hitMode = modeMatch.find(([re]) => re.test(text))
+      if (hitMode && !isQuery(text)) {
+        if (noPanItem && /nopan|无锅/i.test(noPanItem.value + noPanItem.display)) {
+          return {text: `检测到${device.name}未放入内胆，请放好内胆后再启动。`, tone: 'warn'}
+        }
+        if (!startNotify) return {text: `未找到${device.name}启动服务实体。`, tone: 'warn'}
+        const ok = await startRiceCooker(startNotify.id, hitMode[1])
+        return ok
+          ? {text: `已启动${device.name}「${hitMode[2]}」。`, tone: 'ok'}
+          : {text: `未能启动${device.name}，请检查连接或是否正在烹饪中。`, tone: 'warn'}
+      }
+      const leftMins = leftItem ? Number.parseFloat(leftItem.value) : 0
+      const leftStr = Number.isFinite(leftMins) && leftMins > 0
+        ? `，剩余 ${/s|秒/i.test(leftItem?.unit || '') ? fmtMinsZh(leftMins / 60) : fmtMinsZh(leftMins)}`
+        : ''
+      return {
+        text: `${device.name}当前：${statusItem?.display || '待机中'}${leftStr}。`,
+        tone: 'info',
+        suggestions: [
+          {label: '精煮饭', command: '电饭锅精煮饭'},
+          {label: '快煮饭', command: '电饭锅快煮饭'},
+          {label: '煮粥', command: '电饭锅煮粥'}
+        ]
+      }
+    }
+
+    // 4c. Kettle (heat_mode / boil_mode text.set_value + stop button + lifting guard)
+    if (device.applianceType === 'kettle') {
+      const tempItem = device.items.find(i => i.id.startsWith('sensor.') && isValidItem(i) && /(temperature|温度|水温)/i.test(i.id + ' ' + i.name))
+      const statusItem = device.items.find(i => i.id.startsWith('sensor.') && isValidItem(i) && /(status|工作状态|状态$)/i.test(i.id + ' ' + i.name))
+      const liftItem = device.items.find(i => i.id.startsWith('binary_sensor.') && /(lifting|提壶|提起)/i.test(i.id + ' ' + i.name))
+      const heatText = device.items.find(i => i.id.startsWith('text.') && /(heat_mode|通用模式-加热)/i.test(i.id + ' ' + i.name))
+      const boilText = device.items.find(i => i.id.startsWith('text.') && /(boil_mode|通用模式-煮沸)/i.test(i.id + ' ' + i.name))
+      const stopBtn = device.items.find(i => i.pressable && /(stop_work|停止)/i.test(i.id + ' ' + i.name))
+
+      if (/(停止|取消|关闭|关掉)/.test(text) && stopBtn) {
+        await pressButton(stopBtn.id)
+        return {text: `已停止${device.name}加热。`, tone: 'ok'}
+      }
+      const numMatch = text.match(/(\d{2,3})\s*(?:度|℃|°)/)
+      const targetTemp = numMatch ? Number(numMatch[1]) : null
+      const wantsBoil = /(煮沸|烧开水|烧开|开水|烧水|烧点水)/.test(text) && targetTemp === null
+      const wantsHeat = (targetTemp !== null && /(加热|烧到|调到|保温|水壶|烧水)/.test(text)) || /(加热)/.test(text)
+
+      if ((wantsBoil || wantsHeat) && !isQuery(text)) {
+        if (liftItem?.value === 'on') {
+          return {text: `检测到${device.name}已提壶离开底座，请放回底座后再启动。`, tone: 'warn'}
+        }
+        if (wantsBoil && boilText) {
+          const ok = await startKettleMode(boilText.id, {heatTemp: 99, keepWarm: /保温/.test(text), keepWarmTemp: 45, keepWarmMins: 720})
+          return ok ? {text: `已启动${device.name}煮沸烧水。`, tone: 'ok'} : {text: `${device.name}启动煮沸失败。`, tone: 'warn'}
+        }
+        if (heatText) {
+          const t = targetTemp ?? 70
+          if (t < 40 || t > 99) return {text: '电水壶加热温度需在 40～99°C 之间。', tone: 'warn'}
+          const kw = /保温/.test(text)
+          const ok = await startKettleMode(heatText.id, {heatTemp: t, keepWarm: kw, keepWarmTemp: t, keepWarmMins: 720})
+          return ok ? {text: `已启动${device.name}加热至 ${t}°C${kw ? '并保温' : ''}。`, tone: 'ok'} : {text: `${device.name}启动加热失败。`, tone: 'warn'}
+        }
+      }
+      const stStr = liftItem?.value === 'on' ? '已提壶' : (statusItem?.display || '待机中')
+      return {
+        text: `${device.name}当前：${stStr}${tempItem ? `，水温 ${tempItem.display}` : ''}。`,
+        tone: 'info',
+        suggestions: [
+          {label: '水壶烧开水', command: '电水壶烧开水'},
+          {label: '加热到 50°C', command: '电水壶加热到50度'},
+          {label: '停止加热', command: '停止电水壶'}
+        ]
+      }
+    }
+
+    // 4d. Haier Water Heater (raw temp 35~80°C + cloud smart guard + half/full tank + switches)
+    if (device.applianceType === 'water_heater' && device.brandKey === 'haier') {
+      const curTemp = device.items.find(i => i.id.startsWith('sensor.') && isValidItem(i) && /(currenttemperature|当前温度)/i.test(i.id + ' ' + i.name))
+      const tgtTemp = device.items.find(i => i.id.startsWith('sensor.') && isValidItem(i) && /(targettemperature|目标温度)/i.test(i.id + ' ' + i.name))
+      const heatState = device.items.find(i => i.id.startsWith('sensor.') && isValidItem(i) && /(heatingstatus|保温\/加热功能状态)/i.test(i.id + ' ' + i.name))
+      const modeSel = device.items.find(i => i.id.startsWith('select.') && i.choices.length > 0 && /(heatingmode|加热模式)/i.test(i.id + ' ' + i.name))
+      const cloudSw = device.items.find(i => i.toggle && /(cloudsmartstatus|云smart|云智能)/i.test(i.id + ' ' + i.name))
+      const sterSw = device.items.find(i => i.toggle && /(sterilizationstatus|抑菌模式|抑菌)/i.test(i.id + ' ' + i.name))
+      const expSw = device.items.find(i => i.toggle && /(dynamicexpansionstatus|动态增容|超大水量)/i.test(i.id + ' ' + i.name))
+      const fastSw = device.items.find(i => i.toggle && /(manual3dstatus|手动3d|水量提升)/i.test(i.id + ' ' + i.name))
+      const pwrSw = device.items.find(i => i.toggle && /(onoffstatus|开关机状态)/i.test(i.id + ' ' + i.name))
+
+      // Named feature switches
+      const swPairs: [RegExp, typeof cloudSw, string][] = [
+        [/云智能|云smart/i, cloudSw, '云智能'],
+        [/抑菌|杀菌/, sterSw, '手动抑菌'],
+        [/超大水量|动态增容/, expSw, '超大水量'],
+        [/水量提升|3d|速热/i, fastSw, '水量提升']
+      ]
+      for (const [re, sw, swLabel] of swPairs) {
+        if (re.test(text) && sw && action) {
+          if (sw.value === action) return {text: `电热水器${swLabel}已经是${action === 'on' ? '开启' : '关闭'}状态。`, tone: 'info'}
+          await toggle(sw.id)
+          return {text: `已${action === 'on' ? '开启' : '关闭'}电热水器「${swLabel}」。`, tone: 'ok'}
+        }
+      }
+
+      // Heating mode (单胆/双胆/增容)
+      if (modeSel && /(单胆|半胆|双胆|整胆|增容)/.test(text)) {
+        const wantOpt = /单胆|半胆/.test(text) ? modeSel.choices.find(c => /半胆|单胆/.test(c))
+          : /双胆|整胆/.test(text) ? modeSel.choices.find(c => /整胆|双胆/.test(c))
+            : modeSel.choices.find(c => /增容/.test(c))
+        if (wantOpt) {
+          await toggle(modeSel.id, wantOpt)
+          return {text: `已将电热水器加热模式切换为「${wantOpt}」。`, tone: 'ok'}
+        }
+      }
+
+      // Target temperature (35~80°C via haier.send_raw_command)
+      const tempMatch = text.match(/(\d{2})\s*(?:度|℃|°)/)
+      if (tempMatch && /(调到|调成|设为|设置|温度|水温|烧到)/.test(text)) {
+        const t = Number(tempMatch[1])
+        if (t < 35 || t > 80) return {text: '电热水器目标水温需在 35～80°C 之间。', tone: 'warn'}
+        if (cloudSw?.value === 'on') {
+          return {
+            text: '电热水器当前开启了「云智能」自动控温，请先关闭云智能再手动调温。',
+            tone: 'warn',
+            suggestions: [{label: '关闭热水器云智能', command: '关闭电热水器云智能'}]
+          }
+        }
+        if (!(await hasHaService('haier', 'send_raw_command'))) {
+          return {text: '当前 HA 海尔集成未开放调温服务接口，请在海尔智家 App 中调节。', tone: 'warn'}
+        }
+        const ok = await setHaierWaterHeaterTemp(device.id, t)
+        return ok
+          ? {text: `已将电热水器目标水温设为 ${t}°C。`, tone: 'ok'}
+          : {text: '调温指令发送失败，请确认设备在线。', tone: 'warn'}
+      }
+
+      // Power toggle
+      if (action && pwrSw) {
+        if (pwrSw.value === action) return {text: `电热水器已经是${action === 'on' ? '开机' : '关机'}状态。`, tone: 'info'}
+        await toggle(pwrSw.id)
+        return {text: `已${action === 'on' ? '开启' : '关闭'}电热水器。`, tone: 'ok'}
+      }
+
+      const bits = [
+        pwrSw?.value === 'off' ? '已关机' : (heatState?.display || '运行中'),
+        curTemp && `当前水温 ${curTemp.display}`,
+        tgtTemp && `目标 ${tgtTemp.display}`,
+        modeSel && isValidItem(modeSel) && modeSel.value !== '未设置' && modeSel.display,
+        cloudSw?.value === 'on' && '云智能开'
+      ].filter(Boolean)
+      return {
+        text: `电热水器：${bits.join('，')}。`,
+        tone: 'info',
+        suggestions: [
+          {label: '调到 55°C', command: '把电热水器调到55度'},
+          {label: '切换整胆加热', command: '电热水器切换双胆'},
+          {label: '开启手动抑菌', command: '开启电热水器抑菌'}
+        ]
+      }
+    }
+
+    // 4e. Haier Fridge (3-zone temps + doors + manual sterilization buttons)
+    if (device.applianceType === 'fridge' && device.brandKey === 'haier') {
+      const onBtn = device.items.find(i => i.pressable && /(refsterilizationforcedon|强制开启.*杀菌)/i.test(i.id + ' ' + i.name))
+      const offBtn = device.items.find(i => i.pressable && /(refsterilizationforcedoff|强制关闭.*杀菌)/i.test(i.id + ' ' + i.name))
+      if (/(净化|杀菌|除菌|净味)/.test(text) && action) {
+        const btn = action === 'on' ? onBtn : offBtn
+        if (!btn) return {text: `未找到冰箱${action === 'on' ? '开启' : '关闭'}净化按钮。`, tone: 'warn'}
+        await pressButton(btn.id)
+        return {text: `已${action === 'on' ? '手动开启' : '关闭'}冰箱冷藏室净化。`, tone: 'ok'}
+      }
+      const refT = device.items.find(i => i.id.startsWith('sensor.') && isValidItem(i) && /冷藏室显示温度/.test(i.name))
+      const varT = device.items.find(i => i.id.startsWith('sensor.') && isValidItem(i) && /珍品变温/.test(i.name))
+      const frzT = device.items.find(i => i.id.startsWith('sensor.') && isValidItem(i) && /冷冻室显示温度/.test(i.name))
+      const openDoors = device.items.filter(i => i.id.startsWith('binary_sensor.') && /门.*开关状态/.test(i.name) && i.value === 'on')
+      const sterStatus = device.items.find(i => i.id.startsWith('binary_sensor.') && /冷藏杀菌/.test(i.name))
+      const parts = [
+        refT && `冷藏 ${refT.display}`,
+        varT && `变温 ${varT.display}`,
+        frzT && `冷冻 ${frzT.display}`,
+        openDoors.length ? `有 ${openDoors.length} 扇门未关` : '箱门均已关好',
+        sterStatus?.value === 'on' && '正在净化'
+      ].filter(Boolean)
+      return {
+        text: `冰箱：${parts.join('，')}。`,
+        tone: openDoors.length ? 'warn' : 'info',
+        suggestions: [{label: '开启冰箱净化', command: '冰箱开启净化'}]
+      }
+    }
+
+    // 4f. Haier Range Hood (power, light, working mode, smart wind gear; no smart-ventilation trigger)
+    if (device.applianceType === 'hood' && device.brandKey === 'haier') {
+      if (/智能换气|换气/.test(text) && action) {
+        return {text: '海尔油烟机智能换气需在海尔智家 App 设置定时开始时间，暂不支持单点触发。', tone: 'warn'}
+      }
+      const pwrSw = device.items.find(i => i.toggle && /(onoffstatus|开关机状态)/.test(i.id + ' ' + i.name))
+      const lightSw = device.items.find(i => i.toggle && /(lightstatus|照明状态)/.test(i.id + ' ' + i.name))
+      const modeSel = device.items.find(i => i.id.startsWith('select.') && i.choices.length > 0 && /(workingmode|工作模式)/.test(i.id + ' ' + i.name))
+      const windSel = device.items.find(i => i.id.startsWith('select.') && i.choices.length > 0 && /(smartwindlevel|智慧风档位)/.test(i.id + ' ' + i.name))
+
+      if (/(照明|灯)/.test(text) && lightSw && action) {
+        if (lightSw.value === action) return {text: `油烟机照明已经是${action === 'on' ? '开启' : '关闭'}状态。`, tone: 'info'}
+        await toggle(lightSw.id)
+        return {text: `已${action === 'on' ? '开启' : '关闭'}油烟机照明。`, tone: 'ok'}
+      }
+      if (windSel && /(爆炒|智慧风|炖煮)/.test(text)) {
+        const want = /爆炒/.test(text) ? '爆炒' : /炖煮/.test(text) ? '炖煮' : '智慧风'
+        const opt = windSel.choices.find(c => c.includes(want))
+        if (opt) {
+          await toggle(windSel.id, opt)
+          return {text: `已将油烟机风档切换为「${opt}」。`, tone: 'ok'}
+        }
+      }
+      if (modeSel && /(静音|低噪音|标准|正常|自定义|定制)/.test(text)) {
+        const opt = /静音|低噪音/.test(text) ? modeSel.choices.find(c => /静音|低噪音/.test(c))
+          : /自定义|定制/.test(text) ? modeSel.choices.find(c => /自定义|定制/.test(c))
+            : modeSel.choices.find(c => /标准|正常/.test(c))
+        if (opt) {
+          await toggle(modeSel.id, opt)
+          return {text: `已将油烟机模式切换为「${opt}」。`, tone: 'ok'}
+        }
+      }
+      if (action && pwrSw) {
+        if (pwrSw.value === action) return {text: `吸油烟机已经是${action === 'on' ? '开启' : '关闭'}状态。`, tone: 'info'}
+        await toggle(pwrSw.id)
+        return {text: `已${action === 'on' ? '开启' : '关闭'}吸油烟机。`, tone: 'ok'}
+      }
+      return {
+        text: `吸油烟机：${pwrSw?.value === 'on' ? '运行中' : '已关机'}，照明${lightSw?.value === 'on' ? '开启' : '关闭'}${modeSel && isValidItem(modeSel) ? `，${modeSel.display}` : ''}。`,
+        tone: 'info',
+        suggestions: [
+          {label: '打开油烟机', command: '打开油烟机'},
+          {label: '打开油烟机照明', command: '打开油烟机照明'},
+          {label: '切到爆炒档', command: '油烟机爆炒'}
+        ]
+      }
+    }
+
+    // 4g. Haier Dryer & Washer (power + program + start/pause + door safety guard + remaining time)
+    if ((device.applianceType === 'dryer' || device.applianceType === 'washer') && device.brandKey === 'haier') {
+      const isDryer = device.applianceType === 'dryer'
+      const pwrSw = device.items.find(i => i.toggle && /(onoffstatus|开关机状态)/.test(i.id + ' ' + i.name))
+      const runSel = device.items.find(i => i.id.startsWith('select.') && i.choices.length > 0 && /(runningmode_sel|运行状态)/.test(i.id + ' ' + i.name))
+      const doorItem = device.items.find(i => i.id.startsWith('binary_sensor.') && /(doorswitchstatus|doorstatus$|门开关状态|筒门状态)/.test(i.id + ' ' + i.name))
+      const phaseItem = device.items.find(i => i.id.startsWith('sensor.') && isValidItem(i) && /(cyclephase|程序运行节点|洗涤阶段)/.test(i.id + ' ' + i.name))
+      const progSel = isDryer ? device.items.find(i => i.id.startsWith('select.') && i.choices.length > 0 && /(drycycle_sel|干燥程序)/.test(i.id + ' ' + i.name)) : undefined
+      const progSensor = device.items.find(i => i.id.startsWith('sensor.') && isValidItem(i) && (isDryer ? /(drycycle$|干燥程序)/ : /(laundrycycle$|洗衣程序)/).test(i.id + ' ' + i.name))
+
+      // Dryer program selection
+      if (isDryer && progSel && !isQuery(text)) {
+        const hitProg = progSel.choices.find(c => c.length >= 2 && text.includes(c))
+        if (hitProg) {
+          if (pwrSw?.value !== 'on') {
+            return {
+              text: `${device.name}当前已关机，请先开机后再切换「${hitProg}」程序。`,
+              tone: 'warn',
+              suggestions: [{label: `打开${device.name}`, command: `打开${device.name}`}]
+            }
+          }
+          await toggle(progSel.id, hitProg)
+          return {text: `已将${device.name}程序切换为「${hitProg}」。`, tone: 'ok'}
+        }
+      }
+
+      // Helper toggles
+      const helperPairs: [RegExp, RegExp, string][] = isDryer
+        ? [[/快烘/, /fastdrystatus|快烘/, '快烘'], [/除菌/, /sterilizationstatus|除菌/, '除菌']]
+        : [
+            [/加速洗/, /speedupstatus|加速洗/, '加速洗'],
+            [/夜间洗/, /nightwashstatus|夜间洗/, '夜间洗'],
+            [/蒸汽洗/, /steamwashstatus|蒸汽洗/, '蒸汽洗'],
+            [/新风/, /freshair|新风/, '新风防皱']
+          ]
+      for (const [textRe, entRe, hLabel] of helperPairs) {
+        if (textRe.test(text) && action) {
+          const sw = device.items.find(i => i.toggle && entRe.test(i.id + ' ' + i.name))
+          if (sw) {
+            if (sw.value === action) return {text: `${device.name}${hLabel}已经是${action === 'on' ? '开启' : '关闭'}状态。`, tone: 'info'}
+            await toggle(sw.id)
+            return {text: `已${action === 'on' ? '开启' : '关闭'}${device.name}「${hLabel}」。`, tone: 'ok'}
+          }
+        }
+      }
+
+      // Start / Pause cycle
+      if (runSel && /(暂停|开始烘干|开始洗|开始运行|启动烘干|启动洗|开始)/.test(text) && !/开机|关机|关闭/.test(text)) {
+        const wantPause = /暂停/.test(text)
+        if (pwrSw?.value !== 'on') {
+          return {
+            text: `${device.name}当前已关机，请先开机后再启动。`,
+            tone: 'warn',
+            suggestions: [{label: `打开${device.name}`, command: `打开${device.name}`}]
+          }
+        }
+        if (!wantPause && doorItem?.value === 'on') {
+          return {text: `检测到${device.name}${isDryer ? '舱门' : '筒门'}未关，请先关门后再启动。`, tone: 'warn'}
+        }
+        const targetOpt = wantPause ? '暂停' : '启动'
+        if (runSel.choices.includes(targetOpt)) {
+          await toggle(runSel.id, targetOpt)
+          return {text: `已向${device.name}发送「${wantPause ? '暂停' : '开始'}」指令。`, tone: 'ok'}
+        }
+      }
+
+      // Power on/off
+      if (action && pwrSw) {
+        if (pwrSw.value === action) return {text: `${device.name}已经是${action === 'on' ? '开机' : '关机'}状态。`, tone: 'info'}
+        await toggle(pwrSw.id)
+        return {text: `已${action === 'on' ? '开机' : '关机'}${device.name}。`, tone: 'ok'}
+      }
+
+      // Status query
+      const isOn = pwrSw?.value === 'on'
+      let remainStr = ''
+      if (isOn) {
+        if (isDryer) {
+          const dryItem = device.items.find(i => i.id.startsWith('sensor.') && isValidItem(i) && /(remainingdrytime|剩余定时时间)/.test(i.id + ' ' + i.name))
+          const dm = dryItem ? Number.parseFloat(dryItem.value) : 0
+          if (Number.isFinite(dm) && dm > 0) remainStr = `剩余 ${fmtMinsZh(dm)}`
+        } else {
+          const hh = device.items.find(i => i.id.startsWith('sensor.') && isValidItem(i) && /(remainingtimehh|时间小时)/.test(i.id + ' ' + i.name))
+          const mm = device.items.find(i => i.id.startsWith('sensor.') && isValidItem(i) && /(remainingtimemm|时间分钟)/.test(i.id + ' ' + i.name))
+          const total = (hh ? Math.max(0, Math.round(Number.parseFloat(hh.value) || 0)) : 0) * 60 +
+            (mm ? Math.max(0, Math.round(Number.parseFloat(mm.value) || 0)) : 0)
+          if (total > 0) remainStr = `剩余 ${fmtMinsZh(total)}`
+        }
+      }
+      const progName = (progSel && isValidItem(progSel) ? progSel.display : progSensor?.display) || ''
+      const bits = [
+        !isOn ? '已关机' : (phaseItem && !/待机|未启动/.test(phaseItem.display) ? phaseItem.display : (runSel?.value === '启动' ? (isDryer ? '烘干中' : '洗涤中') : '待机中')),
+        progName && `程序 ${progName}`,
+        remainStr,
+        doorItem?.value === 'on' ? `${isDryer ? '舱门' : '筒门'}未关` : '门已关好'
+      ].filter(Boolean)
+      return {
+        text: `${device.name}：${bits.join('，')}。`,
+        tone: doorItem?.value === 'on' ? 'warn' : 'info',
+        suggestions: isOn
+          ? [{label: `启动${device.name}`, command: `开始${device.name}`}, {label: `关闭${device.name}`, command: `关闭${device.name}`}]
+          : [{label: `打开${device.name}`, command: `打开${device.name}`}]
+      }
+    }
+
+    // 4h. Air Purifier UV / Lights / Ambient Light / Mode & Air Quality Query
+    if (isPurifierIntent || /净化/.test(device.name)) {
+      const pmItem = device.items.find(i => i.id.startsWith('sensor.') && isValidItem(i) && (i.deviceClass === 'pm25' || /pm\s*2\.?5/i.test(i.name)))
+      const fan = device.items.find(i => !!i.fan)
+      if (/(uv|紫外|杀菌|除菌)/i.test(text) && action) {
+        const sw = device.items.find(i => i.toggle && /(uv|紫外|杀菌|除菌)/i.test(i.id + ' ' + i.name))
+        if (sw) {
+          if (sw.value === action) return {text: `${device.name} UV 杀菌已经是${action === 'on' ? '开启' : '关闭'}状态。`, tone: 'info'}
+          await toggle(sw.id)
+          return {text: `已${action === 'on' ? '开启' : '关闭'}${device.name} UV 杀菌。`, tone: 'ok'}
+        }
+      }
+      if (/氛围灯/.test(text) && action) {
+        const sw = device.items.find(i => i.toggle && /氛围灯|氛围/.test(i.name))
+        if (sw) {
+          if (sw.value === action) return {text: `${device.name}氛围灯已经是${action === 'on' ? '开启' : '关闭'}状态。`, tone: 'info'}
+          await toggle(sw.id)
+          return {text: `已${action === 'on' ? '开启' : '关闭'}${device.name}氛围灯。`, tone: 'ok'}
+        }
+      }
+      if (/(灯光|指示灯|屏显|灯)/.test(text) && action) {
+        const sw = device.items.find(i => i.toggle && /(指示灯|灯光|屏显|屏幕)/.test(i.name) && !/氛围/.test(i.name))
+        if (sw) {
+          if (sw.value === action) return {text: `${device.name}灯光已经是${action === 'on' ? '开启' : '关闭'}状态。`, tone: 'info'}
+          await toggle(sw.id)
+          return {text: `已${action === 'on' ? '开启' : '关闭'}${device.name}灯光。`, tone: 'ok'}
+        }
+      }
+      if (fan?.fan?.presetModes.length && /(自动|睡眠|强力|最爱|手动|静音)/.test(text)) {
+        const mWord = text.match(/(自动|睡眠|强力|最爱|手动|静音)/)?.[1] ?? ''
+        const mapRe: Record<string, RegExp> = {自动: /auto|自动/i, 睡眠: /sleep|睡眠/i, 强力: /strong|turbo|high|强力/i, 最爱: /favorite|最爱/i, 手动: /manual|手动/i, 静音: /silent|quiet|静音/i}
+        const opt = fan.fan.presetModes.find(m => mapRe[mWord]?.test(m))
+        if (opt) {
+          await controlFan(fan.id, 'preset_mode', opt)
+          return {text: `已将${device.name}切换为「${mWord}」模式。`, tone: 'ok'}
+        }
+      }
+      if (isQuery(text) && !action) {
+        const pmVal = pmItem ? Number.parseFloat(pmItem.value) : NaN
+        const grade = Number.isFinite(pmVal) ? (pmVal <= 35 ? '优' : pmVal <= 75 ? '良' : pmVal <= 115 ? '轻度污染' : '较差') : ''
+        return {
+          text: `${device.name}（${shortRoomName(device.room)}）：${fan?.fan?.on ? '运行中' : '已关闭'}${Number.isFinite(pmVal) ? `，空气质量${grade}（PM2.5 ${Math.round(pmVal)}）` : ''}。`,
+          tone: 'info'
+        }
+      }
+    }
+
+    // 4i. Humidifier mode switch & humidity query
+    if (device.applianceType === 'humidifier') {
+      const hum = device.items.find(i => !!i.humidifier)
+      if (hum?.humidifier && /(恒湿|强力|睡眠|自动|静音|模式)/.test(text) && !isQuery(text)) {
+        const mWord = text.match(/(恒湿|强力|睡眠|自动|静音)/)?.[1] ?? ''
+        const mapRe: Record<string, RegExp> = {恒湿: /const|恒湿/i, 强力: /strong|high|强力/i, 睡眠: /sleep|睡眠/i, 自动: /auto|自动/i, 静音: /silent|quiet|静音/i}
+        const opt = hum.humidifier.modes.find(m => mapRe[mWord]?.test(m))
+        if (opt) {
+          await controlHumidifier(hum.id, 'mode', opt)
+          return {text: `已将${device.name}切换为「${mWord}」模式。`, tone: 'ok'}
+        }
+      }
+    }
+
+    // Temperature or numeric setting (e.g. "空调调到26度", "加湿器湿度调到55%", "净化器风速调到60%")
     const numValMatch = text.match(/(-?\d{1,3})\s*(?:度|℃|°|%)/)
     const targetNum = numValMatch ? Number(numValMatch[1]) : null
     if (targetNum !== null && /(调到|调成|设为|设置|温度|保温|湿度|风速|开到)/.test(text)) {
@@ -465,7 +1007,6 @@ export async function runVoiceCommand(
         return ok ? {text: `已向「${device.name}」发送指令。`, tone: 'ok'} : {text: `「${device.name}」暂不支持此操作。`, tone: 'warn'}
       }
       const targetSwitch = (/照明|灯/.test(text) && device.items.find(i => i.toggle && i.name.includes('照明')))
-        || (/换气/.test(text) && device.items.find(i => i.toggle && i.name.includes('换气')))
         || (/保温/.test(text) && device.items.find(i => i.toggle && i.name.includes('保温')))
         || (/速冷/.test(text) && device.items.find(i => i.toggle && i.name.includes('速冷')))
         || (/速冻/.test(text) && device.items.find(i => i.toggle && i.name.includes('速冻')))

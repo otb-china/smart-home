@@ -1056,9 +1056,12 @@ function priorityEntityIds(): string[] {
       continue
     }
     if (domain === 'switch' && kind !== 'lock') {
-      if (/(开关机|电源|总开关|开机|开关状态|^开关$|uv|紫外|杀菌|除菌|灯光|氛围灯|音箱模式|睡眠模式)/i.test(fname)) {
+      if (/(开关机|电源|总开关|开机|开关状态|^开关$|uv|紫外|杀菌|除菌|灯光|氛围灯|音箱模式|睡眠模式|麦克风|静音)/i.test(fname)) {
         ids.add(e.entity_id)
       }
+    }
+    if ((kind === 'wifispeaker' || /音箱|小爱/.test(dName)) && domain === 'notify') {
+      if (/(play_text|execute_text_directive|播放文本|执行文本指令)/i.test(probe)) ids.add(e.entity_id)
     }
   }
   let autoCount = 0
@@ -2188,6 +2191,38 @@ export async function startKettleMode(
   }
   const value = `${heatTemp},${keepWarm},${keepWarmTemp},${keepWarmMins}`
   return invokeControl(textId, 'text', 'set_value', {value}, textId)
+}
+
+const UNSAFE_SPEAKER_DIRECTIVE = /(门锁|智能锁|开锁|开门|解锁|反锁|撤防|报警|告警|恢复出厂|重置)/
+
+export async function playSpeakerText(notifyId: string, text: string): Promise<boolean> {
+  const clean = text.trim().slice(0, 200)
+  if (!clean || !notifyId.startsWith('notify.')) return false
+  const card = cards.value.find(c => c.applianceType === 'media' && c.items.some(i => i.id === notifyId))
+  const item = card?.items.find(i => i.id === notifyId)
+  if (!item || !/(play_text|播放文本)/i.test(item.id + ' ' + item.name)) return false
+  return invokeControl(notifyId + ':tts', 'notify', 'send_message', {message: JSON.stringify([clean])}, notifyId)
+}
+
+export async function executeSpeakerDirective(notifyId: string, text: string, silent = true): Promise<boolean> {
+  const clean = text.trim().slice(0, 120)
+  if (!clean || !notifyId.startsWith('notify.')) return false
+  if (UNSAFE_SPEAKER_DIRECTIVE.test(clean)) {
+    notice.value = '出于安全考虑，不支持通过音箱指令操作门锁、安防或重置类功能'
+    return false
+  }
+  const card = cards.value.find(c => c.applianceType === 'media' && c.items.some(i => i.id === notifyId))
+  const item = card?.items.find(i => i.id === notifyId)
+  if (!item || !/(execute_text_directive|执行文本指令)/i.test(item.id + ' ' + item.name)) return false
+  return invokeControl(notifyId + ':dir', 'notify', 'send_message', {message: JSON.stringify([clean, Boolean(silent)])}, notifyId)
+}
+
+export async function stopSpeakerAlarm(buttonId: string): Promise<boolean> {
+  if (!buttonId.startsWith('button.')) return false
+  const card = cards.value.find(c => c.applianceType === 'media' && c.items.some(i => i.id === buttonId))
+  const item = card?.items.find(i => i.id === buttonId)
+  if (!item || !/(stop_alarm|停止闹钟)/i.test(item.id + ' ' + item.name)) return false
+  return invokeControl(buttonId, 'button', 'press', {}, buttonId)
 }
 
 export async function toggle(id:string, choice?:string) {

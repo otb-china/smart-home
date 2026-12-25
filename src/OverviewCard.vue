@@ -168,11 +168,11 @@ onBeforeUnmount(cancelOverviewHold)
   width: 100%;
   height: 100%;
   min-width: 0;
-  border-radius: 18px;
-  background: var(--surface);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
-  box-shadow: var(--card-ring), var(--shadow-sm);
+  border-radius: 22px;
+  background: rgba(255, 255, 255, 0.56);
+  backdrop-filter: blur(24px) saturate(180%);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  box-shadow: var(--card-ring), 0 6px 20px rgba(15, 45, 58, 0.055);
   color: var(--ink-primary);
   font-size: 15px;
   user-select: none;
@@ -180,19 +180,20 @@ onBeforeUnmount(cancelOverviewHold)
   -webkit-touch-callout: none;
   touch-action: manipulation;
   cursor: pointer;
-  transition: box-shadow 200ms ease, background 200ms ease;
+  transition: box-shadow 220ms ease, background 220ms ease;
 }
 
+/* Apple Home signature: active cards bloom into crisp luminous pure white */
 .overview.lit-any:not(.presence):not(.plugs):not(.switches) {
-  background: linear-gradient(135deg, rgba(255, 253, 245, 0.95) 0%, rgba(255, 244, 218, 0.88) 100%);
-  box-shadow: inset 0 0 0 1px rgba(229, 157, 40, 0.2), 0 8px 22px rgba(205, 138, 28, 0.1);
+  background: rgba(255, 255, 255, 0.94);
+  box-shadow: inset 0 1px 0 #ffffff, 0 10px 28px rgba(15, 45, 58, 0.095), 0 2px 6px rgba(255, 159, 10, 0.08);
 }
 
 .overview.presence.lit-any,
 .overview.plugs.lit-any,
 .overview.switches.lit-any {
-  background: linear-gradient(135deg, rgba(246, 253, 251, 0.95) 0%, rgba(230, 247, 242, 0.9) 100%);
-  box-shadow: inset 0 0 0 1px rgba(25, 134, 120, 0.18), 0 8px 22px rgba(20, 108, 98, 0.09);
+  background: rgba(255, 255, 255, 0.94);
+  box-shadow: inset 0 1px 0 #ffffff, 0 10px 28px rgba(15, 45, 58, 0.095), 0 2px 6px rgba(25, 134, 120, 0.08);
 }
 
 .overview.editing.selected {
@@ -488,14 +489,14 @@ small.lit {
 }
 
 .bulb.lit {
-  background: linear-gradient(135deg, #e59d28, #f0b84b);
+  background: linear-gradient(145deg, #ffb320, #ff9500);
   color: #ffffff;
-  box-shadow: 0 3px 10px rgba(229, 157, 40, 0.26);
+  box-shadow: 0 4px 14px rgba(255, 149, 0, 0.34);
 }
 
 .mini-bulb.lit {
-  background: #fbf0d3;
-  color: #c87e12;
+  background: #ffecd0;
+  color: #d97706;
   box-shadow: none;
 }
 
@@ -600,21 +601,23 @@ small.lit {
   align-items: center;
   padding: 3px 3px 3px 4px;
   border-radius: 999px;
-  background: rgba(235, 240, 241, 0.72);
+  background: #f2f5f5;
   font-size: 13px;
   font-weight: 500;
   color: var(--ink-secondary);
 }
 
 .room-chip.bright {
-  background: rgba(255, 255, 255, 0.96);
-  color: var(--ink-primary);
-  box-shadow: 0 1px 6px rgba(18, 45, 49, 0.06), inset 0 0 0 0.5px rgba(229, 157, 40, 0.22);
+  background: #fdf6e7;
+  color: #8c5a0d;
+  box-shadow: inset 0 0 0 1px rgba(229, 157, 40, 0.18);
 }
 
 .plugs .room-chip.bright,
 .switches .room-chip.bright {
-  box-shadow: 0 1px 6px rgba(18, 45, 49, 0.06), inset 0 0 0 0.5px rgba(21, 118, 98, 0.2);
+  background: var(--teal-50);
+  color: var(--teal-800);
+  box-shadow: inset 0 0 0 1px rgba(25, 110, 102, 0.16);
 }
 
 .room-chip-name {

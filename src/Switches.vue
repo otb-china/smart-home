@@ -174,7 +174,7 @@ function power(id:string){
           </div>
 
           <div class="switch-list">
-            <div v-for="card in g.cards" :key="card.id" class="switch-card">
+            <div v-for="card in g.cards" :key="card.id" class="switch-card" :class="{lit:card.rockers.some(k=>k.toggle && k.value==='on')}">
               <button class="switch-head" @click="emit('detail',card.id)">
                 <span class="mini-plate" aria-hidden="true">
                   <span v-for="k in card.rockers" :key="k.id" class="mini-key" :class="{on:k.toggle && k.value==='on'}"><i/></span>
@@ -247,7 +247,9 @@ function power(id:string){
   z-index: 15;
   overflow-y: auto;
   overscroll-behavior: contain;
-  background: var(--bg-mid);
+  background-color: var(--bg-top);
+  background-image: var(--apple-wallpaper);
+  background-attachment: fixed;
   color: var(--ink-primary);
   scrollbar-width: none;
 }
@@ -266,7 +268,9 @@ function power(id:string){
 .anchor {
   position: sticky;
   margin: 0 -12px;
-  background: var(--bg-mid);
+  background: rgba(207, 226, 232, 0.78);
+  backdrop-filter: blur(24px) saturate(175%);
+  -webkit-backdrop-filter: blur(24px) saturate(175%);
 }
 
 .top {
@@ -304,9 +308,9 @@ function power(id:string){
 
 .title-row h1 {
   margin: 0;
-  font-size: 30px;
-  font-weight: 400;
-  letter-spacing: -0.01em;
+  font-size: 28px;
+  font-weight: 700;
+  letter-spacing: -0.025em;
   line-height: 1.2;
   color: var(--ink-primary);
 }
@@ -382,12 +386,19 @@ small.warn {
   align-items: center;
   justify-content: center;
   padding: 10px 12px 15px;
-  border-radius: 14px;
-  background: rgba(255, 255, 255, 0.92);
-  box-shadow: 0 2px 8px rgba(15, 42, 46, 0.035);
+  border-radius: 15px;
+  background: rgba(255, 255, 255, 0.62);
+  box-shadow: var(--card-ring), 0 3px 10px rgba(15, 45, 58, 0.045);
   font-size: 14px;
   font-weight: 500;
   color: var(--ink-primary);
+  transition: background-color 180ms ease, box-shadow 180ms ease;
+}
+
+.anchor-pill.bright {
+  background: rgba(255, 255, 255, 0.94);
+  font-weight: 600;
+  box-shadow: inset 0 1px 0 #ffffff, 0 4px 12px rgba(15, 45, 58, 0.075);
 }
 
 .anchor-pill::after {
@@ -442,10 +453,18 @@ small.warn {
 }
 
 .switch-card {
-  background: rgba(255, 255, 255, 0.94);
-  border-radius: 20px;
+  background: rgba(255, 255, 255, 0.56);
+  backdrop-filter: blur(24px) saturate(180%);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  border-radius: 22px;
   padding: 14px;
-  box-shadow: var(--card-ring), 0 4px 16px rgba(15, 42, 46, 0.04);
+  box-shadow: var(--card-ring), 0 6px 20px rgba(15, 45, 58, 0.055);
+  transition: background-color 220ms ease, box-shadow 220ms ease;
+}
+
+.switch-card.lit {
+  background: rgba(255, 255, 255, 0.94);
+  box-shadow: inset 0 1px 0 #ffffff, 0 10px 28px rgba(15, 45, 58, 0.095), 0 2px 6px rgba(25, 134, 120, 0.08);
 }
 
 .switch-head {
@@ -520,9 +539,15 @@ small.warn {
   gap: 4px;
   padding: 11px 6px;
   border-radius: 14px;
-  background: #eef3f3;
+  background: rgba(255, 255, 255, 0.58);
+  box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.72);
   color: var(--ink-primary);
-  transition: transform 140ms var(--ease-out), background-color 180ms ease, color 180ms ease, box-shadow 180ms ease;
+  transition: transform 140ms var(--ease-out), background 180ms ease, color 180ms ease, box-shadow 180ms ease;
+}
+
+.switch-card.lit .key-btn:not(.on):not(.wireless) {
+  background: #eff4f4;
+  box-shadow: none;
 }
 
 .key-btn:active:not(:disabled) {
@@ -580,10 +605,12 @@ small.warn {
 
 /* Read-only Wireless Switches Card */
 .wireless-card {
-  background: rgba(255, 255, 255, 0.94);
-  border-radius: 20px;
+  background: rgba(255, 255, 255, 0.58);
+  backdrop-filter: blur(24px) saturate(180%);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  border-radius: 22px;
   padding: 4px 14px;
-  box-shadow: var(--card-ring), 0 4px 16px rgba(15, 42, 46, 0.04);
+  box-shadow: var(--card-ring), 0 6px 20px rgba(15, 45, 58, 0.055);
 }
 
 .wireless-row {

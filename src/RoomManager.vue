@@ -235,8 +235,10 @@ onBeforeUnmount(()=>window.clearTimeout(confirmTimer))
   text-align: center;
   padding: 32px 20px;
   border-radius: 22px;
-  background: rgba(255, 255, 255, 0.88);
-  box-shadow: var(--card-ring), 0 4px 16px rgba(15, 42, 46, 0.045);
+  background: rgba(255, 255, 255, 0.76);
+  backdrop-filter: blur(24px) saturate(180%);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  box-shadow: var(--card-ring), 0 8px 24px rgba(15, 45, 58, 0.06);
 }
 
 .empty-icon {
@@ -264,8 +266,10 @@ onBeforeUnmount(()=>window.clearTimeout(confirmTimer))
 .list-card,
 .panel-card {
   border-radius: 22px;
-  background: rgba(255, 255, 255, 0.88);
-  box-shadow: var(--card-ring), 0 4px 16px rgba(15, 42, 46, 0.045);
+  background: rgba(255, 255, 255, 0.76);
+  backdrop-filter: blur(24px) saturate(180%);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  box-shadow: var(--card-ring), 0 8px 24px rgba(15, 45, 58, 0.06);
   overflow: hidden;
   margin-bottom: 10px;
 }

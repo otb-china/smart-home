@@ -391,7 +391,7 @@ onBeforeUnmount(()=>{cancelDrag();window.removeEventListener('keydown',escape)})
         <div class="lamps">
           <div v-for="{item,name} in g.lamps" :key="item.id" class="slot" :class="[size(item),{moving:active===item.id}]">
             <LightCard :item="item" :name="name" :room="short(g.name)" :size="active===item.id && preview?preview:size(item)"
-              :editing="editing" :selected="selected.has(item.id)" @edit="edit(item.id)" @select="select([{item,name}])"
+              :editing="editing" :selected="selected.has(item.id)" in-group @edit="edit(item.id)" @select="select([{item,name}])"
               @detail="showDetail(item.id)" @resize="selected.add(item.id);sheet='size'" @drag="(event,resize,el)=>startDrag(event,resize,item.id,id,el)"/>
           </div>
         </div>
@@ -597,7 +597,9 @@ small.lit {
   z-index: 10;
   overflow-y: auto;
   overscroll-behavior: contain;
-  background: var(--bg-mid);
+  background-color: var(--bg-top);
+  background-image: var(--apple-wallpaper);
+  background-attachment: fixed;
   scrollbar-width: none;
 }
 
@@ -619,7 +621,9 @@ small.lit {
 .anchor {
   position: sticky;
   margin: 0 -12px;
-  background: var(--bg-mid);
+  background: rgba(207, 226, 232, 0.78);
+  backdrop-filter: blur(24px) saturate(175%);
+  -webkit-backdrop-filter: blur(24px) saturate(175%);
 }
 
 .top {
@@ -631,7 +635,7 @@ small.lit {
 }
 
 .editing .top {
-  background: #edf4f3;
+  background: rgba(226, 239, 242, 0.88);
 }
 
 .top-title {
@@ -656,15 +660,15 @@ small.lit {
 }
 
 .title {
-  padding: 6px 2px 16px;
+  padding: 6px 2px 14px;
   justify-content: space-between;
 }
 
 .title h1 {
   margin: 0;
-  font-size: 30px;
-  font-weight: 400;
-  letter-spacing: -0.01em;
+  font-size: 28px;
+  font-weight: 700;
+  letter-spacing: -0.025em;
   line-height: 1.2;
   color: var(--ink-primary);
 }
@@ -680,14 +684,14 @@ small.lit {
   align-items: center;
   justify-content: center;
   min-width: 56px;
-  height: 30px;
+  height: 31px;
   padding: 0 14px;
   border-radius: 999px;
   font-size: 13px;
-  font-weight: 500;
-  background: rgba(255, 255, 255, 0.76);
+  font-weight: 600;
+  background: rgba(255, 255, 255, 0.7);
   color: var(--ink-primary);
-  box-shadow: inset 0 0 0 0.5px rgba(20, 56, 60, 0.06);
+  box-shadow: var(--card-ring), 0 2px 8px rgba(15, 45, 58, 0.045);
 }
 
 .batch-btn.select-btn {
@@ -717,12 +721,19 @@ small.lit {
   align-items: center;
   justify-content: center;
   padding: 10px 12px 15px;
-  border-radius: 14px;
-  background: rgba(255, 255, 255, 0.92);
-  box-shadow: 0 2px 8px rgba(15, 42, 46, 0.035);
+  border-radius: 15px;
+  background: rgba(255, 255, 255, 0.62);
+  box-shadow: var(--card-ring), 0 3px 10px rgba(15, 45, 58, 0.045);
   font-size: 14px;
   font-weight: 500;
   color: var(--ink-primary);
+  transition: background-color 180ms ease, box-shadow 180ms ease;
+}
+
+.anchor-pill.bright {
+  background: rgba(255, 255, 255, 0.94);
+  font-weight: 600;
+  box-shadow: inset 0 1px 0 #ffffff, 0 4px 12px rgba(15, 45, 58, 0.075);
 }
 
 .anchor-pill::after {
@@ -732,12 +743,12 @@ small.lit {
   width: 12px;
   height: 3px;
   border-radius: 3px;
-  background: rgba(20, 56, 60, 0.14);
+  background: rgba(18, 52, 66, 0.14);
   transition: background-color 180ms ease;
 }
 
 .anchor-pill.bright::after {
-  background: var(--amber-500);
+  background: #ff9500;
 }
 
 .anchor + .zone::before {

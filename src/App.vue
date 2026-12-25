@@ -40,7 +40,7 @@ import {useCardLayout,PLUGS_CARD_ID,PRESENCE_CARD_ID,SWITCHES_CARD_ID,LIGHTING_C
 import logo from './assets/qiguang.png?inline'
 import {
   PlugZap, Radar, Radio, Combine, LogOut, ChevronRight, Power, ChevronDown,
-  Bot, CloudSun, Sunrise, Sunset, Layers, LampDesk, Refrigerator,
+  Bot, Layers, LampDesk, Refrigerator,
   WashingMachine, Wind, Flame, Fan, AlertTriangle, Info, ExternalLink,
   RefreshCw, X, Check, CheckSquare,
   Sun, Thermometer, SlidersHorizontal, EyeOff, Lock, Tv, Router, Droplets, Sparkles, Home,
@@ -1306,14 +1306,24 @@ function choose(event:Event,id:string,current:string) {
       />
       <template v-else>
         <section class="house-hero">
-          <div class="house-aura" aria-hidden="true"></div>
-          <img class="house-watermark" :src="logo" alt="" width="112" height="112" aria-hidden="true">
-
-          <div class="house-top">
-            <span class="house-eyebrow">
-              <i class="eyebrow-dot" :class="{online}" aria-hidden="true"></i>
-              <span>{{accountName || 'Home Assistant'}}</span>
+          <div class="house-head">
+            <span class="house-badge" aria-hidden="true">
+              <Home :size="19" :stroke-width="2"/>
             </span>
+            <div class="house-copy">
+              <h1>我的家</h1>
+              <p class="house-meta">
+                <span>{{accountName || 'Home Assistant'}}</span>
+                <template v-if="brandCounts.length">
+                  <span class="meta-dot" aria-hidden="true">·</span>
+                  <span>{{totalDevices}} 台设备</span>
+                  <template v-if="rooms.size > 1">
+                    <span class="meta-dot" aria-hidden="true">·</span>
+                    <span>{{rooms.size - 1}} 个房间</span>
+                  </template>
+                </template>
+              </p>
+            </div>
             <a
               v-if="home"
               class="hero-ha-link"
@@ -1324,13 +1334,6 @@ function choose(event:Event,id:string,current:string) {
               <span>管理 HA</span>
               <ExternalLink :size="11.5"/>
             </a>
-          </div>
-
-          <div class="house-headline">
-            <h1>我的家</h1>
-            <span v-if="brandCounts.length" class="house-count-pill">
-              {{totalDevices}} 台设备<template v-if="rooms.size > 1"> · {{rooms.size - 1}} 个房间</template>
-            </span>
           </div>
 
           <div v-if="brandCounts.length" class="house-brand-strip">
@@ -1450,29 +1453,13 @@ function choose(event:Event,id:string,current:string) {
 
       <div class="room-stage" :class="[roomSlideAnim,{swiping:swipingRoom}]" :style="roomStageStyle">
       <template v-if="!inLights">
-        <article v-if="statesVisible && !room && conditions.length" class="conditions-bar" :class="{'edit-dim':cardEditing}" aria-label="天气及下次日出日落">
-          <div v-if="weatherView.temp || weatherView.sky" class="weather-main">
-            <CloudSun :size="15" :stroke-width="2" class="weather-icon" aria-hidden="true"/>
-            <strong v-if="weatherView.temp" class="weather-temp">{{weatherView.temp}}</strong>
-            <span v-if="weatherView.sky" class="weather-sky">{{weatherView.sky}}</span>
-          </div>
-          <div v-if="weatherView.sun.length" class="sun-inline">
-            <template v-for="(s, idx) in weatherView.sun" :key="s.label">
-              <span v-if="idx>0" class="sun-sep" aria-hidden="true">·</span>
-              <span class="sun-item" :class="s.kind">
-                <Sunrise v-if="s.kind==='rise'" :size="13" :stroke-width="2" aria-hidden="true"/>
-                <Sunset v-else :size="13" :stroke-width="2" aria-hidden="true"/>
-                <span>{{s.label}} {{s.time}}</span>
-              </span>
-            </template>
-          </div>
-        </article>
-
         <HomeStatusStrip
-          v-if="statesVisible && registryLoaded && (!room ? showEnvStrip : true)"
+          v-if="statesVisible && (registryLoaded || (!room && conditions.length))"
           :cards="envCards"
           :online="statesVisible"
           :dimmed="cardEditing"
+          :weather="!room && conditions.length ? weatherView : null"
+          :show-indoor="registryLoaded && (!room ? showEnvStrip : true)"
           @open-device="openDeviceDetail($event)"
         />
 
@@ -2291,89 +2278,78 @@ function choose(event:Event,id:string,current:string) {
   backdrop-filter: blur(8px);
 }
 
-/* My Home Hero Card (Refined Minimal Emerald Bento) */
+/* My Home Card — Apple Home Frosted Glass Card */
 .house-hero {
-  position: relative;
-  isolation: isolate;
-  overflow: hidden;
-  margin: 8px 0 12px;
-  padding: 18px 18px 16px;
+  margin: 6px 0 12px;
+  padding: 15px 14px 12px;
   border-radius: 22px;
-  background: linear-gradient(142deg, #10464a 0%, #165e5b 56%, #1d766c 100%);
-  color: #ffffff;
-  box-shadow: 0 10px 26px rgba(12, 62, 65, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.64);
+  backdrop-filter: blur(26px) saturate(185%);
+  -webkit-backdrop-filter: blur(26px) saturate(185%);
+  box-shadow: var(--card-ring), 0 8px 24px rgba(15, 45, 58, 0.065);
+  color: var(--ink-primary);
 }
 
-.house-aura {
-  position: absolute;
-  right: -46px;
-  bottom: -64px;
-  width: 210px;
-  height: 210px;
-  border-radius: 50%;
-  background: radial-gradient(circle, rgba(110, 231, 208, 0.22) 0%, rgba(110, 231, 208, 0.04) 52%, transparent 74%);
-  z-index: -1;
-  pointer-events: none;
-}
-
-.house-watermark {
-  position: absolute;
-  right: -12px;
-  top: 26px;
-  display: block;
-  filter: brightness(0) invert(1);
-  opacity: 0.075;
-  z-index: -1;
-  pointer-events: none;
-}
-
-.house-top {
+.house-head {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 10px;
+  gap: 11px;
+  padding: 0 2px;
 }
 
-.house-eyebrow {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
-  font-weight: 500;
-  color: rgba(232, 252, 247, 0.82);
-  min-width: 0;
-}
-
-.house-eyebrow span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.eyebrow-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: rgba(255, 255, 255, 0.45);
+.house-badge {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  border-radius: 13px;
+  background: linear-gradient(145deg, #27b398 0%, #147a73 100%);
+  color: #ffffff;
+  box-shadow: 0 5px 14px rgba(20, 122, 115, 0.28);
   flex: none;
 }
 
-.eyebrow-dot.online {
-  background: #5eead4;
-  box-shadow: 0 0 0 2.5px rgba(94, 234, 212, 0.22);
+.house-copy {
+  flex: 1;
+  min-width: 0;
+}
+
+.house-copy h1 {
+  margin: 0;
+  font-size: 18.5px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1.25;
+  color: var(--ink-primary);
+}
+
+.house-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 3px 0 0;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.meta-dot {
+  opacity: 0.5;
 }
 
 .hero-ha-link {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  height: 27px;
-  padding: 0 10px;
+  height: 29px;
+  padding: 0 11px;
   border-radius: var(--radius-pill);
-  background: rgba(255, 255, 255, 0.12);
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.16);
-  color: rgba(246, 254, 251, 0.94);
-  font-size: 11.5px;
+  background: rgba(255, 255, 255, 0.78);
+  box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.9), 0 2px 6px rgba(15, 45, 58, 0.05);
+  color: #007aff;
+  font-size: 12px;
   font-weight: 600;
   white-space: nowrap;
   flex: none;
@@ -2381,71 +2357,56 @@ function choose(event:Event,id:string,current:string) {
 }
 
 .hero-ha-link:hover {
-  background: rgba(255, 255, 255, 0.2);
+  background: #ffffff;
   text-decoration: none;
-}
-
-.house-headline {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 10px;
-  margin-top: 12px;
-}
-
-.house-headline h1 {
-  margin: 0;
-  font-size: 25px;
-  font-weight: 700;
-  letter-spacing: -0.02em;
-  line-height: 1.15;
-  color: #ffffff;
-}
-
-.house-count-pill {
-  font-size: 12px;
-  font-weight: 500;
-  color: rgba(228, 251, 245, 0.82);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
 }
 
 .house-brand-strip {
   display: flex;
-  align-items: stretch;
-  margin-top: 15px;
-  padding: 10px 4px;
-  border-radius: 14px;
-  background: rgba(255, 255, 255, 0.1);
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1);
+  align-items: center;
+  margin-top: 13px;
+  padding: 9px 4px;
+  border-radius: 15px;
+  background: rgba(255, 255, 255, 0.58);
+  box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.8);
 }
 
 .brand-metric {
+  position: relative;
   flex: 1;
   min-width: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 2px;
-  padding: 0 6px;
+  padding: 2px 6px;
 }
 
-.brand-metric + .brand-metric {
-  border-left: 1px solid rgba(255, 255, 255, 0.14);
+.brand-metric + .brand-metric::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 1px;
+  height: 20px;
+  background: rgba(18, 52, 66, 0.09);
 }
 
 .brand-metric b {
-  font-size: 18px;
+  font-size: 17px;
   font-weight: 700;
-  line-height: 1.15;
-  color: #ffffff;
+  line-height: 1.2;
+  letter-spacing: -0.015em;
+  color: var(--ink-primary);
   font-variant-numeric: tabular-nums;
 }
 
 .brand-metric small {
   font-size: 11px;
   font-weight: 500;
-  color: rgba(226, 251, 245, 0.78);
+  line-height: 1.2;
+  color: var(--ink-secondary);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2453,16 +2414,18 @@ function choose(event:Event,id:string,current:string) {
 }
 
 .house-status {
-  margin: 14px 0 0;
+  margin: 12px 2px 0;
   font-size: 12.5px;
-  color: rgba(226, 251, 245, 0.8);
+  color: var(--ink-secondary);
 }
 
-/* Settings & Profile */
+/* Settings & Profile — Apple iOS Settings Grouped Glass */
 .settings-card {
   border-radius: 22px;
-  background: rgba(255, 255, 255, 0.88);
-  box-shadow: var(--card-ring), 0 4px 16px rgba(15, 42, 46, 0.045);
+  background: rgba(255, 255, 255, 0.76);
+  backdrop-filter: blur(24px) saturate(180%);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  box-shadow: var(--card-ring), 0 8px 24px rgba(15, 45, 58, 0.06);
   overflow: hidden;
 }
 
@@ -2470,13 +2433,13 @@ function choose(event:Event,id:string,current:string) {
   position: relative;
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 13px;
   width: 100%;
-  padding: 14px 16px;
+  padding: 13px 16px;
   text-align: left;
   color: var(--ink-primary);
-  font-size: 14.5px;
-  font-weight: 600;
+  font-size: 15px;
+  font-weight: 500;
   transition: background-color 140ms ease;
 }
 
@@ -2485,18 +2448,18 @@ function choose(event:Event,id:string,current:string) {
   content: '';
   position: absolute;
   top: 0;
-  left: 62px;
+  left: 59px;
   right: 16px;
   height: 1px;
-  background: rgba(20, 56, 60, 0.065);
+  background: rgba(18, 52, 66, 0.08);
 }
 
 button.setting-row:hover:not(:disabled) {
-  background: rgba(18, 60, 64, 0.03);
+  background: rgba(255, 255, 255, 0.45);
 }
 
 button.setting-row:active:not(:disabled) {
-  background: rgba(18, 60, 64, 0.055);
+  background: rgba(255, 255, 255, 0.72);
 }
 
 .setting-toggle.disabled {
@@ -2507,35 +2470,41 @@ button.setting-row:active:not(:disabled) {
   cursor: default;
 }
 
+/* Apple iOS signature glossy squircle icon badges */
 .setting-icon {
   display: grid;
   place-items: center;
-  width: 34px;
-  height: 34px;
-  border-radius: 10px;
-  background: #e7f4f1;
-  color: var(--teal-700);
+  width: 30px;
+  height: 30px;
+  border-radius: 8.5px;
+  background: linear-gradient(145deg, #26b89e 0%, #158f7d 100%);
+  color: #ffffff;
+  box-shadow: 0 3px 8px rgba(21, 143, 125, 0.24);
   flex: none;
 }
 
 .setting-icon.tone-teal {
-  background: #e6f5f2;
-  color: #137468;
+  background: linear-gradient(145deg, #2cc3a6 0%, #168f7c 100%);
+  color: #ffffff;
+  box-shadow: 0 3px 8px rgba(22, 143, 124, 0.26);
 }
 
 .setting-icon.tone-sky {
-  background: #eaf3fb;
-  color: #2c6ea6;
+  background: linear-gradient(145deg, #3da2ff 0%, #007aff 100%);
+  color: #ffffff;
+  box-shadow: 0 3px 8px rgba(0, 122, 255, 0.26);
 }
 
 .setting-icon.tone-orb {
-  background: linear-gradient(135deg, #e5f6f4 0%, #e7f2fb 100%);
-  color: #158285;
+  background: linear-gradient(135deg, #2dd4bf 0%, #3b82f6 52%, #a855f7 100%);
+  color: #ffffff;
+  box-shadow: 0 3px 10px rgba(91, 130, 246, 0.3);
 }
 
 .setting-icon.tone-amber {
-  background: #fbf2e1;
-  color: #b77014;
+  background: linear-gradient(145deg, #ffb320 0%, #ff8800 100%);
+  color: #ffffff;
+  box-shadow: 0 3px 8px rgba(255, 136, 0, 0.26);
 }
 
 .spinning {
@@ -2666,7 +2635,7 @@ button.setting-row:active:not(:disabled) {
 }
 
 .switch-input:checked {
-  background: var(--teal-600);
+  background: linear-gradient(135deg, #28be9f, #189682);
 }
 
 .switch-input:checked::after {
@@ -2682,11 +2651,13 @@ button.setting-row:active:not(:disabled) {
   height: 48px;
   margin-top: 12px;
   padding: 0 18px;
-  border-radius: 18px;
-  background: rgba(255, 255, 255, 0.8);
-  box-shadow: var(--card-ring), 0 2px 10px rgba(15, 42, 46, 0.035);
-  color: #c2423c;
-  font-size: 14px;
+  border-radius: 22px;
+  background: rgba(255, 255, 255, 0.72);
+  backdrop-filter: blur(22px) saturate(180%);
+  -webkit-backdrop-filter: blur(22px) saturate(180%);
+  box-shadow: var(--card-ring), 0 6px 18px rgba(15, 45, 58, 0.05);
+  color: #ff3b30;
+  font-size: 14.5px;
   font-weight: 600;
   transition: background-color 140ms ease, transform 100ms ease;
 }
@@ -2792,16 +2763,16 @@ button.setting-row:active:not(:disabled) {
 }
 
 .rooms-sticky.stuck {
-  background: rgba(220, 232, 231, 0.84);
-  backdrop-filter: blur(20px) saturate(150%);
-  -webkit-backdrop-filter: blur(20px) saturate(150%);
-  box-shadow: 0 1px 0 rgba(20, 56, 60, 0.06), 0 6px 18px rgba(14, 42, 46, 0.045);
+  background: rgba(207, 226, 232, 0.78);
+  backdrop-filter: blur(24px) saturate(175%);
+  -webkit-backdrop-filter: blur(24px) saturate(175%);
+  box-shadow: 0 1px 0 rgba(18, 52, 66, 0.07), 0 6px 18px rgba(14, 42, 54, 0.055);
 }
 
 .rooms-sticky.stuck::before {
-  background: rgba(220, 232, 231, 0.84);
-  backdrop-filter: blur(20px) saturate(150%);
-  -webkit-backdrop-filter: blur(20px) saturate(150%);
+  background: rgba(207, 226, 232, 0.78);
+  backdrop-filter: blur(24px) saturate(175%);
+  -webkit-backdrop-filter: blur(24px) saturate(175%);
 }
 
 @media (min-width: 964px) {
@@ -2813,10 +2784,10 @@ button.setting-row:active:not(:disabled) {
 .rooms-nav {
   display: flex;
   align-items: center;
-  gap: 20px;
+  gap: 6px;
   overflow-x: auto;
   scrollbar-width: none;
-  padding: 2px 16px 0;
+  padding: 2px 14px 4px;
   -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 12px, #000 calc(100% - 20px), transparent 100%);
   mask-image: linear-gradient(90deg, transparent 0, #000 12px, #000 calc(100% - 20px), transparent 100%);
 }
@@ -2828,36 +2799,20 @@ button.setting-row:active:not(:disabled) {
 .room-tab {
   position: relative;
   flex: none;
-  padding: 6px 0 10px;
-  font-size: 15px;
-  font-weight: 500;
-  color: #667e82;
-  white-space: nowrap;
-  transition: color 180ms ease;
-}
-
-.room-tab::after {
-  content: '';
-  position: absolute;
-  left: 50%;
-  bottom: 2px;
-  width: 20px;
-  height: 2.8px;
+  padding: 6px 13px;
   border-radius: 999px;
-  background: var(--teal-700);
-  transform: translateX(-50%) scaleX(0.35);
-  opacity: 0;
-  transition: transform 220ms var(--ease-out), opacity 180ms ease;
+  font-size: 14px;
+  font-weight: 500;
+  color: rgba(24, 52, 62, 0.64);
+  white-space: nowrap;
+  transition: background-color 180ms ease, color 180ms ease, box-shadow 180ms ease;
 }
 
 .room-tab.selected {
+  background: rgba(255, 255, 255, 0.88);
   color: var(--ink-primary);
   font-weight: 600;
-}
-
-.room-tab.selected::after {
-  transform: translateX(-50%) scaleX(1);
-  opacity: 1;
+  box-shadow: inset 0 1px 0 #ffffff, 0 2px 10px rgba(15, 45, 58, 0.075);
 }
 
 .room-tab:active:not(:disabled) {
@@ -2865,49 +2820,12 @@ button.setting-row:active:not(:disabled) {
   opacity: 0.7;
 }
 
-/* Weather & Sun Conditions — airy frameless ambient line */
-.conditions-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 4px 12px;
-  padding: 2px 4px 7px;
-  margin-bottom: 2px;
-}
-
-.weather-main {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  white-space: nowrap;
-}
-
-.weather-icon {
-  display: block;
-  color: #c8821c;
-  flex: none;
-}
-
-.weather-temp {
-  font-size: 14px;
-  font-weight: 700;
-  letter-spacing: -0.015em;
-  color: var(--ink-primary);
-}
-
-.weather-sky {
-  font-size: 12.5px;
-  font-weight: 500;
-  color: var(--ink-secondary);
-}
-
 .scenes-strip {
   display: flex;
   align-items: center;
   gap: 8px;
   overflow-x: auto;
-  padding: 2px 2px 10px;
+  padding: 0 2px 12px;
   scrollbar-width: none;
 }
 
@@ -2923,11 +2841,11 @@ button.setting-row:active:not(:disabled) {
   height: 32px;
   padding: 0 12px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.82);
+  background: rgba(255, 255, 255, 0.84);
   color: var(--ink-primary);
   font-size: 12.5px;
   font-weight: 600;
-  box-shadow: 0 1px 4px rgba(15, 36, 38, 0.06), inset 0 0 0 1px rgba(20, 56, 60, 0.06);
+  box-shadow: 0 1px 4px rgba(15, 36, 38, 0.05), inset 0 0 0 1px rgba(20, 56, 60, 0.06);
   transition: background-color 180ms ease, color 180ms ease, transform 110ms ease;
 }
 
@@ -2948,35 +2866,6 @@ button.setting-row:active:not(:disabled) {
 
 .scene-pill.running .scene-ico {
   color: #ffffff;
-}
-
-.sun-inline {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--ink-secondary);
-  font-variant-numeric: tabular-nums;
-}
-
-.sun-sep {
-  opacity: 0.4;
-}
-
-.sun-item {
-  display: inline-flex;
-  align-items: center;
-  gap: 3.5px;
-  white-space: nowrap;
-}
-
-.sun-item.rise svg {
-  color: #c78118;
-}
-
-.sun-item.set svg {
-  color: #bf6840;
 }
 
 /* Empty state */
@@ -3062,7 +2951,7 @@ button.setting-row:active:not(:disabled) {
 }
 
 .home-slot.moving {
-  border-radius: 18px;
+  border-radius: 20px;
   outline: 1.5px dashed rgba(0, 0, 0, 0.16);
   outline-offset: -2px;
 }
@@ -3145,35 +3034,39 @@ button.setting-row:active:not(:disabled) {
 .tabbar {
   --side-w: 84px;
   --orb-slot: 56px;
-  --pill-w: 16px;
-  --pad-x: 8px;
+  --pad-x: 6px;
   position: relative;
   display: grid;
   grid-template-columns: var(--side-w) var(--orb-slot) var(--side-w);
   align-items: center;
   padding: 4px var(--pad-x);
   border-radius: var(--radius-pill);
-  background: rgba(255, 255, 255, 0.94);
-  backdrop-filter: blur(20px);
-  -webkit-backdrop-filter: blur(20px);
-  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.09), 0 1px 4px rgba(0, 0, 0, 0.04);
+  background: rgba(255, 255, 255, 0.76);
+  backdrop-filter: blur(28px) saturate(195%);
+  -webkit-backdrop-filter: blur(28px) saturate(195%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.96),
+    inset 0 0 0 0.75px rgba(255, 255, 255, 0.65),
+    0 12px 34px rgba(14, 42, 54, 0.14),
+    0 2px 6px rgba(14, 42, 54, 0.05);
 }
 
 .tabbar.no-orb {
-  --side-w: 70px;
+  --side-w: 76px;
   --orb-slot: 0px;
-  --pad-x: 10px;
+  --pad-x: 6px;
   grid-template-columns: var(--side-w) var(--side-w);
 }
 
 .tab-slider {
   position: absolute;
-  bottom: 5px;
-  left: calc(var(--pad-x) + (var(--side-w) - var(--pill-w)) / 2);
-  width: var(--pill-w);
-  height: 2.6px;
+  top: 4px;
+  bottom: 4px;
+  left: var(--pad-x);
+  width: var(--side-w);
   border-radius: var(--radius-pill);
-  background: var(--teal-700);
+  background: rgba(22, 89, 89, 0.09);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.72);
   transition: transform 280ms cubic-bezier(0.32, 0.72, 0, 1);
   pointer-events: none;
 }
@@ -3219,14 +3112,13 @@ button.setting-row:active:not(:disabled) {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 3px;
+  gap: 2.5px;
   height: 48px;
-  padding-bottom: 4px;
   border-radius: var(--radius-pill);
   font-size: 11px;
   font-weight: 500;
   line-height: 1;
-  color: #8c9da1;
+  color: #7c9398;
 }
 
 .tab-glyph {

@@ -465,23 +465,23 @@ function splitChip(text:string){
 .dcard {
   position: relative;
   min-width: 0;
-  border-radius: 18px;
-  background: var(--surface);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
-  box-shadow: var(--card-ring), var(--shadow-sm);
+  border-radius: 22px;
+  background: rgba(255, 255, 255, 0.56);
+  backdrop-filter: blur(24px) saturate(180%);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  box-shadow: var(--card-ring), 0 6px 20px rgba(15, 45, 58, 0.055);
   color: var(--ink-primary);
   user-select: none;
   -webkit-user-select: none;
   -webkit-touch-callout: none;
   touch-action: pan-y;
   cursor: pointer;
-  transition: box-shadow 180ms ease, background-color 180ms ease;
+  transition: box-shadow 220ms ease, background-color 220ms ease;
 }
 
 .dcard.active {
-  background: linear-gradient(135deg, rgba(248, 254, 252, 0.95) 0%, rgba(232, 248, 243, 0.9) 100%);
-  box-shadow: inset 0 0 0 1px rgba(25, 134, 120, 0.17), 0 8px 22px rgba(20, 108, 98, 0.09);
+  background: rgba(255, 255, 255, 0.94);
+  box-shadow: inset 0 1px 0 #ffffff, 0 10px 28px rgba(15, 45, 58, 0.095), 0 2px 6px rgba(25, 134, 120, 0.08);
 }
 
 .dcard.editing.selected {
@@ -501,8 +501,8 @@ function splitChip(text:string){
 
 .glyph-box {
   position: absolute;
-  top: 13px;
-  left: 13px;
+  top: 16px;
+  left: 14px;
   display: grid;
   place-items: center;
   width: 40px;
@@ -555,8 +555,8 @@ function splitChip(text:string){
 
 .title-block {
   position: absolute;
-  left: 62px;
-  top: 15px;
+  left: 64px;
+  top: 17px;
   right: 44px;
   min-width: 0;
   overflow: hidden;
@@ -628,15 +628,15 @@ function splitChip(text:string){
 
 .dcard .card-power-btn {
   position: absolute;
-  top: 13px;
-  right: 13px;
+  top: 17px;
+  right: 14px;
   display: grid;
   place-items: center;
   width: 38px;
   height: 38px;
   border-radius: 50%;
   background: rgba(218, 226, 229, 0.78);
-  color: #232c30;
+  color: var(--ink-primary);
   transition: transform 140ms var(--ease-out), background-color 180ms ease, color 180ms ease, box-shadow 180ms ease;
 }
 
@@ -662,9 +662,9 @@ function splitChip(text:string){
 }
 
 .dcard .card-power-btn.on {
-  background: linear-gradient(135deg, #178e79, #22ae95);
+  background: linear-gradient(135deg, var(--teal-700), var(--teal-600));
   color: #ffffff;
-  box-shadow: 0 3px 11px rgba(23, 142, 121, 0.28);
+  box-shadow: var(--shadow-teal);
 }
 
 .dcard .card-power-btn:disabled {
@@ -679,8 +679,8 @@ function splitChip(text:string){
 /* Top-right status indicators */
 .status-badge {
   position: absolute;
-  top: 15px;
-  right: 13px;
+  top: 18px;
+  right: 14px;
   max-width: calc(100% - 76px);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -701,8 +701,8 @@ function splitChip(text:string){
 
 .active-dot {
   position: absolute;
-  top: 18px;
-  right: 16px;
+  top: 32px;
+  right: 18px;
   width: 8px;
   height: 8px;
   border-radius: 50%;
@@ -718,7 +718,7 @@ function splitChip(text:string){
 
 .wide-chevron {
   position: absolute;
-  top: 17px;
+  top: 21px;
   right: 14px;
   display: grid;
   place-items: center;
@@ -734,16 +734,24 @@ function splitChip(text:string){
   position: absolute;
   left: 14px;
   right: 14px;
-  bottom: 13px;
+  bottom: 14px;
   overflow: hidden;
 }
 
 .chips {
   display: flex;
   align-items: center;
-  gap: 8px;
+  padding: 6px 4px;
+  border-radius: 13px;
+  background: rgba(255, 255, 255, 0.36);
+  box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.55);
   overflow-x: auto;
   scrollbar-width: none;
+}
+
+.dcard.active .chips {
+  background: #f2f6f7;
+  box-shadow: none;
 }
 
 .chips::-webkit-scrollbar {
@@ -751,26 +759,31 @@ function splitChip(text:string){
 }
 
 .chip {
+  position: relative;
   flex: 1 0 auto;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 5px;
-  padding: 6px 12px;
-  border-radius: 11px;
-  background: rgba(235, 241, 242, 0.75);
+  padding: 2px 10px;
   font-size: 12.5px;
   line-height: 1.35;
   white-space: nowrap;
 }
 
-.chip.primary {
-  background: linear-gradient(135deg, #d6f3eb, #e6f7f2);
-  box-shadow: inset 0 0 0 1px rgba(25, 110, 102, 0.14);
+.chip + .chip::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 1px;
+  height: 12px;
+  background: rgba(20, 56, 60, 0.09);
 }
 
 .chip.primary strong {
-  color: var(--teal-800);
+  color: var(--teal-700);
 }
 
 .chip em {

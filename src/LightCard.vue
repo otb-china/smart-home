@@ -4,7 +4,7 @@ import {Power,Check,ChevronsUpDown} from 'lucide-vue-next'
 import type {Size} from './lampLayout'
 import {toggle,adjustLight,status,type LightItem,type Adjustment} from './home'
 
-const props=defineProps<{item:LightItem,name:string,room:string,size:Size,editing:boolean,selected:boolean,elevated?:boolean}>()
+const props=defineProps<{item:LightItem,name:string,room:string,size:Size,editing:boolean,selected:boolean,elevated?:boolean,inGroup?:boolean}>()
 const emit=defineEmits<{edit:[],select:[],detail:[],resize:[],drag:[event:PointerEvent,resize:boolean,el:HTMLElement]}>()
 let hold:number|undefined
 let held=false
@@ -128,7 +128,13 @@ function input(event:Event,field:Adjustment,commit=false) {
 
     <button class="title" @keydown.enter.shift.prevent.stop="emit('edit')" @click.stop="activate">
       <b>{{name}}</b>
-      <small>{{room}}<template v-if="!item.toggle"> · {{item.display}}</template><template v-else-if="on && !editing && item.light.dimmable && item.light.percent!=null"> · {{percent}}%</template></small>
+      <small v-if="inGroup" :class="{lit:on && item.toggle}">
+        <template v-if="!item.toggle">{{item.display}}</template>
+        <template v-else-if="on && !editing && item.light.dimmable && item.light.percent!=null">亮度 {{percent}}%</template>
+        <template v-else-if="on">已开启</template>
+        <template v-else>已关闭</template>
+      </small>
+      <small v-else>{{room}}<template v-if="!item.toggle"> · {{item.display}}</template><template v-else-if="on && !editing && item.light.dimmable && item.light.percent!=null"> · {{percent}}%</template></small>
     </button>
 
     <button v-if="editing" class="tick" :aria-label="'选择'+name" :aria-pressed="selected" @click.stop="activate">
@@ -170,37 +176,28 @@ function input(event:Event,field:Adjustment,commit=false) {
 .lamp {
   position: relative;
   min-width: 0;
-  border-radius: 20px;
-  background: #f9f9fa;
-  color: #1a1a1a;
+  border-radius: 22px;
+  background: rgba(255, 255, 255, 0.56);
+  backdrop-filter: blur(24px) saturate(180%);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  box-shadow: var(--card-ring), 0 6px 20px rgba(15, 45, 58, 0.055);
+  color: var(--ink-primary);
   user-select: none;
   -webkit-user-select: none;
   -webkit-touch-callout: none;
   touch-action: pan-y;
   cursor: pointer;
-  transition: background-color 180ms ease, box-shadow 180ms ease;
+  transition: background-color 220ms ease, box-shadow 220ms ease;
 }
 
-.lamp.on {
-  background: #ffffff;
-  box-shadow: 0 4px 16px rgba(15, 42, 46, 0.055);
-}
-
-.lamp.elevated {
-  border-radius: 18px;
-  background: var(--surface);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
-  box-shadow: var(--card-ring), var(--shadow-sm);
-}
-
+.lamp.on,
 .lamp.elevated.on {
-  background: rgba(255, 255, 255, 0.94);
-  box-shadow: var(--card-ring), 0 4px 16px rgba(25, 110, 102, 0.09), 0 2px 10px rgba(18, 45, 49, 0.04);
+  background: rgba(255, 255, 255, 0.95);
+  box-shadow: inset 0 1px 0 #ffffff, 0 10px 28px rgba(15, 45, 58, 0.095), 0 2px 6px rgba(255, 159, 10, 0.08);
 }
 
 .lamp.editing {
-  background: #ffffff;
+  background: rgba(255, 255, 255, 0.84);
 }
 
 .lamp.editing.selected {
@@ -274,6 +271,11 @@ small {
   margin-top: 2px;
 }
 
+small.lit {
+  color: #d97706;
+  font-weight: 500;
+}
+
 .square .title {
   left: 16px;
   top: auto;
@@ -311,9 +313,10 @@ small {
   top: 15px;
   right: 15px;
   border-radius: 50%;
-  background: rgba(218, 226, 229, 0.78);
+  background: rgba(255, 255, 255, 0.72);
+  box-shadow: inset 0 0 0 0.5px rgba(18, 52, 66, 0.08), 0 2px 6px rgba(15, 45, 58, 0.05);
   color: var(--ink-primary);
-  transition: transform 140ms var(--ease-out), background-color 180ms ease, color 180ms ease, box-shadow 180ms ease;
+  transition: transform 140ms var(--ease-out), background 180ms ease, color 180ms ease, box-shadow 180ms ease;
 }
 
 .lamp .power:active:not(:disabled) {
@@ -321,9 +324,9 @@ small {
 }
 
 .on .power {
-  background: linear-gradient(135deg, var(--teal-700), var(--teal-600));
+  background: linear-gradient(145deg, #ffb320, #ff9500);
   color: #ffffff;
-  box-shadow: 0 3px 10px rgba(25, 110, 102, 0.24);
+  box-shadow: 0 4px 12px rgba(255, 149, 0, 0.34);
 }
 
 .switching .power {

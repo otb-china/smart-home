@@ -1,19 +1,30 @@
 <script setup lang="ts">
 import {computed,ref} from 'vue'
 import {
-  Thermometer, Droplets, Leaf, Package, Wind, ChevronRight,
-  Bot, WashingMachine, CookingPot, Flame, Fan
+  CloudSun, Sunrise, Sunset, Package, Wind, ChevronRight,
+  Bot, WashingMachine, CookingPot, Flame, Fan, Droplets
 } from 'lucide-vue-next'
 import {vSheetDismiss} from './sheetDismiss'
 import type {cards} from './home'
 
 type Card = (typeof cards.value)[number] & {roomKey?: string}
 
-const props = defineProps<{
+export interface WeatherInfo {
+  temp: string
+  sky: string
+  sun: {kind: 'rise' | 'set', label: string, time: string}[]
+}
+
+const props = withDefaults(defineProps<{
   cards: readonly Card[]
   online: boolean
   dimmed?: boolean
-}>()
+  weather?: WeatherInfo | null
+  showIndoor?: boolean
+}>(), {
+  weather: null,
+  showIndoor: true
+})
 
 const emit = defineEmits<{
   openDevice: [cardId: string]
@@ -484,8 +495,13 @@ const avgTemp = computed(() => {
 
 const avgHumidity = computed(() => {
   if (!humidityReadings.value.length) return null
-  const avg = Math.round(humidityReadings.value.reduce((s, r) => s + r.value, 0) / humidityReadings.value.length)
-  return {text: `${avg}%`, warn: avg < 35 || avg > 70}
+  const vals = humidityReadings.value.map(r => Math.round(r.value))
+  const min = Math.min(...vals)
+  const max = Math.max(...vals)
+  return {
+    text: min === max ? `${min}%` : `${min}–${max}%`,
+    warn: min < 35 || max > 70
+  }
 })
 
 const worstAir = computed(() => {
@@ -493,10 +509,29 @@ const worstAir = computed(() => {
   return [...airReadings.value].sort((a, b) => b.value - a.value)[0]!
 })
 
-const hasAnyTile = computed(() =>
-  !!avgTemp.value || !!avgHumidity.value || !!worstAir.value ||
-  lowConsumables.value.length > 0 || runningHumidifiers.value.length > 0 ||
-  runningPurifiers.value.length > 0 || runningAppliances.value.length > 0
+const hasWeather = computed(() =>
+  !!props.weather && (!!props.weather.temp || !!props.weather.sky || props.weather.sun.length > 0)
+)
+
+const weatherTempShort = computed(() => {
+  const raw = props.weather?.temp?.trim() ?? ''
+  if (!raw) return ''
+  return raw.replace(/\s*°\s*[CF]?$/i, '°').replace(/\s*℃$/, '°')
+})
+
+const hasIndoorMetrics = computed(() =>
+  props.showIndoor && (!!avgTemp.value || !!avgHumidity.value || !!worstAir.value)
+)
+
+const hasAlertsOrRunning = computed(() =>
+  props.showIndoor && (
+    lowConsumables.value.length > 0 || runningHumidifiers.value.length > 0 ||
+    runningPurifiers.value.length > 0 || runningAppliances.value.length > 0
+  )
+)
+
+const hasAnyContent = computed(() =>
+  hasWeather.value || hasIndoorMetrics.value || hasAlertsOrRunning.value
 )
 
 type DetailKind = 'temp' | 'humidity' | 'air' | 'consumable' | 'humidifier' | 'purifier' | null
@@ -532,62 +567,84 @@ const sheetTitle = computed(() => {
 
 <template>
   <section
-    v-if="online && hasAnyTile"
-    class="env-ribbon"
-    :class="{'edit-dim': dimmed}"
+    v-if="online && hasAnyContent"
+    class="env-card"
+    :class="{'edit-dim': dimmed, 'indoor-only': !hasWeather}"
     data-no-room-swipe
-    aria-label="室内环境与运行状态"
+    aria-label="居家环境与运行状态"
   >
-    <button v-if="avgTemp" type="button" class="env-pill temp" @click="openTile('temp')">
-      <Thermometer :size="13.5" :stroke-width="2.1" class="pill-icon"/>
-      <span class="pill-val">{{avgTemp}}</span>
-    </button>
+    <!-- Outdoor Weather Hero Row (Whole-home only) -->
+    <div v-if="hasWeather && weather" class="env-weather">
+      <div v-if="weatherTempShort || weather.sky" class="w-main">
+        <span class="w-badge" aria-hidden="true">
+          <CloudSun :size="19" :stroke-width="2" class="w-ico"/>
+        </span>
+        <strong v-if="weatherTempShort" class="w-temp">{{weatherTempShort}}</strong>
+        <div v-if="weather.sky" class="w-meta">
+          <span class="w-sky">{{weather.sky}}</span>
+          <span class="w-caption">室外天气</span>
+        </div>
+      </div>
+      <div v-if="weather.sun.length" class="w-sun">
+        <span v-for="s in weather.sun" :key="s.label" class="w-sun-item" :class="s.kind">
+          <Sunrise v-if="s.kind==='rise'" :size="12" :stroke-width="2" aria-hidden="true"/>
+          <Sunset v-else :size="12" :stroke-width="2" aria-hidden="true"/>
+          <span>{{s.label}} {{s.time}}</span>
+        </span>
+      </div>
+    </div>
 
-    <button v-if="avgHumidity" type="button" class="env-pill humidity" :class="{warn: avgHumidity.warn}" @click="openTile('humidity')">
-      <Droplets :size="13.5" :stroke-width="2.1" class="pill-icon"/>
-      <span class="pill-val">{{avgHumidity.text}}</span>
-      <i v-if="avgHumidity.warn" class="pill-dot warn" aria-hidden="true"/>
-    </button>
+    <!-- Inset Indoor Metrics Tray -->
+    <div v-if="hasIndoorMetrics" class="env-metrics" :class="{'with-top': hasWeather}">
+      <button v-if="avgTemp" type="button" class="metric-cell" @click="openTile('temp')">
+        <strong class="m-val">{{avgTemp}}</strong>
+        <span class="m-label">室内温度</span>
+      </button>
 
-    <button v-if="worstAir" type="button" class="env-pill air" :class="worstAir.tone" @click="openTile('air')">
-      <Leaf :size="13.5" :stroke-width="2.1" class="pill-icon"/>
-      <span class="pill-val">空气{{worstAir.grade}}</span>
-    </button>
+      <button v-if="avgHumidity" type="button" class="metric-cell" @click="openTile('humidity')">
+        <strong class="m-val" :class="{warn: avgHumidity.warn}">{{avgHumidity.text}}</strong>
+        <span class="m-label">室内湿度</span>
+      </button>
 
-    <button v-if="lowConsumables.length" type="button" class="env-pill consumable" @click="openTile('consumable')">
-      <Package :size="13.5" :stroke-width="2.1" class="pill-icon"/>
-      <span class="pill-val">耗材不足</span>
-      <i class="pill-dot warn" aria-hidden="true"/>
-    </button>
+      <button v-if="worstAir" type="button" class="metric-cell" @click="openTile('air')">
+        <strong class="m-val" :class="worstAir.tone">{{worstAir.grade}}</strong>
+        <span class="m-label">空气质量</span>
+      </button>
+    </div>
 
-    <button v-if="runningHumidifiers.length" type="button" class="env-pill running hum" @click="openTile('humidifier')">
-      <i class="pill-dot live" aria-hidden="true"/>
-      <Droplets :size="13.5" :stroke-width="2.1" class="pill-icon"/>
-      <span class="pill-val">{{runningHumidifiers.length > 1 ? runningHumidifiers.length + '台加湿' : '加湿中'}}</span>
-    </button>
+    <!-- Clean Single-Icon Actionable Tags -->
+    <div v-if="hasAlertsOrRunning" class="env-tags" :class="{'with-top': hasWeather || hasIndoorMetrics}">
+      <button v-if="lowConsumables.length" type="button" class="env-tag warn" @click="openTile('consumable')">
+        <Package :size="12.5" :stroke-width="2" class="tag-ico"/>
+        <span>耗材不足</span>
+      </button>
 
-    <button v-if="runningPurifiers.length" type="button" class="env-pill running pur" @click="openTile('purifier')">
-      <i class="pill-dot live" aria-hidden="true"/>
-      <Wind :size="13.5" :stroke-width="2.1" class="pill-icon"/>
-      <span class="pill-val">{{runningPurifiers.length > 1 ? runningPurifiers.length + '台净化' : '净化中'}}</span>
-    </button>
+      <button v-if="runningHumidifiers.length" type="button" class="env-tag live" @click="openTile('humidifier')">
+        <Droplets :size="12.5" :stroke-width="2" class="tag-ico"/>
+        <span>{{runningHumidifiers.length > 1 ? runningHumidifiers.length + '台加湿' : '加湿中'}}</span>
+      </button>
 
-    <button
-      v-for="ap in runningAppliances"
-      :key="ap.cardId"
-      type="button"
-      class="env-pill running"
-      :class="['app-' + ap.tone]"
-      @click="emit('openDevice', ap.cardId)"
-    >
-      <i class="pill-dot" :class="ap.tone === 'warn' ? 'warn' : ap.tone === 'warm' ? 'warm' : 'live'" aria-hidden="true"/>
-      <Bot v-if="ap.kind === 'vacuum'" :size="13.5" :stroke-width="2.1" class="pill-icon"/>
-      <WashingMachine v-else-if="ap.kind === 'laundry'" :size="13.5" :stroke-width="2.1" class="pill-icon"/>
-      <CookingPot v-else-if="ap.kind === 'cooker'" :size="13.5" :stroke-width="2.1" class="pill-icon"/>
-      <Flame v-else-if="ap.kind === 'kettle' || (ap.kind === 'bath' && ap.tone === 'warm')" :size="13.5" :stroke-width="2.1" class="pill-icon"/>
-      <Fan v-else :size="13.5" :stroke-width="2.1" class="pill-icon"/>
-      <span class="pill-val">{{ap.text}}</span>
-    </button>
+      <button v-if="runningPurifiers.length" type="button" class="env-tag live" @click="openTile('purifier')">
+        <Wind :size="12.5" :stroke-width="2" class="tag-ico"/>
+        <span>{{runningPurifiers.length > 1 ? runningPurifiers.length + '台净化' : '净化中'}}</span>
+      </button>
+
+      <button
+        v-for="ap in runningAppliances"
+        :key="ap.cardId"
+        type="button"
+        class="env-tag"
+        :class="ap.tone"
+        @click="emit('openDevice', ap.cardId)"
+      >
+        <Bot v-if="ap.kind === 'vacuum'" :size="12.5" :stroke-width="2" class="tag-ico"/>
+        <WashingMachine v-else-if="ap.kind === 'laundry'" :size="12.5" :stroke-width="2" class="tag-ico"/>
+        <CookingPot v-else-if="ap.kind === 'cooker'" :size="12.5" :stroke-width="2" class="tag-ico"/>
+        <Flame v-else-if="ap.kind === 'kettle' || (ap.kind === 'bath' && ap.tone === 'warm')" :size="12.5" :stroke-width="2" class="tag-ico"/>
+        <Fan v-else :size="12.5" :stroke-width="2" class="tag-ico"/>
+        <span>{{ap.text}}</span>
+      </button>
+    </div>
   </section>
 
   <Teleport to="body">
@@ -655,149 +712,256 @@ const sheetTitle = computed(() => {
 </template>
 
 <style scoped>
-.env-ribbon {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  overflow-x: auto;
-  scrollbar-width: none;
+.env-card {
   margin-bottom: 10px;
-  padding: 1px 0 2px;
-  -webkit-overflow-scrolling: touch;
+  padding: 14px 14px 12px;
+  border-radius: 22px;
+  background: rgba(255, 255, 255, 0.56);
+  backdrop-filter: blur(26px) saturate(185%);
+  -webkit-backdrop-filter: blur(26px) saturate(185%);
+  box-shadow: var(--card-ring), 0 8px 24px rgba(15, 45, 58, 0.06);
+  transition: opacity 180ms ease;
 }
 
-.env-ribbon::-webkit-scrollbar {
-  display: none;
+.env-card.indoor-only {
+  padding: 10px;
 }
 
 .edit-dim {
   opacity: 0.35;
   pointer-events: none;
-  transition: opacity 180ms ease;
 }
 
-.env-pill {
+.env-weather {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 0 2px;
+}
+
+.w-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+
+.w-badge {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 12px;
+  background: linear-gradient(145deg, #56b4ff 0%, #2d8cf0 100%);
+  color: #ffffff;
+  box-shadow: 0 4px 12px rgba(45, 140, 240, 0.26);
+  flex: none;
+}
+
+.w-temp {
+  font-size: 27px;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: -0.03em;
+  color: var(--ink-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.w-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.w-sky {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.2;
+  color: var(--ink-primary);
+}
+
+.w-ico {
+  color: #ffffff;
+  flex: none;
+}
+
+.w-caption {
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.2;
+  color: var(--ink-secondary);
+}
+
+.w-sun {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 3px;
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1.2;
+  color: var(--ink-secondary);
+  font-variant-numeric: tabular-nums;
+  flex: none;
+}
+
+.w-sun-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.w-sun-item.rise svg {
+  color: #ff9500;
+}
+
+.w-sun-item.set svg {
+  color: #e06c43;
+}
+
+.env-metrics {
+  display: flex;
+  align-items: center;
+  padding: 9px 4px;
+  border-radius: 15px;
+  background: rgba(255, 255, 255, 0.56);
+  box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.78);
+}
+
+.env-metrics.with-top {
+  margin-top: 12px;
+}
+
+.metric-cell {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 2px 6px;
+  border-radius: 10px;
+  color: var(--ink-primary);
+  white-space: nowrap;
+  transition: background-color 140ms ease;
+}
+
+.metric-cell:active {
+  background: rgba(20, 56, 60, 0.05);
+}
+
+.metric-cell + .metric-cell::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 1px;
+  height: 20px;
+  background: rgba(18, 52, 66, 0.09);
+}
+
+.m-val {
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: -0.015em;
+  color: var(--ink-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.m-label {
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.2;
+  color: var(--ink-secondary);
+}
+
+.m-val.good {
+  color: #169866;
+}
+
+.m-val.warn {
+  color: #d97706;
+}
+
+.m-val.bad {
+  color: #dc3b35;
+}
+
+.env-tags {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+
+.env-tags::-webkit-scrollbar {
+  display: none;
+}
+
+.env-tags.with-top {
+  margin-top: 10px;
+}
+
+.env-tag {
   flex: none;
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  height: 31px;
+  height: 28px;
   padding: 0 11px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.56);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.72), 0 1px 4px rgba(18, 52, 56, 0.035);
+  background: rgba(255, 255, 255, 0.72);
+  box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.85), 0 2px 6px rgba(15, 45, 58, 0.045);
   color: var(--ink-primary);
-  white-space: nowrap;
-  transition: transform 140ms var(--ease-out), background-color 160ms ease;
-}
-
-.env-pill:active {
-  transform: scale(0.95);
-}
-
-.pill-icon {
-  flex: none;
-}
-
-.pill-val {
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
-  line-height: 1;
-  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  transition: transform 130ms var(--ease-out);
 }
 
-.env-pill.temp .pill-icon {
-  color: #d47b34;
+.env-tag:active {
+  transform: scale(0.96);
 }
 
-.env-pill.humidity .pill-icon {
-  color: #2f89c8;
-}
-
-.env-pill.air .pill-icon {
-  color: #1f8f7b;
-}
-
-.env-pill.air.ok .pill-icon {
-  color: #3486c2;
-}
-
-.env-pill.air.warn,
-.env-pill.air.bad {
-  background: rgba(255, 248, 236, 0.72);
-  color: #9e6210;
-}
-
-.env-pill.air.warn .pill-icon,
-.env-pill.air.bad .pill-icon {
-  color: #c97a16;
-}
-
-.env-pill.consumable {
-  background: rgba(254, 245, 224, 0.76);
-  box-shadow: inset 0 0 0 1px rgba(229, 157, 40, 0.2), 0 1px 4px rgba(154, 93, 16, 0.05);
-  color: #9a5f10;
-}
-
-.env-pill.consumable .pill-icon {
-  color: #c47a14;
-}
-
-.env-pill.running {
-  background: rgba(232, 248, 243, 0.8);
-  box-shadow: inset 0 0 0 1px rgba(25, 134, 120, 0.18), 0 1px 5px rgba(18, 88, 82, 0.05);
-  color: var(--teal-800);
-}
-
-.env-pill.running.hum .pill-icon {
-  color: #1f8a9c;
-}
-
-.env-pill.running.pur .pill-icon {
-  color: #198574;
-}
-
-.env-pill.running.app-warm {
-  background: rgba(255, 244, 232, 0.84);
-  box-shadow: inset 0 0 0 1px rgba(218, 128, 42, 0.2), 0 1px 5px rgba(164, 92, 20, 0.05);
-  color: #9c5612;
-}
-
-.env-pill.running.app-warm .pill-icon {
-  color: #d4721c;
-}
-
-.env-pill.running.app-warn {
-  background: rgba(253, 237, 237, 0.86);
-  box-shadow: inset 0 0 0 1px rgba(204, 68, 60, 0.2), 0 1px 5px rgba(156, 38, 32, 0.05);
-  color: var(--danger-text);
-}
-
-.env-pill.running.app-warn .pill-icon {
-  color: var(--danger-text);
-}
-
-.pill-dot {
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
+.tag-ico {
   flex: none;
 }
 
-.pill-dot.warn {
-  background: #e59d28;
+.env-tag.warn {
+  background: rgba(255, 248, 234, 0.86);
+  color: #b5650c;
 }
 
-.pill-dot.warm {
-  background: #e07b24;
-  box-shadow: 0 0 0 2.5px rgba(224, 123, 36, 0.2);
+.env-tag.warn .tag-ico {
+  color: #ff9500;
 }
 
-.pill-dot.live {
-  background: #1f9b86;
-  box-shadow: 0 0 0 2.5px rgba(31, 155, 134, 0.2);
+.env-tag.live,
+.env-tag.done {
+  background: rgba(255, 255, 255, 0.82);
+  color: #146e63;
+}
+
+.env-tag.live .tag-ico,
+.env-tag.done .tag-ico {
+  color: #1f9b87;
+}
+
+.env-tag.warm {
+  background: rgba(255, 245, 234, 0.88);
+  color: #b85c14;
+}
+
+.env-tag.warm .tag-ico {
+  color: #ff7a1a;
 }
 
 /* Breakdown Bottom Sheet */

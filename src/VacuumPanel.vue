@@ -2,7 +2,7 @@
 import {computed, ref, watch} from 'vue'
 import {
   Play, Pause, Square, Home, Volume2, Check, MapPin, Pencil, RotateCcw,
-  BatteryCharging, Battery, Droplets, Sparkles, ChevronDown, Map as MapIcon, RefreshCw,
+  BatteryCharging, Battery, Droplets, ChevronDown, RefreshCw,
   Wand2, Route
 } from 'lucide-vue-next'
 import DeviceGlyph from './DeviceGlyph.vue'
@@ -66,6 +66,18 @@ const totalArea = computed(() => findValid(/总清扫面积/))
 const totalTime = computed(() => findValid(/总清洁时长/))
 const totalCount = computed(() => findValid(/总清扫次数/))
 const mapEntity = computed(() => props.card.items.find(i => i.imagePicture))
+
+const headerSummary = computed(() => {
+  if (!online.value) return `${props.card.room} · ${status.value}`
+  const parts: string[] = []
+  if (station.value) parts.push(`基站${station.value.display}`)
+  if (cleanArea.value) {
+    const label = isCleaning.value ? '已扫' : '上次'
+    const run = cleanTimeText.value ? `${cleanArea.value.display} · ${cleanTimeText.value}` : cleanArea.value.display
+    parts.push(`${label} ${run}`)
+  }
+  return parts.length ? parts.join(' · ') : `${props.card.room} · ${props.card.brand}`
+})
 
 // Map image loading + versioned cache (reloads only when HA map timestamp changes)
 const currentMapKey = computed(() => vacuumMapKey(props.card.id, activeMap.value?.display))
@@ -1004,45 +1016,40 @@ function chooseOption(event: Event, id: string, current: string) {
       <div class="sheet-sticky-top">
         <div class="sheet-grabber" aria-hidden="true"></div>
 
-        <!-- Header -->
+        <!-- Unified Minimal Header (Title + Live State + Battery) -->
         <div class="v-head">
           <span class="v-icon">
             <DeviceGlyph kind="vacuum" :active="card.active"/>
           </span>
           <div class="v-meta">
-            <h3>{{card.name}}</h3>
-            <small>{{card.room}} · {{card.brand}}<template v-if="activeMap"> · {{activeMap.display}}</template></small>
+            <div class="v-title-row">
+              <h3>{{card.name}}</h3>
+              <span class="state-pill" :class="{active: isCleaning || isReturning, warn: state === 'error'}">
+                <i class="state-dot" aria-hidden="true"></i>
+                {{online ? (vacuum?.display || '未知') : status}}
+              </span>
+            </div>
+            <small class="v-sub">{{headerSummary}}</small>
+          </div>
+          <div v-if="online && (battery || (mop && mop.value === 'off'))" class="v-head-right">
+            <span v-if="battery" class="battery-badge">
+              <BatteryCharging v-if="isDocked" :size="13"/>
+              <Battery v-else :size="13"/>
+              {{battery.display}}
+            </span>
+            <span v-if="mop && mop.value === 'off'" class="mop-warn">
+              <Droplets :size="11"/>未装拖布
+            </span>
           </div>
         </div>
       </div>
 
-      <!-- Compact Live Status Bar -->
-      <section class="status-card" :class="{working: isCleaning || isReturning}">
-        <div class="status-top">
-          <div class="status-main">
-            <span class="state-dot" :class="{active: isCleaning || isReturning, warn: state==='error'}" aria-hidden="true"></span>
-            <strong class="state-text">{{online ? (vacuum?.display || '未知') : status}}</strong>
-          </div>
-          <span v-if="online && battery" class="battery-badge">
-            <BatteryCharging v-if="isDocked" :size="14"/>
-            <Battery v-else :size="14"/>
-            {{battery.display}}
-          </span>
-        </div>
-        <div v-if="online" class="status-tags">
-          <span v-if="station" class="meta-chip">基站 {{station.display}}</span>
-          <span v-if="mop && mop.value==='off'" class="meta-chip warn"><Droplets :size="12"/>未装拖布</span>
-          <span v-if="cleanArea" class="meta-chip"><Sparkles :size="12"/>本次 {{cleanArea.display}}<template v-if="cleanTimeText"> · {{cleanTimeText}}</template></span>
-        </div>
-      </section>
-
-      <!-- Live Floorplan Map + Map Switcher + Interactive Room Selection -->
-      <section v-if="online && (mapEntity || displayRooms.length)" class="map-card">
+      <!-- Seamless Floorplan Map + Interactive Room Selection -->
+      <section v-if="online && (mapEntity || displayRooms.length)" class="map-card" :class="{calibrating}">
         <div class="map-head">
           <div class="map-title">
-            <MapIcon :size="15"/>
             <select
-              v-if="activeMap && activeMap.choices.length"
+              v-if="activeMap && activeMap.choices.length > 1"
               class="map-select"
               aria-label="切换地图"
               :disabled="locked"
@@ -1051,7 +1058,7 @@ function chooseOption(event: Event, id: string, current: string) {
             >
               <option v-for="m in activeMap.choices" :key="m" :value="m">{{m}}</option>
             </select>
-            <b v-else>{{activeMap ? activeMap.display + ' 地图' : '清扫地图'}}</b>
+            <b v-else>{{activeMap ? activeMap.display : '清扫地图'}}</b>
             <small v-if="mapUpdatedLabel">{{mapUpdatedLabel}}</small>
           </div>
           <div class="map-head-actions">
@@ -1066,14 +1073,22 @@ function chooseOption(event: Event, id: string, current: string) {
               <Route :size="12"/>
               <span>轨迹</span>
             </button>
-            <template v-if="displayRooms.length && mapUrl && !mapFailed">
-              <button v-if="!calibrating" class="map-action-btn" @click="startCalibration(true)">
+            <template v-if="displayRooms.length && activeMapSrc && !mapFailed">
+              <button
+                v-if="!calibrating"
+                type="button"
+                class="map-action-btn"
+                :class="{'icon-only': pinnedRooms.length >= displayRooms.length}"
+                :aria-label="pinnedRooms.length ? '调整房间标注' : '绑定房间'"
+                :title="pinnedRooms.length ? '调整房间标注' : '绑定房间'"
+                @click="startCalibration(true)"
+              >
                 <MapPin :size="13"/>
-                <span>{{pinnedRooms.length ? '调整标注' : '绑定房间'}}</span>
+                <span v-if="pinnedRooms.length < displayRooms.length">{{pinnedRooms.length ? '调整标注' : '绑定房间'}}</span>
               </button>
               <template v-else>
-                <button class="map-action-btn ghost" @click="cancelCalibration">取消</button>
-                <button class="map-action-btn primary" @click="saveCalibration">
+                <button type="button" class="map-action-btn ghost" @click="cancelCalibration">取消</button>
+                <button type="button" class="map-action-btn primary" @click="saveCalibration">
                   <Check :size="13"/>
                   <span>完成</span>
                 </button>
@@ -1274,60 +1289,41 @@ function chooseOption(event: Event, id: string, current: string) {
         </div>
       </section>
 
-      <!-- Ecovacs-Style Launch Header & Primary Controls -->
-      <section v-if="vacuum && cap" class="launch-card">
+      <!-- Clean Primary Action Bar (No Extra Card Wrapper) -->
+      <section v-if="vacuum && cap" class="launch-bar">
         <template v-if="isCleaning">
-          <div class="launch-head">
-            <div class="launch-title-group">
-              <strong class="launch-title">{{selectedRooms.length ? '区域清洁中' : '正在清洁'}}</strong>
-              <small v-if="cleanArea">已清扫 {{cleanArea.display}}<template v-if="cleanTimeText"> · {{cleanTimeText}}</template></small>
-            </div>
-          </div>
           <div class="primary-actions">
-            <button v-if="cap.pause" class="act-main secondary strong" :disabled="locked" @click="runVacuum(vacuum.id, 'pause')">
-              <Pause :size="17" :stroke-width="2.2"/>
+            <button v-if="cap.pause" class="act-main secondary" :disabled="locked" @click="runVacuum(vacuum.id, 'pause')">
+              <Pause :size="16" :stroke-width="2.2"/>
               <span>暂停</span>
             </button>
             <button v-if="cap.returnHome" class="act-main primary" :disabled="locked" @click="runVacuum(vacuum.id, 'return_to_base')">
-              <Square :size="14" :stroke-width="2.4" fill="currentColor"/>
+              <Square :size="13" :stroke-width="2.4" fill="currentColor"/>
               <span>结束并返回</span>
             </button>
           </div>
         </template>
 
         <template v-else-if="isReturning">
-          <div class="launch-head">
-            <div class="launch-title-group">
-              <strong class="launch-title">正在返回基站</strong>
-              <small>返回充电座并执行基站维护</small>
-            </div>
-          </div>
           <div class="primary-actions">
-            <button v-if="cap.stop" class="act-main secondary strong" :disabled="locked" @click="runVacuum(vacuum.id, 'stop')">
-              <Square :size="14" :stroke-width="2.4"/>
+            <button v-if="cap.stop" class="act-main secondary" :disabled="locked" @click="runVacuum(vacuum.id, 'stop')">
+              <Square :size="13" :stroke-width="2.4"/>
               <span>停止返回</span>
             </button>
             <button v-if="cap.start" class="act-main primary" :disabled="locked" @click="runVacuum(vacuum.id, 'start')">
-              <Play :size="17" :stroke-width="2.2" fill="currentColor"/>
+              <Play :size="16" :stroke-width="2.2" fill="currentColor"/>
               <span>重新清扫</span>
             </button>
           </div>
         </template>
 
         <template v-else>
-          <div class="launch-head">
-            <div class="launch-title-group">
-              <strong class="launch-title">
-                <template v-if="selectedRooms.length">已选择 {{selectedRooms.length}} 个区域</template>
-                <template v-else-if="isPaused">清扫已暂停</template>
-                <template v-else>全屋清洁</template>
-              </strong>
-              <small v-if="selectedRooms.length">
-                {{selectedRooms.map((r, idx) => `${idx + 1}.${r.name}`).join(' → ')}} · {{passes}} 遍
-              </small>
-              <small v-else>未选区域时启动全屋清扫</small>
-            </div>
-            <button v-if="selectedRooms.length" type="button" class="clear-sel-btn" @click="clearSelection">清空</button>
+          <div v-if="selectedRooms.length" class="sel-strip">
+            <span class="sel-summary">
+              <b>已选 {{selectedRooms.length}} 区域</b>
+              <small>{{selectedRooms.map((r, idx) => `${idx + 1}.${r.name}`).join(' → ')}}</small>
+            </span>
+            <button type="button" class="clear-sel-btn" @click="clearSelection">清空</button>
           </div>
 
           <div class="primary-actions">
@@ -1337,8 +1333,12 @@ function chooseOption(event: Event, id: string, current: string) {
               :disabled="locked"
               @click="launchCleaning"
             >
-              <Play :size="18" :stroke-width="2.2" fill="currentColor"/>
-              <span>{{selectedRooms.length ? '启动' : isPaused ? '继续清扫' : '启动'}}</span>
+              <Play :size="16" :stroke-width="2.2" fill="currentColor"/>
+              <span>
+                <template v-if="selectedRooms.length">清洁所选区域<template v-if="passes > 1"> · {{passes}}遍</template></template>
+                <template v-else-if="isPaused">继续清扫</template>
+                <template v-else>开始全屋清扫</template>
+              </span>
             </button>
             <button
               v-if="isPaused && cap.returnHome"
@@ -1346,7 +1346,7 @@ function chooseOption(event: Event, id: string, current: string) {
               :disabled="locked"
               @click="runVacuum(vacuum.id, 'return_to_base')"
             >
-              <Home :size="17" :stroke-width="2.1"/>
+              <Home :size="16" :stroke-width="2.1"/>
               <span>结束并返回</span>
             </button>
           </div>
@@ -1354,7 +1354,7 @@ function chooseOption(event: Event, id: string, current: string) {
 
         <div v-if="(!isDocked && cap.locate) || (!isDocked && !isReturning && !isCleaning && cap.returnHome) || (isPaused && cap.stop)" class="quick-actions">
           <button v-if="!isDocked && cap.locate" class="act-sub" :disabled="locked" @click="runVacuum(vacuum.id, 'locate')">
-            <Volume2 :size="15" :stroke-width="2"/>
+            <Volume2 :size="14" :stroke-width="2"/>
             <span>寻找机器</span>
           </button>
           <button
@@ -1363,7 +1363,7 @@ function chooseOption(event: Event, id: string, current: string) {
             :disabled="locked"
             @click="runVacuum(vacuum.id, 'return_to_base')"
           >
-            <Home :size="15" :stroke-width="2"/>
+            <Home :size="14" :stroke-width="2"/>
             <span>返回充电</span>
           </button>
           <button
@@ -1372,19 +1372,19 @@ function chooseOption(event: Event, id: string, current: string) {
             :disabled="locked"
             @click="runVacuum(vacuum.id, 'stop')"
           >
-            <Square :size="14" :stroke-width="2.1"/>
+            <Square :size="13" :stroke-width="2.1"/>
             <span>停止任务</span>
           </button>
         </div>
       </section>
 
-      <!-- Ecovacs-Style Cleaning Parameters Card -->
-      <section v-if="(cap?.fanSpeeds.length && vacuum) || workModeItem || waterItem || enableableEntities.length || cap?.sendCommand" class="block-card params-card">
-        <!-- 1-Click Enable Banner when HA has disabled Work Mode / Efficiency / Clean Count -->
+      <!-- Minimalist Cleaning Parameters Card -->
+      <section v-if="(cap?.fanSpeeds.length && vacuum) || workModeItem || waterItem || enableableEntities.length || cap?.sendCommand" class="params-card">
+        <!-- 1-Click Enable Banner when HA has disabled Work Mode / Clean Count -->
         <div v-if="enableableEntities.length" class="enable-banner">
           <div class="enable-text">
             <b>启用{{enableableEntities.map(e => e.label).join('、')}}</b>
-            <small>HA 中这些控制项默认关闭，点右侧按钮一键开启后即可调节</small>
+            <small>HA 中默认关闭，一键开启后即可调节</small>
           </div>
           <button
             type="button"
@@ -1392,7 +1392,7 @@ function chooseOption(event: Event, id: string, current: string) {
             :disabled="locked || enablingEntities"
             @click="enableModeEntities"
           >
-            <Wand2 :size="14"/>
+            <Wand2 :size="13"/>
             <span>{{enablingEntities ? '启用中…' : '一键启用'}}</span>
           </button>
         </div>
@@ -1401,35 +1401,32 @@ function chooseOption(event: Event, id: string, current: string) {
         <div v-if="workModeItem" class="param-block">
           <div class="param-head">
             <span class="param-name">清洁模式</span>
-            <small class="param-val">{{optionLabel(workModeItem.value)}}</small>
           </div>
-          <div class="tile-grid" :style="{gridTemplateColumns: `repeat(${Math.min(4, workModeChoices.length)}, minmax(0, 1fr))`}">
+          <div class="seg-track" :style="{gridTemplateColumns: `repeat(${Math.min(4, workModeChoices.length)}, minmax(0, 1fr))`}">
             <button
               v-for="mode in workModeChoices"
               :key="mode"
               type="button"
-              class="tile-btn"
+              class="seg-item"
               :class="{active: workModeItem.value === mode}"
               :disabled="locked"
               @click="toggle(workModeItem.id, mode)"
-            >
-              <span>{{optionLabel(mode)}}</span>
-            </button>
+            >{{optionLabel(mode)}}</button>
           </div>
         </div>
 
-        <!-- 2. Suction Power (4-step turbine icons matching Ecovacs App) -->
+        <!-- 2. Suction Power -->
         <div v-if="vacuum && cap?.fanSpeeds.length" class="param-block">
           <div class="param-head">
             <span class="param-name">吸力</span>
             <small class="param-val">{{cap.fanSpeed ? optionLabel(cap.fanSpeed) : '未知'}}</small>
           </div>
-          <div class="tile-grid" :style="{gridTemplateColumns: `repeat(${Math.min(5, cap.fanSpeeds.length)}, minmax(0, 1fr))`}">
+          <div class="seg-track icon-track" :style="{gridTemplateColumns: `repeat(${Math.min(5, cap.fanSpeeds.length)}, minmax(0, 1fr))`}">
             <button
               v-for="(spd, idx) in cap.fanSpeeds"
               :key="spd"
               type="button"
-              class="tile-btn icon-tile"
+              class="seg-item icon-tile"
               :class="{active: cap.fanSpeed === spd}"
               :title="optionLabel(spd)"
               :aria-label="'吸力 ' + optionLabel(spd)"
@@ -1454,7 +1451,7 @@ function chooseOption(event: Event, id: string, current: string) {
           </div>
         </div>
 
-        <!-- 3. Water Volume Block Slider (matching Ecovacs App `15 |` slider + moisture guide) -->
+        <!-- 3. Water Volume Block Slider -->
         <div v-if="waterItem" class="param-block" :class="{muted: isVacuumOnlyMode}">
           <div class="param-head">
             <span class="param-name">水量</span>
@@ -1464,61 +1461,52 @@ function chooseOption(event: Event, id: string, current: string) {
           </div>
 
           <template v-if="waterItem.range">
-            <div class="water-panel">
-              <div
-                ref="waterSliderRef"
-                class="water-block-slider"
-                :class="{disabled: locked || isVacuumOnlyMode}"
-                role="slider"
-                aria-label="拖地水量"
-                :aria-valuemin="waterItem.range.min"
-                :aria-valuemax="waterItem.range.max"
-                :aria-valuenow="waterValue"
-                data-no-sheet-dismiss
-                @pointerdown="onWaterSliderDown"
-              >
-                <!-- Subtle droplet level markers on track -->
-                <div class="water-marks" aria-hidden="true">
-                  <span class="w-mark" style="left: 26%"><i></i><span class="w-drops"><Droplets :size="12"/></span><i></i></span>
-                  <span class="w-mark" style="left: 56%"><i></i><span class="w-drops"><Droplets :size="12"/><Droplets :size="10"/></span><i></i></span>
-                  <span class="w-mark" style="left: 86%"><i></i><span class="w-drops"><Droplets :size="12"/><Droplets :size="10"/><Droplets :size="9"/></span><i></i></span>
-                </div>
-                <!-- Foreground draggable card showing `15 |` -->
-                <div class="water-block-fill" :style="{width: `calc((100% - 58px) * ${waterRatio} + 58px)`}">
-                  <span class="water-val-readout">{{waterValue}}</span>
-                  <span class="water-handle-bar" aria-hidden="true"></span>
-                </div>
+            <div
+              ref="waterSliderRef"
+              class="water-block-slider"
+              :class="{disabled: locked || isVacuumOnlyMode}"
+              role="slider"
+              aria-label="拖地水量"
+              :aria-valuemin="waterItem.range.min"
+              :aria-valuemax="waterItem.range.max"
+              :aria-valuenow="waterValue"
+              data-no-sheet-dismiss
+              @pointerdown="onWaterSliderDown"
+            >
+              <div class="water-marks" aria-hidden="true">
+                <span class="w-mark" style="left: 26%"><i></i><span class="w-drops"><Droplets :size="11"/></span><i></i></span>
+                <span class="w-mark" style="left: 56%"><i></i><span class="w-drops"><Droplets :size="11"/><Droplets :size="9"/></span><i></i></span>
+                <span class="w-mark" style="left: 86%"><i></i><span class="w-drops"><Droplets :size="11"/><Droplets :size="9"/><Droplets :size="8"/></span><i></i></span>
               </div>
-              <div class="water-advice">{{waterAdvice}}</div>
+              <div class="water-block-fill" :style="{width: `calc((100% - 54px) * ${waterRatio} + 54px)`}">
+                <span class="water-val-readout">{{waterValue}}</span>
+                <span class="water-handle-bar" aria-hidden="true"></span>
+              </div>
             </div>
+            <p class="water-advice">{{waterAdvice}}</p>
           </template>
-          <div v-else class="tile-grid" :style="{gridTemplateColumns: `repeat(${Math.min(4, waterItem.choices.length)}, minmax(0, 1fr))`}">
+          <div v-else class="seg-track" :style="{gridTemplateColumns: `repeat(${Math.min(4, waterItem.choices.length)}, minmax(0, 1fr))`}">
             <button
               v-for="opt in waterItem.choices"
               :key="opt"
               type="button"
-              class="tile-btn"
+              class="seg-item"
               :class="{active: selectedChoice(waterItem) === opt}"
               :disabled="locked || isVacuumOnlyMode"
               @click="toggle(waterItem.id, opt)"
-            >
-              <span>{{optionLabel(opt)}}</span>
-            </button>
+            >{{optionLabel(opt)}}</button>
           </div>
         </div>
 
-        <!-- 4. Cleaning Passes (×1 / ×2 matching Ecovacs App) -->
-        <div v-if="cap?.sendCommand || cleanCountItem" class="param-block">
-          <div class="param-head">
-            <span class="param-name">次数</span>
-            <small class="param-val">{{passes}}次</small>
-          </div>
-          <div class="tile-grid" style="grid-template-columns: repeat(2, minmax(0, 1fr))">
+        <!-- 4. Cleaning Passes (Compact Inline Row) -->
+        <div v-if="cap?.sendCommand || cleanCountItem" class="param-inline">
+          <span class="param-name">清扫次数</span>
+          <div class="seg-track pass-track">
             <button
               v-for="n in [1, 2]"
               :key="n"
               type="button"
-              class="tile-btn pass-tile"
+              class="seg-item pass-item"
               :class="{active: passes === n}"
               :disabled="locked"
               @click="selectPasses(n)"
@@ -1551,9 +1539,9 @@ function chooseOption(event: Event, id: string, current: string) {
         </div>
       </details>
 
-      <!-- Cumulative Stats -->
-      <section v-if="online && stats.length" class="stats-grid">
-        <div v-for="s in stats" :key="s.label" class="stat-tile">
+      <!-- Unified Cumulative Stats Strip -->
+      <section v-if="online && stats.length" class="stats-strip">
+        <div v-for="s in stats" :key="s.label" class="stat-cell">
           <b>{{s.value}}</b>
           <small>{{s.label}}</small>
         </div>
@@ -1601,7 +1589,7 @@ function chooseOption(event: Event, id: string, current: string) {
   max-height: 88dvh;
   display: flex;
   flex-direction: column;
-  gap: 11px;
+  gap: 12px;
   background: #ffffff;
   border-radius: 24px 24px 0 0;
   padding: 0 16px calc(22px + env(safe-area-inset-bottom));
@@ -1619,18 +1607,19 @@ function chooseOption(event: Event, id: string, current: string) {
   flex: none;
 }
 
+/* Unified Minimal Header */
 .v-head {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 11px;
 }
 
 .v-icon {
   display: grid;
   place-items: center;
-  width: 44px;
-  height: 44px;
-  border-radius: 14px;
+  width: 40px;
+  height: 40px;
+  border-radius: 13px;
   flex: none;
 }
 
@@ -1639,108 +1628,115 @@ function chooseOption(event: Event, id: string, current: string) {
   min-width: 0;
 }
 
-.v-meta h3 {
-  margin: 0;
-  font-size: 17px;
-  font-weight: 700;
-  color: var(--ink-primary);
-}
-
-.v-meta small {
-  display: block;
-  margin-top: 2px;
-  font-size: 12.5px;
-  color: var(--ink-muted);
-}
-
-/* Status Overview */
-.status-card {
-  padding: 12px 14px;
-  border-radius: 17px;
-  background: #f4f7f7;
-}
-
-.status-card.working {
-  background: #eef8f5;
-}
-
-.status-top {
+.v-title-row {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 10px;
+  gap: 7px;
+  min-width: 0;
 }
 
-.status-main {
+.v-meta h3 {
+  margin: 0;
+  font-size: 16.5px;
+  font-weight: 700;
+  color: var(--ink-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.state-pill {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #f1f4f5;
+  color: var(--ink-secondary);
+  font-size: 11.5px;
+  font-weight: 600;
+  flex: none;
+}
+
+.state-pill.active {
+  background: #e3f4f0;
+  color: var(--teal-800);
+}
+
+.state-pill.warn {
+  background: #fdecec;
+  color: var(--danger-text);
 }
 
 .state-dot {
-  width: 8px;
-  height: 8px;
+  width: 6px;
+  height: 6px;
   border-radius: 50%;
   background: #9aa7ab;
+  flex: none;
 }
 
-.state-dot.active {
+.state-pill.active .state-dot {
   background: var(--teal-600);
-  box-shadow: 0 0 0 3px rgba(31, 133, 120, 0.2);
+  box-shadow: 0 0 0 2.5px rgba(31, 133, 120, 0.22);
 }
 
-.state-dot.warn {
+.state-pill.warn .state-dot {
   background: var(--danger-text);
 }
 
-.state-text {
-  font-size: 16px;
-  font-weight: 700;
-  color: var(--ink-primary);
+.v-sub {
+  display: block;
+  margin-top: 3px;
+  font-size: 12px;
+  color: var(--ink-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.v-head-right {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  flex: none;
 }
 
 .battery-badge {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 4px 10px;
+  padding: 4px 9px;
   border-radius: 999px;
-  background: #ffffff;
+  background: #f2f6f6;
   color: var(--teal-800);
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
 
-.status-tags {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 8px;
-}
-
-.meta-chip {
+.mop-warn {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 3.5px 8.5px;
-  border-radius: 8px;
-  background: rgba(255, 255, 255, 0.88);
-  color: var(--ink-secondary);
-  font-size: 11.5px;
-  font-weight: 500;
-}
-
-.meta-chip.warn {
+  gap: 3px;
+  padding: 2px 7px;
+  border-radius: 999px;
   background: #fbf2e1;
   color: #a8640b;
+  font-size: 10.5px;
   font-weight: 600;
 }
 
-/* Interactive Floorplan Map */
+/* Seamless Interactive Floorplan Map */
 .map-card {
-  padding: 12px;
-  border-radius: 18px;
-  background: #f4f7f7;
+  padding: 11px 12px 12px;
+  border-radius: 20px;
+  background: #f1f5f7;
+}
+
+.map-card.calibrating {
+  box-shadow: inset 0 0 0 1.5px rgba(25, 110, 102, 0.35);
 }
 
 .map-head {
@@ -1748,44 +1744,44 @@ function chooseOption(event: Event, id: string, current: string) {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  margin-bottom: 10px;
+  margin-bottom: 8px;
 }
 
 .map-title {
   display: inline-flex;
-  align-items: center;
-  gap: 6px;
+  align-items: baseline;
+  gap: 7px;
   min-width: 0;
-  color: var(--teal-800);
 }
 
 .map-title b {
   font-size: 13.5px;
-  font-weight: 600;
+  font-weight: 700;
   color: var(--ink-primary);
   white-space: nowrap;
 }
 
 .map-title small {
-  font-size: 11px;
+  font-size: 11.5px;
   color: var(--ink-muted);
   white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 
 .map-select {
-  max-width: 130px;
-  padding: 3px 22px 3px 8px;
-  border-radius: 999px;
-  border: 1px solid rgba(25, 110, 102, 0.22);
+  max-width: 128px;
+  padding: 2px 20px 2px 0;
+  border: 0;
   background:
-    #ffffff
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23196e66' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E")
-    no-repeat right 6px center;
+    transparent
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='13' height='13' viewBox='0 0 24 24' fill='none' stroke='%234c6266' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E")
+    no-repeat right 2px center;
   appearance: none;
   -webkit-appearance: none;
   color: var(--ink-primary);
-  font-size: 12.5px;
-  font-weight: 600;
+  font-size: 13.5px;
+  font-weight: 700;
+  cursor: pointer;
 }
 
 .map-head-actions {
@@ -1798,21 +1794,26 @@ function chooseOption(event: Event, id: string, current: string) {
 .map-action-btn {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 4px;
-  height: 28px;
-  padding: 0 10px;
+  height: 26px;
+  padding: 0 9px;
   border-radius: 999px;
-  background: #ffffff;
-  color: var(--teal-800);
-  font-size: 12px;
+  background: rgba(255, 255, 255, 0.86);
+  color: var(--ink-secondary);
+  font-size: 11.5px;
   font-weight: 600;
-  box-shadow: 0 1px 3px rgba(15, 36, 38, 0.06);
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.map-action-btn.icon-only {
+  width: 26px;
+  padding: 0;
 }
 
 .map-action-btn.ghost {
-  background: rgba(255, 255, 255, 0.72);
+  background: rgba(255, 255, 255, 0.6);
   color: var(--ink-secondary);
-  box-shadow: none;
 }
 
 .map-action-btn.primary {
@@ -1820,45 +1821,21 @@ function chooseOption(event: Event, id: string, current: string) {
   color: #ffffff;
 }
 
-.map-action-btn.trace-btn {
-  padding: 0 8.5px;
-  color: var(--ink-secondary);
-  background: rgba(255, 255, 255, 0.8);
-}
-
 .map-action-btn.trace-btn.active {
-  background: #e3f2f0;
+  background: #dfefec;
   color: var(--teal-800);
-}
-
-.map-refresh {
-  display: grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  border-radius: 50%;
-  background: rgba(255, 255, 255, 0.88);
-  color: var(--ink-secondary);
-  flex: none;
-}
-
-.map-refresh .spinning {
-  animation: map-spin 0.9s linear infinite;
 }
 
 .map-stage {
   display: flex;
   align-items: center;
   justify-content: center;
-  min-height: 220px;
-  border-radius: 15px;
-  background: #e9eff3;
+  min-height: 210px;
   overflow: hidden;
-  padding: 10px;
+  padding: 2px 0 0;
 }
 
 .map-stage.calibrating {
-  box-shadow: inset 0 0 0 2px rgba(25, 110, 102, 0.35);
   touch-action: none;
 }
 
@@ -2189,49 +2166,50 @@ function chooseOption(event: Event, id: string, current: string) {
   to { transform: rotate(360deg); }
 }
 
-/* Launch & Action Controls */
-.launch-card {
+/* Clean Primary Action Bar */
+.launch-bar {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 13px 14px;
-  border-radius: 18px;
-  background: #f5f7f8;
+  gap: 8px;
 }
 
-.launch-head {
+.sel-strip {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
+  padding: 7px 12px;
+  border-radius: 12px;
+  background: #eef6f5;
 }
 
-.launch-title-group {
+.sel-summary {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
   min-width: 0;
 }
 
-.launch-title {
-  display: block;
-  font-size: 16px;
+.sel-summary b {
+  font-size: 12.5px;
   font-weight: 700;
-  color: var(--ink-primary);
+  color: var(--teal-800);
+  flex: none;
 }
 
-.launch-title-group small {
-  display: block;
-  margin-top: 2px;
+.sel-summary small {
   font-size: 12px;
-  color: var(--ink-muted);
+  color: var(--ink-secondary);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
 .clear-sel-btn {
-  padding: 4px 10px;
-  border-radius: 999px;
-  background: #ffffff;
-  color: var(--ink-secondary);
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--teal-700);
   font-size: 12px;
   font-weight: 600;
   flex: none;
@@ -2250,28 +2228,29 @@ function chooseOption(event: Event, id: string, current: string) {
   gap: 7px;
   height: 46px;
   border-radius: 14px;
-  font-size: 15px;
+  font-size: 14.5px;
   font-weight: 600;
+  transition: opacity 140ms ease, transform 100ms ease;
+}
+
+.act-main:active:not(:disabled) {
+  transform: scale(0.985);
 }
 
 .act-main.primary {
   background: linear-gradient(135deg, var(--teal-700), var(--teal-600));
   color: #ffffff;
-  box-shadow: var(--shadow-teal);
+  box-shadow: 0 4px 12px rgba(23, 108, 99, 0.22);
 }
 
 .act-main.secondary {
-  background: #ffffff;
+  background: #f2f5f6;
   color: var(--ink-primary);
-}
-
-.act-main.secondary.strong {
-  box-shadow: 0 1px 3px rgba(15, 36, 38, 0.06);
 }
 
 .quick-actions {
   display: flex;
-  gap: 7px;
+  gap: 8px;
 }
 
 .act-sub {
@@ -2281,33 +2260,23 @@ function chooseOption(event: Event, id: string, current: string) {
   justify-content: center;
   gap: 5px;
   height: 36px;
-  padding: 0 8px;
+  padding: 0 10px;
   border-radius: 11px;
-  background: #ffffff;
+  background: #f4f7f8;
   color: var(--ink-secondary);
-  font-size: 12px;
+  font-size: 12.5px;
   font-weight: 600;
   white-space: nowrap;
 }
 
-/* Blocks & Ecovacs-Style Parameters */
-.block-card {
+/* Minimalist Cleaning Parameters Card */
+.params-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
   padding: 14px;
   border-radius: 18px;
-  background: #f5f7f8;
-}
-
-.params-card {
-  background: #ffffff;
-  border: 1px solid #edf1f2;
-  padding: 14px;
-}
-
-.block-title {
-  margin: 0 0 11px;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--ink-muted);
+  background: #f6f8f9;
 }
 
 .enable-banner {
@@ -2315,10 +2284,9 @@ function chooseOption(event: Event, id: string, current: string) {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 11px 12px;
-  margin-bottom: 14px;
-  border-radius: 14px;
-  background: #eef7f6;
+  padding: 10px 12px;
+  border-radius: 13px;
+  background: #e9f4f2;
 }
 
 .enable-text {
@@ -2327,7 +2295,7 @@ function chooseOption(event: Event, id: string, current: string) {
 
 .enable-text b {
   display: block;
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 700;
   color: var(--teal-900);
 }
@@ -2335,7 +2303,7 @@ function chooseOption(event: Event, id: string, current: string) {
 .enable-text small {
   display: block;
   margin-top: 2px;
-  font-size: 11.5px;
+  font-size: 11px;
   line-height: 1.4;
   color: var(--ink-secondary);
 }
@@ -2343,82 +2311,80 @@ function chooseOption(event: Event, id: string, current: string) {
 .enable-btn {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  height: 34px;
-  padding: 0 12px;
+  gap: 4px;
+  height: 30px;
+  padding: 0 11px;
   border-radius: 999px;
   background: var(--teal-700);
   color: #ffffff;
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 600;
   white-space: nowrap;
   flex: none;
 }
 
-.param-block + .param-block {
-  margin-top: 16px;
-}
-
 .param-block.muted {
-  opacity: 0.48;
+  opacity: 0.45;
 }
 
 .param-head {
   display: flex;
   align-items: baseline;
+  justify-content: space-between;
   gap: 8px;
-  margin-bottom: 9px;
+  margin-bottom: 8px;
 }
 
 .param-name {
-  font-size: 14px;
-  font-weight: 700;
-  color: var(--ink-primary);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-secondary);
 }
 
 .param-val {
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 600;
   color: var(--teal-700);
+  font-variant-numeric: tabular-nums;
 }
 
-.tile-grid {
+.seg-track {
   display: grid;
-  gap: 8px;
+  gap: 3px;
+  padding: 3px;
+  border-radius: 12px;
+  background: #e9eff1;
 }
 
-.tile-btn {
+.seg-item {
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 3px;
-  height: 46px;
-  padding: 0 6px;
-  border-radius: 12px;
-  background: #eef2f4;
-  color: #5e6c70;
-  font-size: 13.5px;
+  gap: 2px;
+  height: 36px;
+  padding: 0 4px;
+  border-radius: 9px;
+  background: transparent;
+  color: #5e6d71;
+  font-size: 12.5px;
   font-weight: 600;
-  border: 1.5px solid transparent;
-  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+  transition: background-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
 }
 
-.tile-btn.icon-tile {
-  height: 50px;
+.seg-item.icon-tile {
+  height: 46px;
 }
 
-.tile-btn.active {
+.seg-item.active {
   background: #ffffff;
   color: var(--teal-800);
-  border-color: var(--teal-600);
-  box-shadow: 0 2px 6px rgba(23, 108, 99, 0.08);
+  box-shadow: 0 1px 4px rgba(15, 36, 38, 0.09);
 }
 
-.turbine-icon,
-.path-icon {
-  width: 22px;
-  height: 22px;
+.turbine-icon {
+  width: 20px;
+  height: 20px;
   flex: none;
 }
 
@@ -2428,25 +2394,17 @@ function chooseOption(event: Event, id: string, current: string) {
   line-height: 1;
 }
 
-.pass-tile {
-  font-size: 15px;
-  font-weight: 700;
-}
-
-/* Ecovacs-Style Water Volume Block Slider */
-.water-panel {
-  border-radius: 13px;
-  overflow: hidden;
-  background: #eef2f4;
-}
-
+/* Water Volume Tactile Slider */
 .water-block-slider {
   position: relative;
-  height: 48px;
+  height: 42px;
+  border-radius: 12px;
+  background: #e9eff1;
   cursor: pointer;
   touch-action: none;
   user-select: none;
   -webkit-user-select: none;
+  overflow: hidden;
 }
 
 .water-block-slider.disabled {
@@ -2474,7 +2432,7 @@ function chooseOption(event: Event, id: string, current: string) {
 .w-mark i {
   display: block;
   width: 1px;
-  height: 6px;
+  height: 5px;
   background: #c8d2d5;
 }
 
@@ -2487,21 +2445,21 @@ function chooseOption(event: Event, id: string, current: string) {
 .water-block-fill {
   position: relative;
   height: 100%;
-  min-width: 58px;
+  min-width: 54px;
   max-width: 100%;
-  border-radius: 12px;
+  border-radius: 11px;
   background: #ffffff;
-  border: 1.5px solid var(--teal-600);
-  box-shadow: 0 2px 6px rgba(23, 108, 99, 0.1);
+  border: 1px solid rgba(25, 110, 102, 0.24);
+  box-shadow: 0 1px 5px rgba(15, 36, 38, 0.09);
   display: flex;
   align-items: center;
   justify-content: flex-end;
   gap: 6px;
-  padding: 0 10px 0 8px;
+  padding: 0 9px 0 8px;
 }
 
 .water-val-readout {
-  font-size: 15px;
+  font-size: 14px;
   font-weight: 700;
   color: var(--teal-800);
   font-variant-numeric: tabular-nums;
@@ -2509,97 +2467,42 @@ function chooseOption(event: Event, id: string, current: string) {
 
 .water-handle-bar {
   width: 2.5px;
-  height: 18px;
+  height: 16px;
   border-radius: 2px;
   background: var(--teal-600);
   flex: none;
 }
 
 .water-advice {
-  padding: 6px 10px;
-  text-align: center;
-  font-size: 11.5px;
-  font-weight: 500;
-  color: var(--teal-800);
-  background: #e7f3f2;
-}
-
-/* Station Settings */
-.setting-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 9px 0;
-}
-
-.setting-row + .setting-row {
-  border-top: 1px solid rgba(20, 56, 60, 0.06);
-}
-
-.setting-label {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  min-width: 0;
-}
-
-.setting-name {
-  font-size: 14px;
-  font-weight: 500;
-  color: var(--ink-primary);
-}
-
-.setting-sub {
-  font-size: 12px;
+  margin: 6px 2px 0;
+  font-size: 11px;
   color: var(--ink-muted);
 }
 
-.setting-sub.on {
-  color: var(--teal-700);
-  font-weight: 600;
-}
-
-.setting-toggle {
-  display: inline-flex;
+/* Inline Cleaning Passes Row */
+.param-inline {
+  display: flex;
   align-items: center;
-  gap: 5px;
-  padding: 7px 13px;
-  border-radius: 999px;
-  background: #ffffff;
-  border: 1px solid var(--border-default);
-  color: var(--ink-primary);
-  font-size: 13px;
-  font-weight: 600;
-  flex-shrink: 0;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 12px;
+  border-top: 1px solid rgba(20, 56, 60, 0.06);
 }
 
-.setting-toggle.on {
-  background: linear-gradient(135deg, var(--teal-700), var(--teal-600));
-  border-color: transparent;
-  color: #ffffff;
+.pass-track {
+  grid-template-columns: repeat(2, 52px);
 }
 
-.setting-select {
-  max-width: 54%;
-  padding: 7px 26px 7px 11px;
-  border-radius: 11px;
-  border: 1px solid rgba(25, 110, 102, 0.22);
-  background:
-    #ffffff
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%23196e66' stroke-width='2.3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E")
-    no-repeat right 8px center;
-  appearance: none;
-  -webkit-appearance: none;
-  color: var(--teal-800);
+.pass-item {
+  height: 30px;
   font-size: 13px;
-  font-weight: 600;
+  font-weight: 700;
 }
 
 /* Lifespans (Compact Single-Row Disclosure) */
 .life-details {
   border-radius: 16px;
-  background: #f5f7f8;
+  background: #f6f8f9;
   padding: 0 14px;
 }
 
@@ -2622,9 +2525,9 @@ function chooseOption(event: Event, id: string, current: string) {
 }
 
 .life-sum-title {
-  font-size: 13.5px;
+  font-size: 13px;
   font-weight: 600;
-  color: var(--ink-primary);
+  color: var(--ink-secondary);
 }
 
 .life-sum-right {
@@ -2637,7 +2540,7 @@ function chooseOption(event: Event, id: string, current: string) {
 .life-sum-val {
   font-size: 12.5px;
   font-weight: 600;
-  color: var(--ink-secondary);
+  color: var(--ink-primary);
   font-variant-numeric: tabular-nums;
 }
 
@@ -2712,33 +2615,38 @@ function chooseOption(event: Event, id: string, current: string) {
   background: linear-gradient(90deg, #e59d28, #f0b84b);
 }
 
-/* Cumulative Stats */
-.stats-grid {
+/* Unified Cumulative Stats Strip */
+.stats-strip {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
+  padding: 11px 4px;
+  border-radius: 16px;
+  background: #f6f8f9;
 }
 
-.stat-tile {
-  padding: 10px 8px;
-  border-radius: 14px;
-  background: #f5f7f8;
+.stat-cell {
+  padding: 0 6px;
   text-align: center;
 }
 
-.stat-tile b {
+.stat-cell + .stat-cell {
+  border-left: 1px solid rgba(20, 56, 60, 0.07);
+}
+
+.stat-cell b {
   display: block;
-  font-size: 14px;
+  font-size: 13.5px;
   font-weight: 700;
   color: var(--ink-primary);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
 }
 
-.stat-tile small {
+.stat-cell small {
   display: block;
-  margin-top: 3px;
+  margin-top: 2px;
   font-size: 11px;
   color: var(--ink-muted);
 }

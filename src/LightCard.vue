@@ -83,7 +83,7 @@ function input(event:Event,field:Adjustment,commit=false) {
       <svg v-if="glyph==='moon'" viewBox="0 0 40 40" fill="none">
         <path
           d="M13.3 7.7A14 14 0 1 1 13.3 32.3A12.5 12.5 0 0 0 13.3 7.7Z"
-          :fill="on ? '#f6be3b' : '#f1e4bc'"
+          :fill="on ? '#f6be3b' : '#d8dde2'"
         />
       </svg>
 

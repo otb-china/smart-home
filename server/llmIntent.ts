@@ -18,6 +18,7 @@ export interface AiHomeCatalog {
   plugs: {name: string, room: string}[]
   switchRooms: string[]
   scenes: string[]
+  energyMeters?: string[]
 }
 
 export interface AiPrevContext {
@@ -69,7 +70,7 @@ const SYSTEM_PROMPT = `你是智能家居「栖光」的意图解析器。将用
 4. 禁止控制门锁、报警、童锁、复位，遇到此类请求返回 [{"type":"clarify","message":"出于安全考虑，暂不支持语音控制门锁或安防报警。"}]。
 5. 若句子只是查询状态而非控制，必须返回 query，绝不误生成控制动作；遇到否定词（如“别开/不要关”）不生成执行动作。
 6. 结合 prevContext 补全口语省略。
-7. 如果用户询问超出 catalog 已有设备/传感器能力的问题（如全屋历史电费、未接入的设备、或确认是否具备某功能），严禁硬凑不相关的 query（例如绝不把“用电统计”硬转成查插座开关），必须返回 clarify 用简短自然的中文如实回答。
+7. 如果用户询问超出 catalog 已有设备/传感器能力的问题（如未接入的设备或确认是否具备某功能），严禁硬凑不相关的 query（例如绝不把“用电统计”硬转成查插座开关），必须返回 clarify 用简短自然的中文如实回答；若 catalog 中包含 energyMeters，询问电费余额、日/月用电量、阶梯电价时可返回 topic:"energy" 的 query。
 
 允许的 action 格式：
 - light_power: {"type":"light_power","room"?:string,"target"?:string,"all"?:true,"state":"on"|"off"}

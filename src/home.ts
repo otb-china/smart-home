@@ -1,6 +1,6 @@
 import {createRoute,probeConnection} from './haRoute'
 import {clearVacuumMapCache} from './vacuumMap'
-import {clearPreferences,connectPreferences,preloadCachedPreferences,refreshPreferences,accountName,preferenceWarning,extras,savedVacuumMaps,savePreference} from './preferences'
+import {clearPreferences,connectPreferences,preloadCachedPreferences,refreshPreferences,accountName,preferenceWarning,extras,savedVacuumMaps,savedMeterAliases,savePreference} from './preferences'
 export {extras,savedVacuumMaps,saveVacuumMap,vacuumPrefsReady,type VacuumRoomMeta} from './preferences'
 import {home, hubAddress, selectHub} from './hub'
 import {createLightCommands} from './lightCommands'
@@ -11,7 +11,7 @@ interface Device { entry_type?:string; manufacturer?:string; id:string; name:str
 interface Entity { name?:string; original_name?:string; entity_id:string; platform:string; device_id:string; area_id?:string; disabled_by?:string }
 interface Area { area_id:string; name:string }
 const brands:Record<string,string> = { xiaomi_home:'米家', haier:'海尔智家', ecovacs:'科沃斯' }
-const services = new Set(['sun','backup','google_translate','met','hassio','radio_browser','shopping_list'])
+const services = new Set(['sun','backup','google_translate','met','hassio','radio_browser','shopping_list','impc_energy'])
 const devices = ref<Device[]>([])
 const entities = ref<Entity[]>([])
 const areas = ref<Area[]>([])
@@ -26,6 +26,315 @@ const weatherLabels:Record<string,string> = {
 const sunTime = new Intl.DateTimeFormat('zh-CN',{hour:'2-digit',minute:'2-digit',hour12:false})
 const weatherIds = computed(()=>entities.value.filter(e=>e.platform==='met' && !e.disabled_by &&
   e.entity_id.startsWith('weather.')).map(e=>e.entity_id))
+
+const impcEnergyIds = computed(()=>{
+  const disabled = new Set(entities.value.filter(e=>!!e.disabled_by).map(e=>e.entity_id))
+  const ids = new Set<string>()
+  for (const e of entities.value) {
+    if (!e.disabled_by && (e.platform==='impc_energy' || e.entity_id.startsWith('sensor.impc_energy_'))) {
+      ids.add(e.entity_id)
+    }
+  }
+  for (const id of Object.keys(states.value)) {
+    if (id.startsWith('sensor.impc_energy_') && !disabled.has(id)) ids.add(id)
+  }
+  return [...ids]
+})
+
+export interface ElectricityDailyPoint {
+  date: string
+  kwh: number
+}
+
+export interface ElectricityMonthlyPoint {
+  month: string
+  label: string
+  kwh?: number
+  bill?: number
+}
+
+export interface ElectricityTierItem {
+  label: string
+  price?: number
+  kwh?: number
+  bill?: number
+}
+
+export interface ElectricityTierInfo {
+  queryMonth?: string
+  queryMonthLabel?: string
+  currentTier?: string
+  currentPrice?: number
+  totalConsumption?: number
+  totalBill?: number
+  tierSpreadBill?: number
+  priceName?: string
+  tiers: ElectricityTierItem[]
+}
+
+export interface ElectricityAccount {
+  id: string
+  name: string
+  shortName: string
+  defaultShortName: string
+  hasCustomAlias: boolean
+  balance?: number
+  balanceNote?: string
+  lastQuery?: string
+  latestDay?: ElectricityDailyPoint
+  daily: ElectricityDailyPoint[]
+  recent7Kwh?: number
+  monthDailyKwh?: number
+  monthDailyLabel?: string
+  monthDailyDays?: number
+  currentBill?: number
+  currentPeriodKwh?: number
+  monthly: ElectricityMonthlyPoint[]
+  tier?: ElectricityTierInfo
+  priceName?: string
+  lowBalance: boolean
+  entityIds: string[]
+}
+
+function toFiniteNumber(v: unknown): number | undefined {
+  if (typeof v === 'number') return Number.isFinite(v) ? v : undefined
+  if (typeof v === 'string') {
+    const s = v.trim()
+    if (!s || /^(unknown|unavailable|none|null)$/i.test(s)) return undefined
+    const n = Number(s)
+    return Number.isFinite(n) ? n : undefined
+  }
+  return undefined
+}
+
+function formatYearMonthZh(raw?: string): string | undefined {
+  if (!raw) return undefined
+  const m = raw.trim().match(/^(20\d{2})[-/]?(\d{2})$/)
+  if (!m) return raw.trim()
+  return `${m[1]}年${Number(m[2])}月`
+}
+
+function formatMeterShortName(raw: string, fallbackKey: string): string {
+  let s = raw
+    .replace(/^(?:内蒙电网[：:]|内蒙古电力[：:]|电费余额_|每日电量_|历史电费_|阶梯电费_)/, '')
+    .trim()
+  if (!s) return `电表 ${fallbackKey.slice(-4)}`
+  const beforeUnit = s.replace(/\*?号楼.*$/, '').replace(/\*+\d*-\d*\*+$/, '').trim()
+  if (beforeUnit.length >= 2) s = beforeUnit
+  if (s.length > 6) {
+    const withoutCity = s.replace(/^(?:内蒙古自治区|内蒙古|呼和浩特市?|包头市?|鄂尔多斯市?|乌海市?|赤峰市?|通辽市?|呼伦贝尔市?|巴彦淖尔市?|乌兰察布市?)/, '').trim()
+    if (withoutCity.length >= 2) s = withoutCity
+  }
+  return s || `电表 ${fallbackKey.slice(-4)}`
+}
+
+export const electricityAccounts = computed<ElectricityAccount[]>(() => {
+  const ids = impcEnergyIds.value
+  if (!ids.length) return []
+
+  const regMap = new Map(entities.value.map(e => [e.entity_id, e]))
+  type Bucket = {
+    key: string
+    name: string
+    balance?: HassEntity
+    daily?: HassEntity
+    history?: HassEntity
+    tier?: HassEntity
+    entityIds: string[]
+  }
+  const buckets = new Map<string, Bucket>()
+
+  for (const id of ids) {
+    const st = states.value[id]
+    const reg = regMap.get(id)
+    const attrs = (st?.attributes ?? {}) as Record<string, unknown>
+    const friendly = typeof attrs.friendly_name === 'string' ? attrs.friendly_name.trim() : ''
+    const regName = (reg?.name || reg?.original_name || '').trim()
+    const displayName = friendly || regName
+
+    const idMatch = id.match(/^sensor\.impc_energy_(.+?)_(balance|daily_consumption|history|tier_bill)$/)
+    const accNum = attrs.account_number !== undefined && attrs.account_number !== null ? String(attrs.account_number).trim() : ''
+    const suffixName = displayName.includes('_') ? displayName.slice(displayName.indexOf('_') + 1).trim() : ''
+    const accName = typeof attrs.account_name === 'string' && attrs.account_name.trim() ? attrs.account_name.trim() : suffixName
+
+    const key = accNum || idMatch?.[1] || accName || id
+    let kind: 'balance' | 'daily' | 'history' | 'tier' | null = null
+    if (idMatch) {
+      kind = idMatch[2] === 'balance' ? 'balance'
+        : idMatch[2] === 'daily_consumption' ? 'daily'
+          : idMatch[2] === 'history' ? 'history'
+            : 'tier'
+    } else if (/电费余额|余额/.test(displayName)) kind = 'balance'
+    else if (/每日电量|日用电/.test(displayName)) kind = 'daily'
+    else if (/历史电费|历史/.test(displayName)) kind = 'history'
+    else if (/阶梯电费|阶梯/.test(displayName)) kind = 'tier'
+
+    if (!kind) continue
+    let b = buckets.get(key)
+    if (!b) {
+      b = {key, name: accName, entityIds: []}
+      buckets.set(key, b)
+    }
+    if (accName && (!b.name || accName.length > b.name.length)) b.name = accName
+    b.entityIds.push(id)
+    if (st) b[kind] = st
+  }
+
+  const accounts: ElectricityAccount[] = []
+  for (const b of buckets.values()) {
+    const balAttrs = (b.balance?.attributes ?? {}) as Record<string, unknown>
+    const balance = toFiniteNumber(b.balance?.state)
+    const balanceNote = typeof balAttrs.desc === 'string' ? balAttrs.desc.trim() : undefined
+    let lastQuery = typeof balAttrs.last_query === 'string' ? balAttrs.last_query.trim() : undefined
+
+    const daily: ElectricityDailyPoint[] = []
+    if (b.daily) {
+      const dAttrs = (b.daily.attributes ?? {}) as Record<string, unknown>
+      if (!lastQuery && typeof dAttrs.last_query === 'string') lastQuery = dAttrs.last_query.trim()
+      for (const [k, v] of Object.entries(dAttrs)) {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(k)) continue
+        const n = toFiniteNumber(v)
+        if (n !== undefined) daily.push({date: k, kwh: Number(n.toFixed(2))})
+      }
+      daily.sort((x, y) => y.date.localeCompare(x.date))
+    }
+    const dailyFallback = toFiniteNumber(b.daily?.state)
+    const latestDay = daily[0] ?? (dailyFallback !== undefined ? {date: '', kwh: Number(dailyFallback.toFixed(2))} : undefined)
+    const recent7 = daily.slice(0, 7)
+    const recent7Kwh = recent7.length >= 2
+      ? Number(recent7.reduce((sum, p) => sum + p.kwh, 0).toFixed(2))
+      : undefined
+
+    let monthDailyKwh: number | undefined
+    let monthDailyLabel: string | undefined
+    let monthDailyDays: number | undefined
+    if (daily.length) {
+      const targetYm = daily[0]!.date.slice(0, 7)
+      const sameMonth = daily.filter(p => p.date.startsWith(targetYm))
+      if (sameMonth.length) {
+        monthDailyKwh = Number(sameMonth.reduce((sum, p) => sum + p.kwh, 0).toFixed(2))
+        monthDailyLabel = `${Number(targetYm.slice(5, 7))}月`
+        monthDailyDays = sameMonth.length
+      }
+    }
+
+    let currentBill: number | undefined
+    let currentPeriodKwh: number | undefined
+    const monthly: ElectricityMonthlyPoint[] = []
+    if (b.history) {
+      const hAttrs = (b.history.attributes ?? {}) as Record<string, unknown>
+      if (!lastQuery && typeof hAttrs.last_query === 'string') lastQuery = hAttrs.last_query.trim()
+      const cur = hAttrs.current
+      if (cur && typeof cur === 'object' && !Array.isArray(cur)) {
+        const curObj = cur as Record<string, unknown>
+        currentBill = toFiniteNumber(curObj.bill ?? curObj.cost ?? curObj.fee)
+        currentPeriodKwh = toFiniteNumber(curObj.consumption ?? curObj.kwh ?? curObj.electricity)
+      }
+      const histUnit = String(hAttrs.unit_of_measurement ?? '')
+      for (const [k, v] of Object.entries(hAttrs)) {
+        const ym = k.match(/^(20\d{2})[-/]?(\d{2})$/)
+        if (!ym) continue
+        const month = `${ym[1]}${ym[2]}`
+        const label = `${ym[1]}年${Number(ym[2])}月`
+        if (v && typeof v === 'object' && !Array.isArray(v)) {
+          const obj = v as Record<string, unknown>
+          const kwh = toFiniteNumber(obj.consumption ?? obj.kwh ?? obj.electricity ?? obj.power)
+          const bill = toFiniteNumber(obj.bill ?? obj.cost ?? obj.fee ?? obj.money ?? obj.amount)
+          if (kwh !== undefined || bill !== undefined) {
+            monthly.push({month, label, kwh, bill})
+          }
+        } else {
+          const num = toFiniteNumber(v)
+          if (num !== undefined) {
+            monthly.push(histUnit.includes('元') ? {month, label, bill: num} : {month, label, kwh: num})
+          }
+        }
+      }
+      monthly.sort((x, y) => y.month.localeCompare(x.month))
+    }
+
+    let tier: ElectricityTierInfo | undefined
+    let meterPriceName: string | undefined
+    if (b.tier) {
+      const tAttrs = (b.tier.attributes ?? {}) as Record<string, unknown>
+      if (!lastQuery && typeof tAttrs.last_query === 'string') lastQuery = tAttrs.last_query.trim()
+      const queryMonth = tAttrs.query_month !== undefined && tAttrs.query_month !== null ? String(tAttrs.query_month).trim() : undefined
+      const currentTier = tAttrs.current_tier !== undefined && tAttrs.current_tier !== null ? String(tAttrs.current_tier).trim() : undefined
+      const currentPrice = toFiniteNumber(tAttrs.current_price)
+      const totalConsumption = toFiniteNumber(tAttrs.total_consumption)
+      const totalBill = toFiniteNumber(tAttrs.total_bill) ?? toFiniteNumber(b.tier.state)
+      const tierSpreadBill = toFiniteNumber(tAttrs.tier_spread_bill)
+      const priceName = typeof tAttrs.price_name === 'string' && tAttrs.price_name.trim() ? tAttrs.price_name.trim() : undefined
+      meterPriceName = priceName
+      const tiers: ElectricityTierItem[] = []
+      if (Array.isArray(tAttrs.tiers)) {
+        for (const item of tAttrs.tiers) {
+          if (!item || typeof item !== 'object') continue
+          const obj = item as Record<string, unknown>
+          const rawTierNum = toFiniteNumber(obj.tier ?? obj.level)
+          const price = toFiniteNumber(obj.price ?? obj.unit_price)
+          const kwh = toFiniteNumber(obj.consumption ?? obj.kwh ?? obj.electricity)
+          const bill = toFiniteNumber(obj.bill ?? obj.cost ?? obj.fee)
+          if (rawTierNum === 0 && (price ?? 0) <= 0 && (kwh ?? 0) <= 0 && (bill ?? 0) <= 0) continue
+          const tierLabel = typeof obj.name === 'string' && obj.name.trim() ? obj.name.trim()
+            : obj.tier !== undefined ? `第 ${obj.tier} 档`
+              : obj.level !== undefined ? `第 ${obj.level} 档` : ''
+          if (tierLabel || price !== undefined || kwh !== undefined || bill !== undefined) {
+            tiers.push({label: tierLabel || `第 ${tiers.length + 1} 档`, price, kwh, bill})
+          }
+        }
+      }
+      const hasRealTierData =
+        (currentPrice ?? 0) > 0 ||
+        (totalConsumption ?? 0) > 0 ||
+        (totalBill ?? 0) > 0 ||
+        tiers.some(t => (t.price ?? 0) > 0 || (t.kwh ?? 0) > 0 || (t.bill ?? 0) > 0)
+      if (hasRealTierData) {
+        tier = {
+          queryMonth,
+          queryMonthLabel: formatYearMonthZh(queryMonth),
+          currentTier,
+          currentPrice,
+          totalConsumption,
+          totalBill,
+          tierSpreadBill,
+          priceName,
+          tiers
+        }
+      }
+    }
+
+    const rawName = b.name || `电表 ${b.key.slice(-4)}`
+    const accountId = `impc:${b.key}`
+    const defaultShortName = formatMeterShortName(rawName, b.key)
+    const customAlias = savedMeterAliases.value[accountId]?.trim()
+    accounts.push({
+      id: accountId,
+      name: rawName,
+      shortName: customAlias || defaultShortName,
+      defaultShortName,
+      hasCustomAlias: !!customAlias,
+      balance,
+      balanceNote,
+      lastQuery,
+      latestDay,
+      daily,
+      recent7Kwh,
+      monthDailyKwh,
+      monthDailyLabel,
+      monthDailyDays,
+      currentBill,
+      currentPeriodKwh,
+      monthly,
+      tier,
+      priceName: meterPriceName,
+      lowBalance: balance !== undefined && balance < 50,
+      entityIds: b.entityIds
+    })
+  }
+
+  return accounts
+})
 
 export interface HaScene { id: string, name: string }
 export const haScenes = computed<HaScene[]>(()=>{
@@ -1124,7 +1433,7 @@ function applyCompressedDiff(cur: HassEntity, diff: CompressedDiff): HassEntity 
 // avoiding waiting for 1,300+ diagnostic/event entities over slow remote tunnels.
 function priorityEntityIds(): string[] {
   if (!registryLoaded.value || entities.value.length <= 220) return []
-  const ids = new Set<string>(['sun.sun', 'sensor.qiguang_miot_link', ...weatherIds.value])
+  const ids = new Set<string>(['sun.sun', 'sensor.qiguang_miot_link', ...weatherIds.value, ...impcEnergyIds.value])
   for (const e of entities.value) {
     if (!e.disabled_by && e.entity_id.startsWith('scene.')) ids.add(e.entity_id)
   }

@@ -110,8 +110,8 @@ onBeforeUnmount(()=>window.clearTimeout(hintTimer))
   line-height: 1;
   padding: 5px 6px 5px 10px;
   border-radius: var(--radius-pill);
-  background: rgba(255, 255, 255, 0.86);
-  box-shadow: 0 0 0 1px rgba(18, 42, 46, 0.055), 0 1px 4px rgba(18, 42, 46, 0.03);
+  background: rgba(255, 255, 255, 0.88);
+  box-shadow: inset 0 0 0 1px rgba(18, 42, 46, 0.05), 0 1px 4px rgba(18, 42, 46, 0.03);
   color: var(--ink-secondary);
   white-space: nowrap;
 }
@@ -141,14 +141,20 @@ onBeforeUnmount(()=>window.clearTimeout(hintTimer))
   background: currentColor;
 }
 
-.online,
-.gateway {
-  color: var(--teal-700);
+.online {
+  color: var(--ok-text);
   background: rgba(255, 255, 255, 0.88);
 }
-.online .dot,
-.gateway .dot {
+.online .dot {
   box-shadow: 0 0 0 2px rgba(25, 94, 90, 0.14);
+}
+
+.gateway {
+  color: var(--local-text);
+  background: rgba(255, 255, 255, 0.88);
+}
+.gateway .dot {
+  box-shadow: 0 0 0 2px rgba(44, 98, 150, 0.15);
 }
 
 .warn {

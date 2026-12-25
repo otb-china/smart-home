@@ -6,7 +6,7 @@ import type {Group,Source} from './rooms'
 export type Size='wide'|'square'|'mini'
 export type VacuumRoomMeta={x?:number,y?:number,name?:string,poly?:number[],ar?:number}
 export type VacuumMaps=Record<string,Record<string,VacuumRoomMeta>>
-type Layout={sizes:Record<string,Size>,order:string[],homeSizes?:Record<string,Size>,homeOrder?:string[],hidden?:string[],pinned?:string[],voiceOrb?:boolean}
+type Layout={sizes:Record<string,Size>,order:string[],homeSizes?:Record<string,Size>,homeOrder?:string[],hidden?:string[],pinned?:string[],voiceOrb?:boolean,meterAliases?:Record<string,string>}
 type Lamps={sizes:Record<string,Size>,order:string[],rooms:Record<string,string>,custom:Record<string,string>}
 type Values={cards:Layout,lamps:Lamps,rooms:Group[]|null,platforms:string[],vacuum:VacuumMaps}
 type Section=keyof Values
@@ -23,6 +23,7 @@ const values=ref<Values>(defaults())
 export const savedRooms=computed(()=>values.value.rooms)
 export const extras=computed(()=>values.value.platforms)
 export const savedVacuumMaps=computed(()=>values.value.vacuum)
+export const savedMeterAliases=computed<Record<string,string>>(()=>values.value.cards.meterAliases ?? {})
 export const syncLabel=ref('等待连接')
 export const vacuumPrefsReady=ref(false)
 const syncWarning=ref('')
@@ -56,13 +57,15 @@ function valid(k:Section,data:unknown):boolean{
   const id=(s:unknown)=>typeof s==='string' && !!s && (k==='cards'||s.startsWith('light.')||s.startsWith('switch.'))
   const validSizes=(obj:unknown)=>record(obj) && Object.entries(obj as Record<string,unknown>).every(([key,v])=>id(key) && ['wide','square','mini'].includes(v as string))
   const validIds=(arr:unknown)=>Array.isArray(arr) && arr.every(id)
+  const validAliases=(obj:unknown)=>record(obj) && Object.entries(obj as Record<string,unknown>).every(([key,v])=>typeof key==='string' && !!key && typeof v==='string' && v.length<=24)
   return validIds(d.order) && validSizes(d.sizes) &&
     (k==='cards'
       ? ((d.homeSizes===undefined || validSizes(d.homeSizes)) &&
          (d.homeOrder===undefined || validIds(d.homeOrder)) &&
          (d.hidden===undefined || validIds(d.hidden)) &&
          (d.pinned===undefined || validIds(d.pinned)) &&
-         (d.voiceOrb===undefined || typeof d.voiceOrb==='boolean'))
+         (d.voiceOrb===undefined || typeof d.voiceOrb==='boolean') &&
+         (d.meterAliases===undefined || validAliases(d.meterAliases)))
       : (record(d.rooms) && record(d.custom) &&
         Object.entries(d.rooms).every(([key,v])=>id(key) && typeof v==='string') &&
         Object.entries(d.custom).every(([key,v])=>key.startsWith('custom:') && typeof v==='string')))
@@ -372,5 +375,18 @@ export function saveVacuumMap(mapKey:string, rooms:Record<string,VacuumRoomMeta>
   if(Object.keys(rooms).length) next[mapKey]=rooms
   else delete next[mapKey]
   savePreference('vacuum',next)
+  return true
+}
+
+export function saveMeterAlias(meterId:string, alias:string){
+  if(!session || !meterId) return false
+  const clean=alias.trim().slice(0,24)
+  const next=JSON.parse(JSON.stringify(values.value.cards)) as Layout
+  const aliases={...(next.meterAliases ?? {})}
+  if(clean) aliases[meterId]=clean
+  else delete aliases[meterId]
+  if(Object.keys(aliases).length) next.meterAliases=aliases
+  else delete next.meterAliases
+  if(JSON.stringify(next)!==JSON.stringify(values.value.cards)) savePreference('cards',next)
   return true
 }

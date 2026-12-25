@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import {computed} from 'vue'
-import {ChevronLeft,Thermometer} from 'lucide-vue-next'
+import {ChevronLeft,Thermometer,Zap} from 'lucide-vue-next'
 import DeviceGlyph from './DeviceGlyph.vue'
 
 export interface AggregateOption {
   id:string
   name:string
-  kind:'env'|'lighting'|'switches'|'presence'|'plugs'
+  kind:'env'|'lighting'|'switches'|'presence'|'plugs'|'energy'
   count:number
   unit:string
   subtitle?:string
@@ -54,6 +54,7 @@ const hiddenCount=computed(()=>props.aggregates.filter(a=>!a.visible).length)
       >
         <span class="item-icon" :class="[agg.kind,{off:!agg.visible}]" aria-hidden="true">
           <Thermometer v-if="agg.kind==='env'" :size="19" :stroke-width="2" class="env-svg"/>
+          <Zap v-else-if="agg.kind==='energy'" :size="18" :stroke-width="2.1" class="env-svg"/>
           <svg v-else-if="agg.kind==='lighting'" viewBox="0 0 40 40" fill="none" class="agg-svg">
             <path d="M20 5v5" stroke="#6f6659" stroke-width="1.8" stroke-linecap="round"/>
             <path d="M9 26.5C9 18.5 13.8 11.5 20 11.5s11 7 11 15H9Z" fill="#40484d"/>
@@ -174,7 +175,8 @@ const hiddenCount=computed(()=>props.aggregates.filter(a=>!a.visible).length)
   flex: none;
 }
 
-.item-icon.env {
+.item-icon.env,
+.item-icon.energy {
   background: linear-gradient(145deg, #edf7f5, #d8eee9);
   color: var(--teal-700);
 }

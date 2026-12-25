@@ -1,5 +1,5 @@
 import {
-  status, conditions, fetchWeatherForecast, haScenes, activateScene, toggleRoomLights, adjustLight, lampDisplayName,
+  status, conditions, electricityAccounts, fetchWeatherForecast, haScenes, activateScene, toggleRoomLights, adjustLight, lampDisplayName,
   setWallGroupPower, setPlugPower, runVacuum, cleanVacuumRooms, resolveVacuumRooms,
   pressButton as rawPressButton, toggle as rawToggle,
   setNumberValue as rawSetNumberValue, controlClimate as rawControlClimate,
@@ -151,7 +151,7 @@ function normalize(raw: string) {
   return normalizeSpokenNumbers(normalizeHomophones(cleaned))
 }
 
-const explicitTargetRe = /(门锁|智能锁|开门|开锁|解锁|报警|天气|日出|日落|室外温度|有人|无人|人在|天然气|燃气|煤气|温湿度|扫地|机器人|地宝|小科|浴霸|热水器|水壶|烧水|电饭锅|电饭煲|煮饭|煮粥|洗衣机|干衣机|油烟机|烟机|冰箱|空调|净化器|空气质量|风扇|加湿器|窗帘|晾衣架|音箱|小爱|电视|插座|墙壁开关|面板开关|开关|场景|全屋|全部|所有)/
+const explicitTargetRe = /(门锁|智能锁|开门|开锁|解锁|报警|天气|日出|日落|室外温度|电费|用电|电表|阶梯电价|几度电|有人|无人|人在|天然气|燃气|煤气|温湿度|扫地|机器人|地宝|小科|浴霸|热水器|水壶|烧水|电饭锅|电饭煲|煮饭|煮粥|洗衣机|干衣机|油烟机|烟机|冰箱|空调|净化器|空气质量|风扇|加湿器|窗帘|晾衣架|音箱|小爱|电视|插座|墙壁开关|面板开关|开关|场景|全屋|全部|所有)/
 
 function expandWithContext(
   text: string,
@@ -477,7 +477,16 @@ async function handleWeatherQuery(text: string): Promise<LocalVoiceReply> {
   return {text: `当前天气：${conditions.value.join(' · ')}。`, tone: 'info'}
 }
 
-function handleEnergyQuery(viewCards: readonly VoiceCard[]): LocalVoiceReply {
+function fmtEnergyNum(n: number): string {
+  return Number.isInteger(n) ? String(n) : n.toFixed(2).replace(/0$/, '')
+}
+
+function fmtIsoDateZh(iso: string): string {
+  const m = iso.match(/^\d{4}-(\d{2})-(\d{2})$/)
+  return m ? `${Number(m[1])}月${Number(m[2])}日` : iso
+}
+
+function handleEnergyQuery(text: string, viewCards: readonly VoiceCard[]): LocalVoiceReply {
   const plugCards = viewCards.filter(c => c.isPlug)
   let totalW = 0
   const drawing: string[] = []
@@ -494,6 +503,117 @@ function handleEnergyQuery(viewCards: readonly VoiceCard[]): LocalVoiceReply {
     powerSensors++
     totalW += val
     if (val >= 1) drawing.push(`${c.name} ${val.toFixed(1)}W`)
+  }
+
+  const meters = electricityAccounts.value
+  const askPowerOnly = /(实时功率|电功率|功耗|多少瓦|几瓦)/.test(text) && !/(电费|余额|多少度|几度|阶梯|账单)/.test(text)
+
+  if (meters.length && !askPowerOnly) {
+    const specific = meters.filter(m => {
+      const cleanShort = m.shortName.replace(/\*/g, '').trim()
+      const cleanDef = m.defaultShortName.replace(/\*/g, '').trim()
+      const tokens = new Set<string>(
+        [cleanShort, cleanShort.replace(/^碧桂园/, ''), cleanDef, cleanDef.replace(/^碧桂园/, '')]
+          .filter(s => s.length >= 2)
+      )
+      for (const kw of ['充电桩', '车位', '车库', '住宅', '家里', '家用']) {
+        if (cleanShort.includes(kw)) tokens.add(kw)
+      }
+      return Array.from(tokens).some(tok => text.includes(tok)) || (cleanShort.length === 1 && text.includes(m.shortName))
+    })
+    const targets = specific.length ? specific : meters
+    const askBalance = /(余额|还剩|剩多少|多少钱|欠费)/.test(text)
+    const askTier = /(阶梯|电价|第几档|几档|单价)/.test(text)
+    const askDaily = /(昨天|昨日|前天|最近|每天|每日|日用电|一天|几度|多少度)/.test(text) && !/(上月|上个月|本月|这个月|月度|账单)/.test(text)
+    const askMonth = /(上月|上个月|本月|这个月|月度|历史|账单)/.test(text)
+
+    const lines: string[] = []
+    for (const m of targets) {
+      const prefix = targets.length > 1 ? `${m.shortName}` : `${m.shortName}`
+      if (askTier) {
+        if (m.tier) {
+          const t = m.tier
+          const bits = [
+            t.queryMonthLabel ? `${t.queryMonthLabel}` : '',
+            t.currentTier ? (/^\d+$/.test(t.currentTier) ? `第 ${t.currentTier} 档` : t.currentTier) : '',
+            t.currentPrice !== undefined ? `电价 ${t.currentPrice} 元每度` : '',
+            t.totalConsumption !== undefined ? `电量 ${fmtEnergyNum(t.totalConsumption)} 度` : '',
+            t.totalBill !== undefined ? `电费 ${fmtEnergyNum(t.totalBill)} 元` : ''
+          ].filter(Boolean)
+          lines.push(`${prefix}：${bits.join('，')}`)
+        } else {
+          lines.push(`${prefix}暂无阶梯电费数据`)
+        }
+        continue
+      }
+
+      if (askBalance && !askDaily && !askMonth) {
+        if (m.balance !== undefined) {
+          lines.push(`${prefix}电费余额 ${fmtEnergyNum(m.balance)} 元${m.lowBalance ? '（余额偏低）' : ''}`)
+        } else {
+          lines.push(`${prefix}余额暂不可用`)
+        }
+        continue
+      }
+
+      if (askDaily) {
+        if (m.latestDay) {
+          const dateStr = m.latestDay.date ? fmtIsoDateZh(m.latestDay.date) : '最近一天'
+          const r7 = m.recent7Kwh !== undefined ? `，近7天共 ${fmtEnergyNum(m.recent7Kwh)} 度` : ''
+          lines.push(`${prefix}最近已出数据为 ${dateStr}，用电 ${fmtEnergyNum(m.latestDay.kwh)} 度${r7}`)
+        } else {
+          lines.push(`${prefix}暂无每日用电数据`)
+        }
+        continue
+      }
+
+      if (askMonth) {
+        const bits: string[] = []
+        if (/(本月|这个月)/.test(text) && m.monthDailyKwh !== undefined && m.monthDailyLabel) {
+          bits.push(`${m.monthDailyLabel}已出${m.monthDailyDays ? ` ${m.monthDailyDays} 天` : ''}共 ${fmtEnergyNum(m.monthDailyKwh)} 度`)
+        }
+        if (m.currentBill !== undefined || m.currentPeriodKwh !== undefined) {
+          const parts = [
+            m.currentPeriodKwh !== undefined ? `${fmtEnergyNum(m.currentPeriodKwh)} 度` : '',
+            m.currentBill !== undefined ? `电费 ${fmtEnergyNum(m.currentBill)} 元` : ''
+          ].filter(Boolean)
+          if (parts.length) bits.push(`本期 ${parts.join('，')}`)
+        } else if (m.monthly.length) {
+          const last = m.monthly[0]!
+          const parts = [
+            last.kwh !== undefined ? `${fmtEnergyNum(last.kwh)} 度` : '',
+            last.bill !== undefined ? `电费 ${fmtEnergyNum(last.bill)} 元` : ''
+          ].filter(Boolean)
+          if (parts.length) bits.push(`${last.label} ${parts.join('，')}`)
+        } else if (m.tier?.totalBill !== undefined) {
+          bits.push(`${m.tier.queryMonthLabel || '上期'}电费 ${fmtEnergyNum(m.tier.totalBill)} 元`)
+        } else if (m.monthDailyKwh !== undefined && m.monthDailyLabel) {
+          bits.push(`${m.monthDailyLabel}已出共 ${fmtEnergyNum(m.monthDailyKwh)} 度`)
+        }
+        lines.push(bits.length ? `${prefix}：${bits.join('；')}` : `${prefix}暂无月度账单数据`)
+        continue
+      }
+
+      // Full concise summary per meter
+      const bits: string[] = []
+      if (m.balance !== undefined) bits.push(`余额 ${fmtEnergyNum(m.balance)} 元`)
+      if (m.latestDay) {
+        const dateStr = m.latestDay.date ? fmtIsoDateZh(m.latestDay.date) : '最近'
+        bits.push(`${dateStr}用电 ${fmtEnergyNum(m.latestDay.kwh)} 度`)
+      }
+      if (m.monthDailyKwh !== undefined && m.monthDailyLabel) {
+        bits.push(`${m.monthDailyLabel}已出 ${fmtEnergyNum(m.monthDailyKwh)} 度`)
+      } else if (m.tier?.totalBill !== undefined) {
+        bits.push(`${m.tier.queryMonthLabel || '上期'}电费 ${fmtEnergyNum(m.tier.totalBill)} 元`)
+      }
+      lines.push(bits.length ? `${prefix}（${bits.join('，')}）` : `${prefix}数据暂不可用`)
+    }
+
+    const anyWarn = targets.some(m => m.lowBalance)
+    return {
+      text: lines.join('；') + '。',
+      tone: anyWarn && askBalance ? 'warn' : 'info'
+    }
   }
 
   const extraStats: string[] = []
@@ -518,6 +638,15 @@ function handleEnergyQuery(viewCards: readonly VoiceCard[]): LocalVoiceReply {
   }
   available.push(...extraStats)
 
+  if (askPowerOnly && meters.length) {
+    return {
+      text: available.length
+        ? `蒙电e家仅提供按天和月度电费统计，不含全屋实时功率。目前可查：${available.join('，')}。`
+        : '蒙电e家仅提供按天和月度电费统计，暂不含全屋实时功率。',
+      tone: 'info'
+    }
+  }
+
   return {
     text: available.length
       ? `家里暂未接入全屋电表，没有总用电统计。目前可查：${available.join('，')}。`
@@ -531,9 +660,9 @@ function handleEnergyQuery(viewCards: readonly VoiceCard[]): LocalVoiceReply {
     return handleWeatherQuery(text)
   }
 
-  // 1b. Whole-house energy / electricity stats query (honest report of available power/energy sensors)
-  if (/(家庭用电|全屋用电|用电统计|电费|总用电|耗电|电功率|功耗|用了多少电|用电量)/.test(text) && !/(热水器|洗衣机|干衣机|冰箱|插座)/.test(text)) {
-    return handleEnergyQuery(viewCards)
+  // 1b. Whole-house energy / electricity stats query (IMPC Energy meters + smart plug fallback)
+  if (/(家庭用电|全屋用电|用电统计|电费|电表|阶梯电价|总用电|耗电|电功率|功耗|用了多少电|用电量|多少度电|几度电)/.test(text) && !/(热水器|洗衣机|干衣机|冰箱|插座)/.test(text)) {
+    return handleEnergyQuery(text, viewCards)
   }
 
   // 2. Presence sensor queries
@@ -1887,7 +2016,7 @@ async function executeValidatedAiAction(
     lights: r ? `${r}亮着灯吗` : '哪些房间亮着灯',
     presence: r ? `${r}有人吗` : '现在哪有人',
     weather: weatherQuery,
-    energy: '家庭用电统计',
+    energy: action.target ? `${action.target}电费统计` : '家庭用电统计',
     gas: '厨房天然气正常吗',
     climate: '家里温湿度多少',
     vacuum: '小科现在什么状态',

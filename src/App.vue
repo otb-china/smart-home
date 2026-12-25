@@ -34,9 +34,10 @@ import AppliancePanel from './AppliancePanel.vue'
 import VoiceAssistant from './VoiceAssistant.vue'
 import SiriOrb from './SiriOrb.vue'
 import HomeStatusStrip from './HomeStatusStrip.vue'
+import EnergyCard from './EnergyCard.vue'
 import {vSheetDismiss} from './sheetDismiss'
 import {useBackLayer} from './backStack'
-import {useCardLayout,PLUGS_CARD_ID,PRESENCE_CARD_ID,SWITCHES_CARD_ID,LIGHTING_CARD_ID,ENV_CARD_ID,type Size} from './cardLayout'
+import {useCardLayout,PLUGS_CARD_ID,PRESENCE_CARD_ID,SWITCHES_CARD_ID,LIGHTING_CARD_ID,ENV_CARD_ID,ENERGY_CARD_ID,type Size} from './cardLayout'
 import logo from './assets/qiguang.png?inline'
 import {
   PlugZap, Radar, Radio, Combine, LogOut, ChevronRight, Power, ChevronDown,
@@ -47,7 +48,7 @@ import {
   CookingPot, Coffee, AirVent, Blinds, Speaker, Download
 } from 'lucide-vue-next'
 import {securePage,hubAddress} from './hub'
-import {home,cards,conditions,haScenes,activateScene,login,platforms,extras,showPlatform,logout,remember,hasSession,storageWarning,status,registryLoaded,statesLoaded,statesVisible,syncOnReturn,syncError,subscriptionWarning,syncing,manualSync,setPlugPower,toggle,adjustLight,lampDisplayName,notice,busy,exportDevDeviceSnapshot,type LightItem} from './home'
+import {home,cards,conditions,electricityAccounts,haScenes,activateScene,login,platforms,extras,showPlatform,logout,remember,hasSession,storageWarning,status,registryLoaded,statesLoaded,statesVisible,syncOnReturn,syncError,subscriptionWarning,syncing,manualSync,setPlugPower,toggle,adjustLight,lampDisplayName,notice,busy,exportDevDeviceSnapshot,type LightItem} from './home'
 
 const runningSceneId=ref('')
 let scenePulseTimer:number|undefined
@@ -657,12 +658,22 @@ const homeDeviceCards=computed(()=>viewCards.value.filter(c=>!c.isLamp && !c.roc
 const defaultHomeDeviceIds=computed(()=>new Set(homeDeviceCards.value.map(c=>c.id)))
 const shown=computed(()=>room.value ? viewCards.value.filter(c=>room.value===c.roomKey) : homeDeviceCards.value)
 
-const AGGREGATE_IDS=[ENV_CARD_ID,LIGHTING_CARD_ID,SWITCHES_CARD_ID,PRESENCE_CARD_ID,PLUGS_CARD_ID] as const
+const AGGREGATE_IDS=[ENV_CARD_ID,LIGHTING_CARD_ID,SWITCHES_CARD_ID,PRESENCE_CARD_ID,PLUGS_CARD_ID,ENERGY_CARD_ID] as const
 const showEnvStrip=computed(()=>!hiddenHomeIds.value.has(ENV_CARD_ID))
+const showEnergy=computed(()=>!room.value && electricityAccounts.value.length>0 && !hiddenHomeIds.value.has(ENERGY_CARD_ID))
 const envCards=computed(()=>room.value ? viewCards.value.filter(c=>c.roomKey===room.value) : viewCards.value)
 const lampCount=computed(()=>viewCards.value.reduce((total,c)=>total+c.items.filter(i=>i.light).length,0))
 const aggregateOptions=computed<AggregateOption[]>(()=>[
   {id:ENV_CARD_ID,name:'环境状态条',kind:'env',count:1,unit:'',subtitle:'温湿度 · 空气 · 耗材 · 加湿净化',visible:!hiddenHomeIds.value.has(ENV_CARD_ID)},
+  ...(electricityAccounts.value.length ? [{
+    id:ENERGY_CARD_ID,
+    name:'家庭用电',
+    kind:'energy' as const,
+    count:electricityAccounts.value.length,
+    unit:'个电表',
+    subtitle:`内蒙电网 · ${electricityAccounts.value.map(a=>a.shortName).join(' / ')}`,
+    visible:!hiddenHomeIds.value.has(ENERGY_CARD_ID)
+  }] : []),
   {id:LIGHTING_CARD_ID,name:'灯光聚合',kind:'lighting',count:lampCount.value,unit:'盏灯',visible:!hiddenHomeIds.value.has(LIGHTING_CARD_ID)},
   {
     id:SWITCHES_CARD_ID,
@@ -710,6 +721,7 @@ type GridEntry =
   | {kind:'presence', id:string}
   | {kind:'switches', id:string}
   | {kind:'lighting', id:string}
+  | {kind:'energy', id:string}
   | {kind:'lamp', id:string, name:string, item:LightItem, card:(typeof viewCards.value)[number]}
   | {kind:'device', id:string, card:(typeof viewCards.value)[number]}
 
@@ -725,6 +737,7 @@ const homeEntries=computed<GridEntry[]>(()=>{
   if(showSwitches.value) push({kind:'switches',id:SWITCHES_CARD_ID})
   if(showPresence.value) push({kind:'presence',id:PRESENCE_CARD_ID})
   if(showPlugs.value) push({kind:'plugs',id:PLUGS_CARD_ID})
+  if(showEnergy.value) push({kind:'energy',id:ENERGY_CARD_ID})
   for(const card of shown.value){
     if(!room.value && hiddenHomeIds.value.has(card.id)) continue
     if(card.isLamp && !card.isBathHeater){
@@ -1587,6 +1600,24 @@ function choose(event:Event,id:string,current:string) {
             <OverviewCard plugs :id="entry.id" title="智能插座"
               :summary="allPlugs.summary" :active="allPlugs.active" :disabled="allPlugs.disabled" :groups="plugRooms"
               @open="openPlugs" @power="powerPlugs"
+              :card-size="draggingCardId===entry.id && previewCardSize ? previewCardSize : cardSizeOf(entry)"
+              :card-editing="cardEditing"
+              :card-selected="cardSelected.has(entry.id)"
+              @edit="enterCardEdit(entry.id)"
+              @select="toggleSelectCard(entry.id)"
+              @resize="openResizeSheet(entry.id)"
+              @drag="(event,resize,el)=>startCardDrag(event,resize,entry.id,el)"
+            />
+          </div>
+          <div
+            v-else-if="entry.kind==='energy' && !inLights"
+            class="home-slot"
+            :class="[cardSizeOf(entry),{moving:draggingCardId===entry.id}]"
+          >
+            <EnergyCard
+              :accounts="electricityAccounts"
+              :online="statesVisible"
+              :syncing="syncingStates"
               :card-size="draggingCardId===entry.id && previewCardSize ? previewCardSize : cardSizeOf(entry)"
               :card-editing="cardEditing"
               :card-selected="cardSelected.has(entry.id)"
@@ -2930,7 +2961,8 @@ button.setting-row:active:not(:disabled) {
 
 .home-slot > :deep(.overview),
 .home-slot > :deep(.dcard),
-.home-slot > :deep(.lamp) {
+.home-slot > :deep(.lamp),
+.home-slot > :deep(.energy-card) {
   width: 100%;
   height: 100%;
 }

@@ -69,6 +69,7 @@ function submitAddress(){
 const room=ref('')
 const roomsSentinel=ref<HTMLElement>()
 const roomsBar=ref<HTMLElement>()
+const roomsNav=ref<HTMLElement>()
 const roomsStuck=ref(false)
 function updateRoomsStuck(){
   const s=roomsSentinel.value, b=roomsBar.value
@@ -82,6 +83,109 @@ function selectRoom(id:string){
     window.scrollTo({top:Math.max(0,roomsSentinel.value.offsetTop - safeTop),behavior:'smooth'})
   }
 }
+
+/* Horizontal swipe gesture to switch rooms on home tab */
+const swipeOffset=ref(0)
+const swipingRoom=ref(false)
+const roomSlideAnim=ref<''|'from-right'|'from-left'>('')
+let roomSlideTimer:number|undefined
+let roomSwipe:{startX:number,startY:number,startTime:number,lastDx:number,lock:''|'x'|'y'}|null=null
+
+function triggerRoomSlide(dir:'from-right'|'from-left'){
+  window.clearTimeout(roomSlideTimer)
+  roomSlideAnim.value=''
+  requestAnimationFrame(()=>{
+    roomSlideAnim.value=dir
+    roomSlideTimer=window.setTimeout(()=>{roomSlideAnim.value=''},220)
+  })
+}
+
+function canSwipeRoom(){
+  return tab.value==='home' && !inLights.value && !inSwitches.value && !inPresence.value &&
+    !inPlugs.value && !inVoice.value && !detailCard.value && !cardEditing.value &&
+    !draggingCardId.value && rooms.value.size>1
+}
+
+function hasHorizontalScroller(target:EventTarget|null, boundary:HTMLElement|null){
+  if(!(target instanceof Element)) return false
+  if(target.closest('input,select,textarea,.slider-box,.rooms-nav,.room-strip,.chips,[data-no-room-swipe]')) return true
+  let el:Element|null=target
+  while(el && el!==boundary){
+    if(el instanceof HTMLElement && el.scrollWidth>el.clientWidth+2){
+      const ox=window.getComputedStyle(el).overflowX
+      if(ox==='auto' || ox==='scroll') return true
+    }
+    el=el.parentElement
+  }
+  return false
+}
+
+function onHomeTouchStart(e:TouchEvent){
+  if(e.touches.length!==1 || !canSwipeRoom()){ roomSwipe=null; return }
+  const touch=e.touches[0]!
+  // Leave edge zones free for HarmonyOS / iOS system back swipe
+  if(touch.clientX<22 || touch.clientX>window.innerWidth-22){ roomSwipe=null; return }
+  if(hasHorizontalScroller(e.target, e.currentTarget as HTMLElement|null)){ roomSwipe=null; return }
+  roomSwipe={startX:touch.clientX, startY:touch.clientY, startTime:performance.now(), lastDx:0, lock:''}
+}
+
+function onHomeTouchMove(e:TouchEvent){
+  if(!roomSwipe || e.touches.length!==1){ onHomeTouchEnd(true); return }
+  if(!canSwipeRoom()){ onHomeTouchEnd(true); return }
+  const touch=e.touches[0]!
+  const dx=touch.clientX-roomSwipe.startX
+  const dy=touch.clientY-roomSwipe.startY
+  if(!roomSwipe.lock){
+    if(Math.hypot(dx,dy)<10) return
+    if(Math.abs(dx)>Math.abs(dy)*1.35){
+      roomSwipe.lock='x'
+      swipingRoom.value=true
+    }else{
+      roomSwipe.lock='y'
+      return
+    }
+  }
+  if(roomSwipe.lock!=='x') return
+  roomSwipe.lastDx=dx
+  const keys=[...rooms.value.keys()]
+  const idx=keys.indexOf(room.value)
+  const atBoundary=(idx<=0 && dx>0) || (idx>=keys.length-1 && dx<0)
+  swipeOffset.value=atBoundary
+    ? Math.max(-26, Math.min(26, dx*0.16))
+    : Math.max(-88, Math.min(88, dx*0.4))
+  if(e.cancelable) e.preventDefault()
+}
+
+function onHomeTouchEnd(cancelled=false){
+  const s=roomSwipe
+  roomSwipe=null
+  swipingRoom.value=false
+  if(s && s.lock==='x' && !cancelled && canSwipeRoom()){
+    const elapsed=Math.max(1, performance.now()-s.startTime)
+    const velocity=Math.abs(s.lastDx)/elapsed
+    if(Math.abs(s.lastDx)>=52 || (Math.abs(s.lastDx)>=28 && velocity>=0.35)){
+      const dir=s.lastDx<0 ? 1 : -1
+      const keys=[...rooms.value.keys()]
+      const idx=keys.indexOf(room.value)
+      const next=keys[idx+dir]
+      if(next!==undefined){
+        swipeOffset.value=0
+        triggerRoomSlide(dir>0 ? 'from-right' : 'from-left')
+        selectRoom(next)
+        return
+      }
+    }
+  }
+  swipeOffset.value=0
+}
+
+const roomStageStyle=computed(()=>{
+  if(!swipeOffset.value || inLights.value) return undefined
+  return {
+    transform:`translate3d(${swipeOffset.value.toFixed(1)}px, 0, 0)`,
+    opacity:String(Math.max(0.76, 1-Math.abs(swipeOffset.value)/360))
+  }
+})
 const managing=ref(false)
 const managingDisplay=ref(false)
 const inVoice=ref(false)
@@ -652,6 +756,7 @@ onMounted(()=>{
   window.addEventListener('keydown',onEscape)
 })
 onBeforeUnmount(()=>{
+  window.clearTimeout(roomSlideTimer)
   cancelCardDrag()
   window.removeEventListener('scroll',updateRoomsStuck)
   window.removeEventListener('keydown',onEscape)
@@ -661,6 +766,10 @@ watch(room,()=>{
   inPlugs.value=inPresence.value=inSwitches.value=false
   if(cardEditing.value) cancelCardDrag()
   closeDetail()
+  nextTick(()=>{
+    roomsNav.value?.querySelector<HTMLElement>('.room-tab.selected')
+      ?.scrollIntoView({behavior:'smooth', inline:'center', block:'nearest'})
+  })
 })
 
 watch(hasSession, active=>{
@@ -953,11 +1062,18 @@ function choose(event:Event,id:string,current:string) {
     </div>
 
     <!-- Home Dashboard tab -->
-    <div v-show="tab==='home'" class="home-view">
+    <div
+      v-show="tab==='home'"
+      class="home-view"
+      @touchstart.passive="onHomeTouchStart"
+      @touchmove="onHomeTouchMove"
+      @touchend="onHomeTouchEnd(false)"
+      @touchcancel="onHomeTouchEnd(true)"
+    >
       <template v-if="!inLights">
         <div ref="roomsSentinel" class="rooms-sentinel" aria-hidden="true"></div>
         <div ref="roomsBar" class="rooms-sticky" :class="{stuck:roomsStuck,'edit-dim':cardEditing}">
-          <nav class="rooms-nav" aria-label="房间">
+          <nav ref="roomsNav" class="rooms-nav" aria-label="房间">
             <button
               v-for="[id,name] in rooms"
               :key="id"
@@ -968,17 +1084,20 @@ function choose(event:Event,id:string,current:string) {
             >{{name}}</button>
           </nav>
         </div>
+      </template>
 
+      <div class="room-stage" :class="[roomSlideAnim,{swiping:swipingRoom}]" :style="roomStageStyle">
+      <template v-if="!inLights">
         <article v-if="online && !room && conditions.length" class="conditions-card" :class="{'edit-dim':cardEditing}" aria-label="天气及下次日出日落">
           <div v-if="weatherView.temp || weatherView.sky" class="weather-main">
-            <CloudSun :size="16" class="weather-icon" aria-hidden="true"/>
+            <span class="weather-badge" aria-hidden="true"><CloudSun :size="15" class="weather-icon"/></span>
             <strong v-if="weatherView.temp" class="weather-temp">{{weatherView.temp}}</strong>
             <span v-if="weatherView.sky" class="weather-sky">{{weatherView.sky}}</span>
           </div>
           <div v-if="weatherView.sun.length" class="sun-pills">
             <span v-for="s in weatherView.sun" :key="s.label" class="sun-pill" :class="s.kind">
-              <Sunrise v-if="s.kind==='rise'" :size="13" aria-hidden="true"/>
-              <Sunset v-else :size="13" aria-hidden="true"/>
+              <Sunrise v-if="s.kind==='rise'" :size="12.5" aria-hidden="true"/>
+              <Sunset v-else :size="12.5" aria-hidden="true"/>
               <span>{{s.label}} {{s.time}}</span>
             </span>
           </div>
@@ -1142,6 +1261,7 @@ function choose(event:Event,id:string,current:string) {
             />
           </div>
         </template>
+      </div>
       </div>
     </div>
 
@@ -1530,12 +1650,12 @@ function choose(event:Event,id:string,current:string) {
 }
 
 .brand-pinyin {
-  font-size: 10.5px;
-  font-weight: 500;
-  letter-spacing: 0.05em;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
   line-height: 1;
-  color: var(--ink-muted);
-  opacity: 0.76;
+  color: var(--teal-800);
+  opacity: 0.82;
   white-space: nowrap;
 }
 
@@ -2100,6 +2220,39 @@ button.setting-row:hover:not(:disabled),
   background: var(--danger-bg);
 }
 
+/* Home Swipe Area & Directional Transition */
+.home-view {
+  min-height: calc(100dvh - 170px);
+  overflow-x: clip;
+}
+
+.room-stage {
+  transition: transform 200ms var(--ease-out), opacity 180ms ease;
+}
+
+.room-stage.swiping {
+  transition: none;
+  will-change: transform, opacity;
+}
+
+.room-stage.from-right {
+  animation: room-in-right 210ms var(--ease-out);
+}
+
+.room-stage.from-left {
+  animation: room-in-left 210ms var(--ease-out);
+}
+
+@keyframes room-in-right {
+  from { opacity: 0.6; transform: translate3d(28px, 0, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+@keyframes room-in-left {
+  from { opacity: 0.6; transform: translate3d(-28px, 0, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
 /* Rooms Sticky Bar & Underline Tabs */
 .rooms-sentinel {
   height: 1px;
@@ -2202,72 +2355,92 @@ button.setting-row:hover:not(:disabled),
   opacity: 0.7;
 }
 
-/* Weather & Sun Conditions Strip — frameless calm ambient bar */
+/* Weather & Sun Conditions Strip — sunlit frosted ambient pill */
 .conditions-card {
   display: flex;
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 6px 12px;
-  padding: 4px 6px 10px;
-  margin-bottom: 4px;
-  border-radius: 0;
-  background: transparent;
-  box-shadow: none;
+  gap: 6px 10px;
+  padding: 7px 10px 7px 9px;
+  margin-bottom: 10px;
+  border-radius: 16px;
+  background: linear-gradient(110deg, rgba(255, 255, 255, 0.74) 0%, rgba(255, 251, 241, 0.64) 100%);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9), 0 3px 12px rgba(18, 52, 56, 0.04);
 }
 
 .weather-main {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 7px;
   white-space: nowrap;
 }
 
-.weather-icon {
-  color: var(--teal-800);
-  opacity: 0.82;
+.weather-badge {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #fef3d3, #fae0a2);
+  color: #bd7814;
   flex: none;
 }
 
+.weather-icon {
+  display: block;
+}
+
 .weather-temp {
-  font-size: 14.5px;
-  font-weight: 600;
-  letter-spacing: -0.01em;
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
   color: var(--ink-primary);
 }
 
 .weather-sky {
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--ink-secondary);
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--teal-800);
+  opacity: 0.85;
 }
 
 .sun-pills {
   display: inline-flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 10px;
+  gap: 6px;
 }
 
 .sun-pill {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 0;
-  border-radius: 0;
-  font-size: 12px;
-  font-weight: 500;
-  background: transparent;
-  color: var(--ink-secondary);
+  padding: 3px 8px;
+  border-radius: var(--radius-pill);
+  font-size: 11.5px;
+  font-weight: 600;
   white-space: nowrap;
 }
 
+.sun-pill.rise {
+  background: rgba(251, 236, 198, 0.62);
+  color: #9e6714;
+}
+
+.sun-pill.set {
+  background: rgba(246, 224, 208, 0.58);
+  color: #9b5534;
+}
+
 .sun-pill.rise svg {
-  color: #bd7d1f;
+  color: #c78118;
 }
 
 .sun-pill.set svg {
-  color: #b56845;
+  color: #bf643c;
 }
 
 /* Empty state */

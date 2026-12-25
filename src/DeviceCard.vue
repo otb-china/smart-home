@@ -101,6 +101,7 @@ const squareBadge=computed(()=>{
 })
 
 const hasPlugPower=computed(()=>!!(props.card.isPlug && props.card.plug))
+const isLockedSafe=computed(()=>props.card.glyph==='lock' && /已上锁|安全/.test(shortSummary.value))
 
 function togglePlug(){
   if(!props.card.plug?.toggle || props.editing || !!busy.value || status.value!=='已连接') return
@@ -148,14 +149,14 @@ function splitChip(text:string){
       </div>
     </template>
     <template v-else>
-    <span class="glyph-box" :class="{active:card.active}" aria-hidden="true">
+    <span class="glyph-box" :class="[card.glyph, {active:card.active}]" aria-hidden="true">
       <DeviceGlyph :kind="card.glyph" :active="card.active"/>
     </span>
 
     <div class="title-block">
       <b>{{card.name}}</b>
       <small v-if="size==='wide'">{{card.room}} · {{card.brand}}</small>
-      <small v-else>{{card.room}} · {{shortSummary}}</small>
+      <small v-else :class="{guarded:isLockedSafe}">{{card.room}} · {{shortSummary}}</small>
     </div>
 
     </template>
@@ -237,7 +238,8 @@ function splitChip(text:string){
 }
 
 .dcard.active {
-  box-shadow: var(--card-ring), 0 6px 18px rgba(17, 94, 89, 0.085);
+  background: linear-gradient(135deg, rgba(248, 254, 252, 0.95) 0%, rgba(232, 248, 243, 0.9) 100%);
+  box-shadow: inset 0 0 0 1px rgba(25, 134, 120, 0.17), 0 8px 22px rgba(20, 108, 98, 0.09);
 }
 
 .dcard.editing.selected {
@@ -263,8 +265,44 @@ function splitChip(text:string){
   place-items: center;
   width: 40px;
   height: 40px;
+  padding: 3px;
   border-radius: 12px;
-  transition: transform 180ms ease;
+  background: linear-gradient(145deg, #f0f5f6, #e4edf0);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.85);
+  transition: transform 180ms ease, background 200ms ease;
+}
+
+.glyph-box.lock {
+  background: linear-gradient(145deg, #eaf2f4, #dce8ec);
+}
+
+.glyph-box.vacuum,
+.glyph-box.climate,
+.glyph-box.fan,
+.glyph-box.purifier,
+.glyph-box.cover,
+.glyph-box.gateway {
+  background: linear-gradient(145deg, #ecf5f3, #def0ec);
+}
+
+.glyph-box.kettle,
+.glyph-box.cooker,
+.glyph-box.dryer,
+.glyph-box.water_heater,
+.glyph-box.bathheater,
+.glyph-box.hood {
+  background: linear-gradient(145deg, #fbf4e6, #f4e6cc);
+}
+
+.glyph-box.fridge,
+.glyph-box.washer,
+.glyph-box.humidifier {
+  background: linear-gradient(145deg, #ecf4fa, #ddebf6);
+}
+
+.glyph-box.active {
+  background: linear-gradient(145deg, #d4f4eb, #bae8dc);
+  box-shadow: 0 3px 10px rgba(25, 134, 120, 0.14);
 }
 
 .title-block {
@@ -296,6 +334,11 @@ function splitChip(text:string){
   font-size: 12px;
   line-height: 1.35;
   color: var(--ink-muted);
+}
+
+.title-block small.guarded {
+  color: var(--ok-text);
+  font-weight: 500;
 }
 
 /* Square layout: icon top-left, badge top-right, title bottom */
@@ -407,11 +450,17 @@ function splitChip(text:string){
   position: absolute;
   top: 18px;
   right: 16px;
-  width: 7px;
-  height: 7px;
+  width: 8px;
+  height: 8px;
   border-radius: 50%;
   background: var(--teal-500);
-  box-shadow: 0 0 0 3px rgba(29, 161, 139, 0.16);
+  box-shadow: 0 0 0 3px rgba(29, 161, 139, 0.2);
+  animation: dot-pulse 2.2s ease-in-out infinite;
+}
+
+@keyframes dot-pulse {
+  0%, 100% { box-shadow: 0 0 0 3px rgba(29, 161, 139, 0.22); }
+  50% { box-shadow: 0 0 0 6px rgba(29, 161, 139, 0.06); }
 }
 
 .wide-chevron {
@@ -463,7 +512,8 @@ function splitChip(text:string){
 }
 
 .chip.primary {
-  background: rgba(226, 242, 238, 0.88);
+  background: linear-gradient(135deg, #d6f3eb, #e6f7f2);
+  box-shadow: inset 0 0 0 1px rgba(25, 110, 102, 0.14);
 }
 
 .chip.primary strong {

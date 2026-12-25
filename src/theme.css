@@ -89,7 +89,11 @@ body {
   line-height: 1.5;
   color: var(--ink-primary);
   background-color: var(--bg-top);
-  background-image: linear-gradient(180deg, var(--bg-top) 0%, var(--bg-top) 16px, var(--bg-mid) 220px, var(--bg-base) 540px);
+  /* Keep top 0..140px pure --bg-top for seamless status bar blending; add warm sunlit & celadon depth below */
+  background-image:
+    radial-gradient(460px 260px at 88% 420px, rgba(252, 224, 166, 0.28), transparent 72%),
+    radial-gradient(500px 300px at 14% 700px, rgba(154, 222, 210, 0.28), transparent 72%),
+    linear-gradient(180deg, var(--bg-top) 0%, var(--bg-top) 20px, var(--bg-mid) 220px, var(--bg-base) 560px);
   background-attachment: fixed;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;

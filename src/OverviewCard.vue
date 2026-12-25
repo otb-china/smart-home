@@ -78,7 +78,7 @@ onBeforeUnmount(cancelOverviewHold)
     @click="activateOverview"
   >
     <!-- Unified 38x38 icon slot -->
-    <span v-if="plugs || presence" class="fixture-icon" aria-hidden="true">
+    <span v-if="plugs || presence" class="fixture-icon" :class="{well:true, active}" aria-hidden="true">
       <DeviceGlyph :kind="plugs ? 'plug' : 'presence'" :active="active"/>
     </span>
     <span v-else-if="switches" class="plate-icon" :class="{active}" aria-hidden="true">
@@ -86,12 +86,12 @@ onBeforeUnmount(cancelOverviewHold)
       <span class="plate-key"><i/></span>
       <span class="plate-key"><i/></span>
     </span>
-    <span v-else class="fixture-icon" aria-hidden="true">
+    <span v-else class="fixture-icon lighting-well" :class="{active}" aria-hidden="true">
       <svg viewBox="0 0 40 40" fill="none">
-        <path d="M20 5v5" stroke="#5b6166" stroke-width="1.8" stroke-linecap="round"/>
-        <path d="M9 26.5C9 18.5 13.8 11.5 20 11.5s11 7 11 15H9Z" :fill="active ? '#2c3135' : '#3a4045'"/>
-        <ellipse cx="20" cy="27" rx="10.5" ry="2.6" :fill="active ? '#ffcf5c' : '#d8dce0'"/>
-        <ellipse v-if="active" cx="20" cy="29.5" rx="7.5" ry="2.2" fill="#ffe699" opacity="0.7"/>
+        <path d="M20 5v5" stroke="#6f6659" stroke-width="1.8" stroke-linecap="round"/>
+        <path d="M9 26.5C9 18.5 13.8 11.5 20 11.5s11 7 11 15H9Z" :fill="active ? '#3a342c' : '#434b50'"/>
+        <ellipse cx="20" cy="27" rx="10.5" ry="2.6" :fill="active ? '#ffcf5c' : '#f1d391'"/>
+        <ellipse v-if="active" cx="20" cy="29.5" rx="7.5" ry="2.2" fill="#ffe699" opacity="0.78"/>
       </svg>
     </span>
 
@@ -180,7 +180,23 @@ onBeforeUnmount(cancelOverviewHold)
   -webkit-touch-callout: none;
   touch-action: manipulation;
   cursor: pointer;
-  transition: box-shadow 200ms ease, background-color 200ms ease;
+  transition: box-shadow 200ms ease, background 200ms ease;
+}
+
+.overview.lit-any:not(.presence):not(.plugs):not(.switches) {
+  background: linear-gradient(135deg, rgba(255, 253, 245, 0.95) 0%, rgba(255, 244, 218, 0.88) 100%);
+  box-shadow: inset 0 0 0 1px rgba(229, 157, 40, 0.2), 0 8px 22px rgba(205, 138, 28, 0.1);
+}
+
+.overview.presence.lit-any,
+.overview.plugs.lit-any {
+  background: linear-gradient(135deg, rgba(246, 253, 251, 0.95) 0%, rgba(230, 247, 242, 0.9) 100%);
+  box-shadow: inset 0 0 0 1px rgba(25, 134, 120, 0.18), 0 8px 22px rgba(20, 108, 98, 0.09);
+}
+
+.overview.switches.lit-any {
+  background: linear-gradient(135deg, rgba(247, 251, 255, 0.95) 0%, rgba(234, 243, 255, 0.9) 100%);
+  box-shadow: inset 0 0 0 1px rgba(59, 123, 224, 0.18), 0 8px 22px rgba(46, 103, 196, 0.09);
 }
 
 .overview.editing.selected {
@@ -204,7 +220,39 @@ onBeforeUnmount(cancelOverviewHold)
 }
 
 .fixture-icon {
-  display: block;
+  display: grid;
+  place-items: center;
+  border-radius: 12px;
+  padding: 3px;
+  transition: background 200ms ease, box-shadow 200ms ease;
+}
+
+.fixture-icon.lighting-well {
+  background: linear-gradient(145deg, #fdf5e3, #f6e7c6);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.85);
+}
+
+.fixture-icon.lighting-well.active {
+  background: linear-gradient(145deg, #fde8b2, #f8cf73);
+  box-shadow: 0 3px 10px rgba(229, 157, 40, 0.22);
+}
+
+.presence .fixture-icon.well {
+  background: linear-gradient(145deg, #ebf5f3, #dcedea);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.85);
+}
+
+.presence .fixture-icon.well.active {
+  background: linear-gradient(145deg, #d1f2e9, #b5e7db);
+}
+
+.plugs .fixture-icon.well {
+  background: linear-gradient(145deg, #ecf4f9, #dcebf4);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.85);
+}
+
+.plugs .fixture-icon.well.active {
+  background: linear-gradient(145deg, #d2f2ea, #b7e7dc);
 }
 
 .fixture-icon svg {
@@ -403,9 +451,14 @@ small.lit {
   place-items: center;
   border-radius: 50%;
   flex: none;
-  background: #e8eaee;
-  color: #5c6570;
-  transition: background-color 180ms ease, color 180ms ease, transform 140ms var(--ease-out);
+  background: #eceff2;
+  color: #5c6870;
+  transition: background 180ms ease, color 180ms ease, transform 140ms var(--ease-out), box-shadow 180ms ease;
+}
+
+.overview:not(.presence):not(.plugs):not(.switches) .master-bulb:not(.lit) {
+  background: linear-gradient(145deg, #f8f1e2, #f1e5cb);
+  color: #9b722b;
 }
 
 .master-bulb {

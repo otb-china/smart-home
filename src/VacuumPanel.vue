@@ -19,6 +19,7 @@ import {
   type MapRegion, type ParsedVacuumMap
 } from './vacuumMap'
 import {vSheetDismiss} from './sheetDismiss'
+import {useBackLayer} from './backStack'
 
 type Card = (typeof cards.value)[number]
 const props = defineProps<{card: Card}>()
@@ -313,6 +314,7 @@ const pendingRegionKey = ref('')
 const mapFrameRef = ref<HTMLElement | null>(null)
 const draggingPinId = ref('')
 let skipNextMapClick = false
+useBackLayer(calibrating, () => { cancelCalibration() })
 
 const baseRooms = computed(() => {
   if (!vacuum.value || !cap.value) return []

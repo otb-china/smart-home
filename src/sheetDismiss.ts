@@ -1,4 +1,5 @@
 import type {Directive} from 'vue'
+import {registerBackLayer} from './backStack'
 
 type CloseHandler = (() => void) | false | null | undefined
 
@@ -235,22 +236,46 @@ function bind(el: HTMLElement, getHandler: () => CloseHandler) {
   }
 
   const unregisterEscape = registerEscape(el, getHandler)
+  let unregisterBack: (() => void) | null = null
+  function syncBackLayer() {
+    const hasHandler = !!getHandler()
+    if (hasHandler && !unregisterBack) {
+      unregisterBack = registerBackLayer(() => {
+        const handler = getHandler()
+        if (handler) handler()
+      })
+    } else if (!hasHandler && unregisterBack) {
+      const fn = unregisterBack
+      unregisterBack = null
+      fn()
+    }
+  }
+  syncBackLayer()
   el.addEventListener('pointerdown', onPointerDown)
-  return () => {
+  const cleanup = () => {
     window.clearTimeout(timer)
     detach()
     unregisterEscape()
+    if (unregisterBack) {
+      const fn = unregisterBack
+      unregisterBack = null
+      fn()
+    }
     el.removeEventListener('pointerdown', onPointerDown)
     resetStyles()
   }
+  return Object.assign(cleanup, {syncBackLayer})
 }
 
 export const vSheetDismiss: Directive<HTMLElement, CloseHandler> = {
   mounted(el, binding) {
     let current = binding.value
     const cleanup = bind(el, () => current)
-    const entry = Object.assign(cleanup, {
-      update(next: CloseHandler) { current = next }
+    const entry = Object.assign(() => cleanup(), {
+      update(next: CloseHandler) {
+        current = next
+        cleanup.syncBackLayer()
+      }
     })
     cleanupMap.set(el, entry)
   },

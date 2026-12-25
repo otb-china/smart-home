@@ -35,6 +35,7 @@ import VoiceAssistant from './VoiceAssistant.vue'
 import SiriOrb from './SiriOrb.vue'
 import HomeStatusStrip from './HomeStatusStrip.vue'
 import {vSheetDismiss} from './sheetDismiss'
+import {useBackLayer} from './backStack'
 import {useCardLayout,PLUGS_CARD_ID,PRESENCE_CARD_ID,SWITCHES_CARD_ID,LIGHTING_CARD_ID,ENV_CARD_ID,type Size} from './cardLayout'
 import logo from './assets/qiguang.png'
 import {
@@ -1110,6 +1111,10 @@ onMounted(()=>{
   window.addEventListener('scroll',updateRoomsStuck,{passive:true})
   window.addEventListener('keydown',onEscape)
 })
+useBackLayer(inSwitches, () => { inSwitches.value = false })
+useBackLayer(managing, () => { managing.value = false })
+useBackLayer(managingDisplay, () => { managingDisplay.value = false })
+useBackLayer(cardEditing, () => { exitCardEdit() })
 onBeforeUnmount(()=>{
   window.clearTimeout(roomSlideTimer)
   cancelCardDrag()

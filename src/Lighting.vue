@@ -10,6 +10,7 @@ import {home,status,statesLoaded,toggleRoomLights,adjustLight,lampDisplayName,ty
 import {useLampLayout,type Size} from './lampLayout'
 import {LIGHTING_CARD_ID} from './cardLayout'
 import {vSheetDismiss} from './sheetDismiss'
+import {useBackLayer} from './backStack'
 
 type Card=(typeof cards.value)[number] & {roomKey:string}
 type Lamp={item:LightItem,name:string}
@@ -185,6 +186,12 @@ watch(opened,active=>{
   if(active) window.addEventListener('keydown',escape)
   else window.removeEventListener('keydown',escape)
 })
+useBackLayer(opened, () => {
+  opened.value = false
+  nextTick(() => window.scrollTo(0, previousY))
+})
+useBackLayer(editing, () => { done(false) })
+useBackLayer(computed(() => sheet.value === 'move'), () => { sheet.value = '' })
 function previewDetail(event:Event,field:'brightness'|'color_temp_kelvin'){
   const value=(event.target as HTMLInputElement).valueAsNumber
   if(field==='brightness') detailBrightness.value=value

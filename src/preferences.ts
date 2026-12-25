@@ -53,7 +53,7 @@ function valid(k:Section,data:unknown):boolean{
   }
   if(!record(data)) return false
   const d=data as Layout & Lamps
-  const id=(s:unknown)=>typeof s==='string' && !!s && (k==='cards'||s.startsWith('light.'))
+  const id=(s:unknown)=>typeof s==='string' && !!s && (k==='cards'||s.startsWith('light.')||s.startsWith('switch.'))
   const validSizes=(obj:unknown)=>record(obj) && Object.entries(obj as Record<string,unknown>).every(([key,v])=>id(key) && ['wide','square','mini'].includes(v as string))
   const validIds=(arr:unknown)=>Array.isArray(arr) && arr.every(id)
   return validIds(d.order) && validSizes(d.sizes) &&

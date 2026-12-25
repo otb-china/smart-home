@@ -23,6 +23,16 @@ const locked = computed(() => !!busy.value || !online.value)
 const wiredKeys = computed(() => props.card.rockers.filter(k => k.toggle))
 const hasWirelessKey = computed(() => props.card.rockers.some(k => k.rocker?.mode === '无线开关'))
 
+function keyTitle(key: Rocker) {
+  return key.rocker?.title || key.rocker!.label
+}
+
+function plateSub(key: Rocker) {
+  const hasTitle = !!key.rocker?.title && key.rocker.label !== '按键'
+  if (key.rocker?.mode === '无线开关') return hasTitle ? `${key.rocker.label} · 无线` : '无线'
+  return hasTitle ? key.rocker!.label : room(key)
+}
+
 function room(key: Rocker) {
   return key.rocker?.room || props.card.room
 }
@@ -122,8 +132,8 @@ const filteredItems = computed(() => {
             >
               <i class="led" aria-hidden="true"/>
               <span class="rocker-copy">
-                <b>{{key.rocker!.label}}</b>
-                <small>{{key.rocker?.mode === '无线开关' ? '无线' : room(key)}}</small>
+                <b>{{keyTitle(key)}}</b>
+                <small>{{plateSub(key)}}</small>
               </span>
             </button>
           </div>
@@ -144,14 +154,14 @@ const filteredItems = computed(() => {
               <Lightbulb v-else :size="18" :fill="key.toggle && key.value === 'on' ? 'currentColor' : 'none'" :stroke-width="1.9"/>
             </span>
             <div class="key-info">
-              <b>{{key.rocker!.label}}</b>
-              <small>{{room(key)}} · <em :class="{wireless: key.rocker!.mode === '无线开关', on: key.toggle && key.value === 'on'}">{{description(key)}}</em></small>
+              <b>{{keyTitle(key)}}</b>
+              <small><template v-if="key.rocker?.title && key.rocker.label !== '按键'">{{key.rocker.label}} · </template>{{room(key)}} · <em :class="{wireless: key.rocker!.mode === '无线开关', on: key.toggle && key.value === 'on'}">{{description(key)}}</em></small>
             </div>
             <button
               v-if="key.toggle"
               class="key-power"
               :class="{on: key.value === 'on'}"
-              :aria-label="key.rocker!.label + key.display"
+              :aria-label="keyTitle(key) + key.display"
               :aria-pressed="key.value === 'on'"
               :disabled="locked"
               @click="toggle(key.id)"
@@ -401,6 +411,10 @@ const filteredItems = computed(() => {
   font-size: 13.5px;
   font-weight: 600;
   color: #1f242c;
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .rocker-copy small {

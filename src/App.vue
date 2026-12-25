@@ -46,7 +46,18 @@ import {
   CookingPot, Coffee, AirVent, Blinds, Speaker, Download
 } from 'lucide-vue-next'
 import {securePage,hubAddress} from './hub'
-import {home,cards,conditions,login,platforms,extras,showPlatform,logout,remember,hasSession,storageWarning,status,registryLoaded,statesLoaded,syncOnReturn,syncError,subscriptionWarning,syncing,manualSync,setPlugPower,toggle,adjustLight,notice,busy,exportDevDeviceSnapshot,type LightItem} from './home'
+import {home,cards,conditions,haScenes,activateScene,login,platforms,extras,showPlatform,logout,remember,hasSession,storageWarning,status,registryLoaded,statesLoaded,syncOnReturn,syncError,subscriptionWarning,syncing,manualSync,setPlugPower,toggle,adjustLight,lampDisplayName,notice,busy,exportDevDeviceSnapshot,type LightItem} from './home'
+
+const runningSceneId=ref('')
+let scenePulseTimer:number|undefined
+async function triggerScene(id:string){
+  if(cardEditing.value || !online.value) return
+  const ok=await activateScene(id)
+  if(!ok) return
+  runningSceneId.value=id
+  window.clearTimeout(scenePulseTimer)
+  scenePulseTimer=window.setTimeout(()=>{ if(runningSceneId.value===id) runningSceneId.value='' }, 900)
+}
 
 const isDev=import.meta.env.DEV
 const exportingSnapshot=ref(false)
@@ -538,7 +549,7 @@ const rooms=computed(()=>{
 watch(rooms, available => {
   if (!available.has(room.value)) room.value = ''
 })
-const showLighting=computed(()=>!room.value && viewCards.value.some(c=>c.isLamp) && !hiddenHomeIds.value.has(LIGHTING_CARD_ID))
+const showLighting=computed(()=>!room.value && viewCards.value.some(c=>c.hasLamp) && !hiddenHomeIds.value.has(LIGHTING_CARD_ID))
 const inLights=ref(false)
 watch(showLighting, visible=>{if(!visible) inLights.value=false})
 const wallCards=computed(()=>viewCards.value.filter(c=>c.rockers.length))
@@ -727,14 +738,15 @@ const homeEntries=computed<GridEntry[]>(()=>{
   // Include room devices/lamps explicitly pinned to the home dashboard
   if(!room.value && pinnedHomeIds.value.size){
     for(const card of viewCards.value){
-      if(card.isLamp && !card.isBathHeater){
+      if(card.hasLamp && !card.isBathHeater){
         const lightItems=card.items.filter((i):i is LightItem=>!!i.light)
         for(const item of lightItems){
           if(pinnedHomeIds.value.has(item.id) && !hiddenHomeIds.value.has(item.id)){
-            push({kind:'lamp',id:item.id,name:lightItems.length===1?card.name:item.name,item,card})
+            push({kind:'lamp',id:item.id,name:lampDisplayName(card,item),item,card})
           }
         }
-      } else if(pinnedHomeIds.value.has(card.id) && !hiddenHomeIds.value.has(card.id)){
+      }
+      if((!card.isLamp || card.isBathHeater) && pinnedHomeIds.value.has(card.id) && !hiddenHomeIds.value.has(card.id)){
         push({kind:'device',id:card.id,card})
       }
     }
@@ -1456,6 +1468,21 @@ function choose(event:Event,id:string,current:string) {
           @open-device="openDeviceDetail($event)"
         />
 
+        <div v-if="online && !room && haScenes.length" class="scenes-strip" :class="{'edit-dim':cardEditing}" role="group" aria-label="一键场景">
+          <button
+            v-for="sc in haScenes"
+            :key="sc.id"
+            type="button"
+            class="scene-pill"
+            :class="{running: runningSceneId === sc.id}"
+            :disabled="!!busy || cardEditing"
+            @click="triggerScene(sc.id)"
+          >
+            <Sparkles :size="13" :stroke-width="2" class="scene-ico"/>
+            <span>{{sc.name}}</span>
+          </button>
+        </div>
+
         <article v-if="online && !registryLoaded && !syncError" class="empty-state">
           <span class="empty-badge"><RefreshCw :size="26" class="spinning"/></span>
           <h3>正在同步家庭设备…</h3>
@@ -1798,7 +1825,7 @@ function choose(event:Event,id:string,current:string) {
     </div>
 
     <!-- Device Detail Drawer -->
-    <WallSwitch v-if="detailCard?.rockers.length && !inLights" :card="detailCard"
+    <WallSwitch v-if="detailCard?.rockers.length && !inLights && !detailLamp" :card="detailCard"
       @back="closeDetail"/>
     <VacuumPanel v-else-if="detailCard?.isVacuum && !inLights" :card="detailCard" @close="closeDetail"/>
     <LockPanel v-else-if="detailCard?.isLock && !inLights" :card="detailCard" @close="closeDetail"/>
@@ -1828,7 +1855,7 @@ function choose(event:Event,id:string,current:string) {
               <component v-else :is="detailCard.icon" :size="20" :stroke-width="1.9"/>
             </span>
             <div class="detail-meta">
-              <h3>{{detailCard.name}}</h3>
+              <h3>{{detailLamp ? lampDisplayName(detailCard, detailLamp) : detailCard.name}}</h3>
               <small>{{detailCard.room}} · {{detailCard.brand}} · {{detailCard.items.length}} 项</small>
             </div>
           </div>
@@ -2771,6 +2798,54 @@ button.setting-row:hover:not(:disabled) {
   font-size: 12.5px;
   font-weight: 500;
   color: var(--ink-secondary);
+}
+
+.scenes-strip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow-x: auto;
+  padding: 2px 2px 10px;
+  scrollbar-width: none;
+}
+
+.scenes-strip::-webkit-scrollbar {
+  display: none;
+}
+
+.scene-pill {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.82);
+  color: var(--ink-primary);
+  font-size: 12.5px;
+  font-weight: 600;
+  box-shadow: 0 1px 4px rgba(15, 36, 38, 0.06), inset 0 0 0 1px rgba(20, 56, 60, 0.06);
+  transition: background-color 180ms ease, color 180ms ease, transform 110ms ease;
+}
+
+.scene-pill:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+.scene-pill .scene-ico {
+  color: var(--teal-600);
+  flex: none;
+}
+
+.scene-pill.running {
+  background: var(--teal-700);
+  color: #ffffff;
+  box-shadow: 0 3px 10px rgba(23, 108, 99, 0.24);
+}
+
+.scene-pill.running .scene-ico {
+  color: #ffffff;
 }
 
 .sun-inline {

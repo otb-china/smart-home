@@ -1297,7 +1297,7 @@ function chooseOption(event: Event, id: string, current: string) {
               <Pause :size="16" :stroke-width="2.2"/>
               <span>暂停</span>
             </button>
-            <button v-if="cap.returnHome" class="act-main primary" :disabled="locked" @click="runVacuum(vacuum.id, 'return_to_base')">
+            <button v-if="cap.returnHome" class="act-main primary" :disabled="locked" @click="runVacuum(vacuum.id, 'stop_and_return')">
               <Square :size="13" :stroke-width="2.4" fill="currentColor"/>
               <span>结束并返回</span>
             </button>
@@ -1308,11 +1308,11 @@ function chooseOption(event: Event, id: string, current: string) {
           <div class="primary-actions">
             <button v-if="cap.stop" class="act-main secondary" :disabled="locked" @click="runVacuum(vacuum.id, 'stop')">
               <Square :size="13" :stroke-width="2.4"/>
-              <span>停止返回</span>
+              <span>结束清洁</span>
             </button>
             <button v-if="cap.start" class="act-main primary" :disabled="locked" @click="runVacuum(vacuum.id, 'start')">
               <Play :size="16" :stroke-width="2.2" fill="currentColor"/>
-              <span>重新清扫</span>
+              <span>继续清扫</span>
             </button>
           </div>
         </template>
@@ -1344,7 +1344,7 @@ function chooseOption(event: Event, id: string, current: string) {
               v-if="isPaused && cap.returnHome"
               class="act-main secondary"
               :disabled="locked"
-              @click="runVacuum(vacuum.id, 'return_to_base')"
+              @click="runVacuum(vacuum.id, 'stop_and_return')"
             >
               <Home :size="16" :stroke-width="2.1"/>
               <span>结束并返回</span>

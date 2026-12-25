@@ -1,5 +1,5 @@
 import {
-  status, conditions, toggleRoomLights, adjustLight,
+  status, conditions, haScenes, activateScene, toggleRoomLights, adjustLight, lampDisplayName,
   setWallGroupPower, setPlugPower, runVacuum, cleanVacuumRooms, resolveVacuumRooms, pressButton, toggle,
   setNumberValue, controlClimate, controlWaterHeater, controlFan, controlHumidifier, controlCover, controlMedia,
   startRiceCooker, startKettleMode, hasHaService, setHaierWaterHeaterTemp,
@@ -84,12 +84,12 @@ function parsePercent(text: string): number | null {
 function findLampTargets(text: string, viewCards: readonly VoiceCard[], matchedRooms: {key: string, label: string}[]) {
   const allLamps: {item: LightItem, name: string, room: string, roomKey: string}[] = []
   for (const card of viewCards) {
-    if (!card.isLamp) continue
+    if (!card.hasLamp) continue
     const items = card.items.filter((i): i is LightItem => !!i.light)
     for (const item of items) {
       allLamps.push({
         item,
-        name: items.length === 1 ? card.name : item.name,
+        name: lampDisplayName(card, item),
         room: shortRoomName(card.room),
         roomKey: card.roomKey
       })
@@ -157,6 +157,33 @@ export async function runVoiceCommand(
 
   const matchedRooms = findMatchingRooms(text, rooms)
   const action = parseAction(text)
+
+  // 0. HA One-Tap Scenes (query or execute by exact/contains scene name)
+  if (haScenes.value.length) {
+    if (/(有哪些场景|什么场景|查看场景|场景列表)/.test(text)) {
+      return {
+        text: `当前可用 HA 场景（${haScenes.value.length} 个）：${haScenes.value.map(s => s.name).join('、')}。`,
+        tone: 'info',
+        suggestions: haScenes.value.slice(0, 4).map(s => ({label: s.name, command: `执行${s.name}场景`}))
+      }
+    }
+    const strippedScene = text.replace(/^(?:执行|运行|启动|开启|打开|切换|进入|来一个|帮我)/, '').replace(/(?:场景|模式)$/, '').trim()
+    const exactScene = haScenes.value.find(s => {
+      const sn = normalize(s.name)
+      const snClean = sn.replace(/(?:场景|模式)$/, '')
+      return sn === text || sn === strippedScene || (snClean.length >= 2 && snClean === strippedScene)
+    })
+    const sceneCue = /(场景|模式|执行|启动|进入)/.test(text)
+    const matchedScene = exactScene ?? (sceneCue
+      ? [...haScenes.value].sort((a, b) => b.name.length - a.name.length).find(s => s.name.length >= 2 && text.includes(normalize(s.name)))
+      : undefined)
+    if (matchedScene && !isQuery(text)) {
+      const ok = await activateScene(matchedScene.id)
+      return ok
+        ? {text: `已执行「${matchedScene.name}」场景。`, tone: 'ok'}
+        : {text: `「${matchedScene.name}」场景执行失败，请检查 HA 连接。`, tone: 'warn'}
+    }
+  }
 
   // 1. Weather & Sun queries
   if (/(天气|日出|日落|室外温度|外面.*度|今天.*度|现在几度)/.test(text)) {
@@ -241,7 +268,7 @@ export async function runVoiceCommand(
     }
     if (/(回充|充电|回家|回去|结束并返回)/.test(text)) {
       if (vItem.value === 'docked') return {text: `${vacuumCard.name}已经在充电座上了。`, tone: 'info'}
-      await runVacuum(vItem.id, 'return_to_base')
+      await runVacuum(vItem.id, 'stop_and_return')
       return {text: `已让「${vacuumCard.name}」返回充电座。`, tone: 'ok'}
     }
     if (/(寻找|找一下|在哪|叫一声|发声)/.test(text)) {
@@ -1096,7 +1123,7 @@ export async function runVoiceCommand(
     if (!wallCards.length) return {text: '当前未接入墙壁开关。', tone: 'info'}
     if (isQuery(text) && !action) {
       const onKeys = wallCards.flatMap(c =>
-        c.rockers.filter(k => k.toggle && k.value === 'on').map(k => `${shortRoomName(c.room)}·${k.rocker!.label}`)
+        c.rockers.filter(k => k.toggle && k.value === 'on').map(k => `${shortRoomName(c.room)}·${k.rocker!.title || k.rocker!.label}`)
       )
       return {
         text: onKeys.length ? `当前开启的开关按键：${onKeys.join('、')}。` : '全部可控墙壁开关目前均为关闭状态。',
@@ -1139,11 +1166,11 @@ export async function runVoiceCommand(
     // 7a. Query lights status
     if (isQuery(text) && !action && !/(调亮|调暗|调到|调成|设为|色温|暖光|冷白|自然光)/.test(text)) {
       const lamps = viewCards.flatMap(c =>
-        c.isLamp ? c.items.filter((i): i is LightItem => !!i.light).map(i => ({
+        c.hasLamp ? c.items.filter((i): i is LightItem => !!i.light).map(i => ({
           item: i,
           room: shortRoomName(c.room),
           roomKey: c.roomKey,
-          name: c.items.filter(x => x.light).length === 1 ? c.name : i.name
+          name: lampDisplayName(c, i)
         })) : []
       )
       const scope = matchedRooms.length ? lamps.filter(l => matchedRooms.some(r => r.key === l.roomKey)) : lamps
@@ -1241,7 +1268,7 @@ export async function runVoiceCommand(
     if (action) {
       if (!lamps.length) {
         const verb = action === 'on' ? '打开' : '关闭'
-        const lightRooms = Array.from(new Set(viewCards.filter(c => c.isLamp).map(c => shortRoomName(c.room)))).slice(0, 3)
+        const lightRooms = Array.from(new Set(viewCards.filter(c => c.hasLamp).map(c => shortRoomName(c.room)))).slice(0, 3)
         return {
           text: `请明确要${verb}哪个房间的灯光：`,
           tone: 'info',

@@ -48,10 +48,14 @@ function open(roomId?:string){
   opened.value=true
   if(roomId) nextTick(()=>sections.get(roomId)?.scrollIntoView({block:'start'}))
 }
+function keyName(key:Rocker){
+  return key.rocker?.title || key.rocker!.label
+}
 function describe(key:Rocker){
-  if(key.rocker?.mode==='无线开关') return '无线开关'
-  if(!key.toggle) return ['on','off'].includes(key.value)?'模式未知':key.display
-  return key.display
+  const pos=key.rocker?.title && key.rocker.label!=='按键' ? key.rocker.label+' · ' : ''
+  if(key.rocker?.mode==='无线开关') return pos ? pos+'无线' : '无线开关'
+  if(!key.toggle) return pos+(['on','off'].includes(key.value)?'模式未知':key.display)
+  return pos+key.display
 }
 function group(cards:Wall[],id:string,name:string){
   const keys=cards.flatMap(c=>c.rockers).filter(k=>k.rocker?.mode!=='无线开关')
@@ -190,8 +194,8 @@ function power(id:string){
                   @click="toggle(k.id)"
                 >
                   <span class="key-top">
-                    <Power :size="15" :stroke-width="2.2"/>
-                    <span class="key-label">{{k.rocker!.label}}</span>
+                    <Power :size="15" :stroke-width="2.2" class="key-pwr"/>
+                    <span class="key-label">{{keyName(k)}}</span>
                   </span>
                   <small class="key-state">{{describe(k)}}</small>
                 </button>
@@ -529,6 +533,10 @@ small.warn {
   max-width: 100%;
 }
 
+.key-pwr {
+  flex: none;
+}
+
 .key-label {
   font-size: 13.5px;
   font-weight: 600;
@@ -541,6 +549,10 @@ small.warn {
   margin: 0;
   font-size: 11.5px;
   color: #7c8591;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .key-btn.on {

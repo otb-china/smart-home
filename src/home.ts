@@ -26,6 +26,18 @@ const weatherLabels:Record<string,string> = {
 const sunTime = new Intl.DateTimeFormat('zh-CN',{hour:'2-digit',minute:'2-digit',hour12:false})
 const weatherIds = computed(()=>entities.value.filter(e=>e.platform==='met' && !e.disabled_by &&
   e.entity_id.startsWith('weather.')).map(e=>e.entity_id))
+
+export interface HaScene { id: string, name: string }
+export const haScenes = computed<HaScene[]>(()=>{
+  const disabled = new Set(entities.value.filter(e=>!!e.disabled_by && e.entity_id.startsWith('scene.')).map(e=>e.entity_id))
+  const list: HaScene[] = []
+  for (const [id, st] of Object.entries(states.value)) {
+    if (!id.startsWith('scene.') || disabled.has(id) || st.state === 'unavailable') continue
+    const rawName = typeof st.attributes?.friendly_name === 'string' ? st.attributes.friendly_name.trim() : ''
+    list.push({id, name: rawName || id.slice(6)})
+  }
+  return list.sort((a, b) => a.name.localeCompare(b.name, 'zh-Hans-CN'))
+})
 export const conditions = computed(()=>{
   const parts:string[]=[]
   const weather=weatherIds.value.map(id=>states.value[id]).find(w=>w && !['unknown','unavailable'].includes(w.state))
@@ -429,26 +441,75 @@ const entitiesByDevice = computed(()=>{
   return map
 })
 
-// Match the relay and its mode by the full channel name, never by list position.
+// Match the relay and its mode by channel name, preserving both physical position and Mijia/HA custom key name.
 const rockerOrder=['按键','左键','中键','右键']
-function wallKeys(entries:Entity[]){
-  const keys=new Map<string,{label:string,mode:string,room?:string}>()
+const genericChannelRe=/^(?:左键|中键|右键|按键)(?:[-_\s]*(?:开关|按键))?$|^开关$/
+const nonLightRockerRe=/(排风|排气|换气|浴霸|风扇|暖风|吹风|热水器|插座|窗帘|晾衣|新风|空调|地暖|水泵|门禁|电机|净化|加湿)/
+
+export function lampDisplayName(
+  card:{name:string, room:string, items:{light:unknown}[]},
+  item:{name:string, rocker?:{label:string, title?:string}}
+){
+  if(item.rocker){
+    if(item.rocker.title) return item.rocker.title
+    const shortRoom=card.room.replace(/^\S+\s+/,'') || card.room
+    return item.rocker.label==='按键' ? `${shortRoom}灯` : `${shortRoom}${item.rocker.label}`
+  }
+  return card.items.filter(i=>i.light).length===1 ? card.name : item.name
+}
+
+function cleanKeyTitle(raw:string, pos:string){
+  const s=raw.replace(/^[-·\s]+|[-·\s]+$/g,'').trim()
+  if(!s || s===pos || genericChannelRe.test(s)) return undefined
+  return s
+}
+
+function wallKeys(entries:Entity[], deviceName:string){
+  const keys=new Map<string,{label:string,title?:string,mode:string,room?:string}>()
   const modes=new Map<string,string>()
-  const name=(e:Entity)=>(states.value[e.entity_id]?.attributes.friendly_name || e.original_name || '').trim()
+  const friendly=(e:Entity)=>(states.value[e.entity_id]?.attributes.friendly_name || e.original_name || '').trim()
+  const orig=(e:Entity)=>(e.original_name || '').trim()
+  const putMode=(channel:string, stateVal:string)=>{
+    if(!channel) return
+    modes.set(channel,modes.has(channel)?'':stateVal)
+  }
   for(const e of entries){
     if(e.platform!=='xiaomi_home' || !/^(select|sensor)\./.test(e.entity_id)) continue
-    const match=name(e).match(/^(.+)\s+模式$/)
-    if(match){
-      const channel=match[1]!
-      modes.set(channel,modes.has(channel)?'':states.value[e.entity_id]?.state ?? '')
-    }
+    const val=states.value[e.entity_id]?.state ?? ''
+    const fMatch=friendly(e).match(/^(.+)\s+模式$/)
+    if(fMatch) putMode('f:'+fMatch[1]!.trim(),val)
+    const oMatch=orig(e).match(/^(.+)\s+模式$/)
+    if(oMatch) putMode('o:'+oMatch[1]!.trim(),val)
   }
   for(const e of entries){
     if(e.platform!=='xiaomi_home' || !e.entity_id.startsWith('switch.')) continue
-    const match=name(e).match(/^(.+)\s+(左键|中键|右键|按键)$/)
-    if(!match || match[1]!.includes('*')) continue
-    keys.set(e.entity_id,{label:match[2]!,mode:modes.get(match[1]!) ?? '',
-      room:areas.value.find(a=>a.area_id===e.area_id)?.name})
+    const oStr=orig(e)
+    const fStr=friendly(e)
+    const oMatch=oStr.match(/^(.+?)\s+(左键|中键|右键|按键)$/)
+    const fMatch=fStr.match(/^(.+?)\s+(左键|中键|右键|按键)$/)
+    const match=oMatch && !oMatch[1]!.includes('*') ? oMatch : (fMatch && !fMatch[1]!.includes('*') ? fMatch : null)
+    if(!match) continue
+    const pos=match[2]!
+    const mode=(oMatch ? modes.get('o:'+oMatch[1]!.trim()) : undefined)
+      ?? (fMatch ? modes.get('f:'+fMatch[1]!.trim()) : undefined)
+      ?? ''
+    let title:string|undefined
+    if(e.name?.trim()){
+      const stripped=e.name.trim().replace(/\s+(左键|中键|右键|按键)$/,'').trim()
+      title=cleanKeyTitle(stripped,pos)
+    }
+    if(!title && oMatch) title=cleanKeyTitle(oMatch[1]!,pos)
+    if(!title && fMatch){
+      let ch=fMatch[1]!.trim()
+      if(deviceName && ch.startsWith(deviceName)) ch=ch.slice(deviceName.length).trim()
+      title=cleanKeyTitle(ch,pos)
+    }
+    keys.set(e.entity_id,{
+      label:pos,
+      title,
+      mode,
+      room:areas.value.find(a=>a.area_id===e.area_id)?.name
+    })
   }
   return keys
 }
@@ -462,7 +523,7 @@ export const cards = computed(() => devices.value.flatMap(device => {
   const deviceLabel = device.name_by_user || device.name || device.model || '未命名设备'
   const isPlug=first.platform==='xiaomi_home' && kind==='plug'
   const wall=first.platform==='xiaomi_home' && kind==='switch'
-  const keys=wall ? wallKeys(entries) : undefined
+  const keys=wall ? wallKeys(entries, deviceLabel) : undefined
   const isLockCandidate=first.platform==='xiaomi_home' && !isPlug && !wall && (
     kind==='lock' ||
     entries.some(e=>e.entity_id.startsWith('lock.')) ||
@@ -556,6 +617,7 @@ export const cards = computed(() => devices.value.flatMap(device => {
       [field,state?.attributes.friendly_name].some(name=>name?.trim().endsWith('有人无人状态'))
     const rocker=keys?.get(e.entity_id)
     const wired=rocker && ['有线和无线开关','有线开关','普通开关'].includes(rocker.mode)
+    const wiredLight=!!wired && !nonLightRockerRe.test(rocker?.title || '')
     const unit = state?.attributes.unit_of_measurement || ''
     const imagePicture = ecovacs && domain==='image' && typeof state?.attributes.entity_picture==='string' && state.attributes.entity_picture.startsWith('/')
       ? state.attributes.entity_picture : undefined
@@ -588,7 +650,8 @@ export const cards = computed(() => devices.value.flatMap(device => {
           : (choices.length || numRange) ? 1 : 0),
       name:state?.attributes.friendly_name || e.entity_id,
       light: domain==='light' && e.platform==='xiaomi_home' && (kind==='light' || kind==='bhf_light')
-        ? lightSettings({...state?.attributes,...pending?.settings}) : null,
+        ? lightSettings({...state?.attributes,...pending?.settings})
+        : wiredLight ? lightSettings({}) : null,
       value,
       display:domain === 'binary_sensor' && ['on','off'].includes(value)
         ? (presence ? (value==='on'?'有人':'无人') : (value==='on'?'是':'否'))
@@ -606,7 +669,8 @@ export const cards = computed(() => devices.value.flatMap(device => {
     [device.name,device.name_by_user].some(name=>name?.includes('人在传感器')))
   const presence=isPresence ? (status.value!=='已连接' ? '未知' : occupancy?.display ?? '未知') : undefined
   const rockers=items.filter(i=>i.rocker).sort((a,b)=>rockerOrder.indexOf(a.rocker!.label)-rockerOrder.indexOf(b.rocker!.label))
-  const isLamp=items.some(i=>i.light)
+  const hasLamp=items.some(i=>i.light)
+  const isLamp=!rockers.length && hasLamp
   const vacuumItem=items.find(i=>i.vacuum)
   const isLock=first.platform==='xiaomi_home' && !isPlug && !isLamp && !isPresence && !rockers.length && !vacuumItem && (
     kind==='lock' ||
@@ -675,6 +739,7 @@ export const cards = computed(() => devices.value.flatMap(device => {
   return [{isPlug,plug,presence,isWirelessSwitch,isVacuum:!!vacuumItem,isLock,isGateway,isThermometer,isGasGuard,isBathHeater,isAppliance,applianceType,model:device.model || '',haierDeviceId,disabledEntities,id:device.id, name:deviceLabel,
     rockers,
     isLamp,
+    hasLamp,
     areaId:device.area_id || first.area_id,
     room:areas.value.find(a=>a.area_id === (device.area_id || first.area_id))?.name || '未分区',
     brandKey:first.platform, brand:platformNames.value.get(first.platform) || first.platform, items,
@@ -965,6 +1030,9 @@ function applyCompressedDiff(cur: HassEntity, diff: CompressedDiff): HassEntity 
 function priorityEntityIds(): string[] {
   if (!registryLoaded.value || entities.value.length <= 220) return []
   const ids = new Set<string>(['sun.sun', 'sensor.qiguang_miot_link', ...weatherIds.value])
+  for (const e of entities.value) {
+    if (!e.disabled_by && e.entity_id.startsWith('scene.')) ids.add(e.entity_id)
+  }
   const devMap = new Map(devices.value.map(d => [d.id, d]))
   for (const e of deviceEntities.value) {
     const domain = e.entity_id.split('.')[0]!
@@ -1420,7 +1488,7 @@ export type FanItem = (typeof cards.value)[number]['items'][number] & {fan: Retu
 export type HumidifierItem = (typeof cards.value)[number]['items'][number] & {humidifier: ReturnType<typeof humidifierSettings>}
 export type CoverItem = (typeof cards.value)[number]['items'][number] & {cover: ReturnType<typeof coverSettings>}
 export type MediaItem = (typeof cards.value)[number]['items'][number] & {media: ReturnType<typeof mediaSettings>}
-export type VacuumAction = 'start' | 'pause' | 'stop' | 'return_to_base' | 'locate' | 'set_fan_speed'
+export type VacuumAction = 'start' | 'pause' | 'stop' | 'return_to_base' | 'stop_and_return' | 'locate' | 'set_fan_speed'
 export type Adjustment = 'brightness' | 'color_temp_kelvin'
 
 export async function toggleRoomLights(ids:string[], target?:'on'|'off') {
@@ -1912,6 +1980,8 @@ export async function enableVacuumEntities(entityIds:string[]):Promise<boolean> 
   } finally { busy.value='' }
 }
 
+const ECOVACS_V2_FREECLEAN_MODEL = /(?:^|\b)(?:X[2-9]|X1\d|T[2-9]0|N[2-9]0|YIKO)/i
+
 export async function cleanVacuumRooms(id:string, roomIds:string[], cleanings=1):Promise<boolean> {
   const card = cards.value.find(c=>c.items.some(i=>i.id===id))
   const item = card?.items.find((i):i is VacuumItem=>i.id===id && !!i.vacuum)
@@ -1928,14 +1998,31 @@ export async function cleanVacuumRooms(id:string, roomIds:string[], cleanings=1)
   }
   if (!ordered.length) return false
   const passes=Number.isInteger(cleanings) && cleanings>=1 && cleanings<=2 ? cleanings : 1
-  const rooms=ordered.map(r=>/^\d+$/.test(r) ? Number(r) : r)
+  const useV2FreeClean=ECOVACS_V2_FREECLEAN_MODEL.test(card.model)
   busy.value=id+':spot_area'
   notice.value=''
   try {
-    await callService(connection,'vacuum','send_command',{
-      command:'spot_area',
-      params:{rooms, cleanings:passes}
-    },{entity_id:id})
+    if (useV2FreeClean) {
+      const countItem=card.items.find(i=>i.id.startsWith('number.') && /(清扫次数|清洁次数|clean.?count)/i.test(i.id+' '+i.name))
+      if (countItem && countItem.choices.includes(String(passes)) && Number(countItem.value)!==passes) {
+        await callService(connection,'number','set_value',{value:passes},{entity_id:countItem.id})
+      }
+      await callService(connection,'vacuum','send_command',{
+        command:'clean_V2',
+        params:{
+          act:'start',
+          content:{
+            type:'freeClean',
+            value:ordered.map(rid=>`1,${rid}`).join(';')
+          }
+        }
+      },{entity_id:id})
+    } else {
+      await callService(connection,'vacuum','send_command',{
+        command:'spot_area',
+        params:{rooms:ordered.join(','), cleanings:passes}
+      },{entity_id:id})
+    }
     return true
   } catch {
     notice.value='区域清扫发送失败，请检查设备连接'
@@ -1951,15 +2038,23 @@ export async function runVacuum(id:string, action:VacuumAction, fanSpeed?:string
   const allowed=action==='start' ? cap.start
     : action==='pause' ? cap.pause
     : action==='stop' ? cap.stop
-    : action==='return_to_base' ? cap.returnHome
+    : action==='return_to_base' || action==='stop_and_return' ? cap.returnHome
     : action==='locate' ? cap.locate
     : action==='set_fan_speed' && !!fanSpeed && cap.fanSpeeds.includes(fanSpeed) && cap.fanSpeed!==fanSpeed
   if (!allowed) return
   busy.value=id+':'+action
   notice.value=''
   try {
-    const data=action==='set_fan_speed' ? {fan_speed:fanSpeed} : {}
-    await callService(connection,'vacuum',action,data,{entity_id:id})
+    if (action==='stop_and_return') {
+      if (cap.stop && ['cleaning','paused','returning'].includes(item.value)) {
+        await callService(connection,'vacuum','stop',{},{entity_id:id})
+        await new Promise(resolve=>window.setTimeout(resolve,450))
+      }
+      await callService(connection,'vacuum','return_to_base',{},{entity_id:id})
+    } else {
+      const data=action==='set_fan_speed' ? {fan_speed:fanSpeed} : {}
+      await callService(connection,'vacuum',action,data,{entity_id:id})
+    }
   } catch { notice.value='操作失败，请检查设备连接' }
   finally { busy.value='' }
 }
@@ -2231,11 +2326,16 @@ export async function stopSpeakerAlarm(buttonId: string): Promise<boolean> {
   return invokeControl(buttonId, 'button', 'press', {}, buttonId)
 }
 
+export async function activateScene(sceneId: string): Promise<boolean> {
+  if (!sceneId.startsWith('scene.') || !states.value[sceneId] || states.value[sceneId]?.state === 'unavailable') return false
+  return invokeControl(sceneId, 'scene', 'turn_on', {}, sceneId)
+}
+
 export async function toggle(id:string, choice?:string) {
   const item = cards.value.flatMap(c=>c.items).find(i=>i.id===id)
   if (!connection || !item || status.value!=='已连接') return
   const domain=id.split('.')[0]!
-  if (domain==='light' && choice===undefined && item.toggle) {
+  if ((domain==='light' || (domain==='switch' && item.light)) && choice===undefined && item.toggle) {
     if (item.powerBusy) return
     notice.value=''
     return lightCommands.power(connection,[id],item.value==='off'?'on':'off')

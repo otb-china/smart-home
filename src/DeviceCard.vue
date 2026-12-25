@@ -145,13 +145,14 @@ const bathActions=computed(()=>{
   const cli=props.card.items.find(i=>!!i.climate)
   const mainLight=props.card.items.find(i=>!!i.light) ??
     props.card.items.find(i=>(i.id.startsWith('light.') || i.id.startsWith('switch.')) && i.toggle && /(^灯$|照明|主灯)/.test(i.name))
-  const list:{key:string,icon:'light'|'vent'|'heat',label:string,on:boolean,disabled:boolean,run:()=>void}[]=[]
+  const list:{key:string,icon:'light'|'vent'|'heat',shortLabel:string,label:string,on:boolean,disabled:boolean,run:()=>void}[]=[]
 
   if(mainLight){
     const on=mainLight.value==='on'
     list.push({
       key:'light',
       icon:'light',
+      shortLabel:'照明',
       label:(on?'关闭':'开启')+props.card.name+'灯光',
       on,
       disabled:!mainLight.toggle || mainLight.powerBusy,
@@ -173,6 +174,7 @@ const bathActions=computed(()=>{
       list.push({
         key:'vent',
         icon:'vent',
+        shortLabel:'换气',
         label:(on?'关闭':'开启')+props.card.name+'换气',
         on,
         disabled:cli.value==='unavailable',
@@ -183,6 +185,7 @@ const bathActions=computed(()=>{
       list.push({
         key:'vent',
         icon:'vent',
+        shortLabel:ventMode==='fan_only'?'换气':'干燥',
         label:(on?'关闭':'开启')+props.card.name+(ventMode==='fan_only'?'换气':'干燥'),
         on,
         disabled:cli.value==='unavailable',
@@ -196,6 +199,7 @@ const bathActions=computed(()=>{
       list.push({
         key:'heat',
         icon:'heat',
+        shortLabel:'暖风',
         label:(on?'关闭':'开启')+props.card.name+'暖风',
         on,
         disabled:cli.value==='unavailable',
@@ -206,6 +210,7 @@ const bathActions=computed(()=>{
       list.push({
         key:'heat',
         icon:'heat',
+        shortLabel:'暖风',
         label:(on?'关闭':'开启')+props.card.name+'暖风',
         on,
         disabled:cli.value==='unavailable',
@@ -351,10 +356,11 @@ function splitChip(text:string){
       <div class="title-block switch-title"><b>{{card.name}}</b><small>{{card.room}}</small></div>
       <div v-if="size!=='mini'" class="keys" :class="{locked:editing}" @pointerdown.stop @click.stop @keydown.stop>
         <button v-for="key in card.rockers" :key="key.id" :class="{on:key.value==='on', wireless:key.rocker?.mode==='无线开关'}"
-          :aria-pressed="key.value==='on'" :aria-label="card.room+card.name+key.rocker!.label+' '+key.display"
-          :title="key.rocker!.label+' · '+(key.rocker!.mode || '模式未知')"
+          :aria-pressed="key.value==='on'" :aria-label="card.room+card.name+(key.rocker!.title || key.rocker!.label)+' '+key.display"
+          :title="(key.rocker!.title ? key.rocker!.title+'（'+key.rocker!.label+'）' : key.rocker!.label)+' · '+(key.rocker!.mode || '模式未知')"
           :disabled="editing || !key.toggle || !!busy || status!=='已连接'" @click.stop="toggle(key.id)">
-          <Power :size="size==='square' && card.rockers.length>=3 ? 16 : 18" :stroke-width="2.1"/>
+          <Power :size="size==='wide' || card.rockers.length===1 ? 14 : (card.rockers.length>=3 ? 15 : 17)" :stroke-width="2.2" class="key-ico"/>
+          <span v-if="size==='wide' || card.rockers.length===1" class="key-name">{{key.rocker!.title || key.rocker!.label}}</span>
         </button>
       </div>
     </template>
@@ -377,9 +383,10 @@ function splitChip(text:string){
           :disabled="editing || act.disabled || !!busy || status!=='已连接'"
           @click.stop="act.run()"
         >
-          <Lightbulb v-if="act.icon==='light'" :size="size==='square'?16:18" :fill="act.on?'currentColor':'none'" :stroke-width="2"/>
-          <Fan v-else-if="act.icon==='vent'" :size="size==='square'?16:18" :stroke-width="2"/>
-          <Sun v-else :size="size==='square'?16:18" :stroke-width="2"/>
+          <Lightbulb v-if="act.icon==='light'" :size="size==='wide'?14:16" :fill="act.on?'currentColor':'none'" :stroke-width="2" class="key-ico"/>
+          <Fan v-else-if="act.icon==='vent'" :size="size==='wide'?14:16" :stroke-width="2" class="key-ico"/>
+          <Sun v-else :size="size==='wide'?14:16" :stroke-width="2" class="key-ico"/>
+          <span v-if="size==='wide'" class="key-name">{{act.shortLabel}}</span>
         </button>
       </div>
     </template>
@@ -924,12 +931,28 @@ function splitChip(text:string){
   flex: 1;
   min-width: 0;
   height: 40px;
+  padding: 0 8px;
   border-radius: 999px;
   background: #eef1f4;
   color: #364150;
-  display: grid;
-  place-items: center;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
   transition: transform 140ms var(--ease-out), background-color 180ms ease, color 180ms ease;
+}
+
+.key-ico {
+  flex: none;
+}
+
+.key-name {
+  min-width: 0;
+  font-size: 12.5px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .keys button:active:not(:disabled) {

@@ -48,20 +48,31 @@ export function createLightCommands(fail:(message:string)=>void) {
 
   async function power(c:Connection, ids:string[], target:'on'|'off') {
     if(!ids.length || ids.some(id=>pending.get(id)?.power || pending.get(id)?.sending)) return
-    const commands=ids.map(id=>{
+    const commands=new Map<string,Pending>()
+    for(const id of ids) {
       const p=reactive<Pending>({power:target,settings:{},queued:{},sending:false,timer:0})
       set(id,p)
-      return p
-    })
-    try {
-      await callService(c,'light',target==='on'?'turn_on':'turn_off',{}, {entity_id:ids})
-    } catch {
-      ids.forEach((id,index)=>{
-        if(pending.get(id)!==commands[index]) return
-        clear(id)
-        fail('灯光操作失败，请检查设备连接')
-      })
+      commands.set(id,p)
     }
+    const byDomain=new Map<string,string[]>()
+    for(const id of ids) {
+      const domain=id.split('.')[0]==='switch' ? 'switch' : 'light'
+      const group=byDomain.get(domain) ?? []
+      group.push(id)
+      byDomain.set(domain,group)
+    }
+    const service=target==='on'?'turn_on':'turn_off'
+    await Promise.all(Array.from(byDomain, async ([domain, groupIds]) => {
+      try {
+        await callService(c,domain,service,{}, {entity_id:groupIds})
+      } catch {
+        for(const id of groupIds) {
+          if(pending.get(id)!==commands.get(id)) continue
+          clear(id)
+          fail('灯光操作失败，请检查设备连接')
+        }
+      }
+    }))
   }
 
   // Keep only the latest unsent value for each slider while HA is busy.

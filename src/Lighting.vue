@@ -6,7 +6,7 @@ import {
 } from 'lucide-vue-next'
 import OverviewCard from './OverviewCard.vue'
 import LightCard from './LightCard.vue'
-import {home,status,statesLoaded,toggleRoomLights,adjustLight,type cards,type LightItem} from './home'
+import {home,status,statesLoaded,toggleRoomLights,adjustLight,lampDisplayName,type cards,type LightItem} from './home'
 import {useLampLayout,type Size} from './lampLayout'
 import {LIGHTING_CARD_ID} from './cardLayout'
 import {vSheetDismiss} from './sheetDismiss'
@@ -44,13 +44,13 @@ const groups=computed(()=>{
   const map=new Map<string,Room>()
   const rank=new Map(layout.value.order.map((id,index)=>[id,index]))
   for(const card of props.cards){
-    if(!card.isLamp) continue
+    if(!card.hasLamp) continue
     const items=card.items.filter((item):item is LightItem=>!!item.light)
     for(const item of items){
       const target=layout.value.rooms[item.id]
       const id=target && destinations.value.has(target)?target:card.roomKey
       const group=map.get(id) ?? {name:destinations.value.get(id) ?? card.room,lamps:[]}
-      group.lamps.push({item,name:items.length===1?card.name:item.name})
+      group.lamps.push({item,name:lampDisplayName(card,item)})
       map.set(id,group)
     }
   }
@@ -484,7 +484,7 @@ onBeforeUnmount(()=>{cancelDrag();window.removeEventListener('keydown',escape)})
               <span>{{detail.item.value==='on'?'灯光已开启 · 点击关闭':'灯光已关闭 · 点击开启'}}</span>
             </button>
 
-            <fieldset class="sliders" :disabled="blocked([detail]) || detail.item.value!=='on'">
+            <fieldset v-if="detail.item.light.dimmable || detail.item.light.temperature" class="sliders" :disabled="blocked([detail]) || detail.item.value!=='on'">
               <div v-if="detail.item.light.dimmable" class="slider-group">
                 <div class="slider-head">
                   <span class="slider-label"><Sun :size="15"/>亮度</span>

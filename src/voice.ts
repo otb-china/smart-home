@@ -522,8 +522,8 @@ function handleEnergyQuery(text: string, viewCards: readonly VoiceCard[]): Local
       return Array.from(tokens).some(tok => text.includes(tok)) || (cleanShort.length === 1 && text.includes(m.shortName))
     })
     const targets = specific.length ? specific : meters
-    const askBalance = /(余额|还剩|剩多少|多少钱|欠费)/.test(text)
-    const askTier = /(阶梯|电价|第几档|几档|单价)/.test(text)
+    const askBalance = /(余额|还剩|剩多少|多少钱|欠费)/.test(text) && !/(阶梯|几档|三档|二档|一档)/.test(text)
+    const askTier = /(阶梯|电价|第几档|几档|单价|三档|二档|一档)/.test(text)
     const askDaily = /(昨天|昨日|前天|最近|每天|每日|日用电|一天|几度|多少度)/.test(text) && !/(上月|上个月|本月|这个月|月度|账单)/.test(text)
     const askMonth = /(上月|上个月|本月|这个月|月度|历史|账单)/.test(text)
 
@@ -531,18 +531,34 @@ function handleEnergyQuery(text: string, viewCards: readonly VoiceCard[]): Local
     for (const m of targets) {
       const prefix = targets.length > 1 ? `${m.shortName}` : `${m.shortName}`
       if (askTier) {
-        if (m.tier) {
+        const askPrev = /(上月|上个月|上期)/.test(text)
+        if (!askPrev && m.monthTierEstimate) {
+          const est = m.monthTierEstimate
+          const rem = est.nextTier && est.remainingToNext !== undefined
+            ? `，距第 ${est.nextTier} 档还剩 ${fmtEnergyNum(est.remainingToNext)} 度`
+            : est.exceedTier2 !== undefined
+              ? `，已超二档 ${fmtEnergyNum(est.exceedTier2)} 度`
+              : ''
+          lines.push(
+            `${prefix}截至${fmtIsoDateZh(est.throughDate)}已用 ${fmtEnergyNum(est.kwh)} 度，本月估算第 ${est.currentTier} 档（${est.currentPrice} 元每度）${rem}，预估电费 ${fmtEnergyNum(est.estimatedBill)} 元`
+          )
+        } else if (m.tier) {
           const t = m.tier
           const bits = [
-            t.queryMonthLabel ? `${t.queryMonthLabel}` : '',
+            t.queryMonthLabel ? `${t.queryMonthLabel}账单` : '',
             t.currentTier ? (/^\d+$/.test(t.currentTier) ? `第 ${t.currentTier} 档` : t.currentTier) : '',
             t.currentPrice !== undefined ? `电价 ${t.currentPrice} 元每度` : '',
             t.totalConsumption !== undefined ? `电量 ${fmtEnergyNum(t.totalConsumption)} 度` : '',
             t.totalBill !== undefined ? `电费 ${fmtEnergyNum(t.totalBill)} 元` : ''
           ].filter(Boolean)
           lines.push(`${prefix}：${bits.join('，')}`)
+        } else if (m.monthFlatEstimate) {
+          const f = m.monthFlatEstimate
+          lines.push(
+            `${prefix}不执行居民阶梯电价，按近 ${f.sampleMonths} 月账单推算单价约 ${f.unitPrice} 元每度，截至${fmtIsoDateZh(f.throughDate)}已用 ${fmtEnergyNum(f.kwh)} 度，预估电费 ${fmtEnergyNum(f.estimatedBill)} 元`
+          )
         } else {
-          lines.push(`${prefix}暂无阶梯电费数据`)
+          lines.push(`${prefix}不执行居民阶梯电价`)
         }
         continue
       }
@@ -570,7 +586,12 @@ function handleEnergyQuery(text: string, viewCards: readonly VoiceCard[]): Local
       if (askMonth) {
         const bits: string[] = []
         if (/(本月|这个月)/.test(text) && m.monthDailyKwh !== undefined && m.monthDailyLabel) {
-          bits.push(`${m.monthDailyLabel}已出${m.monthDailyDays ? ` ${m.monthDailyDays} 天` : ''}共 ${fmtEnergyNum(m.monthDailyKwh)} 度`)
+          const estPart = m.monthTierEstimate
+            ? `，估算第 ${m.monthTierEstimate.currentTier} 档，预估电费 ${fmtEnergyNum(m.monthTierEstimate.estimatedBill)} 元`
+            : m.monthFlatEstimate
+              ? `，按 ${m.monthFlatEstimate.unitPrice} 元每度预估电费 ${fmtEnergyNum(m.monthFlatEstimate.estimatedBill)} 元`
+              : ''
+          bits.push(`${m.monthDailyLabel}已出${m.monthDailyDays ? ` ${m.monthDailyDays} 天` : ''}共 ${fmtEnergyNum(m.monthDailyKwh)} 度${estPart}`)
         }
         if (m.currentBill !== undefined || m.currentPeriodKwh !== undefined) {
           const parts = [
@@ -661,7 +682,7 @@ function handleEnergyQuery(text: string, viewCards: readonly VoiceCard[]): Local
   }
 
   // 1b. Whole-house energy / electricity stats query (IMPC Energy meters + smart plug fallback)
-  if (/(家庭用电|全屋用电|用电统计|电费|电表|阶梯电价|总用电|耗电|电功率|功耗|用了多少电|用电量|多少度电|几度电)/.test(text) && !/(热水器|洗衣机|干衣机|冰箱|插座)/.test(text)) {
+  if (/(家庭用电|全屋用电|用电统计|电费|电表|阶梯|几档|三档|二档|总用电|耗电|电功率|功耗|用了多少电|用电量|多少度电|几度电)/.test(text) && !/(热水器|洗衣机|干衣机|冰箱|插座)/.test(text)) {
     return handleEnergyQuery(text, viewCards)
   }
 

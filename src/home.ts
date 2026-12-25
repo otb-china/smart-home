@@ -72,6 +72,37 @@ export interface ElectricityTierInfo {
   tiers: ElectricityTierItem[]
 }
 
+export interface ElectricityMonthTierEstimate {
+  monthLabel: string
+  throughDate: string
+  days: number
+  kwh: number
+  currentTier: 1 | 2 | 3
+  currentPrice: number
+  estimatedBill: number
+  nextTier?: 2 | 3
+  nextTierPrice?: number
+  remainingToNext?: number
+  exceedTier2?: number
+  t1Limit: number
+  t2Limit: number
+  t1Price: number
+  t2Price: number
+  t3Price: number
+  breakdown: {tier: 1 | 2 | 3, label: string, price: number, kwh: number, bill: number}[]
+}
+
+export interface ElectricityFlatEstimate {
+  monthLabel: string
+  throughDate: string
+  days: number
+  kwh: number
+  unitPrice: number
+  isFixedRate: boolean
+  sampleMonths: number
+  estimatedBill: number
+}
+
 export interface ElectricityAccount {
   id: string
   name: string
@@ -87,10 +118,13 @@ export interface ElectricityAccount {
   monthDailyKwh?: number
   monthDailyLabel?: string
   monthDailyDays?: number
+  monthDailyEndDate?: string
   currentBill?: number
   currentPeriodKwh?: number
   monthly: ElectricityMonthlyPoint[]
   tier?: ElectricityTierInfo
+  monthTierEstimate?: ElectricityMonthTierEstimate
+  monthFlatEstimate?: ElectricityFlatEstimate
   priceName?: string
   lowBalance: boolean
   entityIds: string[]
@@ -208,6 +242,7 @@ export const electricityAccounts = computed<ElectricityAccount[]>(() => {
     let monthDailyKwh: number | undefined
     let monthDailyLabel: string | undefined
     let monthDailyDays: number | undefined
+    let monthDailyEndDate: string | undefined
     if (daily.length) {
       const targetYm = daily[0]!.date.slice(0, 7)
       const sameMonth = daily.filter(p => p.date.startsWith(targetYm))
@@ -215,6 +250,7 @@ export const electricityAccounts = computed<ElectricityAccount[]>(() => {
         monthDailyKwh = Number(sameMonth.reduce((sum, p) => sum + p.kwh, 0).toFixed(2))
         monthDailyLabel = `${Number(targetYm.slice(5, 7))}月`
         monthDailyDays = sameMonth.length
+        monthDailyEndDate = daily[0]!.date
       }
     }
 
@@ -304,6 +340,78 @@ export const electricityAccounts = computed<ElectricityAccount[]>(() => {
       }
     }
 
+    let monthTierEstimate: ElectricityMonthTierEstimate | undefined
+    if (tier && monthDailyKwh !== undefined && monthDailyLabel && monthDailyEndDate && monthDailyDays) {
+      const t1Price = tier.tiers[0]?.price ?? 0.415
+      const t2Price = tier.tiers[1]?.price ?? Number((t1Price + 0.05).toFixed(3))
+      const t3Price = tier.tiers[2]?.price ?? Number((t1Price + 0.3).toFixed(3))
+      const t1Limit = tier.tiers.length >= 2 && tier.tiers[0]?.kwh && tier.tiers[0].kwh >= 100 ? tier.tiers[0].kwh : 170
+      const t2Limit = t1Limit === 170 ? 260 : Math.round(t1Limit * 1.53)
+      const kwh = monthDailyKwh
+      const t1Kwh = Number(Math.min(kwh, t1Limit).toFixed(2))
+      const t2Kwh = Number(Math.max(0, Math.min(kwh, t2Limit) - t1Limit).toFixed(2))
+      const t3Kwh = Number(Math.max(0, kwh - t2Limit).toFixed(2))
+      const t1Bill = Number((t1Kwh * t1Price).toFixed(2))
+      const t2Bill = Number((t2Kwh * t2Price).toFixed(2))
+      const t3Bill = Number((t3Kwh * t3Price).toFixed(2))
+      const estimatedBill = Number((t1Kwh * t1Price + t2Kwh * t2Price + t3Kwh * t3Price).toFixed(2))
+      const breakdown: ElectricityMonthTierEstimate['breakdown'] = [
+        {tier: 1, label: '第 1 档', price: t1Price, kwh: t1Kwh, bill: t1Bill}
+      ]
+      if (t2Kwh > 0) breakdown.push({tier: 2, label: '第 2 档', price: t2Price, kwh: t2Kwh, bill: t2Bill})
+      if (t3Kwh > 0) breakdown.push({tier: 3, label: '第 3 档', price: t3Price, kwh: t3Kwh, bill: t3Bill})
+      const currentTier: 1 | 2 | 3 = kwh > t2Limit ? 3 : kwh > t1Limit ? 2 : 1
+      const currentPrice = currentTier === 3 ? t3Price : currentTier === 2 ? t2Price : t1Price
+      monthTierEstimate = {
+        monthLabel: monthDailyLabel,
+        throughDate: monthDailyEndDate,
+        days: monthDailyDays,
+        kwh,
+        currentTier,
+        currentPrice,
+        estimatedBill,
+        nextTier: currentTier === 1 ? 2 : currentTier === 2 ? 3 : undefined,
+        nextTierPrice: currentTier === 1 ? t2Price : currentTier === 2 ? t3Price : undefined,
+        remainingToNext: currentTier === 1
+          ? Number((t1Limit - kwh).toFixed(2))
+          : currentTier === 2
+            ? Number((t2Limit - kwh).toFixed(2))
+            : undefined,
+        exceedTier2: currentTier === 3 ? Number((kwh - t2Limit).toFixed(2)) : undefined,
+        t1Limit,
+        t2Limit,
+        t1Price,
+        t2Price,
+        t3Price,
+        breakdown
+      }
+    }
+
+    let monthFlatEstimate: ElectricityFlatEstimate | undefined
+    if (!monthTierEstimate && monthDailyKwh !== undefined && monthDailyLabel && monthDailyEndDate && monthDailyDays) {
+      const validMonths = monthly.filter(m => (m.kwh ?? 0) >= 1 && (m.bill ?? 0) > 0).slice(0, 6)
+      if (validMonths.length) {
+        const rates = validMonths.map(m => m.bill! / m.kwh!)
+        const isFixedRate = rates.length === 1 || (Math.max(...rates) - Math.min(...rates) <= 0.008)
+        const sample = validMonths.slice(0, 3)
+        const sumKwh = sample.reduce((s, m) => s + m.kwh!, 0)
+        const sumBill = sample.reduce((s, m) => s + m.bill!, 0)
+        const unitPrice = Number((sumBill / sumKwh).toFixed(3))
+        if (unitPrice > 0) {
+          monthFlatEstimate = {
+            monthLabel: monthDailyLabel,
+            throughDate: monthDailyEndDate,
+            days: monthDailyDays,
+            kwh: monthDailyKwh,
+            unitPrice,
+            isFixedRate,
+            sampleMonths: sample.length,
+            estimatedBill: Number((monthDailyKwh * unitPrice).toFixed(2))
+          }
+        }
+      }
+    }
+
     const rawName = b.name || `电表 ${b.key.slice(-4)}`
     const accountId = `impc:${b.key}`
     const defaultShortName = formatMeterShortName(rawName, b.key)
@@ -323,10 +431,13 @@ export const electricityAccounts = computed<ElectricityAccount[]>(() => {
       monthDailyKwh,
       monthDailyLabel,
       monthDailyDays,
+      monthDailyEndDate,
       currentBill,
       currentPeriodKwh,
       monthly,
       tier,
+      monthTierEstimate,
+      monthFlatEstimate,
       priceName: meterPriceName,
       lowBalance: balance !== undefined && balance < 50,
       entityIds: b.entityIds

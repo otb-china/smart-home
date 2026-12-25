@@ -4,10 +4,10 @@ import {Check,ChevronsUpDown,ChevronRight,Power,Lightbulb,Fan,Sun} from 'lucide-
 import DeviceGlyph from './DeviceGlyph.vue'
 import type {DeviceGlyphKind} from './deviceGlyph'
 import {
-  busy, status, statesLoaded, toggle, setPlugPower,
+  busy, status, statesLoaded, toggle, setPlugPower, runVacuum,
   controlClimate, controlWaterHeater, controlFan, controlHumidifier, controlMedia,
   type Rocker, type ApplianceType, type ClimateItem, type WaterHeaterItem,
-  type FanItem, type HumidifierItem, type MediaItem, type LightItem
+  type FanItem, type HumidifierItem, type MediaItem, type LightItem, type VacuumItem
 } from './home'
 import type {Size} from './cardLayout'
 
@@ -48,6 +48,7 @@ export interface DeviceCardData {
     fan?:FanItem['fan'] | null
     humidifier?:HumidifierItem['humidifier'] | null
     media?:MediaItem['media'] | null
+    vacuum?:VacuumItem['vacuum'] | null
   }[]
 }
 
@@ -126,6 +127,17 @@ const shortSummary=computed(()=>{
   return primaryState.value || props.card.brand
 })
 
+const compactSubtitle=computed(()=>{
+  if(props.card.isVacuum){
+    if(syncingStates.value) return '同步中…'
+    const st=props.card.highlights[0] || primaryState.value || props.card.room
+    const batRaw=props.card.highlights.find(h=>h.startsWith('电量 '))?.slice(3)
+      ?? props.card.items.find(i=>i.id.startsWith('sensor.') && /电池|电量|battery/i.test(i.id+' '+i.name) && !['unknown','unavailable'].includes(i.value))?.display
+    return batRaw ? `${st} · ${batRaw}` : `${props.card.room} · ${st}`
+  }
+  return `${props.card.room} · ${shortSummary.value}`
+})
+
 const squareBadge=computed(()=>{
   if(syncingStates.value) return null
   if(props.card.active) return {text:props.card.presence || props.card.highlights[0] || '运行中', on:true}
@@ -137,6 +149,7 @@ const squareBadge=computed(()=>{
 interface QuickPower {
   on:boolean
   disabled:boolean
+  label?:string
   run:()=>void
 }
 
@@ -223,8 +236,32 @@ const bathActions=computed(()=>{
 
 const cardPower=computed<QuickPower | null>(()=>{
   const c=props.card
-  if(c.isLock || c.isGateway || c.isGasGuard || c.isBathHeater || c.rockers.length || c.isWirelessSwitch || c.presence || c.isVacuum) return null
+  if(c.isLock || c.isGateway || c.isGasGuard || c.isBathHeater || c.rockers.length || c.isWirelessSwitch || c.presence) return null
   if(c.applianceType==='fridge' || c.applianceType==='cover') return null
+
+  if(c.isVacuum){
+    const vac=c.items.find(i=>!!i.vacuum)
+    if(!vac?.vacuum) return null
+    const cap=vac.vacuum
+    const active=vac.value==='cleaning' || vac.value==='returning'
+    const canStop=vac.value==='returning' ? cap.stop : (cap.returnHome || cap.stop || cap.pause)
+    const canAct=active ? canStop : cap.start
+    if(!canAct) return null
+    return {
+      on:active,
+      disabled:vac.value==='unavailable',
+      label:active
+        ? (vac.value==='returning' ? `停止${c.name}` : `结束${c.name}清扫并返回`)
+        : `启动${c.name}清扫`,
+      run:()=>{
+        if(!active) void runVacuum(vac.id, 'start')
+        else if(vac.value==='returning') void runVacuum(vac.id, 'stop')
+        else if(cap.returnHome) void runVacuum(vac.id, 'stop_and_return')
+        else if(cap.stop) void runVacuum(vac.id, 'stop')
+        else void runVacuum(vac.id, 'pause')
+      }
+    }
+  }
 
   if(c.isPlug && c.plug){
     const on=c.plug.value==='on'
@@ -398,7 +435,7 @@ function splitChip(text:string){
     <div class="title-block">
       <b>{{card.name}}</b>
       <small v-if="size==='wide'">{{card.room}} · {{card.brand}}</small>
-      <small v-else :class="{guarded:isLockedSafe}">{{card.room}} · {{shortSummary}}</small>
+      <small v-else :class="{guarded:isLockedSafe}">{{compactSubtitle}}</small>
     </div>
 
     </template>
@@ -417,7 +454,7 @@ function splitChip(text:string){
       class="card-power-btn"
       :class="{on:cardPower.on}"
       :disabled="cardPower.disabled || !!busy || status!=='已连接'"
-      :aria-label="(cardPower.on?'关闭':'开启')+card.room+card.name"
+      :aria-label="cardPower.label || ((cardPower.on?'关闭':'开启')+card.room+card.name)"
       :aria-pressed="cardPower.on"
       @pointerdown.stop
       @keydown.stop
@@ -633,7 +670,7 @@ function splitChip(text:string){
   width: 38px;
   height: 38px;
   border-radius: 50%;
-  background: rgba(218, 226, 229, 0.78);
+  background: #f0f3f4;
   color: var(--ink-primary);
   transition: transform 140ms var(--ease-out), background-color 180ms ease, color 180ms ease, box-shadow 180ms ease;
 }

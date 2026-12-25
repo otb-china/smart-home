@@ -91,36 +91,64 @@ const singleMeterMetrics = computed(() => {
   return cols.slice(0, 3)
 })
 
-const visibleDaily = computed(() => {
+const visibleDaily = computed(() => activeAccount.value?.daily ?? [])
+
+const sparkDays = computed(() => {
   const list = activeAccount.value?.daily ?? []
-  return showAllDays.value ? list : list.slice(0, 7)
+  return list.slice(0, 7).reverse()
 })
+
+const sparkMaxKwh = computed(() => Math.max(0.5, ...sparkDays.value.map(d => d.kwh)))
 
 const maxDailyKwh = computed(() => {
   const vals = visibleDaily.value.map(d => d.kwh)
   return Math.max(1, ...vals)
 })
 
-const sheetThirdMetric = computed(() => {
+const heroEstimate = computed(() => {
   const a = activeAccount.value
   if (!a) return null
-  if (a.monthDailyKwh !== undefined && a.monthDailyLabel) {
+  if (a.monthTierEstimate) {
     return {
-      label: `${a.monthDailyLabel}已出${a.monthDailyDays ? `(${a.monthDailyDays}天)` : ''}`,
-      value: `${fmtKwh(a.monthDailyKwh)} 度`
+      label: `${a.monthTierEstimate.monthLabel}预估`,
+      amount: a.monthTierEstimate.estimatedBill,
+      overBalance: a.balance !== undefined && a.monthTierEstimate.estimatedBill > a.balance
+    }
+  }
+  if (a.monthFlatEstimate) {
+    return {
+      label: `${a.monthFlatEstimate.monthLabel}预估`,
+      amount: a.monthFlatEstimate.estimatedBill,
+      overBalance: a.balance !== undefined && a.monthFlatEstimate.estimatedBill > a.balance
     }
   }
   if (a.currentBill !== undefined) {
-    return {label: '本期电费', value: `¥${fmtMoney(a.currentBill)}`}
-  }
-  if (a.tier?.totalBill !== undefined) {
-    return {label: a.tier.queryMonthLabel ? `${shortMonth(a.tier.queryMonthLabel)}电费` : '上期电费', value: `¥${fmtMoney(a.tier.totalBill)}`}
-  }
-  if (a.recent7Kwh !== undefined) {
-    return {label: '近7天累计', value: `${fmtKwh(a.recent7Kwh)} 度`}
+    return {label: '本期电费', amount: a.currentBill, overBalance: false}
   }
   return null
 })
+
+const tierProgress = computed(() => {
+  const est = activeAccount.value?.monthTierEstimate
+  if (!est) return null
+  const scaleMax = Math.max(Math.round(est.t2Limit * 1.18), Math.ceil(est.kwh * 1.06))
+  const t1Kwh = Math.min(est.kwh, est.t1Limit)
+  const t2Kwh = Math.max(0, Math.min(est.kwh, est.t2Limit) - est.t1Limit)
+  const t3Kwh = Math.max(0, est.kwh - est.t2Limit)
+  return {
+    t1FillPct: (t1Kwh / scaleMax) * 100,
+    t2FillPct: (t2Kwh / scaleMax) * 100,
+    t3FillPct: (t3Kwh / scaleMax) * 100,
+    t1Pct: (est.t1Limit / scaleMax) * 100,
+    t2Pct: (est.t2Limit / scaleMax) * 100
+  }
+})
+
+function fmtCompactKwh(n: number): string {
+  if (n >= 100) return String(Math.round(n))
+  if (n >= 10) return n.toFixed(1).replace(/\.0$/, '')
+  return n.toFixed(1).replace(/\.0$/, '')
+}
 
 function fmtMoney(n: number): string {
   return Number.isInteger(n) ? n.toFixed(0) : n.toFixed(2).replace(/0$/, '')
@@ -384,94 +412,149 @@ function onCardClick() {
           </form>
         </div>
 
-        <!-- Core 3-column summary tray -->
-        <div class="summary-tray">
-          <div class="sum-cell">
-            <b :class="{warn: activeAccount.lowBalance}">
-              {{activeAccount.balance !== undefined ? `¥${fmtMoney(activeAccount.balance)}` : '—'}}
-            </b>
-            <span>电费余额</span>
+        <!-- Hero Balance & Usage Card -->
+        <div class="sheet-card hero-card">
+          <div class="hero-top">
+            <div class="hero-bal">
+              <span class="hero-label">
+                电费余额
+                <em v-if="heroEstimate?.overBalance" class="est-over-bal">本月预估超余额</em>
+              </span>
+              <div class="hero-amount" :class="{warn: activeAccount.lowBalance || heroEstimate?.overBalance}">
+                <small v-if="activeAccount.balance !== undefined">¥</small>
+                <strong>{{activeAccount.balance !== undefined ? fmtMoney(activeAccount.balance) : '—'}}</strong>
+              </div>
+            </div>
+            <div v-if="heroEstimate" class="hero-est">
+              <span class="hero-label">{{heroEstimate.label}}</span>
+              <div class="hero-est-val">
+                <small>¥</small>
+                <b>{{fmtMoney(heroEstimate.amount)}}</b>
+              </div>
+            </div>
           </div>
-          <div class="sum-cell">
-            <b>{{activeAccount.latestDay ? `${fmtKwh(activeAccount.latestDay.kwh)} 度` : '—'}}</b>
-            <span>{{activeAccount.latestDay?.date ? `${shortDateZh(activeAccount.latestDay.date)}用电` : '最近日用电'}}</span>
-          </div>
-          <div v-if="sheetThirdMetric" class="sum-cell">
-            <b>{{sheetThirdMetric.value}}</b>
-            <span>{{sheetThirdMetric.label}}</span>
+
+          <div class="summary-tray">
+            <div class="sum-cell">
+              <b>{{activeAccount.latestDay ? `${fmtKwh(activeAccount.latestDay.kwh)} 度` : '—'}}</b>
+              <span>{{activeAccount.latestDay?.date ? `${shortDateZh(activeAccount.latestDay.date)}用电` : '最近日用电'}}</span>
+            </div>
+            <div v-if="activeAccount.monthDailyKwh !== undefined && activeAccount.monthDailyLabel" class="sum-cell">
+              <b>{{fmtKwh(activeAccount.monthDailyKwh)}} 度</b>
+              <span>{{activeAccount.monthDailyLabel}}已出({{activeAccount.monthDailyDays}}天)</span>
+            </div>
+            <div v-if="activeAccount.recent7Kwh !== undefined" class="sum-cell">
+              <b>{{fmtKwh(activeAccount.recent7Kwh)}} 度</b>
+              <span>近7天累计</span>
+            </div>
           </div>
         </div>
 
-        <p v-if="activeAccount.balanceNote" class="balance-note">{{activeAccount.balanceNote}}</p>
-
-        <!-- Tier Bill Summary (or Latest Monthly Bill for non-tiered meters like EV chargers) -->
-        <div v-if="activeAccount.tier" class="detail-block">
+        <!-- Current Month Estimated Tier Progress (residential tiered meters only) -->
+        <div v-if="activeAccount.monthTierEstimate && tierProgress" class="sheet-card">
           <div class="block-head">
-            <b>阶梯电费</b>
-            <small v-if="activeAccount.tier.queryMonthLabel">{{activeAccount.tier.queryMonthLabel}}</small>
+            <div class="block-title-row">
+              <b>{{activeAccount.monthTierEstimate.monthLabel}}阶梯估算</b>
+              <span class="tier-badge" :class="`t${activeAccount.monthTierEstimate.currentTier}`">
+                第 {{activeAccount.monthTierEstimate.currentTier}} 档 · {{activeAccount.monthTierEstimate.currentPrice}}元/度
+              </span>
+            </div>
+            <small>截至 {{shortDate(activeAccount.monthTierEstimate.throughDate)}}</small>
           </div>
-          <div class="tier-grid">
-            <div v-if="activeAccount.tier.currentTier" class="tier-item">
-              <span>当前档位</span>
-              <b>{{/^\d+$/.test(activeAccount.tier.currentTier) ? `第 ${activeAccount.tier.currentTier} 档` : activeAccount.tier.currentTier}}</b>
+          <div class="tier-bar-wrap">
+            <div class="tier-bar-track">
+              <i
+                v-if="tierProgress.t1FillPct > 0"
+                class="tier-seg t1"
+                :style="{width: `${tierProgress.t1FillPct.toFixed(1)}%`}"
+              ></i>
+              <i
+                v-if="tierProgress.t2FillPct > 0"
+                class="tier-seg t2"
+                :style="{width: `${tierProgress.t2FillPct.toFixed(1)}%`}"
+              ></i>
+              <i
+                v-if="tierProgress.t3FillPct > 0"
+                class="tier-seg t3"
+                :style="{width: `${tierProgress.t3FillPct.toFixed(1)}%`}"
+              ></i>
+              <span class="tier-tick" :style="{left: `${tierProgress.t1Pct.toFixed(1)}%`}" aria-hidden="true"></span>
+              <span class="tier-tick" :style="{left: `${tierProgress.t2Pct.toFixed(1)}%`}" aria-hidden="true"></span>
             </div>
-            <div v-if="activeAccount.tier.currentPrice !== undefined" class="tier-item">
-              <span>当前电价</span>
-              <b>{{activeAccount.tier.currentPrice}} 元/度</b>
-            </div>
-            <div v-if="activeAccount.tier.totalConsumption !== undefined" class="tier-item">
-              <span>当期电量</span>
-              <b>{{fmtKwh(activeAccount.tier.totalConsumption)}} 度</b>
-            </div>
-            <div v-if="activeAccount.tier.totalBill !== undefined" class="tier-item">
-              <span>当期电费</span>
-              <b>¥{{fmtMoney(activeAccount.tier.totalBill)}}</b>
+            <div class="tier-axis">
+              <span>0</span>
+              <span :style="{left: `${tierProgress.t1Pct.toFixed(1)}%`}" class="axis-mark">{{activeAccount.monthTierEstimate.t1Limit}}度</span>
+              <span :style="{left: `${tierProgress.t2Pct.toFixed(1)}%`}" class="axis-mark">{{activeAccount.monthTierEstimate.t2Limit}}度</span>
             </div>
           </div>
-          <div v-if="activeAccount.tier.tiers.length" class="tier-rows">
-            <div v-for="(t, i) in activeAccount.tier.tiers" :key="i" class="tier-row">
-              <span>{{t.label}}</span>
-              <small v-if="t.price !== undefined">{{t.price}}元/度</small>
-              <small v-if="t.kwh !== undefined">{{fmtKwh(t.kwh)}}度</small>
-              <b v-if="t.bill !== undefined">¥{{fmtMoney(t.bill)}}</b>
-            </div>
+          <div class="est-foot">
+            <span v-if="activeAccount.monthTierEstimate.nextTier && activeAccount.monthTierEstimate.remainingToNext !== undefined">
+              距第 {{activeAccount.monthTierEstimate.nextTier}} 档（{{activeAccount.monthTierEstimate.nextTierPrice}}元/度）还剩
+              <b>{{fmtKwh(activeAccount.monthTierEstimate.remainingToNext)}} 度</b>
+            </span>
+            <span v-else-if="activeAccount.monthTierEstimate.exceedTier2 !== undefined">
+              已超出二档 <b>{{fmtKwh(activeAccount.monthTierEstimate.exceedTier2)}} 度</b>（三档 {{activeAccount.monthTierEstimate.t3Price}}元/度）
+            </span>
           </div>
-        </div>
-        <div v-else-if="activeAccount.monthly.length" class="detail-block">
-          <div class="block-head">
-            <b>{{activeAccount.priceName || '上期账单'}}</b>
-            <small>{{activeAccount.monthly[0]!.label}}</small>
-          </div>
-          <div class="tier-grid">
-            <div v-if="activeAccount.monthly[0]!.kwh !== undefined" class="tier-item">
-              <span>当期电量</span>
-              <b>{{fmtKwh(activeAccount.monthly[0]!.kwh!)}} 度</b>
-            </div>
-            <div v-if="activeAccount.monthly[0]!.bill !== undefined" class="tier-item">
-              <span>当期电费</span>
-              <b>¥{{fmtMoney(activeAccount.monthly[0]!.bill!)}}</b>
+          <div class="est-breakdown">
+            <div v-for="row in activeAccount.monthTierEstimate.breakdown" :key="row.tier" class="est-b-row">
+              <span class="est-b-name">
+                <i class="tier-dot" :class="`t${row.tier}`" aria-hidden="true"></i>
+                {{row.label}}
+              </span>
+              <small class="est-b-meta">{{row.price}}元/度</small>
+              <small class="est-b-kwh">{{fmtKwh(row.kwh)}}度</small>
+              <b class="est-b-bill">¥{{fmtMoney(row.bill)}}</b>
             </div>
           </div>
         </div>
 
-        <!-- Daily Consumption Bars -->
-        <div v-if="activeAccount.daily.length" class="detail-block">
+        <!-- Non-Tiered Rate Card (EV Charger / Flat-Rate Meter) -->
+        <div v-else-if="activeAccount.monthFlatEstimate" class="sheet-card rate-card">
+          <div class="rate-left">
+            <span class="tier-badge t1">
+              {{activeAccount.monthFlatEstimate.isFixedRate ? '非阶梯单价' : '按均价估算'}}
+            </span>
+            <small>按近 {{activeAccount.monthFlatEstimate.sampleMonths}} 月账单推算</small>
+          </div>
+          <div class="rate-right">
+            <b>{{activeAccount.monthFlatEstimate.unitPrice}}</b>
+            <span>元/度</span>
+          </div>
+        </div>
+
+        <!-- Daily Consumption Spark-Chart + Expandable Full List -->
+        <div v-if="activeAccount.daily.length" class="sheet-card">
           <div class="block-head">
             <b>每日用电</b>
-            <div class="block-right">
-              <small v-if="activeAccount.recent7Kwh !== undefined">近7天 {{fmtKwh(activeAccount.recent7Kwh)}} 度</small>
-              <button
-                v-if="activeAccount.daily.length > 7"
-                type="button"
-                class="toggle-more"
-                @click="showAllDays = !showAllDays"
-              >
-                {{showAllDays ? '收起' : `全部 ${activeAccount.daily.length} 天`}}
-              </button>
+            <button
+              v-if="activeAccount.daily.length > 7"
+              type="button"
+              class="toggle-more"
+              @click="showAllDays = !showAllDays"
+            >
+              {{showAllDays ? '近 7 天图' : `全部 ${activeAccount.daily.length} 天`}}
+            </button>
+          </div>
+
+          <div v-if="!showAllDays" class="spark-grid" role="list" aria-label="近7天每日用电">
+            <div
+              v-for="(pt, idx) in sparkDays"
+              :key="pt.date"
+              class="spark-col"
+              :class="{latest: idx === sparkDays.length - 1}"
+              role="listitem"
+            >
+              <span class="spark-val">{{fmtCompactKwh(pt.kwh)}}</span>
+              <span class="spark-well">
+                <i class="spark-bar" :style="{height: `${Math.max(8, Math.round((pt.kwh / sparkMaxKwh) * 100))}%`}"></i>
+              </span>
+              <span class="spark-date">{{shortDate(pt.date)}}</span>
             </div>
           </div>
-          <div class="daily-bars">
-            <div v-for="pt in visibleDaily" :key="pt.date" class="daily-row">
+
+          <div v-else class="daily-bars">
+            <div v-for="(pt, idx) in visibleDaily" :key="pt.date" class="daily-row" :class="{latest: idx === 0}">
               <span class="d-date">{{pt.date.slice(5)}}</span>
               <span class="d-track">
                 <i class="d-fill" :style="{width: `${Math.max(4, Math.round((pt.kwh / maxDailyKwh) * 100))}%`}"></i>
@@ -482,7 +565,7 @@ function onCardClick() {
         </div>
 
         <!-- Collapsible Monthly History -->
-        <details v-if="activeAccount.monthly.length" class="history-fold">
+        <details v-if="activeAccount.monthly.length" class="sheet-card history-fold">
           <summary>
             <span>历史月度账单（近 {{activeAccount.monthly.length}} 个月）</span>
             <ChevronDown :size="15" class="fold-ico"/>
@@ -500,6 +583,7 @@ function onCardClick() {
           <span>{{activeAccount.name}}</span>
           <span v-if="activeAccount.lastQuery">同步于 {{activeAccount.lastQuery.slice(5, 16)}}</span>
         </div>
+        <p v-if="activeAccount.balanceNote" class="sheet-disclaimer">结算系统余额（上月结转+本月缴费），实际余额以表计显示为准</p>
       </section>
     </div>
   </Teleport>
@@ -801,13 +885,13 @@ function onCardClick() {
 
 .energy-sheet {
   width: min(100%, 600px);
-  max-height: 84dvh;
+  max-height: 86dvh;
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  background: #ffffff;
-  border-radius: 24px 24px 0 0;
-  padding: 0 16px calc(22px + env(safe-area-inset-bottom));
+  gap: 10px;
+  background: #f3f6f6;
+  border-radius: 26px 26px 0 0;
+  padding: 0 14px calc(22px + env(safe-area-inset-bottom));
   overflow-y: auto;
   overscroll-behavior: contain;
   animation: energy-rise 220ms var(--ease-out);
@@ -817,9 +901,11 @@ function onCardClick() {
   position: sticky;
   top: 0;
   z-index: 3;
-  margin: 0 -16px;
-  padding: 10px 16px 8px;
-  background: #ffffff;
+  margin: 0 -14px;
+  padding: 10px 14px 10px;
+  background: rgba(243, 246, 246, 0.92);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -829,7 +915,7 @@ function onCardClick() {
   width: 36px;
   height: 4px;
   border-radius: 4px;
-  background: #e2e4e7;
+  background: rgba(18, 42, 46, 0.14);
   margin: 0 auto;
 }
 
@@ -838,11 +924,13 @@ function onCardClick() {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
+  padding: 0 2px;
 }
 
 .sheet-head b {
-  font-size: 17px;
+  font-size: 18px;
   font-weight: 700;
+  letter-spacing: -0.02em;
   color: var(--ink-primary);
 }
 
@@ -856,25 +944,30 @@ function onCardClick() {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  height: 24px;
-  padding: 0 9px;
+  height: 26px;
+  padding: 0 10px;
   border-radius: 999px;
-  background: #f3f5f5;
+  background: #ffffff;
   color: var(--ink-secondary);
   font-size: 11.5px;
   font-weight: 500;
+  box-shadow: inset 0 0 0 1px rgba(18, 42, 46, 0.06);
 }
 
 .alias-btn.active {
   background: var(--teal-100);
   color: var(--teal-700);
   font-weight: 600;
+  box-shadow: none;
 }
 
 .provider-pill {
-  padding: 3px 9px;
+  display: inline-flex;
+  align-items: center;
+  height: 26px;
+  padding: 0 10px;
   border-radius: 999px;
-  background: #f2f6f5;
+  background: #e9f2f0;
   color: var(--teal-700);
   font-size: 11.5px;
   font-weight: 600;
@@ -885,8 +978,9 @@ function onCardClick() {
   align-items: center;
   gap: 6px;
   padding: 6px;
-  border-radius: 13px;
-  background: #f4f6f6;
+  border-radius: 14px;
+  background: #ffffff;
+  box-shadow: var(--card-ring), var(--shadow-xs);
 }
 
 .alias-input {
@@ -896,10 +990,9 @@ function onCardClick() {
   padding: 0 10px;
   border: 0;
   border-radius: 9px;
-  background: #ffffff;
+  background: #f5f7f7;
   font-size: 13px;
   color: var(--ink-primary);
-  box-shadow: inset 0 0 0 1px rgba(18, 42, 46, 0.08);
 }
 
 .alias-input::placeholder {
@@ -910,7 +1003,7 @@ function onCardClick() {
   height: 32px;
   padding: 0 10px;
   border-radius: 9px;
-  background: #ffffff;
+  background: #f3f6f6;
   color: var(--ink-secondary);
   font-size: 12px;
   font-weight: 500;
@@ -930,10 +1023,10 @@ function onCardClick() {
 
 .meter-tabs {
   display: flex;
-  gap: 8px;
+  gap: 4px;
   padding: 4px;
   border-radius: 14px;
-  background: #f4f6f6;
+  background: rgba(18, 42, 46, 0.055);
 }
 
 .meter-tab {
@@ -945,7 +1038,7 @@ function onCardClick() {
   gap: 6px;
   height: 36px;
   padding: 0 10px;
-  border-radius: 10px;
+  border-radius: 11px;
   font-size: 13px;
   font-weight: 500;
   color: var(--ink-secondary);
@@ -963,7 +1056,7 @@ function onCardClick() {
   font-size: 12px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
-  opacity: 0.78;
+  opacity: 0.72;
 }
 
 .meter-tab em.warn {
@@ -975,14 +1068,107 @@ function onCardClick() {
   background: #ffffff;
   color: var(--ink-primary);
   font-weight: 600;
-  box-shadow: 0 1px 4px rgba(18, 42, 46, 0.06);
+  box-shadow: 0 1px 4px rgba(18, 42, 46, 0.08);
+}
+
+/* Pure white Dawn-White gallery cards inside sheet */
+.sheet-card {
+  padding: 15px 15px 14px;
+  border-radius: 18px;
+  background: #ffffff;
+  box-shadow: var(--card-ring), 0 2px 8px rgba(18, 42, 46, 0.032);
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+
+.hero-card {
+  padding: 16px 14px 12px;
+  gap: 14px;
+}
+
+.hero-top {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 2px;
+}
+
+.hero-bal {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.hero-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink-muted);
+}
+
+.hero-amount {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 2px;
+  line-height: 1;
+  color: var(--ink-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.hero-amount small {
+  font-size: 17px;
+  font-weight: 600;
+}
+
+.hero-amount strong {
+  font-size: 30px;
+  font-weight: 700;
+  letter-spacing: -0.035em;
+}
+
+.hero-amount.warn {
+  color: var(--amber-600);
+}
+
+.hero-est {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  flex: none;
+}
+
+.hero-est-val {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 1px;
+  line-height: 1.1;
+  color: var(--ink-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.hero-est-val small {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+}
+
+.hero-est-val b {
+  font-size: 19px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
 }
 
 .summary-tray {
   display: flex;
   align-items: center;
-  padding: 13px 6px;
-  border-radius: 16px;
+  padding: 10px 4px;
+  border-radius: 13px;
   background: #f5f7f7;
 }
 
@@ -993,7 +1179,7 @@ function onCardClick() {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 3px;
+  gap: 2px;
   padding: 0 6px;
   text-align: center;
 }
@@ -1005,21 +1191,17 @@ function onCardClick() {
   top: 50%;
   transform: translateY(-50%);
   width: 1px;
-  height: 22px;
+  height: 18px;
   background: rgba(18, 42, 46, 0.08);
 }
 
 .sum-cell b {
-  font-size: 17px;
-  font-weight: 700;
-  line-height: 1.2;
-  letter-spacing: -0.02em;
+  font-size: 14.5px;
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -0.015em;
   color: var(--ink-primary);
   font-variant-numeric: tabular-nums;
-}
-
-.sum-cell b.warn {
-  color: var(--amber-600);
 }
 
 .sum-cell span {
@@ -1029,27 +1211,18 @@ function onCardClick() {
   white-space: nowrap;
 }
 
-.balance-note {
-  margin: -4px 4px 0;
-  font-size: 11.5px;
-  line-height: 1.45;
-  color: var(--ink-muted);
-}
-
-.detail-block {
-  padding: 13px 14px;
-  border-radius: 16px;
-  background: #f7f9f9;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
 .block-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+}
+
+.block-title-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
 }
 
 .block-head b {
@@ -1059,87 +1232,283 @@ function onCardClick() {
 }
 
 .block-head small {
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--ink-muted);
   font-variant-numeric: tabular-nums;
-}
-
-.block-right {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
+  flex: none;
 }
 
 .toggle-more {
-  padding: 3px 9px;
+  padding: 4px 10px;
   border-radius: 999px;
-  background: #ffffff;
+  background: #f3f6f6;
   color: var(--teal-700);
   font-size: 11.5px;
   font-weight: 600;
-  box-shadow: inset 0 0 0 1px rgba(18, 42, 46, 0.06);
 }
 
-.tier-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
+.tier-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 21px;
+  padding: 0 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
 
-.tier-item {
+.tier-badge.t1 {
+  background: #e9f5f2;
+  color: var(--teal-700);
+}
+
+.tier-badge.t2 {
+  background: #fcf3e3;
+  color: var(--amber-600);
+}
+
+.tier-badge.t3 {
+  background: #faeeed;
+  color: var(--danger-text);
+}
+
+.tier-bar-wrap {
   display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 6px;
-  padding: 9px 11px;
-  border-radius: 11px;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.tier-bar-track {
+  position: relative;
+  display: flex;
+  height: 8px;
+  border-radius: 999px;
+  background: #edf1f2;
+  overflow: hidden;
+}
+
+.tier-seg {
+  display: block;
+  height: 100%;
+  transition: width 240ms var(--ease-out);
+}
+
+.tier-seg.t1 {
+  background: var(--teal-600);
+}
+
+.tier-seg.t2 {
+  background: var(--amber-500);
+}
+
+.tier-seg.t3 {
+  background: var(--danger-text);
+}
+
+.tier-tick {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
   background: #ffffff;
 }
 
-.tier-item span {
-  font-size: 12px;
+.tier-axis {
+  position: relative;
+  height: 15px;
+  font-size: 10.5px;
   color: var(--ink-muted);
-}
-
-.tier-item b {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--ink-primary);
   font-variant-numeric: tabular-nums;
 }
 
-.tier-rows {
+.axis-mark {
+  position: absolute;
+  top: 0;
+  transform: translateX(-50%);
+  white-space: nowrap;
+}
+
+.est-foot {
+  font-size: 12px;
+  color: var(--ink-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.est-foot b {
+  color: var(--ink-primary);
+  font-weight: 600;
+}
+
+.est-over-bal {
+  font-style: normal;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: #fcf3e3;
+  color: var(--amber-600);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+.est-breakdown {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  padding-top: 9px;
+  border-top: 1px solid rgba(18, 42, 46, 0.06);
 }
 
-.tier-row {
+.est-b-row {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 12.5px;
-  color: var(--ink-secondary);
-  padding: 4px 2px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
 }
 
-.tier-row span {
+.est-b-name {
   flex: 1;
-  color: var(--ink-primary);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ink-secondary);
   font-weight: 500;
 }
 
-.tier-row small {
-  font-size: 12px;
-  color: var(--ink-muted);
-  font-variant-numeric: tabular-nums;
+.tier-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex: none;
 }
 
-.tier-row b {
+.tier-dot.t1 { background: var(--teal-600); }
+.tier-dot.t2 { background: var(--amber-500); }
+.tier-dot.t3 { background: var(--danger-text); }
+
+.est-b-meta {
+  font-size: 11.5px;
+  color: var(--ink-muted);
+}
+
+.est-b-kwh {
+  min-width: 48px;
+  text-align: right;
+  font-size: 11.5px;
+  color: var(--ink-secondary);
+}
+
+.est-b-bill {
+  min-width: 52px;
+  text-align: right;
   font-size: 12.5px;
   font-weight: 600;
   color: var(--ink-primary);
+}
+
+/* Non-tiered rate strip card */
+.rate-card {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  padding: 13px 15px;
+}
+
+.rate-left {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+}
+
+.rate-left small {
+  font-size: 11.5px;
+  color: var(--ink-muted);
+}
+
+.rate-right {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 2px;
   font-variant-numeric: tabular-nums;
+}
+
+.rate-right b {
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--teal-700);
+}
+
+.rate-right span {
+  font-size: 11.5px;
+  color: var(--ink-muted);
+}
+
+/* 7-day vertical column spark chart */
+.spark-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 6px;
+  padding-top: 4px;
+}
+
+.spark-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.spark-val {
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 1;
+  color: var(--ink-muted);
+  white-space: nowrap;
+}
+
+.spark-col.latest .spark-val {
+  color: var(--teal-700);
+  font-weight: 700;
+}
+
+.spark-well {
+  width: 100%;
+  max-width: 22px;
+  height: 70px;
+  border-radius: 7px;
+  background: #f2f5f5;
+  display: flex;
+  align-items: flex-end;
+  overflow: hidden;
+}
+
+.spark-bar {
+  display: block;
+  width: 100%;
+  border-radius: 7px 7px 3px 3px;
+  background: #8cc2ba;
+  transition: height 240ms var(--ease-out);
+}
+
+.spark-col.latest .spark-bar {
+  background: var(--teal-700);
+}
+
+.spark-date {
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 1;
+  letter-spacing: -0.02em;
+  color: var(--ink-muted);
+  white-space: nowrap;
+}
+
+.spark-col.latest .spark-date {
+  color: var(--ink-primary);
+  font-weight: 600;
 }
 
 .daily-bars {
@@ -1162,11 +1531,16 @@ function onCardClick() {
   color: var(--ink-muted);
 }
 
+.daily-row.latest .d-date {
+  color: var(--ink-primary);
+  font-weight: 600;
+}
+
 .d-track {
   flex: 1;
-  height: 7px;
+  height: 6px;
   border-radius: 999px;
-  background: #eaeff0;
+  background: #eef2f2;
   overflow: hidden;
 }
 
@@ -1174,7 +1548,11 @@ function onCardClick() {
   display: block;
   height: 100%;
   border-radius: 999px;
-  background: var(--teal-600);
+  background: #8cc2ba;
+}
+
+.daily-row.latest .d-fill {
+  background: var(--teal-700);
 }
 
 .d-val {
@@ -1187,9 +1565,8 @@ function onCardClick() {
 }
 
 .history-fold {
-  border-radius: 16px;
-  background: #f7f9f9;
-  padding: 12px 14px;
+  padding: 13px 15px;
+  gap: 0;
 }
 
 .history-fold summary {
@@ -1220,7 +1597,7 @@ function onCardClick() {
   margin-top: 10px;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 5px;
 }
 
 .history-row {
@@ -1229,7 +1606,7 @@ function onCardClick() {
   gap: 10px;
   padding: 8px 10px;
   border-radius: 10px;
-  background: #ffffff;
+  background: #f6f8f8;
   font-size: 13px;
   font-variant-numeric: tabular-nums;
 }
@@ -1257,7 +1634,7 @@ function onCardClick() {
   justify-content: space-between;
   gap: 10px;
   padding: 2px 4px 0;
-  font-size: 11.5px;
+  font-size: 11px;
   color: var(--ink-muted);
   font-variant-numeric: tabular-nums;
 }
@@ -1266,6 +1643,14 @@ function onCardClick() {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.sheet-disclaimer {
+  margin: -4px 4px 0;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--ink-muted);
+  opacity: 0.78;
 }
 
 @keyframes energy-fade {

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {computed,ref} from 'vue'
 import {
-  Thermometer, Droplets, Leaf, Package, Wind, X, ChevronRight
+  Thermometer, Droplets, Leaf, Package, Wind, ChevronRight
 } from 'lucide-vue-next'
 import {vSheetDismiss} from './sheetDismiss'
 import type {cards} from './home'
@@ -400,9 +400,6 @@ const sheetTitle = computed(() => {
           <div class="sheet-grabber" aria-hidden="true"></div>
           <div class="sheet-head">
             <b>{{sheetTitle}}</b>
-            <button type="button" class="sheet-close" aria-label="关闭" @click="activeSheet = null">
-              <X :size="18"/>
-            </button>
           </div>
         </div>
 
@@ -626,16 +623,6 @@ const sheetTitle = computed(() => {
   font-size: 16.5px;
   font-weight: 700;
   color: var(--ink-primary);
-}
-
-.sheet-close {
-  display: grid;
-  place-items: center;
-  width: 32px;
-  height: 32px;
-  border-radius: 50%;
-  background: #f2f3f5;
-  color: var(--ink-secondary);
 }
 
 .env-list {

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {computed, ref, watch} from 'vue'
 import {
-  X, Play, Pause, Square, Home, Volume2, Check, MapPin, Pencil, RotateCcw,
+  Play, Pause, Square, Home, Volume2, Check, MapPin, Pencil, RotateCcw,
   BatteryCharging, Battery, Droplets, Sparkles, ChevronDown, Map as MapIcon, RefreshCw,
   Wand2, Route
 } from 'lucide-vue-next'
@@ -1010,9 +1010,6 @@ function chooseOption(event: Event, id: string, current: string) {
             <h3>{{card.name}}</h3>
             <small>{{card.room}} · {{card.brand}}<template v-if="activeMap"> · {{activeMap.display}}</template></small>
           </div>
-          <button class="sheet-close" aria-label="关闭扫地机器人面板" @click="emit('close')">
-            <X :size="18"/>
-          </button>
         </div>
       </div>
 
@@ -1651,17 +1648,6 @@ function chooseOption(event: Event, id: string, current: string) {
   margin-top: 2px;
   font-size: 12.5px;
   color: var(--ink-muted);
-}
-
-.sheet-close {
-  display: grid;
-  place-items: center;
-  width: 32px;
-  height: 32px;
-  border-radius: 50%;
-  background: #f2f3f5;
-  color: var(--ink-secondary);
-  flex: none;
 }
 
 /* Status Overview */

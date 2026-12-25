@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import {computed, onMounted, ref, watch, type Component} from 'vue'
-import {X, Battery, BatteryWarning, ChevronDown, RefreshCw, Zap} from 'lucide-vue-next'
+import {Battery, BatteryWarning, ChevronDown, RefreshCw, Zap} from 'lucide-vue-next'
 import DeviceGlyph from './DeviceGlyph.vue'
 import type {DeviceGlyphKind} from './deviceGlyph'
 import {
@@ -169,9 +169,6 @@ const showRaw = ref(false)
             <h3>{{card.name}}</h3>
             <small>{{card.room}} · {{card.brand}} · 只读</small>
           </div>
-          <button class="sheet-close" aria-label="关闭无线开关面板" @click="emit('close')">
-            <X :size="18"/>
-          </button>
         </div>
       </div>
 
@@ -353,17 +350,6 @@ const showRaw = ref(false)
   margin-top: 2px;
   font-size: 12px;
   color: var(--ink-muted);
-}
-
-.sheet-close {
-  display: grid;
-  place-items: center;
-  width: 32px;
-  height: 32px;
-  border-radius: 50%;
-  background: #f2f3f5;
-  color: var(--ink-secondary);
-  flex: none;
 }
 
 /* Tactile Hero */

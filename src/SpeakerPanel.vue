@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {computed, onBeforeUnmount, ref, watch, type Component} from 'vue'
 import {
-  X, Play, Pause, SkipBack, SkipForward, Volume2, VolumeX, BellOff,
+  Play, Pause, SkipBack, SkipForward, Volume2, VolumeX, BellOff,
   MicOff, Moon, Megaphone, Sparkles, ChevronDown
 } from 'lucide-vue-next'
 import DeviceGlyph from './DeviceGlyph.vue'
@@ -148,9 +148,6 @@ function isValidItem(i: Item) {
             <h3>{{card.name}}</h3>
             <small>{{card.room}} · {{card.brand}}</small>
           </div>
-          <button class="sheet-close" aria-label="关闭音箱面板" @click="emit('close')">
-            <X :size="18"/>
-          </button>
         </div>
       </div>
 
@@ -409,17 +406,6 @@ function isValidItem(i: Item) {
   margin-top: 2px;
   font-size: 12px;
   color: var(--ink-muted);
-}
-
-.sheet-close {
-  display: grid;
-  place-items: center;
-  width: 32px;
-  height: 32px;
-  border-radius: 50%;
-  background: #f2f3f5;
-  color: var(--ink-secondary);
-  flex: none;
 }
 
 /* Hero Status & Playback */

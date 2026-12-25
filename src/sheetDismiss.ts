@@ -3,6 +3,37 @@ import type {Directive} from 'vue'
 type CloseHandler = (() => void) | false | null | undefined
 
 const cleanupMap = new WeakMap<HTMLElement, () => void>()
+const escapeStack: {el: HTMLElement, getHandler: () => CloseHandler}[] = []
+let escListening = false
+
+function onEscapeKey(event: KeyboardEvent) {
+  if (event.key !== 'Escape' || event.defaultPrevented) return
+  for (let i = escapeStack.length - 1; i >= 0; i--) {
+    const entry = escapeStack[i]!
+    const handler = entry.getHandler()
+    if (handler) {
+      event.preventDefault()
+      handler()
+      return
+    }
+  }
+}
+
+function registerEscape(el: HTMLElement, getHandler: () => CloseHandler) {
+  escapeStack.push({el, getHandler})
+  if (!escListening) {
+    escListening = true
+    window.addEventListener('keydown', onEscapeKey)
+  }
+  return () => {
+    const idx = escapeStack.findIndex(e => e.el === el)
+    if (idx >= 0) escapeStack.splice(idx, 1)
+    if (!escapeStack.length && escListening) {
+      escListening = false
+      window.removeEventListener('keydown', onEscapeKey)
+    }
+  }
+}
 
 function isBlockedTarget(target: EventTarget | null): boolean {
   if (!(target instanceof Element)) return false
@@ -202,10 +233,12 @@ function bind(el: HTMLElement, getHandler: () => CloseHandler) {
     cancel()
   }
 
+  const unregisterEscape = registerEscape(el, getHandler)
   el.addEventListener('pointerdown', onPointerDown)
   return () => {
     window.clearTimeout(timer)
     detach()
+    unregisterEscape()
     el.removeEventListener('pointerdown', onPointerDown)
     resetStyles()
   }

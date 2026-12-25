@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {computed, ref, type Component} from 'vue'
 import {
-  X, Power, Play, Pause, Square, Minus, Plus, ChevronDown, Search,
+  Power, Play, Pause, Square, Minus, Plus, ChevronDown, Search,
   SkipBack, SkipForward, Volume2, VolumeX, ArrowUp, ArrowDown, Wind,
   Droplets, Moon, Sparkles, Clock, Hand, Fan, Lightbulb, Sun
 } from 'lucide-vue-next'
@@ -820,9 +820,6 @@ const filteredItems = computed(() => {
             <h3>{{card.name}}</h3>
             <small>{{card.room}} · {{card.brand}}</small>
           </div>
-          <button class="sheet-close" aria-label="关闭设备面板" @click="emit('close')">
-            <X :size="18"/>
-          </button>
         </div>
       </div>
 
@@ -1899,17 +1896,6 @@ const filteredItems = computed(() => {
   margin-top: 2px;
   font-size: 12.5px;
   color: var(--ink-muted);
-}
-
-.sheet-close {
-  display: grid;
-  place-items: center;
-  width: 32px;
-  height: 32px;
-  border-radius: 50%;
-  background: #f2f3f5;
-  color: var(--ink-secondary);
-  flex: none;
 }
 
 /* Hero Metrics */

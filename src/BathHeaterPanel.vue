@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {computed, ref, type Component} from 'vue'
 import {
-  X, Power, Flame, Droplets, Fan, Wind, Sparkles, Lightbulb, Moon,
+  Power, Flame, Droplets, Fan, Wind, Sparkles, Lightbulb, Moon,
   Minus, Plus, ChevronDown, AlertTriangle
 } from 'lucide-vue-next'
 import DeviceGlyph from './DeviceGlyph.vue'
@@ -316,9 +316,6 @@ const showRaw = ref(false)
             <h3>{{card.name}}</h3>
             <small>{{card.room}} · {{card.brand}}</small>
           </div>
-          <button class="sheet-close" aria-label="关闭浴霸面板" @click="emit('close')">
-            <X :size="18"/>
-          </button>
         </div>
       </div>
 
@@ -564,17 +561,6 @@ const showRaw = ref(false)
   margin-top: 2px;
   font-size: 12px;
   color: var(--ink-muted);
-}
-
-.sheet-close {
-  display: grid;
-  place-items: center;
-  width: 32px;
-  height: 32px;
-  border-radius: 50%;
-  background: #f2f3f5;
-  color: var(--ink-secondary);
-  flex: none;
 }
 
 /* Hero */

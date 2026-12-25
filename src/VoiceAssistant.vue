@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import {computed,nextTick,onBeforeUnmount,ref} from 'vue'
-import {Mic,MicOff,SendHorizontal,X,Trash2} from 'lucide-vue-next'
+import {Mic,MicOff,SendHorizontal,Trash2} from 'lucide-vue-next'
 import SiriOrb from './SiriOrb.vue'
 import {runVoiceCommand,type VoiceCard,type VoiceReply,type VoiceSuggestion} from './voice'
 import {vSheetDismiss} from './sheetDismiss'
@@ -186,9 +186,6 @@ onBeforeUnmount(() => {
           @click="messages = []"
         >
           <Trash2 :size="16"/>
-        </button>
-        <button class="head-btn" aria-label="关闭语音控制" @click="emit('close')">
-          <X :size="18"/>
         </button>
       </div>
 

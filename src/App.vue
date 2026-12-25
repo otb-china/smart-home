@@ -1699,7 +1699,6 @@ function choose(event:Event,id:string,current:string) {
           <div class="sheet-grabber" aria-hidden="true"></div>
           <div class="sheet-head">
             <b>切换大小<template v-if="resizeTargets.length>1">（已选 {{resizeTargets.length}}）</template></b>
-            <button class="sheet-close" aria-label="关闭" @click="cardSizeSheet=false"><X :size="18"/></button>
           </div>
         </div>
         <div class="size-options">
@@ -1732,7 +1731,6 @@ function choose(event:Event,id:string,current:string) {
               <b>人在传感器</b>
               <small>{{presenceSummary}} · 共 {{sensors.length}} 台</small>
             </div>
-            <button class="sheet-close" aria-label="关闭人在传感器" @click="inPresence=false"><X :size="18"/></button>
           </div>
         </div>
         <div class="sensor-list">
@@ -1764,7 +1762,6 @@ function choose(event:Event,id:string,current:string) {
               <b>智能插座</b>
               <small>{{allPlugs.summary}} · 共 {{plugs.length}} 台</small>
             </div>
-            <button class="sheet-close" aria-label="关闭插座列表" @click="inPlugs=false"><X :size="18"/></button>
           </div>
         </div>
         <div class="plug-groups">
@@ -1834,7 +1831,6 @@ function choose(event:Event,id:string,current:string) {
               <h3>{{detailCard.name}}</h3>
               <small>{{detailCard.room}} · {{detailCard.brand}} · {{detailCard.items.length}} 项</small>
             </div>
-            <button class="sheet-close" aria-label="关闭设备详情" @click="backFromDetail"><X :size="18"/></button>
           </div>
         </div>
 
@@ -3315,17 +3311,6 @@ button.setting-row:hover:not(:disabled),
   font-size: 16.5px;
   font-weight: 600;
   color: var(--ink-primary);
-}
-
-.sheet-close {
-  display: grid;
-  place-items: center;
-  width: 32px;
-  height: 32px;
-  border-radius: 50%;
-  background: #f2f3f5;
-  color: var(--ink-secondary);
-  flex: none;
 }
 
 .size-options {

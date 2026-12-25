@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {computed, onMounted, ref, watch, type Component} from 'vue'
 import {
-  X, Power, Minus, Plus, ChevronDown, Search, AlertTriangle,
+  Power, Minus, Plus, ChevronDown, Search, AlertTriangle,
   Droplets, ShieldCheck, Sparkles, Cloud, Flame, Sun
 } from 'lucide-vue-next'
 import DeviceGlyph from './DeviceGlyph.vue'
@@ -268,9 +268,6 @@ const filteredItems = computed(() => {
             <h3>{{card.name}}</h3>
             <small>{{card.room}} · {{card.brand}}</small>
           </div>
-          <button class="sheet-close" aria-label="关闭电热水器面板" @click="emit('close')">
-            <X :size="18"/>
-          </button>
         </div>
       </div>
 
@@ -516,17 +513,6 @@ const filteredItems = computed(() => {
   margin-top: 2px;
   font-size: 12px;
   color: var(--ink-muted);
-}
-
-.sheet-close {
-  display: grid;
-  place-items: center;
-  width: 32px;
-  height: 32px;
-  border-radius: 50%;
-  background: #f2f3f5;
-  color: var(--ink-secondary);
-  flex: none;
 }
 
 /* Warm Compact Hero */

@@ -1,4 +1,5 @@
 import {createRoute,probeConnection} from './haRoute'
+import {clearVacuumMapCache} from './vacuumMap'
 import {clearPreferences,connectPreferences,preloadCachedPreferences,refreshPreferences,extras,savedVacuumMaps,savePreference} from './preferences'
 export {extras,savedVacuumMaps,saveVacuumMap,type VacuumRoomMeta} from './preferences'
 import {home, hubAddress, selectHub} from './hub'
@@ -131,6 +132,8 @@ export interface ResolvedVacuumRoom {
   customName: string
   x?: number
   y?: number
+  poly?: number[]
+  ar?: number
 }
 
 export function vacuumMapKey(deviceId: string, mapName?: string) {
@@ -171,7 +174,9 @@ export function resolveVacuumRooms(
       segmentName,
       customName,
       x: meta?.x,
-      y: meta?.y
+      y: meta?.y,
+      poly: meta?.poly,
+      ar: meta?.ar
     })
   }
   return list
@@ -1186,6 +1191,7 @@ function clearSession(remove = true) {
   stopRoute=undefined
   clearPreferences(remove)
   clearCachedAccess()
+  clearVacuumMapCache(remove)
   if (remove) clearRegistryCache()
   cancelSync()
   markStatesArrived()

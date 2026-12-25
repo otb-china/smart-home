@@ -4,7 +4,7 @@ import {home} from './hub'
 import type {Group,Source} from './rooms'
 
 export type Size='wide'|'square'|'mini'
-export type VacuumRoomMeta={x?:number,y?:number,name?:string}
+export type VacuumRoomMeta={x?:number,y?:number,name?:string,poly?:number[],ar?:number}
 export type VacuumMaps=Record<string,Record<string,VacuumRoomMeta>>
 type Layout={sizes:Record<string,Size>,order:string[],homeSizes?:Record<string,Size>,homeOrder?:string[],hidden?:string[],pinned?:string[],voiceOrb?:boolean}
 type Lamps={sizes:Record<string,Size>,order:string[],rooms:Record<string,string>,custom:Record<string,string>}
@@ -38,11 +38,16 @@ function valid(k:Section,data:unknown):boolean{
   if(k==='vacuum') {
     if(!record(data)) return false
     const pct=(n:unknown)=>n===undefined || (typeof n==='number' && Number.isFinite(n) && n>=0 && n<=100)
+    const validPoly=(p:unknown)=>p===undefined || (Array.isArray(p) && p.length>=6 && p.length<=80 && p.length%2===0 &&
+      p.every(n=>typeof n==='number' && Number.isFinite(n) && n>=0 && n<=100))
+    const validAr=(a:unknown)=>a===undefined || (typeof a==='number' && Number.isFinite(a) && a>=0.3 && a<=3)
     return Object.entries(data as Record<string,unknown>).every(([mapKey,rooms])=>
       !!mapKey && record(rooms) && Object.entries(rooms as Record<string,unknown>).every(([roomId,meta])=>{
         if(!roomId || !record(meta)) return false
         const m=meta as VacuumRoomMeta
-        return pct(m.x) && pct(m.y) && (m.name===undefined || (typeof m.name==='string' && m.name.length<=24))
+        return pct(m.x) && pct(m.y) &&
+          (m.name===undefined || (typeof m.name==='string' && m.name.length<=24)) &&
+          validPoly(m.poly) && validAr(m.ar)
       }))
   }
   if(!record(data)) return false

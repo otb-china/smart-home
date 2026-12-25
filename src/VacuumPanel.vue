@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {computed, onBeforeUnmount, ref, watch} from 'vue'
+import {computed, ref, watch} from 'vue'
 import {
   X, Play, Pause, Square, Home, Volume2, Check, MapPin, Pencil, RotateCcw,
   BatteryCharging, Battery, Droplets, Sparkles, ChevronDown, Map as MapIcon, RefreshCw,
@@ -12,7 +12,12 @@ import {
   savedVacuumMaps, saveVacuumMap,
   type cards, type VacuumItem, type VacuumRoomMeta
 } from './home'
-import {parseVacuumSvgMap, type MapRegion, type ParsedVacuumMap} from './vacuumMap'
+import {
+  parseVacuumSvgMap, parsePersistedVacuumMap,
+  getCachedVacuumMap, getAnyCachedVacuumMap, setCachedVacuumMap,
+  pointInFlatPoly, polyToSvgPoints,
+  type MapRegion, type ParsedVacuumMap
+} from './vacuumMap'
 import {vSheetDismiss} from './sheetDismiss'
 
 type Card = (typeof cards.value)[number]
@@ -62,7 +67,8 @@ const totalTime = computed(() => findValid(/总清洁时长/))
 const totalCount = computed(() => findValid(/总清扫次数/))
 const mapEntity = computed(() => props.card.items.find(i => i.imagePicture))
 
-// Map image loading + 4-tier floorplan region parsing + segments sync
+// Map image loading + versioned cache (reloads only when HA map timestamp changes)
+const currentMapKey = computed(() => vacuumMapKey(props.card.id, activeMap.value?.display))
 const mapUrl = ref('')
 const mapLoading = ref(false)
 const mapFailed = ref(false)
@@ -74,17 +80,6 @@ let mapRequestSeq = 0
 watch(isCleaning, cleaning => {
   if (cleaning) showTrace.value = true
 }, {immediate: true})
-
-function setParsedMap(next: ParsedVacuumMap | null) {
-  const prev = parsedMap.value
-  parsedMap.value = next
-  if (prev && prev !== next) prev.dispose()
-}
-
-onBeforeUnmount(() => {
-  parsedMap.value?.dispose()
-  parsedMap.value = null
-})
 
 const mapUpdatedLabel = computed(() => {
   const raw = mapEntity.value?.value
@@ -103,8 +98,17 @@ const activeMapSrc = computed(() => {
   return mapUrl.value
 })
 
+const savedMapAspect = computed(() => {
+  const saved = savedVacuumMaps.value[currentMapKey.value]
+  if (!saved) return null
+  for (const m of Object.values(saved)) {
+    if (typeof m?.ar === 'number' && m.ar >= 0.3 && m.ar <= 3) return m.ar
+  }
+  return null
+})
+
 const mapAspect = computed(() => {
-  const ar = parsedMap.value?.aspectRatio || imgAspect.value || 1.05
+  const ar = parsedMap.value?.aspectRatio || savedMapAspect.value || imgAspect.value || 1.0
   return Math.max(0.55, Math.min(2.2, ar))
 })
 
@@ -117,14 +121,20 @@ function onMapImgLoad(event: Event) {
   mapFailed.value = false
   const img = event.target as HTMLImageElement | null
   if (img && img.naturalWidth > 0 && img.naturalHeight > 0) {
-    imgAspect.value = img.naturalWidth / img.naturalHeight
+    const ar = img.naturalWidth / img.naturalHeight
+    imgAspect.value = ar
+    const ent = mapEntity.value
+    if (ent?.imagePicture) {
+      const cached = getCachedVacuumMap(ent.id, ent.imagePicture, ent.value || '')
+      if (cached && !cached.aspectRatio) cached.aspectRatio = ar
+    }
   }
 }
 
 function onMapImgError() {
   // If Blob SVG failed for any reason, fall back to direct signed URL once
   if (parsedMap.value?.svgUrl && activeMapSrc.value !== mapUrl.value && mapUrl.value) {
-    setParsedMap(null)
+    parsedMap.value = null
     return
   }
   mapFailed.value = true
@@ -138,56 +148,152 @@ function roomParseInputs() {
   return (cap.value?.rooms ?? []).map(r => ({id: r.id, rawName: r.name}))
 }
 
-async function loadMap(alsoSegments = false) {
-  if (alsoSegments && online.value && vacuum.value) {
+async function loadMap(forceRefresh = false) {
+  if (forceRefresh && online.value && vacuum.value) {
     void fetchVacuumSegments(vacuum.value.id)
   }
-  const path = mapEntity.value?.imagePicture
-  if (!online.value || !path) {
+  const ent = mapEntity.value
+  const path = ent?.imagePicture
+  const version = ent?.value || ''
+  if (!online.value || !ent || !path) {
     mapUrl.value = ''
-    setParsedMap(null)
+    parsedMap.value = null
     return
   }
+
+  // 1. Synchronous in-memory cache hit: instant 0ms paint with zero network when HA map version unchanged
+  if (!forceRefresh) {
+    const cached = getCachedVacuumMap(ent.id, path, version)
+    if (cached) {
+      mapFailed.value = false
+      if (cached.aspectRatio) imgAspect.value = cached.aspectRatio
+      parsedMap.value = cached.parsed
+      mapUrl.value = cached.signedUrl
+      const hasBlob = !!cached.parsed?.svgUrl
+      const signedFresh = !!cached.signedUrl && Date.now() < cached.signedExpiresAt
+      if (hasBlob || signedFresh) {
+        mapLoading.value = false
+        return
+      }
+    }
+  }
+
+  // Keep previous version visible on screen while loading updated map (no blank flash)
+  if (!activeMapSrc.value) {
+    const prev = getAnyCachedVacuumMap(ent.id)
+    if (prev) {
+      if (prev.aspectRatio) imgAspect.value = prev.aspectRatio
+      if (prev.parsed?.svgUrl) parsedMap.value = prev.parsed
+      else if (prev.signedUrl && Date.now() < prev.signedExpiresAt) mapUrl.value = prev.signedUrl
+    }
+  }
+
   const seq = ++mapRequestSeq
-  mapLoading.value = true
   mapFailed.value = false
-  const signed = await signPath(path, 300)
+
+  // 2. Persistent localStorage SVG cache hit across full page refreshes (when HA version unchanged)
+  if (!forceRefresh) {
+    const persisted = await parsePersistedVacuumMap(ent.id, version, roomParseInputs())
+    if (seq !== mapRequestSeq) {
+      persisted?.dispose()
+      return
+    }
+    if (persisted?.svgUrl) {
+      parsedMap.value = persisted
+      if (persisted.aspectRatio) imgAspect.value = persisted.aspectRatio
+      mapLoading.value = false
+      setCachedVacuumMap({
+        entityId: ent.id,
+        imagePicture: path,
+        version,
+        signedUrl: '',
+        signedExpiresAt: 0,
+        parsed: persisted,
+        aspectRatio: persisted.aspectRatio ?? imgAspect.value
+      })
+      return
+    }
+  }
+
+  // 3. Fetch fresh signed map from HA (30-min signature so mobile direct <img> stays cached)
+  if (!activeMapSrc.value) mapLoading.value = true
+  const signed = await signPath(path, 1800)
   if (seq !== mapRequestSeq) return
   mapLoading.value = false
   if (signed) {
-    // Use exact HA signed path untouched (signPath generates a fresh authSig every call)
+    const signedExpiresAt = Date.now() + 25 * 60 * 1000
     mapUrl.value = signed
-    void parseVacuumSvgMap(signed, roomParseInputs(), devProxyUrl(signed)).then(parsed => {
-      if (seq === mapRequestSeq) setParsedMap(parsed)
-      else parsed?.dispose()
+    const preloadedImg = new Image()
+    preloadedImg.referrerPolicy = 'no-referrer'
+    preloadedImg.src = signed
+    void parseVacuumSvgMap(signed, roomParseInputs(), {
+      devProxyUrl: devProxyUrl(signed),
+      entityId: ent.id,
+      version
+    }).then(parsed => {
+      // Always populate module cache even if user closed sheet mid-load
+      setCachedVacuumMap({
+        entityId: ent.id,
+        imagePicture: path,
+        version,
+        signedUrl: signed,
+        signedExpiresAt,
+        parsed,
+        aspectRatio: parsed?.aspectRatio ?? imgAspect.value,
+        preloadedImg
+      })
+      if (seq !== mapRequestSeq) return
+      parsedMap.value = parsed
+      if (parsed?.aspectRatio) imgAspect.value = parsed.aspectRatio
     })
-  } else {
+  } else if (!activeMapSrc.value) {
     mapUrl.value = ''
-    setParsedMap(null)
+    parsedMap.value = null
     mapFailed.value = true
   }
 }
 
-watch([online, () => mapEntity.value?.imagePicture, () => mapEntity.value?.value], () => {
-  void loadMap()
+watch([online, () => mapEntity.value?.id, () => mapEntity.value?.imagePicture, () => mapEntity.value?.value], () => {
+  void loadMap(false)
 }, {immediate: true})
 
 watch([online, () => vacuum.value?.id], ([isOnline, id]) => {
-  if (isOnline && id) void fetchVacuumSegments(id)
+  if (isOnline && id && !(vacuumSegments.value[id]?.length)) void fetchVacuumSegments(id)
 }, {immediate: true})
 
 watch(() => (cap.value?.rooms.map(r => r.id) ?? []).join(','), idsStr => {
   if (!idsStr || !mapUrl.value) return
-  if (parsedMap.value && parsedMap.value.regions.length > 0) return
+  if (parsedMap.value && (parsedMap.value.regions.length > 0 || parsedMap.value.corsBlocked)) return
+  const ent = mapEntity.value
+  if (!ent?.imagePicture) return
   const seq = mapRequestSeq
-  void parseVacuumSvgMap(mapUrl.value, roomParseInputs(), devProxyUrl(mapUrl.value)).then(parsed => {
-    if (seq === mapRequestSeq && parsed) setParsedMap(parsed)
-    else parsed?.dispose()
+  const version = ent.value || ''
+  void parseVacuumSvgMap(mapUrl.value, roomParseInputs(), {
+    devProxyUrl: devProxyUrl(mapUrl.value),
+    entityId: ent.id,
+    version
+  }).then(parsed => {
+    if (seq !== mapRequestSeq || !parsed) {
+      parsed?.dispose()
+      return
+    }
+    parsedMap.value = parsed
+    if (parsed.aspectRatio) imgAspect.value = parsed.aspectRatio
+    const existing = getCachedVacuumMap(ent.id, ent.imagePicture!, version)
+    setCachedVacuumMap({
+      entityId: ent.id,
+      imagePicture: ent.imagePicture!,
+      version,
+      signedUrl: mapUrl.value,
+      signedExpiresAt: existing?.signedExpiresAt ?? (Date.now() + 25 * 60 * 1000),
+      parsed,
+      aspectRatio: parsed.aspectRatio ?? imgAspect.value,
+      preloadedImg: existing?.preloadedImg
+    })
   })
 })
 
 // Room resolution, extracted region binding & map pin calibration
-const currentMapKey = computed(() => vacuumMapKey(props.card.id, activeMap.value?.display))
 const calibrating = ref(false)
 const draftMeta = ref<Record<string, VacuumRoomMeta>>({})
 const activeEditRoomId = ref('')
@@ -299,7 +405,7 @@ const pendingRegion = computed(() =>
   pendingRegionKey.value ? (parsedMap.value?.regions.find(r => r.key === pendingRegionKey.value) ?? null) : null
 )
 
-// Regions to visually highlight on top of the floorplan
+// Regions to visually highlight on top of the floorplan (live extracted masks/vectors)
 const overlayRegions = computed(() => {
   const pm = parsedMap.value
   if (!pm || !pm.regions.length) return []
@@ -314,6 +420,52 @@ const overlayRegions = computed(() => {
     const bound = !!roomId
     return {reg, roomId, selected, editing, bound}
   })
+})
+
+// Saved HA room outline polygons (enables crisp wall-hugging highlights on mobile even when image_proxy blocks CORS)
+const savedPolyRegions = computed(() =>
+  displayRooms.value.flatMap(room => {
+    if (!room.poly || room.poly.length < 6) return []
+    return [{
+      room,
+      points: polyToSvgPoints(room.poly),
+      selected: !calibrating.value && roomOrder(room.id) > 0,
+      editing: calibrating.value && activeEditRoomId.value === room.id
+    }]
+  })
+)
+
+const savedPolyRoomIds = computed(() => new Set(savedPolyRegions.value.map(item => item.room.id)))
+
+// Auto-sync extracted room outlines (poly + aspectRatio) into HA qiguang_v1_vacuum whenever live parsing succeeds
+let lastAutoSyncedSig = ''
+watch([parsedMap, regionBindings, calibrating, online, currentMapKey], ([pm, bindings, isCalib, isOnline, mapKey]) => {
+  if (!isOnline || isCalib || !mapKey || !pm?.regions.length || !pm.aspectRatio) return
+  const saved = savedVacuumMaps.value[mapKey]
+  if (!saved || !Object.keys(saved).length) return
+  const roundedAr = Math.round(pm.aspectRatio * 1000) / 1000
+  let changed = false
+  const next: Record<string, VacuumRoomMeta> = {}
+  for (const [roomId, meta] of Object.entries(saved)) {
+    const entry: VacuumRoomMeta = {...meta}
+    const reg = bindings.roomToRegion.get(roomId)
+    if (reg?.poly && reg.poly.length >= 6) {
+      if (JSON.stringify(entry.poly) !== JSON.stringify(reg.poly)) {
+        entry.poly = reg.poly
+        changed = true
+      }
+      if (entry.ar === undefined || Math.abs(entry.ar - roundedAr) > 0.004) {
+        entry.ar = roundedAr
+        changed = true
+      }
+    }
+    next[roomId] = entry
+  }
+  if (!changed) return
+  const sig = `${mapKey}:${mapEntity.value?.value || ''}:${Object.keys(next).filter(k => next[k]?.poly?.length).join(',')}`
+  if (sig === lastAutoSyncedSig) return
+  lastAutoSyncedSig = sig
+  saveVacuumMap(mapKey, next)
 })
 
 const selectedRoomIds = ref<string[]>([])
@@ -395,6 +547,9 @@ function cancelCalibration() {
 
 function saveCalibration() {
   const clean: Record<string, VacuumRoomMeta> = {}
+  const prevSaved = savedVacuumMaps.value[currentMapKey.value] ?? {}
+  const liveAr = parsedMap.value?.aspectRatio
+  const roundedAr = liveAr ? Math.round(liveAr * 1000) / 1000 : undefined
   for (const [roomId, meta] of Object.entries(draftMeta.value)) {
     const entry: VacuumRoomMeta = {}
     if (typeof meta.x === 'number' && typeof meta.y === 'number') {
@@ -403,6 +558,20 @@ function saveCalibration() {
     }
     const trimmed = meta.name?.trim()
     if (trimmed) entry.name = trimmed.slice(0, 24)
+    const reg = regionBindings.value.roomToRegion.get(roomId)
+    if (reg?.poly && reg.poly.length >= 6) {
+      entry.poly = reg.poly
+      if (roundedAr) entry.ar = roundedAr
+    } else if (entry.x !== undefined && prevSaved[roomId]?.poly?.length) {
+      // Preserve previously synced outlines when editing names on mobile (CORS-blocked)
+      const prev = prevSaved[roomId]!
+      const movedFar = typeof prev.x === 'number' && typeof prev.y === 'number' &&
+        Math.hypot(prev.x - entry.x, prev.y - (entry.y ?? 0)) > 8
+      if (!movedFar) {
+        entry.poly = prev.poly
+        if (prev.ar) entry.ar = prev.ar
+      }
+    }
     if (entry.x !== undefined || entry.name !== undefined) clean[roomId] = entry
   }
   saveVacuumMap(currentMapKey.value, clean)
@@ -488,7 +657,16 @@ function onMapClick(event: MouseEvent) {
         return
       }
     }
-    // Fallback when SVG regions weren't extracted (e.g. cross-origin CORS block): select nearest pinned room
+    // Exact polygon hit-test against HA-synced room outlines (works on mobile even when CORS blocks live parsing)
+    if (savedPolyRegions.value.length) {
+      for (const {room} of savedPolyRegions.value) {
+        if (room.poly && pointInFlatPoly(xPct, yPct, room.poly)) {
+          toggleRoom(room.id)
+          return
+        }
+      }
+    }
+    // Fallback when neither live regions nor synced outlines exist: select nearest pinned room
     if (pinnedRooms.value.length) {
       let nearestId = ''
       let nearestDist = 17
@@ -924,7 +1102,7 @@ function chooseOption(event: Event, id: string, current: string) {
               @error="onMapImgError"
             >
 
-            <!-- Full-Room Highlight Overlay (Vector Polygons/Paths OR Pixel-Exact Raster Masks) -->
+            <!-- Full-Room Highlight Overlay (Live Vector/Raster Masks OR HA-Synced Room Polygons) -->
             <svg
               v-if="parsedMap?.viewBox && overlayRegions.length"
               class="map-svg-overlay"
@@ -973,10 +1151,25 @@ function chooseOption(event: Event, id: string, current: string) {
               </template>
             </svg>
 
-            <!-- Soft Area Aura Fallback (only for selected rooms when CORS prevented full-room mask extraction) -->
+            <svg
+              v-else-if="savedPolyRegions.length"
+              class="map-svg-overlay"
+              viewBox="0 0 100 100"
+              preserveAspectRatio="none"
+            >
+              <polygon
+                v-for="{room, points, selected, editing} in savedPolyRegions"
+                :key="room.id"
+                :points="points"
+                class="svg-room-hit"
+                :class="{selected, editing}"
+              />
+            </svg>
+
+            <!-- Soft Area Aura Fallback (only before room outlines have been synced to HA) -->
             <span
               v-for="room in pinnedRooms"
-              v-show="!calibrating && roomOrder(room.id) > 0 && !regionBindings.roomToRegion.has(room.id)"
+              v-show="!calibrating && roomOrder(room.id) > 0 && !regionBindings.roomToRegion.has(room.id) && !savedPolyRoomIds.has(room.id)"
               :key="'aura:' + room.id"
               class="room-aura"
               :style="{left: room.x + '%', top: room.y + '%'}"
@@ -1375,6 +1568,7 @@ function chooseOption(event: Event, id: string, current: string) {
           <div class="raw-row"><span class="raw-name">supported_features</span><b class="raw-val">{{cap.features}}</b></div>
           <div class="raw-row"><span class="raw-name">send_command / clean_area</span><b class="raw-val">{{cap.sendCommand ? '支持' : '未标记'}} / {{cap.cleanArea ? '支持' : '未标记'}}</b></div>
           <div class="raw-row"><span class="raw-name">SVG 地图解析</span><b class="raw-val">{{parsedMap?.summary || '未解析'}}</b></div>
+          <div class="raw-row"><span class="raw-name">已同步房间轮廓</span><b class="raw-val">{{savedPolyRegions.length}} / {{displayRooms.length}}</b></div>
           <div class="raw-row"><span class="raw-name">get_segments</span><b class="raw-val">{{rawSegmentsSummary}}</b></div>
           <div class="raw-row"><span class="raw-name">rooms 属性</span><b class="raw-val">{{cap.rooms.length ? cap.rooms.map(r => r.name + '=' + r.id).join(', ') : '无'}}</b></div>
           <div class="raw-row"><span class="raw-name">HA 已禁用实体</span><b class="raw-val">{{card.disabledEntities?.length ? card.disabledEntities.map(e => e.name).join('、') : '无'}}</b></div>
@@ -1724,16 +1918,18 @@ function chooseOption(event: Event, id: string, current: string) {
 }
 
 .svg-room-hit.selected {
-  fill: rgba(21, 118, 107, 0.34);
-  stroke: #12665d;
-  stroke-width: 2.2;
+  fill: rgba(18, 134, 120, 0.38);
+  stroke: #0f6e64;
+  stroke-width: 2.5;
+  stroke-linejoin: round;
   vector-effect: non-scaling-stroke;
 }
 
 .svg-room-hit.editing {
-  fill: rgba(15, 148, 136, 0.3);
+  fill: rgba(15, 148, 136, 0.32);
   stroke: #0d766d;
-  stroke-width: 2.4;
+  stroke-width: 2.5;
+  stroke-linejoin: round;
   vector-effect: non-scaling-stroke;
   animation: room-pulse 1.3s ease-in-out infinite;
 }
@@ -1754,11 +1950,13 @@ function chooseOption(event: Event, id: string, current: string) {
 
 .room-aura {
   position: absolute;
-  width: 24%;
-  aspect-ratio: 1;
+  width: 22%;
+  height: 18%;
   transform: translate(-50%, -50%);
-  border-radius: 26%;
-  background: radial-gradient(circle, rgba(21, 118, 107, 0.34) 0%, rgba(21, 118, 107, 0.14) 58%, rgba(21, 118, 107, 0) 78%);
+  border-radius: 16px;
+  background: rgba(18, 134, 120, 0.32);
+  border: 2px solid rgba(15, 110, 100, 0.72);
+  box-shadow: 0 0 0 3px rgba(18, 134, 120, 0.14);
   pointer-events: none;
   z-index: 1;
 }

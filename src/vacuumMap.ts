@@ -1,3 +1,5 @@
+import {home} from './hub'
+
 export interface MapRegion {
   key: string
   matchedRoomId: string | null
@@ -6,6 +8,8 @@ export interface MapRegion {
   cy: number
   bbox: {minX: number, minY: number, maxX: number, maxY: number}
   areaRatio: number
+  /** Compact normalized [x0, y0, x1, y1, ...] outer polygon in 0..100% map coordinates */
+  poly?: number[]
   color?: [number, number, number]
   tag?: 'polygon' | 'path'
   points?: string
@@ -23,7 +27,8 @@ export interface ParsedVacuumMap {
   vy: number
   vw: number
   vh: number
-  aspectRatio: number
+  /** Only set when real SVG viewBox or raster dimensions were parsed */
+  aspectRatio?: number
   svgUrl?: string
   cleanSvgUrl?: string
   hasTrace: boolean
@@ -32,6 +37,99 @@ export interface ParsedVacuumMap {
   hitTest: (xPct: number, yPct: number) => MapRegion | null
   dispose: () => void
   summary: string
+}
+
+export interface VacuumMapCacheEntry {
+  entityId: string
+  imagePicture: string
+  version: string
+  signedUrl: string
+  signedExpiresAt: number
+  parsed: ParsedVacuumMap | null
+  aspectRatio: number | null
+  /** Keeps decoded image bitmap warm in browser memory across popup open/close */
+  preloadedImg?: HTMLImageElement
+}
+
+const mapCache = new Map<string, VacuumMapCacheEntry>()
+const MAX_PERSIST_SVG_BYTES = 450 * 1024
+
+function persistCacheKey() {
+  return `smart-home:vacuum-map:v1:${location.pathname}:${home.replace(/\/$/, '')}`
+}
+
+function readPersistedSvg(entityId: string, version: string): string | null {
+  if (!entityId || !version) return null
+  try {
+    const raw = localStorage.getItem(persistCacheKey())
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as {entityId?: unknown, version?: unknown, svgText?: unknown}
+    if (parsed.entityId === entityId && parsed.version === version && typeof parsed.svgText === 'string' && parsed.svgText.includes('<svg')) {
+      return parsed.svgText
+    }
+  } catch { /* ignore */ }
+  return null
+}
+
+function writePersistedSvg(entityId: string, version: string, svgText: string) {
+  if (!entityId || !version || !svgText.includes('<svg') || svgText.length > MAX_PERSIST_SVG_BYTES) return
+  try {
+    localStorage.setItem(persistCacheKey(), JSON.stringify({entityId, version, svgText}))
+  } catch { /* ignore quota / private mode */ }
+}
+
+export function getCachedVacuumMap(
+  entityId: string,
+  imagePicture: string,
+  version: string
+): VacuumMapCacheEntry | null {
+  const entry = mapCache.get(entityId)
+  if (!entry) return null
+  if (entry.imagePicture !== imagePicture || entry.version !== version) return null
+  return entry
+}
+
+export function getAnyCachedVacuumMap(entityId: string): VacuumMapCacheEntry | null {
+  return mapCache.get(entityId) ?? null
+}
+
+export function setCachedVacuumMap(entry: VacuumMapCacheEntry) {
+  const prev = mapCache.get(entry.entityId)
+  if (prev && prev.parsed && prev.parsed !== entry.parsed) {
+    prev.parsed.dispose()
+  }
+  mapCache.set(entry.entityId, entry)
+}
+
+export function clearVacuumMapCache(removePersistent = true) {
+  for (const entry of mapCache.values()) {
+    entry.parsed?.dispose()
+  }
+  mapCache.clear()
+  if (removePersistent) {
+    try { localStorage.removeItem(persistCacheKey()) } catch { /* ignore */ }
+  }
+}
+
+export function pointInFlatPoly(xPct: number, yPct: number, poly: number[]): boolean {
+  const n = poly.length >> 1
+  if (n < 3) return false
+  let inside = false
+  for (let i = 0, j = n - 1; i < n; j = i++) {
+    const xi = poly[i * 2]!, yi = poly[i * 2 + 1]!
+    const xj = poly[j * 2]!, yj = poly[j * 2 + 1]!
+    const intersect = (yi > yPct) !== (yj > yPct) && xPct < ((xj - xi) * (yPct - yi)) / (yj - yi + 1e-12) + xi
+    if (intersect) inside = !inside
+  }
+  return inside
+}
+
+export function polyToSvgPoints(poly: number[]): string {
+  const parts: string[] = []
+  for (let i = 0; i + 1 < poly.length; i += 2) {
+    parts.push(`${poly[i]},${poly[i + 1]}`)
+  }
+  return parts.join(' ')
 }
 
 type Matrix = [number, number, number, number, number, number]
@@ -390,6 +488,176 @@ function minEdgeDistSq(px: number, py: number, pts: [number, number][]): number 
   return minD
 }
 
+function rdpOpen(pts: [number, number][], epsSq: number): [number, number][] {
+  if (pts.length <= 2) return pts
+  const start = pts[0]!
+  const end = pts[pts.length - 1]!
+  let maxDistSq = 0
+  let splitIdx = 0
+  for (let i = 1; i < pts.length - 1; i++) {
+    const dSq = distSqToSegment(pts[i]![0], pts[i]![1], start[0], start[1], end[0], end[1])
+    if (dSq > maxDistSq) {
+      maxDistSq = dSq
+      splitIdx = i
+    }
+  }
+  if (maxDistSq > epsSq) {
+    const left = rdpOpen(pts.slice(0, splitIdx + 1), epsSq)
+    const right = rdpOpen(pts.slice(splitIdx), epsSq)
+    return left.slice(0, -1).concat(right)
+  }
+  return [start, end]
+}
+
+function stripCollinear(pts: [number, number][]): [number, number][] {
+  if (pts.length <= 3) return pts
+  const out: [number, number][] = []
+  const n = pts.length
+  for (let i = 0; i < n; i++) {
+    const prev = pts[(i - 1 + n) % n]!
+    const cur = pts[i]!
+    const next = pts[(i + 1) % n]!
+    const cross = Math.abs((cur[0] - prev[0]) * (next[1] - cur[1]) - (cur[1] - prev[1]) * (next[0] - cur[0]))
+    if (cross > 1e-4) out.push(cur)
+  }
+  return out.length >= 3 ? out : pts
+}
+
+function simplifyClosedPolygon(rawPts: [number, number][], maxVerts = 36): number[] | undefined {
+  const cleaned = stripCollinear(rawPts)
+  if (cleaned.length < 3) return undefined
+
+  // Split closed ring at two most-distant vertices for symmetric RDP simplification
+  let aIdx = 0
+  let bIdx = Math.floor(cleaned.length / 2)
+  let bestD = -1
+  const step = Math.max(1, Math.floor(cleaned.length / 60))
+  for (let i = 0; i < cleaned.length; i += step) {
+    for (let j = i + 1; j < cleaned.length; j += step) {
+      const dx = cleaned[i]![0] - cleaned[j]![0]
+      const dy = cleaned[i]![1] - cleaned[j]![1]
+      const d = dx * dx + dy * dy
+      if (d > bestD) {
+        bestD = d
+        aIdx = i
+        bIdx = j
+      }
+    }
+  }
+  const chain1 = cleaned.slice(aIdx, bIdx + 1)
+  const chain2 = cleaned.slice(bIdx).concat(cleaned.slice(0, aIdx + 1))
+
+  let result: [number, number][] = cleaned
+  for (const eps of [0.45, 0.7, 1.0, 1.4, 2.0]) {
+    const epsSq = eps * eps
+    const s1 = rdpOpen(chain1, epsSq)
+    const s2 = rdpOpen(chain2, epsSq)
+    const combined = s1.slice(0, -1).concat(s2.slice(0, -1))
+    if (combined.length >= 3) {
+      result = combined
+      if (result.length <= maxVerts) break
+    }
+  }
+
+  if (result.length > maxVerts) {
+    const stride = result.length / maxVerts
+    const sampled: [number, number][] = []
+    for (let i = 0; i < maxVerts; i++) sampled.push(result[Math.floor(i * stride)]!)
+    result = sampled
+  }
+  if (result.length < 3) return undefined
+
+  const flat: number[] = []
+  for (const [x, y] of result) {
+    const rx = Math.max(0, Math.min(100, Math.round(x * 10) / 10))
+    const ry = Math.max(0, Math.min(100, Math.round(y * 10) / 10))
+    flat.push(rx, ry)
+  }
+  return flat.length >= 6 ? flat : undefined
+}
+
+function traceComponentOuterPolygon(
+  pixels: number[],
+  denseGrid: Int16Array,
+  idx: number,
+  w: number,
+  h: number,
+  cornerToPct: (vx: number, vy: number) => [number, number]
+): number[] | undefined {
+  const stride = h + 1
+  const key = (vx: number, vy: number) => vx * stride + vy
+  const outgoing = new Map<number, number[]>()
+  const addEdge = (a: number, b: number) => {
+    const list = outgoing.get(a)
+    if (list) list.push(b)
+    else outgoing.set(a, [b])
+  }
+
+  // Emit clockwise directed grid-crack boundary edges around component pixels
+  for (const p of pixels) {
+    const x = p % w
+    const y = (p - x) / w
+    if (y === 0 || denseGrid[(y - 1) * w + x] !== idx) addEdge(key(x, y), key(x + 1, y))
+    if (x + 1 === w || denseGrid[y * w + (x + 1)] !== idx) addEdge(key(x + 1, y), key(x + 1, y + 1))
+    if (y + 1 === h || denseGrid[(y + 1) * w + x] !== idx) addEdge(key(x + 1, y + 1), key(x, y + 1))
+    if (x === 0 || denseGrid[y * w + (x - 1)] !== idx) addEdge(key(x, y + 1), key(x, y))
+  }
+
+  let bestLoop: [number, number][] = []
+  let bestArea = 0
+
+  for (const [startKey, list] of outgoing) {
+    while (list.length > 0) {
+      const loop: [number, number][] = []
+      let cur = startKey
+      let prevX = -1
+      let prevY = -1
+      const maxSteps = pixels.length * 4 + 4
+      for (let step = 0; step < maxSteps; step++) {
+        const nexts = outgoing.get(cur)
+        if (!nexts || !nexts.length) break
+        const cx = Math.floor(cur / stride)
+        const cy = cur % stride
+        let pickIdx = 0
+        if (nexts.length > 1 && prevX >= 0) {
+          // At a saddle corner, prefer turning right to keep outer contour cleanly separated
+          const inDx = cx - prevX
+          const inDy = cy - prevY
+          let bestTurn = -2
+          for (let k = 0; k < nexts.length; k++) {
+            const nk = nexts[k]!
+            const outDx = Math.floor(nk / stride) - cx
+            const outDy = (nk % stride) - cy
+            const cross = inDx * outDy - inDy * outDx
+            const score = cross > 0 ? 2 : cross === 0 ? 1 : 0
+            if (score > bestTurn) {
+              bestTurn = score
+              pickIdx = k
+            }
+          }
+        }
+        const nextKey = nexts.splice(pickIdx, 1)[0]!
+        loop.push([cx, cy])
+        prevX = cx
+        prevY = cy
+        cur = nextKey
+        if (cur === startKey) break
+      }
+      if (loop.length >= 3) {
+        const area = polygonArea(loop)
+        if (area > bestArea) {
+          bestArea = area
+          bestLoop = loop
+        }
+      }
+    }
+  }
+
+  if (bestLoop.length < 3) return undefined
+  const pctPts = bestLoop.map(([vx, vy]) => cornerToPct(vx, vy))
+  return simplifyClosedPolygon(pctPts, 36)
+}
+
 function polygonVisualCenter(pts: [number, number][]): {center: [number, number], minX: number, minY: number, maxX: number, maxY: number} | null {
   if (pts.length < 3) return null
   let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity
@@ -420,7 +688,6 @@ function polygonVisualCenter(pts: [number, number][]): {center: [number, number]
     }
   }
 
-  // Grid-sample pole of inaccessibility so L-shaped rooms always place labels strictly inside the widest area
   const steps = 11
   const dx = (maxX - minX) / (steps + 1)
   const dy = (maxY - minY) / (steps + 1)
@@ -582,7 +849,6 @@ function segmentImageToRegions(
       const p = y * w + x
       if (isRoom[p] || isWall[p]) continue
       if (data[p * 4 + 3]! < 100) continue
-      // Check horizontal span
       let lx = -1, rx = -1
       for (let d = 1; d <= MAX_GAP && x - d >= 0; d++) {
         const q = y * w + (x - d)
@@ -603,7 +869,6 @@ function segmentImageToRegions(
         bb[p] = (rb[lx]! + rb[rx]!) >> 1
         continue
       }
-      // Check vertical span
       let ty = -1, by = -1
       for (let d = 1; d <= MAX_GAP && y - d >= 0; d++) {
         const q = (y - d) * w + x
@@ -630,7 +895,6 @@ function segmentImageToRegions(
   for (let p = 0; p < totalPixels; p++) if (bridged[p]) totalColored++
   if (totalColored < 32) return {regions: [], hitTest: () => null}
 
-  // BFS 4-connected components grouped by similar pastel room color
   const labels = new Int16Array(totalPixels)
   labels.fill(-1)
   const queue = new Int32Array(totalPixels)
@@ -697,7 +961,6 @@ function segmentImageToRegions(
   comps.sort((a, b) => b.pixels.length - a.pixels.length)
   const kept = comps.slice(0, 30)
 
-  // Remap final dense label grid for O(1) hit-testing
   const denseGrid = new Int16Array(totalPixels)
   denseGrid.fill(-1)
 
@@ -708,14 +971,19 @@ function segmentImageToRegions(
 
   const regions: MapRegion[] = []
 
-  const pixelToViewPct = (px: number, py: number): [number, number] => {
-    const ix = placement.x + ((px + 0.5) / w) * placement.width
-    const iy = placement.y + ((py + 0.5) / h) * placement.height
+  const cornerToViewPct = (vx: number, vy: number): [number, number] => {
+    const ix = placement.x + (vx / w) * placement.width
+    const iy = placement.y + (vy / h) * placement.height
     const [wx, wy] = applyMatrix(placement.matrix, ix, iy)
     return [
-      Math.max(4, Math.min(96, ((wx - view.vx) / view.vw) * 100)),
-      Math.max(5, Math.min(95, ((wy - view.vy) / view.vh) * 100))
+      Math.max(0, Math.min(100, ((wx - view.vx) / view.vw) * 100)),
+      Math.max(0, Math.min(100, ((wy - view.vy) / view.vh) * 100))
     ]
+  }
+
+  const pixelToViewPct = (px: number, py: number): [number, number] => {
+    const [x, y] = cornerToViewPct(px + 0.5, py + 0.5)
+    return [Math.max(4, Math.min(96, x)), Math.max(5, Math.min(95, y))]
   }
 
   kept.forEach((comp, idx) => {
@@ -760,10 +1028,10 @@ function segmentImageToRegions(
     }
 
     const [cx, cy] = pixelToViewPct(bestX, bestY)
-    const [bx1, by1] = pixelToViewPct(comp.minX, comp.minY)
-    const [bx2, by2] = pixelToViewPct(comp.maxX, comp.maxY)
+    const [bx1, by1] = cornerToViewPct(comp.minX, comp.minY)
+    const [bx2, by2] = cornerToViewPct(comp.maxX + 1, comp.maxY + 1)
+    const poly = traceComponentOuterPolygon(comp.pixels, denseGrid, idx, w, h, cornerToViewPct)
 
-    // Render crisp transparent-background highlight masks (selected & editing)
     let selectedMaskUrl: string | undefined
     let editingMaskUrl: string | undefined
     if (maskCtx) {
@@ -773,7 +1041,6 @@ function segmentImageToRegions(
         for (const p of comp.pixels) {
           const x = p % w
           const y = (p - x) / w
-          // Border thickness ~2px at 300px grid
           let edge = false
           for (let dy = -1; dy <= 1 && !edge; dy++) {
             for (let dx = -1; dx <= 1; dx++) {
@@ -794,8 +1061,8 @@ function segmentImageToRegions(
         maskCtx.putImageData(imgData, 0, 0)
         return maskCanvas.toDataURL('image/png')
       }
-      selectedMaskUrl = renderMask([21, 118, 107, 88], [18, 102, 93, 240])
-      editingMaskUrl = renderMask([15, 148, 136, 78], [13, 118, 109, 245])
+      selectedMaskUrl = renderMask([18, 134, 120, 98], [15, 110, 100, 248])
+      editingMaskUrl = renderMask([15, 148, 136, 84], [13, 118, 109, 248])
     }
 
     regions.push({
@@ -811,6 +1078,7 @@ function segmentImageToRegions(
         maxY: Math.max(by1, by2)
       },
       areaRatio: comp.pixels.length / totalColored,
+      poly,
       color: [
         Math.round(comp.sumR / comp.pixels.length),
         Math.round(comp.sumG / comp.pixels.length),
@@ -839,7 +1107,6 @@ function segmentImageToRegions(
     if (px < 0 || px >= w || py < 0 || py >= h) return null
     const direct = denseGrid[py * w + px]!
     if (direct >= 0) return regions[direct] ?? null
-    // Forgiving 3px radius for mobile taps near a wall or thin line
     for (let rad = 1; rad <= 3; rad++) {
       for (let dy = -rad; dy <= rad; dy++) {
         for (let dx = -rad; dx <= rad; dx++) {
@@ -872,10 +1139,279 @@ function serializeSvgBlob(svg: Element, vw: number, vh: number): string {
   return URL.createObjectURL(new Blob([xml], {type: 'image/svg+xml;charset=utf-8'}))
 }
 
+async function parseSvgMarkup(
+  text: string,
+  rooms: {id: string, rawName?: string}[],
+  createdUrls: string[],
+  dispose: () => void,
+  fromLocalCache = false
+): Promise<ParsedVacuumMap | null> {
+  const doc = new DOMParser().parseFromString(text, 'image/svg+xml')
+  const svg = doc.querySelector('svg')
+  if (!svg) return null
+
+  let vx = 0, vy = 0, vw = 0, vh = 0
+  const vbRaw = svg.getAttribute('viewBox')
+  if (vbRaw) {
+    const nums = vbRaw.trim().split(/[\s,]+/).map(Number)
+    if (nums.length === 4 && nums.every(Number.isFinite) && nums[2]! > 0 && nums[3]! > 0) {
+      ;[vx, vy, vw, vh] = nums as [number, number, number, number]
+    }
+  }
+  if (vw <= 0 || vh <= 0) {
+    vw = Number.parseFloat(svg.getAttribute('width') || '0')
+    vh = Number.parseFloat(svg.getAttribute('height') || '0')
+  }
+  if (vw <= 0 || vh <= 0) {
+    vw = 400
+    vh = 400
+  }
+  const viewBox = `${vx} ${vy} ${vw} ${vh}`
+  const aspectRatio = vw / vh
+  const cssMap = buildCssRuleMap(svg)
+  const cacheNote = fromLocalCache ? ' · 本地缓存' : ''
+
+  const svgUrl = serializeSvgBlob(svg, vw, vh)
+  createdUrls.push(svgUrl)
+
+  const allDrawable = Array.from(svg.querySelectorAll('path, polyline')).filter(el => !insideDefs(el))
+  const traceIndices: number[] = []
+  allDrawable.forEach((el, idx) => {
+    if (isTraceElement(el, svg, cssMap)) traceIndices.push(idx)
+  })
+
+  let cleanSvgUrl: string | undefined
+  const hasTrace = traceIndices.length > 0
+  if (hasTrace) {
+    const cleanSvg = svg.cloneNode(true) as Element
+    const cleanDrawable = Array.from(cleanSvg.querySelectorAll('path, polyline')).filter(el => !insideDefs(el))
+    for (const idx of traceIndices) {
+      cleanDrawable[idx]?.setAttribute('opacity', '0')
+    }
+    cleanSvgUrl = serializeSvgBlob(cleanSvg, vw, vh)
+    createdUrls.push(cleanSvgUrl)
+  }
+
+  const knownIds = new Set(rooms.map(r => r.id))
+  const nameToId = new Map<string, string>()
+  for (const r of rooms) {
+    const n = (r.rawName ?? '').trim().toLowerCase()
+    if (n) nameToId.set(n, r.id)
+  }
+
+  const polygons = Array.from(svg.querySelectorAll('polygon')).filter(el => !insideDefs(el))
+  const paths = Array.from(svg.querySelectorAll('path')).filter(el => !insideDefs(el))
+  const images = Array.from(svg.querySelectorAll('image')).filter(el => !insideDefs(el))
+  const mapArea = vw * vh
+  const vectorRegions: MapRegion[] = []
+  const sampleTags: string[] = []
+  let autoMatchedCount = 0
+
+  const pushVectorShape = (
+    el: Element,
+    tag: 'polygon' | 'path',
+    rawPts: [number, number][],
+    geom: {points?: string, d?: string},
+    forcedId: string | null,
+    rgb: [number, number, number] | undefined
+  ) => {
+    if (rawPts.length < 3) return
+    const {matrix, attr} = accumulatedTransform(el, svg)
+    const worldPts = rawPts.map(([x, y]) => applyMatrix(matrix, x, y))
+    const area = polygonArea(worldPts)
+    const areaRatio = area / mapArea
+    if (!forcedId && (areaRatio < 0.005 || areaRatio > 0.72)) return
+    const vc = polygonVisualCenter(worldPts)
+    if (!vc) return
+    const [cxWorld, cyWorld] = vc.center
+    const cx = Math.max(5, Math.min(95, ((cxWorld - vx) / vw) * 100))
+    const cy = Math.max(6, Math.min(94, ((cyWorld - vy) / vh) * 100))
+    const pctPts: [number, number][] = worldPts.map(([wx, wy]) => [
+      ((wx - vx) / vw) * 100,
+      ((wy - vy) / vh) * 100
+    ])
+    const poly = simplifyClosedPolygon(pctPts, 36)
+    if (forcedId) autoMatchedCount++
+    vectorRegions.push({
+      key: `v${vectorRegions.length}`,
+      matchedRoomId: forcedId,
+      kind: 'vector',
+      cx,
+      cy,
+      bbox: {
+        minX: ((vc.minX - vx) / vw) * 100,
+        minY: ((vc.minY - vy) / vh) * 100,
+        maxX: ((vc.maxX - vx) / vw) * 100,
+        maxY: ((vc.maxY - vy) / vh) * 100
+      },
+      areaRatio,
+      poly,
+      color: rgb,
+      tag,
+      points: geom.points,
+      d: geom.d,
+      transform: attr || undefined,
+      worldPts
+    })
+  }
+
+  const inspectVector = (el: Element, tag: 'polygon' | 'path') => {
+    if (sampleTags.length < 5) {
+      const id = el.getAttribute('id')
+      const cls = el.getAttribute('class')
+      const fill = resolveVisualProp(el, svg, 'fill', cssMap)
+      const desc = [tag, id && `#${id}`, cls && `.${cls}`, fill && `[${fill.slice(0, 12)}]`].filter(Boolean).join('')
+      if (desc && !sampleTags.includes(desc)) sampleTags.push(desc)
+    }
+    const rid = matchRoomId(el, knownIds, nameToId)
+    const fillRaw = resolveVisualProp(el, svg, 'fill', cssMap)
+    const fillRgba = parseColor(fillRaw)
+    const coloredRoom = fillRgba && isRoomRgb(fillRgba[0], fillRgba[1], fillRgba[2], fillRgba[3])
+    if (!rid && !coloredRoom) return
+    const rgb: [number, number, number] | undefined = fillRgba ? [fillRgba[0], fillRgba[1], fillRgba[2]] : undefined
+
+    if (tag === 'polygon') {
+      const ptsAttr = el.getAttribute('points') || ''
+      pushVectorShape(el, 'polygon', parsePointsAttr(ptsAttr), {points: ptsAttr}, rid, rgb)
+    } else {
+      const dAttr = el.getAttribute('d') || ''
+      const subs = parsePathSubpaths(dAttr)
+      if (subs.length <= 1) {
+        const pts = subs[0]?.pts ?? []
+        pushVectorShape(el, 'path', pts, {d: dAttr}, rid, rgb)
+      } else {
+        for (const sub of subs) {
+          pushVectorShape(el, 'path', sub.pts, {d: sub.d}, subs.length === 1 ? rid : null, rgb)
+        }
+      }
+    }
+  }
+
+  for (const el of polygons) inspectVector(el, 'polygon')
+  for (const el of paths) inspectVector(el, 'path')
+
+  const matchedVectors = vectorRegions.filter(r => r.matchedRoomId)
+  if (matchedVectors.length >= 2 || vectorRegions.length >= 2) {
+    const chosen = matchedVectors.length >= 2 ? matchedVectors : vectorRegions
+    const hitOrder = [...chosen].sort((a, b) => a.areaRatio - b.areaRatio)
+    const hitTest = (xPct: number, yPct: number): MapRegion | null => {
+      const wx = vx + (xPct / 100) * vw
+      const wy = vy + (yPct / 100) * vh
+      for (const r of hitOrder) {
+        if (r.worldPts && pointInPolygon(wx, wy, r.worldPts)) return r
+      }
+      return null
+    }
+    const summary = `SVG(${Math.round(vw)}×${Math.round(vh)}) 矢量分区:${chosen.length} · 自动匹配:${autoMatchedCount}/${rooms.length}` +
+      (hasTrace ? ' · 含轨迹' : '') + cacheNote
+    return {
+      viewBox, vx, vy, vw, vh, aspectRatio,
+      svgUrl, cleanSvgUrl, hasTrace,
+      regions: chosen,
+      hitTest,
+      dispose,
+      summary
+    }
+  }
+
+  // Tier 3: Embedded base64 PNG <image> inside SVG
+  for (const imgEl of images) {
+    const href = imgEl.getAttribute('href')
+      || imgEl.getAttribute('xlink:href')
+      || imgEl.getAttributeNS('http://www.w3.org/1999/xlink', 'href')
+      || ''
+    if (!href.startsWith('data:image/')) continue
+    const loaded = await loadImage(href)
+    if (!loaded) continue
+    const ix = Number.parseFloat(imgEl.getAttribute('x') || '0') || 0
+    const iy = Number.parseFloat(imgEl.getAttribute('y') || '0') || 0
+    const iw = Number.parseFloat(imgEl.getAttribute('width') || '0') || loaded.naturalWidth || vw
+    const ih = Number.parseFloat(imgEl.getAttribute('height') || '0') || loaded.naturalHeight || vh
+    const {matrix, attr} = accumulatedTransform(imgEl, svg)
+    const seg = segmentImageToRegions(
+      loaded,
+      {x: ix, y: iy, width: iw, height: ih, transform: attr || undefined, matrix},
+      {vx, vy, vw, vh}
+    )
+    if (seg.regions.length >= 2) {
+      const summary = `SVG(${Math.round(vw)}×${Math.round(vh)}) 底图识别:${seg.regions.length}区` +
+        (hasTrace ? ' · 含轨迹' : '') + cacheNote
+      return {
+        viewBox, vx, vy, vw, vh, aspectRatio,
+        svgUrl, cleanSvgUrl, hasTrace,
+        regions: seg.regions,
+        hitTest: seg.hitTest,
+        dispose,
+        summary
+      }
+    }
+  }
+
+  // Tier 4: Universal SVG-to-Canvas segmentation fallback
+  const segSvg = svg.cloneNode(true) as Element
+  const segDrawable = Array.from(segSvg.querySelectorAll('path, polyline')).filter(el => !insideDefs(el))
+  for (const idx of traceIndices) {
+    segDrawable[idx]?.setAttribute('opacity', '0')
+  }
+  for (const node of Array.from(segSvg.querySelectorAll('use, circle, text'))) {
+    if (!insideDefs(node)) node.setAttribute('opacity', '0')
+  }
+  for (const node of Array.from(segSvg.querySelectorAll('[fill^="url("]'))) {
+    if (!insideDefs(node)) node.setAttribute('opacity', '0')
+  }
+  const segBlobUrl = serializeSvgBlob(segSvg, vw, vh)
+  let segRegions: MapRegion[] = []
+  let segHitTest: (xPct: number, yPct: number) => MapRegion | null = () => null
+  try {
+    const rendered = await loadImage(segBlobUrl)
+    if (rendered) {
+      const seg = segmentImageToRegions(
+        rendered,
+        {x: vx, y: vy, width: vw, height: vh, matrix: IDENTITY},
+        {vx, vy, vw, vh}
+      )
+      segRegions = seg.regions
+      segHitTest = seg.hitTest
+    }
+  } finally {
+    try { URL.revokeObjectURL(segBlobUrl) } catch { /* ignore */ }
+  }
+
+  const summary = `SVG(${Math.round(vw)}×${Math.round(vh)}) poly:${polygons.length} path:${paths.length} img:${images.length} · 识别分区:${segRegions.length}` +
+    (hasTrace ? ' · 含轨迹' : '') + cacheNote +
+    (sampleTags.length ? ` [${sampleTags.join(', ')}]` : '')
+
+  return {
+    viewBox, vx, vy, vw, vh, aspectRatio,
+    svgUrl, cleanSvgUrl, hasTrace,
+    regions: segRegions,
+    hitTest: segHitTest,
+    dispose,
+    summary
+  }
+}
+
+export async function parsePersistedVacuumMap(
+  entityId: string,
+  version: string,
+  rooms: {id: string, rawName?: string}[]
+): Promise<ParsedVacuumMap | null> {
+  const svgText = readPersistedSvg(entityId, version)
+  if (!svgText) return null
+  const createdUrls: string[] = []
+  const dispose = () => {
+    for (const u of createdUrls) {
+      try { URL.revokeObjectURL(u) } catch { /* ignore */ }
+    }
+    createdUrls.length = 0
+  }
+  return parseSvgMarkup(svgText, rooms, createdUrls, dispose, true)
+}
+
 export async function parseVacuumSvgMap(
   signedUrl: string,
   rooms: {id: string, rawName?: string}[],
-  devProxyUrl?: string
+  options?: {devProxyUrl?: string, entityId?: string, version?: string}
 ): Promise<ParsedVacuumMap | null> {
   const createdUrls: string[] = []
   const dispose = () => {
@@ -890,19 +1426,18 @@ export async function parseVacuumSvgMap(
     try {
       res = await fetch(signedUrl, {mode: 'cors', credentials: 'omit'})
     } catch {
-      if (devProxyUrl) {
-        res = await fetch(devProxyUrl, {credentials: 'same-origin'})
+      if (options?.devProxyUrl) {
+        res = await fetch(options.devProxyUrl, {credentials: 'same-origin'})
       } else {
         return {
           viewBox: '0 0 100 100',
           vx: 0, vy: 0, vw: 100, vh: 100,
-          aspectRatio: 1,
           hasTrace: false,
           corsBlocked: true,
           regions: [],
           hitTest: () => null,
           dispose,
-          summary: 'HA 图片接口未开放跨域（仅展示底图）'
+          summary: 'HA 图片接口未开放跨域（使用已同步轮廓高亮）'
         }
       }
     }
@@ -910,7 +1445,6 @@ export async function parseVacuumSvgMap(
       return {
         viewBox: '0 0 100 100',
         vx: 0, vy: 0, vw: 100, vh: 100,
-        aspectRatio: 1,
         hasTrace: false,
         regions: [],
         hitTest: () => null,
@@ -931,7 +1465,6 @@ export async function parseVacuumSvgMap(
         return {
           viewBox: '0 0 100 100',
           vx: 0, vy: 0, vw: 100, vh: 100,
-          aspectRatio: 1,
           svgUrl: blobUrl,
           hasTrace: false,
           regions: [],
@@ -965,7 +1498,6 @@ export async function parseVacuumSvgMap(
       return {
         viewBox: '0 0 100 100',
         vx: 0, vy: 0, vw: 100, vh: 100,
-        aspectRatio: 1,
         hasTrace: false,
         regions: [],
         hitTest: () => null,
@@ -974,255 +1506,15 @@ export async function parseVacuumSvgMap(
       }
     }
 
-    const doc = new DOMParser().parseFromString(text, 'image/svg+xml')
-    const svg = doc.querySelector('svg')
-    if (!svg) return null
-
-    let vx = 0, vy = 0, vw = 0, vh = 0
-    const vbRaw = svg.getAttribute('viewBox')
-    if (vbRaw) {
-      const nums = vbRaw.trim().split(/[\s,]+/).map(Number)
-      if (nums.length === 4 && nums.every(Number.isFinite) && nums[2]! > 0 && nums[3]! > 0) {
-        ;[vx, vy, vw, vh] = nums as [number, number, number, number]
-      }
-    }
-    if (vw <= 0 || vh <= 0) {
-      vw = Number.parseFloat(svg.getAttribute('width') || '0')
-      vh = Number.parseFloat(svg.getAttribute('height') || '0')
-    }
-    if (vw <= 0 || vh <= 0) {
-      vw = 400
-      vh = 400
-    }
-    const viewBox = `${vx} ${vy} ${vw} ${vh}`
-    const aspectRatio = vw / vh
-    const cssMap = buildCssRuleMap(svg)
-
-    // Always produce a dimension-fixed SVG Blob URL so <img> NEVER collapses to 0×0!
-    const svgUrl = serializeSvgBlob(svg, vw, vh)
-    createdUrls.push(svgUrl)
-
-    // Identify white/light cleaning trace paths so user can toggle clean floorplan vs live trace
-    const allDrawable = Array.from(svg.querySelectorAll('path, polyline')).filter(el => !insideDefs(el))
-    const traceIndices: number[] = []
-    allDrawable.forEach((el, idx) => {
-      if (isTraceElement(el, svg, cssMap)) traceIndices.push(idx)
-    })
-
-    let cleanSvgUrl: string | undefined
-    const hasTrace = traceIndices.length > 0
-    if (hasTrace) {
-      const cleanSvg = svg.cloneNode(true) as Element
-      const cleanDrawable = Array.from(cleanSvg.querySelectorAll('path, polyline')).filter(el => !insideDefs(el))
-      for (const idx of traceIndices) {
-        const el = cleanDrawable[idx]
-        if (el) el.setAttribute('opacity', '0')
-      }
-      cleanSvgUrl = serializeSvgBlob(cleanSvg, vw, vh)
-      createdUrls.push(cleanSvgUrl)
+    if (options?.entityId && options?.version) {
+      writePersistedSvg(options.entityId, options.version, text)
     }
 
-    // Tier 1 & Tier 2: Vector <polygon> and <path> extraction
-    const knownIds = new Set(rooms.map(r => r.id))
-    const nameToId = new Map<string, string>()
-    for (const r of rooms) {
-      const n = (r.rawName ?? '').trim().toLowerCase()
-      if (n) nameToId.set(n, r.id)
-    }
-
-    const polygons = Array.from(svg.querySelectorAll('polygon')).filter(el => !insideDefs(el))
-    const paths = Array.from(svg.querySelectorAll('path')).filter(el => !insideDefs(el))
-    const images = Array.from(svg.querySelectorAll('image')).filter(el => !insideDefs(el))
-    const mapArea = vw * vh
-    const vectorRegions: MapRegion[] = []
-    const sampleTags: string[] = []
-    let autoMatchedCount = 0
-
-    const pushVectorShape = (
-      el: Element,
-      tag: 'polygon' | 'path',
-      rawPts: [number, number][],
-      geom: {points?: string, d?: string},
-      forcedId: string | null,
-      rgb: [number, number, number] | undefined
-    ) => {
-      if (rawPts.length < 3) return
-      const {matrix, attr} = accumulatedTransform(el, svg)
-      const worldPts = rawPts.map(([x, y]) => applyMatrix(matrix, x, y))
-      const area = polygonArea(worldPts)
-      const areaRatio = area / mapArea
-      if (!forcedId && (areaRatio < 0.005 || areaRatio > 0.72)) return
-      const vc = polygonVisualCenter(worldPts)
-      if (!vc) return
-      const [cxWorld, cyWorld] = vc.center
-      const cx = Math.max(5, Math.min(95, ((cxWorld - vx) / vw) * 100))
-      const cy = Math.max(6, Math.min(94, ((cyWorld - vy) / vh) * 100))
-      if (forcedId) autoMatchedCount++
-      vectorRegions.push({
-        key: `v${vectorRegions.length}`,
-        matchedRoomId: forcedId,
-        kind: 'vector',
-        cx,
-        cy,
-        bbox: {
-          minX: ((vc.minX - vx) / vw) * 100,
-          minY: ((vc.minY - vy) / vh) * 100,
-          maxX: ((vc.maxX - vx) / vw) * 100,
-          maxY: ((vc.maxY - vy) / vh) * 100
-        },
-        areaRatio,
-        color: rgb,
-        tag,
-        points: geom.points,
-        d: geom.d,
-        transform: attr || undefined,
-        worldPts
-      })
-    }
-
-    const inspectVector = (el: Element, tag: 'polygon' | 'path') => {
-      if (sampleTags.length < 5) {
-        const id = el.getAttribute('id')
-        const cls = el.getAttribute('class')
-        const fill = resolveVisualProp(el, svg, 'fill', cssMap)
-        const desc = [tag, id && `#${id}`, cls && `.${cls}`, fill && `[${fill.slice(0, 12)}]`].filter(Boolean).join('')
-        if (desc && !sampleTags.includes(desc)) sampleTags.push(desc)
-      }
-      const rid = matchRoomId(el, knownIds, nameToId)
-      const fillRaw = resolveVisualProp(el, svg, 'fill', cssMap)
-      const fillRgba = parseColor(fillRaw)
-      const coloredRoom = fillRgba && isRoomRgb(fillRgba[0], fillRgba[1], fillRgba[2], fillRgba[3])
-      if (!rid && !coloredRoom) return
-      const rgb: [number, number, number] | undefined = fillRgba ? [fillRgba[0], fillRgba[1], fillRgba[2]] : undefined
-
-      if (tag === 'polygon') {
-        const ptsAttr = el.getAttribute('points') || ''
-        pushVectorShape(el, 'polygon', parsePointsAttr(ptsAttr), {points: ptsAttr}, rid, rgb)
-      } else {
-        const dAttr = el.getAttribute('d') || ''
-        const subs = parsePathSubpaths(dAttr)
-        if (subs.length <= 1) {
-          const pts = subs[0]?.pts ?? []
-          pushVectorShape(el, 'path', pts, {d: dAttr}, rid, rgb)
-        } else {
-          // Compound path with multiple room subpaths (e.g. grouped by color): split each closed subpath
-          for (const sub of subs) {
-            pushVectorShape(el, 'path', sub.pts, {d: sub.d}, subs.length === 1 ? rid : null, rgb)
-          }
-        }
-      }
-    }
-
-    for (const el of polygons) inspectVector(el, 'polygon')
-    for (const el of paths) inspectVector(el, 'path')
-
-    // Prefer vector regions if explicit IDs matched OR >= 2 colored room shapes were extracted
-    const matchedVectors = vectorRegions.filter(r => r.matchedRoomId)
-    if (matchedVectors.length >= 2 || vectorRegions.length >= 2) {
-      const chosen = matchedVectors.length >= 2 ? matchedVectors : vectorRegions
-      // Smallest area first when hit-testing so nested/adjacent rooms pick the tighter polygon
-      const hitOrder = [...chosen].sort((a, b) => a.areaRatio - b.areaRatio)
-      const hitTest = (xPct: number, yPct: number): MapRegion | null => {
-        const wx = vx + (xPct / 100) * vw
-        const wy = vy + (yPct / 100) * vh
-        for (const r of hitOrder) {
-          if (r.worldPts && pointInPolygon(wx, wy, r.worldPts)) return r
-        }
-        return null
-      }
-      const summary = `SVG(${Math.round(vw)}×${Math.round(vh)}) 矢量分区:${chosen.length} · 自动匹配:${autoMatchedCount}/${rooms.length}` +
-        (hasTrace ? ' · 含轨迹' : '')
-      return {
-        viewBox, vx, vy, vw, vh, aspectRatio,
-        svgUrl, cleanSvgUrl, hasTrace,
-        regions: chosen,
-        hitTest,
-        dispose,
-        summary
-      }
-    }
-
-    // Tier 3: Embedded base64 PNG <image> inside SVG (standard in deebot-client!)
-    for (const imgEl of images) {
-      const href = imgEl.getAttribute('href')
-        || imgEl.getAttribute('xlink:href')
-        || imgEl.getAttributeNS('http://www.w3.org/1999/xlink', 'href')
-        || ''
-      if (!href.startsWith('data:image/')) continue
-      const loaded = await loadImage(href)
-      if (!loaded) continue
-      const ix = Number.parseFloat(imgEl.getAttribute('x') || '0') || 0
-      const iy = Number.parseFloat(imgEl.getAttribute('y') || '0') || 0
-      const iw = Number.parseFloat(imgEl.getAttribute('width') || '0') || loaded.naturalWidth || vw
-      const ih = Number.parseFloat(imgEl.getAttribute('height') || '0') || loaded.naturalHeight || vh
-      const {matrix, attr} = accumulatedTransform(imgEl, svg)
-      const seg = segmentImageToRegions(
-        loaded,
-        {x: ix, y: iy, width: iw, height: ih, transform: attr || undefined, matrix},
-        {vx, vy, vw, vh}
-      )
-      if (seg.regions.length >= 2) {
-        const summary = `SVG(${Math.round(vw)}×${Math.round(vh)}) 底图识别:${seg.regions.length}区` +
-          (hasTrace ? ' · 含轨迹' : '')
-        return {
-          viewBox, vx, vy, vw, vh, aspectRatio,
-          svgUrl, cleanSvgUrl, hasTrace,
-          regions: seg.regions,
-          hitTest: seg.hitTest,
-          dispose,
-          summary
-        }
-      }
-    }
-
-    // Tier 4: Universal SVG-to-Canvas segmentation fallback (handles <rect>, <use>, <pattern>, etc.)
-    const segSvg = svg.cloneNode(true) as Element
-    const segDrawable = Array.from(segSvg.querySelectorAll('path, polyline')).filter(el => !insideDefs(el))
-    for (const idx of traceIndices) {
-      segDrawable[idx]?.setAttribute('opacity', '0')
-    }
-    // Hide pattern overlays and tiny icon markers in segmentation-only copy
-    for (const node of Array.from(segSvg.querySelectorAll('use, circle, text'))) {
-      if (!insideDefs(node)) node.setAttribute('opacity', '0')
-    }
-    for (const node of Array.from(segSvg.querySelectorAll('[fill^="url("]'))) {
-      if (!insideDefs(node)) node.setAttribute('opacity', '0')
-    }
-    const segBlobUrl = serializeSvgBlob(segSvg, vw, vh)
-    let segRegions: MapRegion[] = []
-    let segHitTest: (xPct: number, yPct: number) => MapRegion | null = () => null
-    try {
-      const rendered = await loadImage(segBlobUrl)
-      if (rendered) {
-        const seg = segmentImageToRegions(
-          rendered,
-          {x: vx, y: vy, width: vw, height: vh, matrix: IDENTITY},
-          {vx, vy, vw, vh}
-        )
-        segRegions = seg.regions
-        segHitTest = seg.hitTest
-      }
-    } finally {
-      try { URL.revokeObjectURL(segBlobUrl) } catch { /* ignore */ }
-    }
-
-    const summary = `SVG(${Math.round(vw)}×${Math.round(vh)}) poly:${polygons.length} path:${paths.length} img:${images.length} · 识别分区:${segRegions.length}` +
-      (hasTrace ? ' · 含轨迹' : '') +
-      (sampleTags.length ? ` [${sampleTags.join(', ')}]` : '')
-
-    return {
-      viewBox, vx, vy, vw, vh, aspectRatio,
-      svgUrl, cleanSvgUrl, hasTrace,
-      regions: segRegions,
-      hitTest: segHitTest,
-      dispose,
-      summary
-    }
+    return parseSvgMarkup(text, rooms, createdUrls, dispose, false)
   } catch (err) {
     return {
       viewBox: '0 0 100 100',
       vx: 0, vy: 0, vw: 100, vh: 100,
-      aspectRatio: 1,
       hasTrace: false,
       regions: [],
       hitTest: () => null,

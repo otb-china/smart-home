@@ -3,6 +3,7 @@ import {computed,nextTick,onBeforeUnmount,onMounted,ref} from 'vue'
 import {Mic,Trash2,Volume2,VolumeX,X} from 'lucide-vue-next'
 import SiriOrb from './SiriOrb.vue'
 import {runVoiceCommand,type VoiceCard,type VoiceContext,type VoiceReply,type VoiceSuggestion} from './voice'
+import {fetchWeatherForecast} from './home'
 import {hasAnyTTS,hasNativeSpeech,hasNativeTTS,hasWebSpeech,speakText,startSpeechSession,stopSpeaking,type SpeechSession} from './nativeSpeech'
 import {vSheetDismiss} from './sheetDismiss'
 
@@ -246,6 +247,7 @@ onMounted(() => {
   nativeReady.value=hasNativeSpeech()
   ttsAvailable.value=hasAnyTTS()
   document.addEventListener('visibilitychange', onVisibilityChange)
+  if (props.online) void fetchWeatherForecast()
 })
 
 function onBarPointerDown(event: PointerEvent) {

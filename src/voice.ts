@@ -409,6 +409,21 @@ function formatForecastLine(label: string, day: WeatherForecastDay): string {
   return `${label}${dateTag}${day.conditionLabel}${tempPart ? ` ${tempPart}` : ''}${rainPart}`
 }
 
+function formatForecastReply(label: string, day: WeatherForecastDay, text: string): string {
+  const base = formatForecastLine(label, day)
+  const asksSnow = /(下雪|有雪)/.test(text)
+  const asksRain = /(下雨|有雨|降雨)/.test(text)
+  if (asksSnow) {
+    const hasSnow = /snow/i.test(day.condition)
+    return `${hasSnow ? '会下雪' : '不会下雪'}，${base}。`
+  }
+  if (asksRain) {
+    const hasRain = /rain|pouring|lightning|hail/i.test(day.condition)
+    return `${hasRain ? '有雨' : '不会下雨'}，${base}。`
+  }
+  return `${base}。`
+}
+
 async function handleWeatherQuery(text: string): Promise<LocalVoiceReply> {
   const wantsTomorrow = /(明天|明日)/.test(text)
   const wantsDayAfter = /后天/.test(text) && !/大后天/.test(text)
@@ -435,15 +450,15 @@ async function handleWeatherQuery(text: string): Promise<LocalVoiceReply> {
     }
     if (wantsTomorrow) {
       const d = pickOffset(1)
-      if (d) return {text: `${formatForecastLine('明天', d)}。`, tone: 'info'}
+      if (d) return {text: formatForecastReply('明天', d, text), tone: 'info'}
     }
     if (wantsDayAfter) {
       const d = pickOffset(2)
-      if (d) return {text: `${formatForecastLine('后天', d)}。`, tone: 'info'}
+      if (d) return {text: formatForecastReply('后天', d, text), tone: 'info'}
     }
     if (wantsDayAfter2) {
       const d = pickOffset(3)
-      if (d) return {text: `${formatForecastLine('大后天', d)}。`, tone: 'info'}
+      if (d) return {text: formatForecastReply('大后天', d, text), tone: 'info'}
     }
     if (weekdayMatch) {
       const wdMap: Record<string, number> = {日: 0, 天: 0, 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6}
@@ -452,7 +467,7 @@ async function handleWeatherQuery(text: string): Promise<LocalVoiceReply> {
         const dt = new Date(item.datetime)
         return !Number.isNaN(dt.getTime()) && dt.getDay() === wantWd
       })
-      if (hit) return {text: `${formatForecastLine(`周${weekdayMatch[1]}`, hit)}。`, tone: 'info'}
+      if (hit) return {text: formatForecastReply(`周${weekdayMatch[1]}`, hit, text), tone: 'info'}
     }
     const summary = days.slice(0, 3).map((d, i) => formatForecastLine(i === 0 ? '今天' : i === 1 ? '明天' : '后天', d))
     return {text: `未来天气预报：${summary.join('；')}。`, tone: 'info'}

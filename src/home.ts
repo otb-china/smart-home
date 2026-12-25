@@ -483,6 +483,7 @@ export const cards = computed(() => devices.value.flatMap(device => {
     const safeApplianceEntity = !!applianceType && !UNSAFE_CONTROL.test(displayName) && !UNSAFE_CONTROL.test(field) && !UNSAFE_CONTROL.test(e.entity_id)
     const hoodSwitch = hood && domain==='switch' && ['开关机状态','照明状态','智能换气功能状态'].includes(field)
     const applianceSwitch = safeApplianceEntity && !hood && domain==='switch'
+    const applianceLight = safeApplianceEntity && domain==='light' && kind!=='light' && kind!=='bhf_light'
     const applianceButton = safeApplianceEntity && domain==='button' && (SAFE_APPLIANCE_BUTTON.test(displayName) || SAFE_APPLIANCE_BUTTON.test(field))
     const ecovacs = e.platform==='ecovacs'
     const ecovacsSwitch = ecovacs && domain==='switch' && /(Auto-empty|自动清空|自动集尘)$/i.test(displayName)
@@ -538,7 +539,10 @@ export const cards = computed(() => devices.value.flatMap(device => {
     const eventType = domain==='event' && typeof state?.attributes.event_type==='string' ? state.attributes.event_type : undefined
     const eventDetails = domain==='event' ? extractEventDetails(state?.attributes as Record<string,unknown> | undefined) : ''
     const lastChanged = typeof state?.last_changed==='string' ? state.last_changed : undefined
-    const isPowerSwitch = (hoodSwitch || applianceSwitch) && /(开关机|电源|总开关|开机|开关状态|^开关$)/.test(field || displayName)
+    const AUX_SWITCH = /(指示灯|灯光|氛围|夜灯|屏幕|屏显|显示|提示音|蜂鸣|声音|童锁|儿童锁|干燥|风干|除菌|杀菌|uv|紫外|负离子|离子|照明|换气|定时|预约|睡眠|自动|过热|防干烧|保温|辅热|电辅热|摆风|摇头|扫风|清空|集尘)/i
+    const isPowerSwitch = (hoodSwitch || applianceSwitch) &&
+      !AUX_SWITCH.test(field || displayName) &&
+      /(开关机|电源|总开关|开机|开关状态|(?:^|\s)(?:主|主机|设备|加湿器|净化器|空气净化器|风扇|电风扇|空调|热水器|油烟机|洗衣机|干衣机|电水壶|水壶|电饭煲|电饭锅|电视|音箱)?开关$)/.test((field || displayName).trim())
     return {
       plugPower, presence, rocker, imagePicture, eventType, eventDetails, lastChanged,
       range: numRange,
@@ -551,6 +555,8 @@ export const cards = computed(() => devices.value.flatMap(device => {
       cover: safeApplianceEntity && domain==='cover' && state ? coverSettings(value, state.attributes) : null,
       media: safeApplianceEntity && domain==='media_player' && state ? mediaSettings(value, state.attributes) : null,
       battery:state?.attributes.device_class==='battery' && domain==='sensor',
+      deviceClass:typeof state?.attributes.device_class==='string' ? state.attributes.device_class : '',
+      unit:typeof unit==='string' ? unit : '',
       id:e.entity_id, switching:!!pending?.power, powerBusy:!!(pending?.power || pending?.sending),
       choices,
       priority: isPowerSwitch ? 5
@@ -566,7 +572,7 @@ export const cards = computed(() => devices.value.flatMap(device => {
         : domain === 'lock' && ['locked','unlocked','locking','unlocking','jammed'].includes(value)
           ? ({locked:'已上锁',unlocked:'未上锁',locking:'上锁中',unlocking:'开锁中',jammed:'锁体卡阻'}[value] ?? value)
           : label[value] ?? formatNumberDisplay(value, unit),
-      toggle: (wall ? !!wired : hoodSwitch || applianceSwitch || ecovacsSwitch || (e.platform==='xiaomi_home' && !!allowed?.includes(domain))) && ['on','off'].includes(value)
+      toggle: (wall ? !!wired : hoodSwitch || applianceSwitch || applianceLight || ecovacsSwitch || (e.platform==='xiaomi_home' && !!allowed?.includes(domain))) && ['on','off'].includes(value)
     }
   })
   items.sort((a,b)=>b.priority-a.priority || Number(b.toggle)-Number(a.toggle))
@@ -596,15 +602,21 @@ export const cards = computed(() => devices.value.flatMap(device => {
     [device.name,device.name_by_user].some(name=>name?.includes('无线开关'))
   )
   const isAppliance = !!applianceType && !isPlug && !isLamp && !isPresence && !rockers.length && !isLock && !isWirelessSwitch && !vacuumItem
+  const hasPrimaryApplianceDomain = items.some(i => !!(i.climate || i.waterHeater || i.fan || i.humidifier || i.cover || i.media))
   const applianceActive = isAppliance && status.value==='已连接' && (
-    items.some(i => i.climate && !['off','unavailable','unknown'].includes(i.value)) ||
-    items.some(i => i.waterHeater && !['off','unavailable','unknown'].includes(i.value)) ||
-    items.some(i => i.fan && i.value==='on') ||
-    items.some(i => i.humidifier && i.value==='on') ||
-    items.some(i => i.cover && ['open','opening'].includes(i.value)) ||
-    items.some(i => i.media && ['playing','on','buffering'].includes(i.value)) ||
-    items.some(i => i.toggle && i.value==='on') ||
-    items.some(i => !i.id.startsWith('event.') && /(运行状态|工作状态|烹饪状态|加热状态|洗涤状态|烘干状态)/.test(i.name) && /(运行|洗涤|漂洗|脱水|烘干|干燥|加热|烧水|沸腾|保温|烹饪|煮饭|工作|预约)/.test(i.display))
+    hasPrimaryApplianceDomain
+      ? (
+          items.some(i => i.climate && !['off','unavailable','unknown'].includes(i.value)) ||
+          items.some(i => i.waterHeater && !['off','unavailable','unknown'].includes(i.value)) ||
+          items.some(i => i.fan && i.value==='on') ||
+          items.some(i => i.humidifier && i.value==='on') ||
+          items.some(i => i.cover && ['open','opening'].includes(i.value)) ||
+          items.some(i => i.media && ['playing','on','buffering'].includes(i.value))
+        )
+      : (
+          items.some(i => i.priority >= 5 && i.toggle && i.value==='on') ||
+          items.some(i => !i.id.startsWith('event.') && /(运行状态|工作状态|烹饪状态|加热状态|洗涤状态|烘干状态)/.test(i.name) && /(运行|洗涤|漂洗|脱水|烘干|干燥|加热|烧水|沸腾|保温|烹饪|煮饭|工作|预约)/.test(i.display))
+        )
   )
   return [{isPlug,plug,presence,isWirelessSwitch,isVacuum:!!vacuumItem,isLock,isAppliance,applianceType,model:device.model || '',disabledEntities,id:device.id, name:deviceLabel,
     rockers,
@@ -1124,7 +1136,6 @@ export async function cleanVacuumRooms(id:string, roomIds:string[], cleanings=1)
       command:'spot_area',
       params:{rooms, cleanings:passes}
     },{entity_id:id})
-    notice.value='区域清扫指令已发送，请以设备回报状态为准'
     return true
   } catch {
     notice.value='区域清扫发送失败，请检查设备连接'
@@ -1149,7 +1160,6 @@ export async function runVacuum(id:string, action:VacuumAction, fanSpeed?:string
   try {
     const data=action==='set_fan_speed' ? {fan_speed:fanSpeed} : {}
     await callService(connection,'vacuum',action,data,{entity_id:id})
-    notice.value='指令已发送，请以设备回报状态为准'
   } catch { notice.value='操作失败，请检查设备连接' }
   finally { busy.value='' }
 }
@@ -1160,7 +1170,6 @@ async function invokeControl(busyKey: string, domain: string, service: string, d
   notice.value = ''
   try {
     await callService(connection, domain, service, data, {entity_id: entityId})
-    notice.value = '指令已发送，请以设备回报状态为准'
     return true
   } catch {
     notice.value = '操作失败，请检查设备连接'
@@ -1311,7 +1320,6 @@ export async function pressButton(id:string) {
   notice.value=''
   try {
     await callService(connection,'button','press',{},{entity_id:id})
-    notice.value='指令已发送，请以设备回报状态为准'
   } catch { notice.value='操作失败，请检查设备连接' }
   finally { busy.value='' }
 }
@@ -1337,12 +1345,10 @@ export async function toggle(id:string, choice?:string) {
     const on=item.value==='off'
     service=on?'turn_on':'turn_off'
   }
-  const directPower=choice===undefined && (item.rocker || cards.value.some(c=>c.plug?.id===id))
   busy.value=id
   notice.value=''
   try {
     await callService(connection,domain,service,data, {entity_id:id})
-    if (!directPower) notice.value='指令已发送，请以设备回报状态为准'
   } catch { notice.value='操作失败，请检查设备连接' }
   finally {busy.value=''}
 }

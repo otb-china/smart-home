@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import {ref,computed,watch,nextTick,onMounted,onBeforeUnmount} from 'vue'
-import {accountName,preferenceWarning,syncLabel} from './preferences'
+import {accountName,preferenceWarning} from './preferences'
 import NetworkBadge from './NetworkBadge.vue'
 import RoomManager from "./RoomManager.vue"
-import HomeDisplayManager, {type AggregateOption, type DeviceDisplayOption} from './HomeDisplayManager.vue'
+import HomeDisplayManager, {type AggregateOption} from './HomeDisplayManager.vue'
 import {useRooms} from "./rooms"
 import Lighting from "./Lighting.vue"
 import LightCard from './LightCard.vue'
@@ -18,15 +18,16 @@ import LockPanel from './LockPanel.vue'
 import AppliancePanel from './AppliancePanel.vue'
 import VoiceAssistant from './VoiceAssistant.vue'
 import SiriOrb from './SiriOrb.vue'
+import HomeStatusStrip from './HomeStatusStrip.vue'
 import {vSheetDismiss} from './sheetDismiss'
-import {useCardLayout,PLUGS_CARD_ID,PRESENCE_CARD_ID,SWITCHES_CARD_ID,LIGHTING_CARD_ID,type Size} from './cardLayout'
+import {useCardLayout,PLUGS_CARD_ID,PRESENCE_CARD_ID,SWITCHES_CARD_ID,LIGHTING_CARD_ID,ENV_CARD_ID,type Size} from './cardLayout'
 import logo from './assets/qiguang.png'
 import {
   PlugZap, Radar, Radio, Combine, LogOut, ChevronRight, Power, ChevronDown,
   Bot, CloudSun, Sunrise, Sunset, Layers, LampDesk, Refrigerator,
   WashingMachine, Wind, Flame, Fan, AlertTriangle, Info, ExternalLink,
-  RefreshCw, X, Check, ArrowLeftRight, CheckSquare, RotateCcw, ListRestart,
-  Sun, Thermometer, SlidersHorizontal, EyeOff, Lock, Tv, Router, Droplets, Sparkles,
+  RefreshCw, X, Check, CheckSquare,
+  Sun, Thermometer, SlidersHorizontal, EyeOff, Lock, Tv, Router, Droplets, Sparkles, Home,
   CookingPot, Coffee, AirVent, Blinds, Speaker
 } from 'lucide-vue-next'
 import {securePage,hubAddress} from './hub'
@@ -40,7 +41,7 @@ const tab=ref<'home'|'me'>('home')
 let homeScroll=0
 function switchTab(next:typeof tab.value){
   if(tab.value===next) return
-  if(cardEditing.value) finishCardEdit(false)
+  if(cardEditing.value) exitCardEdit()
   closeDetail()
   inVoice.value=inPlugs.value=inPresence.value=inSwitches.value=false
   if(next==='me') homeScroll=window.scrollY
@@ -54,8 +55,10 @@ function switchTab(next:typeof tab.value){
 const brandCounts=computed(()=>{
   const counts=new Map<string,number>()
   for(const card of cards.value) counts.set(card.brandKey,(counts.get(card.brandKey) ?? 0)+1)
-  return platforms.value.filter(p=>counts.has(p.id)).map(p=>({...p,count:counts.get(p.id)}))
+  return platforms.value.filter(p=>counts.has(p.id)).map(p=>({...p,count:counts.get(p.id) ?? 0}))
 })
+const totalDevices=computed(()=>brandCounts.value.reduce((sum,p)=>sum+p.count,0))
+const extraPlatforms=computed(()=>platforms.value.filter(p=>!p.builtin))
 function submitAddress(){
   if (!hubAddress(address.value)) {
     addressError.value=securePage && /^http:/i.test(address.value.trim())
@@ -190,8 +193,9 @@ const managing=ref(false)
 const managingDisplay=ref(false)
 const inVoice=ref(false)
 /* Home & Room Cards Layout (wide / square / mini + hidden home cards + drag reorder & corner resize) */
-const {layout:cardLayout,begin:beginCardLayout,finish:finishCardLayout,patch:patchCardLayout}=useCardLayout()
+const {layout:cardLayout,patch:patchCardLayout}=useCardLayout()
 const hiddenHomeIds=computed(()=>new Set(cardLayout.value.hidden ?? []))
+const pinnedHomeIds=computed(()=>new Set(cardLayout.value.pinned ?? []))
 const showVoiceOrb=computed(()=>cardLayout.value.voiceOrb!==false)
 function setVoiceOrb(visible:boolean){
   if(!visible) inVoice.value=false
@@ -283,12 +287,42 @@ const rawCards=computed(()=>cards.value.map(card=>{
         if(wh.waterHeater.targetTemp!==null) hl.push('目标 '+wh.waterHeater.targetTemp+'°C')
         if(!hl.length) hl.push(wh.display)
       } else if(f?.fan){
-        hl.push(f.fan.on ? '运行中' : '已关闭')
-        if(f.fan.percentage!==null && f.fan.on) hl.push('风速 '+f.fan.percentage+'%')
-        else if(f.fan.presetMode) hl.push(f.fan.presetMode)
+        const pmItem=validItem(i=>i.id.startsWith('sensor.') && (i.deviceClass==='pm25' || /pm\s*2\.?5/i.test(i.name)))
+        const aqiItem=validItem(i=>i.id.startsWith('sensor.') && (i.deviceClass==='aqi' || /空气质量|空气等级|aqi/i.test(i.name)) && !/(开关|报警|告警|模式|亮度|提示)/.test(i.name))
+        let airLabel=''
+        if(pmItem){
+          const pm=Number.parseFloat(pmItem.value)
+          if(Number.isFinite(pm)) airLabel=pm<=35?'优':pm<=75?'良':pm<=115?'轻度':pm<=150?'中度':'重度'
+        } else if(aqiItem){
+          const num=Number.parseFloat(aqiItem.value)
+          airLabel=Number.isFinite(num) ? (num<=35?'优':num<=75?'良':num<=115?'轻度':num<=150?'中度':'重度') : aqiItem.display
+        }
+        const modeZh=(v:string)=>({
+          auto:'自动', silent:'静音', quiet:'静音', sleep:'睡眠', favorite:'最爱',
+          strong:'强力', turbo:'超强', normal:'标准', smart:'智能', constant:'恒湿',
+          constant_humidity:'恒湿', low:'低档', medium:'中档', high:'高档'
+        }[v.toLowerCase().replace(/[\s-]+/g,'_')] ?? v)
+        if(airLabel) hl.push(airLabel)
+        if(f.fan.on){
+          if(f.fan.presetMode) hl.push(modeZh(f.fan.presetMode))
+          else if(f.fan.percentage!==null) hl.push('风速 '+f.fan.percentage+'%')
+          else if(!airLabel) hl.push('运行中')
+        } else if(!airLabel){
+          hl.push('已关闭')
+        }
       } else if(hum?.humidifier){
-        hl.push(hum.humidifier.on ? '加湿中' : '已关闭')
-        if(hum.humidifier.currentHumidity!==null) hl.push('湿度 '+hum.humidifier.currentHumidity+'%')
+        const modeZh=(v:string)=>({
+          auto:'恒湿', constant:'恒湿', constant_humidity:'恒湿', silent:'静音',
+          quiet:'静音', sleep:'睡眠', strong:'强力', high:'高档', medium:'中档', low:'低档', normal:'标准'
+        }[v.toLowerCase().replace(/[\s-]+/g,'_')] ?? v)
+        const humSensor=validItem(i=>i.id.startsWith('sensor.') && (i.deviceClass==='humidity' || (i.unit==='%' && /湿度/.test(i.name) && !/目标|设定|范围|上限|下限/.test(i.name))))
+        const curHum=hum.humidifier.currentHumidity ?? (humSensor && Number.isFinite(Number.parseFloat(humSensor.value)) ? Math.round(Number.parseFloat(humSensor.value)) : null)
+        const dryTimer=validItem(i=>i.id.startsWith('sensor.') && /(风干.*剩余|风干.*时间)/.test(i.name) && Number.parseFloat(i.value)>0)
+        const modeText=dryTimer ? '风干中' : (hum.humidifier.on && hum.humidifier.mode ? modeZh(hum.humidifier.mode) : '')
+        if(curHum!==null) hl.push(modeText ? `${curHum}% ${modeText}` : `${curHum}%`)
+        else if(dryTimer) hl.push('风干中')
+        if(hum.humidifier.on) hl.push(hum.humidifier.targetHumidity!==null ? '目标 '+hum.humidifier.targetHumidity+'%' : '加湿中')
+        else if(curHum===null && !dryTimer) hl.push('已关闭')
       } else if(cv?.cover){
         hl.push(cv.display)
         if(cv.cover.position!==null) hl.push(cv.cover.position+'%')
@@ -445,10 +479,15 @@ function powerPlugs(id:string){
     void setPlugPower(group.list.map(c=>c.id),group.active?'off':'on')
 }
 const homeDeviceCards=computed(()=>viewCards.value.filter(c=>!c.isLamp && !c.rockers.length && !c.isWirelessSwitch && !c.presence && !c.isPlug))
+const defaultHomeDeviceIds=computed(()=>new Set(homeDeviceCards.value.map(c=>c.id)))
 const shown=computed(()=>room.value ? viewCards.value.filter(c=>room.value===c.roomKey) : homeDeviceCards.value)
 
+const AGGREGATE_IDS=[ENV_CARD_ID,LIGHTING_CARD_ID,SWITCHES_CARD_ID,PRESENCE_CARD_ID,PLUGS_CARD_ID] as const
+const showEnvStrip=computed(()=>!hiddenHomeIds.value.has(ENV_CARD_ID))
+const envCards=computed(()=>room.value ? viewCards.value.filter(c=>c.roomKey===room.value) : viewCards.value)
 const lampCount=computed(()=>viewCards.value.reduce((total,c)=>total+c.items.filter(i=>i.light).length,0))
 const aggregateOptions=computed<AggregateOption[]>(()=>[
+  {id:ENV_CARD_ID,name:'环境状态条',kind:'env',count:1,unit:'',subtitle:'温湿度 · 空气 · 耗材 · 加湿净化',visible:!hiddenHomeIds.value.has(ENV_CARD_ID)},
   {id:LIGHTING_CARD_ID,name:'灯光聚合',kind:'lighting',count:lampCount.value,unit:'盏灯',visible:!hiddenHomeIds.value.has(LIGHTING_CARD_ID)},
   {
     id:SWITCHES_CARD_ID,
@@ -461,12 +500,8 @@ const aggregateOptions=computed<AggregateOption[]>(()=>[
   {id:PRESENCE_CARD_ID,name:'人在传感器',kind:'presence',count:sensors.value.length,unit:'台',visible:!hiddenHomeIds.value.has(PRESENCE_CARD_ID)},
   {id:PLUGS_CARD_ID,name:'智能插座',kind:'plugs',count:plugs.value.length,unit:'台',visible:!hiddenHomeIds.value.has(PLUGS_CARD_ID)}
 ])
-const homeDeviceOptions=computed<DeviceDisplayOption[]>(()=>homeDeviceCards.value.map(c=>({
-  id:c.id,name:c.name,room:c.room,brand:c.brand,icon:c.icon,glyph:c.glyph,visible:!hiddenHomeIds.value.has(c.id)
-})))
-const hiddenHomeCount=computed(()=>
-  aggregateOptions.value.filter(a=>!a.visible).length + homeDeviceOptions.value.filter(d=>!d.visible).length
-)
+const hiddenAggregateCount=computed(()=>aggregateOptions.value.filter(a=>!a.visible).length)
+
 function setHomeCardVisible(id:string,visible:boolean){
   patchCardLayout(next=>{
     const set=new Set(next.hidden ?? [])
@@ -476,8 +511,23 @@ function setHomeCardVisible(id:string,visible:boolean){
     else delete next.hidden
   })
 }
+function restoreAllAggregates(){
+  patchCardLayout(next=>{
+    const set=new Set(next.hidden ?? [])
+    for(const id of AGGREGATE_IDS) set.delete(id)
+    if(set.size) next.hidden=[...set]
+    else delete next.hidden
+  })
+}
 function restoreAllHomeCards(){
   patchCardLayout(next=>{delete next.hidden})
+}
+
+function isEntryOnHome(id:string){
+  if((AGGREGATE_IDS as readonly string[]).includes(id) || defaultHomeDeviceIds.value.has(id)){
+    return !hiddenHomeIds.value.has(id)
+  }
+  return pinnedHomeIds.value.has(id) && !hiddenHomeIds.value.has(id)
 }
 
 type GridEntry =
@@ -490,22 +540,44 @@ type GridEntry =
 
 const homeEntries=computed<GridEntry[]>(()=>{
   const list:GridEntry[]=[]
-  if(showLighting.value) list.push({kind:'lighting',id:LIGHTING_CARD_ID})
-  if(showSwitches.value) list.push({kind:'switches',id:SWITCHES_CARD_ID})
-  if(showPresence.value) list.push({kind:'presence',id:PRESENCE_CARD_ID})
-  if(showPlugs.value) list.push({kind:'plugs',id:PLUGS_CARD_ID})
+  const added=new Set<string>()
+  const push=(entry:GridEntry)=>{
+    if(added.has(entry.id)) return
+    added.add(entry.id)
+    list.push(entry)
+  }
+  if(showLighting.value) push({kind:'lighting',id:LIGHTING_CARD_ID})
+  if(showSwitches.value) push({kind:'switches',id:SWITCHES_CARD_ID})
+  if(showPresence.value) push({kind:'presence',id:PRESENCE_CARD_ID})
+  if(showPlugs.value) push({kind:'plugs',id:PLUGS_CARD_ID})
   for(const card of shown.value){
     if(!room.value && hiddenHomeIds.value.has(card.id)) continue
     if(card.isLamp){
       const lightItems=card.items.filter((i):i is LightItem=>!!i.light)
       for(const item of lightItems){
-        list.push({kind:'lamp',id:item.id,name:lightItems.length===1?card.name:item.name,item,card})
+        push({kind:'lamp',id:item.id,name:lightItems.length===1?card.name:item.name,item,card})
       }
     } else {
-      list.push({kind:'device',id:card.id,card})
+      push({kind:'device',id:card.id,card})
     }
   }
-  const rank=new Map(cardLayout.value.order.map((id,idx)=>[id,idx]))
+  // Include room devices/lamps explicitly pinned to the home dashboard
+  if(!room.value && pinnedHomeIds.value.size){
+    for(const card of viewCards.value){
+      if(card.isLamp){
+        const lightItems=card.items.filter((i):i is LightItem=>!!i.light)
+        for(const item of lightItems){
+          if(pinnedHomeIds.value.has(item.id) && !hiddenHomeIds.value.has(item.id)){
+            push({kind:'lamp',id:item.id,name:lightItems.length===1?card.name:item.name,item,card})
+          }
+        }
+      } else if(pinnedHomeIds.value.has(card.id) && !hiddenHomeIds.value.has(card.id)){
+        push({kind:'device',id:card.id,card})
+      }
+    }
+  }
+  const activeOrder=liveDragOrder.value ?? (!room.value ? (cardLayout.value.homeOrder ?? cardLayout.value.order) : cardLayout.value.order)
+  const rank=new Map(activeOrder.map((id,idx)=>[id,idx]))
   const switchRank=rank.get(SWITCHES_CARD_ID) ?? (rank.get(LIGHTING_CARD_ID) ?? -1)+0.5
   const presenceRank=rank.get(PRESENCE_CARD_ID) ?? switchRank+0.25
   const priority=(entry:GridEntry)=>rank.get(entry.id) ?? (
@@ -517,7 +589,9 @@ const homeEntries=computed<GridEntry[]>(()=>{
 })
 
 function cardSizeOf(entry:GridEntry):Size{
-  const saved=cardLayout.value.sizes[entry.id]
+  const saved=!room.value
+    ? (cardLayout.value.homeSizes !== undefined ? cardLayout.value.homeSizes[entry.id] : cardLayout.value.sizes[entry.id])
+    : cardLayout.value.sizes[entry.id]
   if(saved) return saved
   if(entry.kind!=='device' && entry.kind!=='lamp') return 'wide'
   if(entry.kind==='lamp') return entry.item.light.dimmable || entry.item.light.temperature ? 'wide' : 'square'
@@ -528,6 +602,8 @@ function cardSizeOf(entry:GridEntry):Size{
 const cardEditing=ref(false)
 const cardSelected=ref(new Set<string>())
 const cardSizeSheet=ref(false)
+const resizeTargets=ref<string[]>([])
+const liveDragOrder=ref<string[]|null>(null)
 const wallProperties=ref(false)
 const detailCardId=ref('')
 const detailLampId=ref('')
@@ -576,14 +652,41 @@ function closeDetail(){
 
 const visibleIds=computed(()=>homeEntries.value.map(e=>e.id))
 const chosenCardIds=computed(()=>visibleIds.value.filter(id=>cardSelected.value.has(id)))
+const allChosenOnHome=computed(()=>chosenCardIds.value.length>0 && chosenCardIds.value.every(id=>isEntryOnHome(id)))
+
+// Detach home sizes/order from room sizes/order on first edit so home and rooms never overwrite each other.
+function detachHomeLayout(next:typeof cardLayout.value){
+  if(next.homeSizes===undefined) next.homeSizes={...next.sizes}
+  if(next.homeOrder===undefined) next.homeOrder=[...next.order]
+}
 
 function enterCardEdit(id:string){
-  if(cardEditing.value) return
+  if(cardEditing.value || !accountName.value) return
   closeDetail()
-  if(!beginCardLayout()) return
   cardSelected.value=new Set([id])
   cardEditing.value=true
   roomsStuck.value=false
+}
+
+function exitCardEdit(){
+  cancelCardDrag()
+  cardSelected.value.clear()
+  resizeTargets.value=[]
+  cardSizeSheet.value=false
+  cardEditing.value=false
+  nextTick(updateRoomsStuck)
+}
+
+function onHomeBackgroundClick(event:MouseEvent){
+  if(!cardEditing.value || draggingCardId.value || cardSizeSheet.value) return
+  const target=event.target as Element|null
+  if(target?.closest('[data-card],.rooms-sticky,.edit-dock,.sheet-box,.empty-state')) return
+  exitCardEdit()
+}
+
+function openResizeSheet(id:string){
+  resizeTargets.value=cardSelected.value.has(id) && chosenCardIds.value.length ? [...chosenCardIds.value] : [id]
+  cardSizeSheet.value=true
 }
 
 function toggleSelectCard(id:string){
@@ -598,33 +701,65 @@ function toggleSelectAllCards(){
   else cardSelected.value=new Set(ids)
 }
 
-function finishCardEdit(saveChanges:boolean){
-  cancelCardDrag()
-  finishCardLayout(saveChanges)
-  cardSelected.value.clear()
-  cardSizeSheet.value=false
-  cardEditing.value=false
-  nextTick(updateRoomsStuck)
-}
-
 function applyCardSize(value?:Size){
-  for(const id of chosenCardIds.value){
-    if(value) cardLayout.value.sizes[id]=value
-    else delete cardLayout.value.sizes[id]
-  }
+  const targets=resizeTargets.value.length ? resizeTargets.value : chosenCardIds.value
+  if(!targets.length){ cardSizeSheet.value=false; return }
+  patchCardLayout(next=>{
+    detachHomeLayout(next)
+    const map=!room.value ? next.homeSizes! : next.sizes
+    for(const id of targets){
+      if(value) map[id]=value
+      else delete map[id]
+    }
+  })
+  resizeTargets.value=[]
   cardSizeSheet.value=false
 }
 
 function removeSelectedFromHome(){
   if(room.value || !chosenCardIds.value.length) return
-  const next=new Set(cardLayout.value.hidden ?? [])
-  for(const id of chosenCardIds.value) next.add(id)
-  cardLayout.value.hidden=[...next]
+  const ids=[...chosenCardIds.value]
+  patchCardLayout(next=>{
+    const hidden=new Set(next.hidden ?? [])
+    const pinned=new Set(next.pinned ?? [])
+    for(const id of ids){
+      if(pinned.has(id)) pinned.delete(id)
+      else hidden.add(id)
+    }
+    if(hidden.size) next.hidden=[...hidden]
+    else delete next.hidden
+    if(pinned.size) next.pinned=[...pinned]
+    else delete next.pinned
+  })
   cardSelected.value.clear()
+  if(!homeEntries.value.length) exitCardEdit()
+  notice.value='已移出首页'
 }
 
-function resetCardOrder(){
-  cardLayout.value.order=[]
+function toggleSelectedOnHome(){
+  if(!room.value || !chosenCardIds.value.length) return
+  const ids=[...chosenCardIds.value]
+  const removing=allChosenOnHome.value
+  patchCardLayout(next=>{
+    const hidden=new Set(next.hidden ?? [])
+    const pinned=new Set(next.pinned ?? [])
+    for(const id of ids){
+      const isDefault=defaultHomeDeviceIds.value.has(id)
+      if(removing){
+        pinned.delete(id)
+        if(isDefault) hidden.add(id)
+      } else {
+        hidden.delete(id)
+        if(!isDefault) pinned.add(id)
+      }
+    }
+    if(hidden.size) next.hidden=[...hidden]
+    else delete next.hidden
+    if(pinned.size) next.pinned=[...pinned]
+    else delete next.pinned
+  })
+  exitCardEdit()
+  notice.value=removing ? '已移出首页' : '已添加到首页'
 }
 
 const CARD_GAP=10
@@ -632,7 +767,7 @@ const CARD_ROW_H=62
 const CARD_FULL_H=CARD_ROW_H*2+CARD_GAP
 type CardDrag={
   id:string,pointer:number,resize:boolean,x:number,y:number,rect:DOMRect,
-  col:number,right:number,order:string[],el:HTMLElement
+  col:number,right:number,order:string[],el:HTMLElement,armed:boolean,holdTimer?:number
 }
 let cardDrag:CardDrag|undefined
 const draggingCardId=ref('')
@@ -641,16 +776,47 @@ let cardDragFrame=0
 let cardLastX=0
 let cardLastY=0
 
+function preventDragScroll(e:TouchEvent){
+  if(cardDrag?.armed && e.cancelable) e.preventDefault()
+}
+
+function activateCardDrag(d:CardDrag){
+  if(draggingCardId.value || cardDrag!==d || !d.el.isConnected) return
+  window.clearTimeout(d.holdTimer)
+  d.holdTimer=undefined
+  d.armed=true
+  draggingCardId.value=d.id
+  cardLastX=d.x
+  cardLastY=d.y
+  try{ d.el.setPointerCapture(d.pointer) }catch{}
+  Object.assign(d.el.style,{
+    position:'fixed',left:d.rect.left+'px',top:d.rect.top+'px',
+    width:d.rect.width+'px',height:d.rect.height+'px',zIndex:'12',pointerEvents:'none',
+    boxShadow:'0 12px 30px rgba(0,0,0,0.14)'
+  })
+  if(!d.resize) cardDragFrame=requestAnimationFrame(autoScrollCards)
+}
+
 function startCardDrag(event:PointerEvent,resize:boolean,id:string,el:HTMLElement){
   if(cardDrag || !cardEditing.value) return
   const grid=el.closest<HTMLElement>('.home-grid')
   if(!grid) return
   const cols=Math.max(2,getComputedStyle(grid).gridTemplateColumns.split(' ').filter(Boolean).length)
   const col=(grid.clientWidth - CARD_GAP*(cols-1))/cols
-  cardDrag={
+  const currentOrder=!room.value ? (cardLayout.value.homeOrder ?? cardLayout.value.order) : cardLayout.value.order
+  const scrollable=document.documentElement.scrollHeight>window.innerHeight+6
+  const armed=event.pointerType!=='touch' || resize || cardSelected.value.has(id) || !scrollable
+  const d:CardDrag={
     id,resize,pointer:event.pointerId,x:event.clientX,y:event.clientY,rect:el.getBoundingClientRect(),
-    col,right:grid.getBoundingClientRect().right,order:cardLayout.value.order,el
+    col,right:grid.getBoundingClientRect().right,order:[...currentOrder],el,armed
   }
+  if(!armed){
+    d.holdTimer=window.setTimeout(()=>{
+      if(cardDrag===d) activateCardDrag(d)
+    },180)
+  }
+  cardDrag=d
+  window.addEventListener('touchmove',preventDragScroll,{passive:false})
   window.addEventListener('pointermove',moveCardDrag)
   window.addEventListener('pointerup',releaseCardDrag)
   window.addEventListener('pointercancel',cancelCardDrag)
@@ -676,7 +842,7 @@ function reorderCards(d:CardDrag){
   if(to<0 || to===index) return
   ids.splice(index,1)
   ids.splice(to,0,d.id)
-  cardLayout.value.order=[...ids,...d.order.filter(id=>!ids.includes(id))]
+  liveDragOrder.value=[...ids,...d.order.filter(id=>!ids.includes(id))]
 }
 
 function moveCardDrag(event:PointerEvent){
@@ -686,11 +852,11 @@ function moveCardDrag(event:PointerEvent){
   if(!d.el.isConnected){ cancelCardDrag(); return }
   if(!draggingCardId.value){
     if(Math.hypot(dx,dy)<7) return
-    if(event.pointerType==='touch' && !d.resize && !cardSelected.value.has(d.id)){ cancelCardDrag(); return }
-    draggingCardId.value=d.id
-    cardSelected.value.add(d.id)
-    d.el.setPointerCapture(event.pointerId)
-    if(!d.resize) cardDragFrame=requestAnimationFrame(autoScrollCards)
+    if(!d.armed){
+      if(Math.abs(dx)>Math.abs(dy)*1.25) d.armed=true
+      else { cancelCardDrag(); return }
+    }
+    activateCardDrag(d)
   }
   cardLastX=event.clientX
   cardLastY=event.clientY
@@ -713,16 +879,32 @@ function swallowClick(event:MouseEvent){event.preventDefault();event.stopImmedia
 
 function releaseCardDrag(event:PointerEvent){
   if(event.pointerId!==cardDrag?.pointer) return
-  if(draggingCardId.value && previewCardSize.value) cardLayout.value.sizes[cardDrag.id]=previewCardSize.value
+  const dragId=cardDrag.id
+  const nextSize=draggingCardId.value ? previewCardSize.value : undefined
+  const nextOrder=draggingCardId.value ? liveDragOrder.value : null
   stopCardDrag()
+  if(nextSize){
+    patchCardLayout(next=>{
+      detachHomeLayout(next)
+      if(!room.value) next.homeSizes![dragId]=nextSize
+      else next.sizes[dragId]=nextSize
+    })
+  } else if(nextOrder){
+    patchCardLayout(next=>{
+      detachHomeLayout(next)
+      if(!room.value) next.homeOrder=nextOrder
+      else next.order=nextOrder
+    })
+  }
 }
 
 function cancelCardDrag(){
-  if(cardDrag && draggingCardId.value) cardLayout.value.order=cardDrag.order
+  liveDragOrder.value=null
   stopCardDrag()
 }
 
 function stopCardDrag(){
+  window.clearTimeout(cardDrag?.holdTimer)
   cancelAnimationFrame(cardDragFrame)
   if(draggingCardId.value && cardDrag){
     cardDrag.el.removeAttribute('style')
@@ -731,7 +913,9 @@ function stopCardDrag(){
   }
   draggingCardId.value=''
   previewCardSize.value=undefined
+  liveDragOrder.value=null
   cardDrag=undefined
+  window.removeEventListener('touchmove',preventDragScroll)
   window.removeEventListener('pointermove',moveCardDrag)
   window.removeEventListener('pointerup',releaseCardDrag)
   window.removeEventListener('pointercancel',cancelCardDrag)
@@ -748,7 +932,7 @@ function onEscape(event:KeyboardEvent){
   if(inPresence.value){ inPresence.value=false; return }
   if(inSwitches.value){ inSwitches.value=false; return }
   if(managingDisplay.value){ managingDisplay.value=false; return }
-  if(cardEditing.value){ finishCardEdit(false) }
+  if(cardEditing.value){ exitCardEdit() }
 }
 
 onMounted(()=>{
@@ -764,7 +948,7 @@ onBeforeUnmount(()=>{
 
 watch(room,()=>{
   inPlugs.value=inPresence.value=inSwitches.value=false
-  if(cardEditing.value) cancelCardDrag()
+  if(cardEditing.value) exitCardEdit()
   closeDetail()
   nextTick(()=>{
     roomsNav.value?.querySelector<HTMLElement>('.room-tab.selected')
@@ -775,7 +959,7 @@ watch(room,()=>{
 watch(hasSession, active=>{
   editing.value=false
   if(active) return
-  if(cardEditing.value) finishCardEdit(false)
+  if(cardEditing.value) exitCardEdit()
   closeDetail()
   managing.value=managingDisplay.value=brandsOpen.value=inVoice.value=inPlugs.value=inPresence.value=inSwitches.value=inLights.value=false
   tab.value='home'
@@ -834,17 +1018,6 @@ function choose(event:Event,id:string,current:string) {
 
 <template>
 <main class="shell" :inert="inSwitches && !detailCard" :class="{'card-editing':cardEditing,'card-dragging':!!draggingCardId,'card-resizing':!!previewCardSize}">
-  <!-- Card Editing Fixed Header (prevents layout jump on long-press) -->
-  <header v-if="cardEditing && !inLights" class="edit-topbar">
-    <button class="edit-nav-btn" aria-label="取消编辑" @click="finishCardEdit(false)">
-      <X :size="21" :stroke-width="2"/>
-    </button>
-    <b class="edit-title">已选择 {{chosenCardIds.length}}</b>
-    <button class="edit-nav-btn edit-done" aria-label="完成" @click="finishCardEdit(true)">
-      <Check :size="22" :stroke-width="2.4"/>
-    </button>
-  </header>
-
   <header v-if="!inLights" class="topbar" :class="{'edit-dim':cardEditing}">
     <div class="brand-mark">
       <img class="brand-logo" :src="logo" alt="" width="28" height="28">
@@ -863,7 +1036,13 @@ function choose(event:Event,id:string,current:string) {
         <span class="toast-text">{{msg}}</span>
         <button class="toast-close" aria-label="关闭提示" @click="dismissAlert(msg)"><X :size="14"/></button>
       </div>
-      <div v-if="notice" role="status" class="toast toast-info" :class="{'toast-error':/失败|失效|未能|未找到/.test(notice)}">
+      <div
+        v-if="notice"
+        role="status"
+        class="toast toast-info"
+        :class="{'toast-error':/失败|失效|未能|未找到/.test(notice)}"
+        @click="!/失败|失效|未能|未找到/.test(notice) && !(home && status==='未连接') && dismissNotice()"
+      >
         <AlertTriangle v-if="/失败|失效|未能|未找到/.test(notice)" :size="16" class="toast-icon"/>
         <Info v-else :size="16" class="toast-icon"/>
         <div class="toast-body">
@@ -872,7 +1051,12 @@ function choose(event:Event,id:string,current:string) {
             检查中枢 <ExternalLink :size="12"/>
           </a>
         </div>
-        <button class="toast-close" aria-label="关闭提示" @click="dismissNotice"><X :size="14"/></button>
+        <button
+          v-if="/失败|失效|未能|未找到/.test(notice) || (home && status==='未连接')"
+          class="toast-close"
+          aria-label="关闭提示"
+          @click.stop="dismissNotice"
+        ><X :size="14"/></button>
       </div>
     </div>
   </Teleport>
@@ -939,94 +1123,76 @@ function choose(event:Event,id:string,current:string) {
       <HomeDisplayManager
         v-else-if="managingDisplay"
         :aggregates="aggregateOptions"
-        :devices="homeDeviceOptions"
         :disabled="!online || !accountName"
         @toggle="setHomeCardVisible"
-        @restore-all="restoreAllHomeCards"
+        @restore-all="restoreAllAggregates"
         @back="managingDisplay=false"
       />
       <template v-else>
         <section class="hero-card house-hero">
           <div class="hero-glow" aria-hidden="true"></div>
           <div class="hero-art" aria-hidden="true"><img :src="logo" alt="" width="100" height="100"></div>
-          <span class="hero-eyebrow">HOME ASSISTANT</span>
-          <h1>我的家</h1>
-          <div class="brand-pills">
-            <span v-for="p in brandCounts" :key="p.id" class="brand-pill">
-              {{p.name}} <b>{{p.count}}</b> 台
-            </span>
-            <span v-if="!brandCounts.length" class="brand-pill muted">
-              {{registryLoaded?'暂无设备':status}}
-            </span>
+          <div class="house-top">
+            <span class="hero-eyebrow">HOME ASSISTANT<template v-if="accountName"> · {{accountName}}</template></span>
+            <a
+              v-if="home"
+              class="hero-ha-link"
+              :href="home+'/config/integrations'"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              管理 HA <ExternalLink :size="12"/>
+            </a>
           </div>
+          <h1>我的家</h1>
+          <div v-if="brandCounts.length" class="house-stats">
+            <div class="house-total"><b>{{totalDevices}}</b><span>台设备</span></div>
+            <p class="house-brands">
+              <template v-for="(p, idx) in brandCounts" :key="p.id">
+                <span v-if="idx" class="sep" aria-hidden="true">·</span>
+                <span>{{p.name}} {{p.count}} 台</span>
+              </template>
+            </p>
+          </div>
+          <p v-else class="house-status">{{registryLoaded?'暂无设备':status}}</p>
         </section>
 
         <div class="settings-card">
-          <button
-            type="button"
-            class="setting-row"
-            role="status"
-            :disabled="!online || syncing"
-            :aria-label="online ? '个性化同步：'+syncLabel+'，点击立即同步' : '个性化同步：等待连接'"
-            @click="manualSync()"
-          >
-            <span class="setting-icon"><RefreshCw :size="18" :class="{spinning:online && (syncLabel==='同步中' || syncing)}"/></span>
-            <div class="setting-copy">
-              <span class="setting-title">个性化同步</span>
-              <small v-if="accountName" class="setting-sub">{{accountName}}</small>
-              <small v-else-if="online && syncLabel==='等待重试'" class="setting-sub">点击立即重新同步</small>
-            </div>
-            <span
-              class="sync-pill"
-              :class="{
-                ok:online && syncLabel==='已同步',
-                busy:online && syncLabel==='同步中',
-                warn:online && syncLabel==='等待重试'
-              }"
-            >
-              <i class="sync-dot" aria-hidden="true"/>
-              {{online ? syncLabel : '等待连接'}}
-            </span>
-          </button>
-          <button class="setting-row" :disabled="!online || !accountName" :aria-expanded="brandsOpen" @click="brandsOpen=!brandsOpen">
-            <span class="setting-icon"><Layers :size="19"/></span>
-            <span class="setting-title">品牌管理</span>
-            <span class="setting-meta">{{platforms.length ? platforms.length+' 个集成' : ''}}</span>
-            <ChevronDown :size="18" class="chevron" :class="{expanded:brandsOpen}"/>
-          </button>
+          <template v-if="extraPlatforms.length">
+            <button class="setting-row" :disabled="!online || !accountName" :aria-expanded="brandsOpen" @click="brandsOpen=!brandsOpen">
+              <span class="setting-icon"><Layers :size="19"/></span>
+              <span class="setting-title">扩展品牌</span>
+              <span class="setting-meta">{{extraPlatforms.length}} 个新集成</span>
+              <ChevronDown :size="18" class="chevron" :class="{expanded:brandsOpen}"/>
+            </button>
 
-          <div v-if="online && brandsOpen" class="brands-panel">
-            <div class="brands-intro">
-              <p>在 HA 添加设备后，返回这里会自动刷新。勾选新品牌即可在首页只读查看。</p>
-              <a class="ha-link" :href="home+'/config/integrations'" target="_blank" rel="noopener noreferrer">
-                在 HA 添加集成 <ExternalLink :size="14"/>
-              </a>
+            <div v-if="online && brandsOpen" class="brands-panel">
+              <div class="brands-intro">
+                <p>检测到 Home Assistant 中的新设备集成，勾选后即可在首页只读查看。</p>
+              </div>
+              <div class="platform-list">
+                <label class="platform-row interactive" v-for="p in extraPlatforms" :key="p.id">
+                  <span class="platform-info">
+                    <b>{{p.name}}</b>
+                    <small>{{p.count}} 台设备</small>
+                  </span>
+                  <span class="switch-wrap">
+                    <input
+                      class="switch-input"
+                      type="checkbox"
+                      :checked="extras.includes(p.id)"
+                      @change="showPlatform(p.id, !extras.includes(p.id))"
+                    >
+                  </span>
+                </label>
+              </div>
             </div>
-            <div class="platform-list">
-              <label class="platform-row" v-for="p in platforms" :key="p.id" :class="{interactive:!p.builtin}">
-                <span class="platform-info">
-                  <b>{{p.name}}</b>
-                  <small>{{p.count}} 台设备</small>
-                </span>
-                <span v-if="p.builtin" class="status-chip">
-                  已接入
-                </span>
-                <span v-else class="switch-wrap">
-                  <input
-                    class="switch-input"
-                    type="checkbox"
-                    :checked="extras.includes(p.id)"
-                    @change="showPlatform(p.id, !extras.includes(p.id))"
-                  >
-                </span>
-              </label>
-            </div>
-          </div>
+          </template>
 
           <button class="setting-row" :disabled="!online || !accountName" @click="managingDisplay=true">
             <span class="setting-icon"><SlidersHorizontal :size="19"/></span>
             <span class="setting-title">首页展示</span>
-            <span class="setting-meta">{{hiddenHomeCount ? '已隐藏 '+hiddenHomeCount+' 项' : '全部展示'}}</span>
+            <span class="setting-meta">{{hiddenAggregateCount ? '已隐藏 '+hiddenAggregateCount+' 项' : '全部开启'}}</span>
             <ChevronRight :size="18" class="chevron"/>
           </button>
 
@@ -1065,6 +1231,7 @@ function choose(event:Event,id:string,current:string) {
     <div
       v-show="tab==='home'"
       class="home-view"
+      @click="onHomeBackgroundClick"
       @touchstart.passive="onHomeTouchStart"
       @touchmove="onHomeTouchMove"
       @touchend="onHomeTouchEnd(false)"
@@ -1088,20 +1255,31 @@ function choose(event:Event,id:string,current:string) {
 
       <div class="room-stage" :class="[roomSlideAnim,{swiping:swipingRoom}]" :style="roomStageStyle">
       <template v-if="!inLights">
-        <article v-if="online && !room && conditions.length" class="conditions-card" :class="{'edit-dim':cardEditing}" aria-label="天气及下次日出日落">
+        <article v-if="online && !room && conditions.length" class="conditions-bar" :class="{'edit-dim':cardEditing}" aria-label="天气及下次日出日落">
           <div v-if="weatherView.temp || weatherView.sky" class="weather-main">
-            <span class="weather-badge" aria-hidden="true"><CloudSun :size="15" class="weather-icon"/></span>
+            <CloudSun :size="15" :stroke-width="2" class="weather-icon" aria-hidden="true"/>
             <strong v-if="weatherView.temp" class="weather-temp">{{weatherView.temp}}</strong>
             <span v-if="weatherView.sky" class="weather-sky">{{weatherView.sky}}</span>
           </div>
-          <div v-if="weatherView.sun.length" class="sun-pills">
-            <span v-for="s in weatherView.sun" :key="s.label" class="sun-pill" :class="s.kind">
-              <Sunrise v-if="s.kind==='rise'" :size="12.5" aria-hidden="true"/>
-              <Sunset v-else :size="12.5" aria-hidden="true"/>
-              <span>{{s.label}} {{s.time}}</span>
-            </span>
+          <div v-if="weatherView.sun.length" class="sun-inline">
+            <template v-for="(s, idx) in weatherView.sun" :key="s.label">
+              <span v-if="idx>0" class="sun-sep" aria-hidden="true">·</span>
+              <span class="sun-item" :class="s.kind">
+                <Sunrise v-if="s.kind==='rise'" :size="13" :stroke-width="2" aria-hidden="true"/>
+                <Sunset v-else :size="13" :stroke-width="2" aria-hidden="true"/>
+                <span>{{s.label}} {{s.time}}</span>
+              </span>
+            </template>
           </div>
         </article>
+
+        <HomeStatusStrip
+          v-if="online && registryLoaded && (!room ? showEnvStrip : true)"
+          :cards="envCards"
+          :online="online"
+          :dimmed="cardEditing"
+          @open-device="openDeviceDetail($event)"
+        />
 
         <article v-if="online && !registryLoaded && !syncError" class="empty-state">
           <span class="empty-badge"><RefreshCw :size="26" class="spinning"/></span>
@@ -1127,21 +1305,19 @@ function choose(event:Event,id:string,current:string) {
         <article v-else-if="online && registryLoaded && !homeEntries.length && !syncError" class="empty-state">
           <template v-if="!room && viewCards.length">
             <span class="empty-badge"><EyeOff :size="28"/></span>
-            <h3>{{cardEditing ? '已移出所有首页卡片' : '首页卡片已全部隐藏'}}</h3>
-            <p v-if="cardEditing">点击右上角对勾保存更改，或点击左上角取消还原。</p>
-            <template v-else>
-              <p>所有设备仍完整保留在各自房间中，可随时重新开启聚合卡片或设备展示。</p>
-              <div class="empty-actions">
-                <button class="btn-primary" :disabled="!accountName" @click="switchTab('me'); managingDisplay=true">设置首页展示</button>
-                <button class="btn-secondary" :disabled="!accountName" @click="restoreAllHomeCards">恢复全部展示</button>
-              </div>
-            </template>
+            <h3>首页卡片已全部隐藏</h3>
+            <p>所有设备仍完整保留在各自房间中，可随时重新开启聚合卡片或在房间长按加回首页。</p>
+            <div class="empty-actions">
+              <button class="btn-primary" :disabled="!accountName" @click="switchTab('me'); managingDisplay=true">设置首页展示</button>
+              <button class="btn-secondary" :disabled="!accountName" @click="restoreAllHomeCards">恢复全部展示</button>
+            </div>
           </template>
           <template v-else>
             <span class="empty-badge"><Layers :size="30"/></span>
             <h3>暂未找到设备</h3>
-            <p>请前往品牌管理确认已勾选需要展示的设备集成。</p>
-            <button class="btn-primary" @click="switchTab('me'); brandsOpen=true">前往品牌管理</button>
+            <p>{{extraPlatforms.length ? '可在「我的 → 扩展品牌」勾选需要展示的新设备集成。' : '请前往 Home Assistant 确认已接入设备集成。'}}</p>
+            <button v-if="extraPlatforms.length" class="btn-primary" @click="switchTab('me'); brandsOpen=true">前往勾选品牌</button>
+            <a v-else-if="home" class="btn-primary" :href="home+'/config/integrations'" target="_blank" rel="noopener noreferrer">前往 HA 添加集成</a>
           </template>
         </article>
       </template>
@@ -1163,7 +1339,7 @@ function choose(event:Event,id:string,current:string) {
               :card-selected="cardSelected.has(entry.id)"
               @edit="enterCardEdit(entry.id)"
               @select="toggleSelectCard(entry.id)"
-              @resize="cardSelected.add(entry.id); cardSizeSheet=true"
+              @resize="openResizeSheet(entry.id)"
               @drag="(event,resize,el)=>startCardDrag(event,resize,entry.id,el)"
             />
           </div>
@@ -1184,7 +1360,7 @@ function choose(event:Event,id:string,current:string) {
               :card-selected="cardSelected.has(entry.id)"
               @edit="enterCardEdit(entry.id)"
               @select="toggleSelectCard(entry.id)"
-              @resize="cardSelected.add(entry.id); cardSizeSheet=true"
+              @resize="openResizeSheet(entry.id)"
               @drag="(event,resize,el)=>startCardDrag(event,resize,entry.id,el)"
             />
           </div>
@@ -1202,7 +1378,7 @@ function choose(event:Event,id:string,current:string) {
               :card-selected="cardSelected.has(entry.id)"
               @edit="enterCardEdit(entry.id)"
               @select="toggleSelectCard(entry.id)"
-              @resize="cardSelected.add(entry.id); cardSizeSheet=true"
+              @resize="openResizeSheet(entry.id)"
               @drag="(event,resize,el)=>startCardDrag(event,resize,entry.id,el)"
             />
           </div>
@@ -1219,7 +1395,7 @@ function choose(event:Event,id:string,current:string) {
               :card-selected="cardSelected.has(entry.id)"
               @edit="enterCardEdit(entry.id)"
               @select="toggleSelectCard(entry.id)"
-              @resize="cardSelected.add(entry.id); cardSizeSheet=true"
+              @resize="openResizeSheet(entry.id)"
               @drag="(event,resize,el)=>startCardDrag(event,resize,entry.id,el)"
             />
           </div>
@@ -1239,7 +1415,7 @@ function choose(event:Event,id:string,current:string) {
               @detail="openDeviceDetail(entry.card.id,entry.item.id)"
               @edit="enterCardEdit(entry.id)"
               @select="toggleSelectCard(entry.id)"
-              @resize="cardSelected.add(entry.id); cardSizeSheet=true"
+              @resize="openResizeSheet(entry.id)"
               @drag="(event,resize,el)=>startCardDrag(event,resize,entry.id,el)"
             />
           </div>
@@ -1256,7 +1432,7 @@ function choose(event:Event,id:string,current:string) {
               @open="openDeviceDetail(entry.card.id)"
               @edit="enterCardEdit(entry.id)"
               @select="toggleSelectCard(entry.id)"
-              @resize="cardSelected.add(entry.id); cardSizeSheet=true"
+              @resize="openResizeSheet(entry.id)"
               @drag="(event,resize,el)=>startCardDrag(event,resize,entry.id,el)"
             />
           </div>
@@ -1265,22 +1441,37 @@ function choose(event:Event,id:string,current:string) {
       </div>
     </div>
 
-    <!-- Editing Bottom Toolbar -->
-    <div v-if="cardEditing && !inLights" class="card-tools">
-      <button :disabled="!chosenCardIds.length" @click="cardSizeSheet=true">
-        <ArrowLeftRight :size="20" :stroke-width="1.8"/><span>切换大小</span>
+    <!-- Floating Instant-Save Edit Pill -->
+    <div v-if="cardEditing && !inLights" class="edit-dock" role="toolbar" aria-label="卡片编辑">
+      <button type="button" class="edit-pill-btn" @click="toggleSelectAllCards">
+        <CheckSquare :size="16" :stroke-width="2"/>
+        <span>{{chosenCardIds.length===visibleIds.length && visibleIds.length ? '取消全选' : '全选'}}</span>
       </button>
-      <button v-if="!room" class="tool-danger" :disabled="!chosenCardIds.length" @click="removeSelectedFromHome">
-        <EyeOff :size="20" :stroke-width="1.8"/><span>移出首页</span>
+      <button
+        v-if="!room"
+        type="button"
+        class="edit-pill-btn danger"
+        :disabled="!chosenCardIds.length"
+        @click="removeSelectedFromHome"
+      >
+        <EyeOff :size="16" :stroke-width="2"/>
+        <span>移出首页<template v-if="chosenCardIds.length>1"> ({{chosenCardIds.length}})</template></span>
       </button>
-      <button @click="toggleSelectAllCards">
-        <CheckSquare :size="20" :stroke-width="1.8"/><span>{{chosenCardIds.length===visibleIds.length && visibleIds.length ? '取消全选' : '全选'}}</span>
+      <button
+        v-else
+        type="button"
+        class="edit-pill-btn"
+        :class="allChosenOnHome ? 'danger' : 'accent'"
+        :disabled="!chosenCardIds.length"
+        @click="toggleSelectedOnHome"
+      >
+        <EyeOff v-if="allChosenOnHome" :size="16" :stroke-width="2"/>
+        <Home v-else :size="16" :stroke-width="2"/>
+        <span>{{allChosenOnHome ? '移出首页' : '加到首页'}}<template v-if="chosenCardIds.length>1"> ({{chosenCardIds.length}})</template></span>
       </button>
-      <button :disabled="!chosenCardIds.length" @click="applyCardSize()">
-        <RotateCcw :size="20" :stroke-width="1.8"/><span>默认大小</span>
-      </button>
-      <button @click="resetCardOrder">
-        <ListRestart :size="20" :stroke-width="1.8"/><span>默认排序</span>
+      <button type="button" class="edit-pill-done" @click="exitCardEdit">
+        <Check :size="16" :stroke-width="2.5"/>
+        <span>完成</span>
       </button>
     </div>
 
@@ -1326,12 +1517,12 @@ function choose(event:Event,id:string,current:string) {
       @close="inVoice=false"
     />
 
-    <!-- Card Size Picker Sheet -->
+    <!-- Card Size Picker Sheet (triggered by tapping card corner handle) -->
     <div v-if="cardSizeSheet && cardEditing" class="sheet-mask" @click.self="cardSizeSheet=false">
       <div v-sheet-dismiss="() => { cardSizeSheet = false }" class="sheet-box" role="dialog" aria-modal="true" aria-label="切换卡片大小">
         <div class="sheet-grabber" aria-hidden="true"></div>
         <div class="sheet-head">
-          <b>切换大小（已选 {{chosenCardIds.length}}）</b>
+          <b>切换大小<template v-if="resizeTargets.length>1">（已选 {{resizeTargets.length}}）</template></b>
           <button class="sheet-close" aria-label="关闭" @click="cardSizeSheet=false"><X :size="18"/></button>
         </div>
         <div class="size-options">
@@ -1346,6 +1537,10 @@ function choose(event:Event,id:string,current:string) {
           <button class="size-option" @click="applyCardSize('mini')">
             <b>半宽小卡</b>
             <small>紧凑单行高度，适合传感器等精简展示</small>
+          </button>
+          <button class="size-option" @click="applyCardSize()">
+            <b>恢复默认</b>
+            <small>按设备类型自动恢复默认尺寸</small>
           </button>
         </div>
       </div>
@@ -1515,7 +1710,7 @@ function choose(event:Event,id:string,current:string) {
         </div>
 
         <details v-if="detailLamp" class="more-entities">
-          <summary>全部设备属性（{{detailCard.items.length}} 项）<ChevronDown :size="16"/></summary>
+          <summary>全部状态 ({{detailCard.items.length}})<ChevronDown :size="13"/></summary>
           <div class="entity-list">
             <div class="entity-row" v-for="i in detailCard.items" :key="i.id">
               <div class="entity-label">
@@ -1657,41 +1852,6 @@ function choose(event:Event,id:string,current:string) {
   color: var(--teal-800);
   opacity: 0.82;
   white-space: nowrap;
-}
-
-/* Card Editing Fixed Topbar */
-.edit-topbar {
-  position: fixed;
-  top: 0;
-  left: 0;
-  right: 0;
-  z-index: 10;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: calc(8px + env(safe-area-inset-top)) 10px 8px;
-  background: rgba(246, 249, 249, 0.94);
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
-  border-bottom: 1px solid var(--border-subtle);
-}
-
-.edit-title {
-  font-size: 16.5px;
-  font-weight: 600;
-  color: var(--ink-primary);
-}
-
-.edit-nav-btn {
-  display: grid;
-  place-items: center;
-  width: 42px;
-  height: 42px;
-  color: var(--ink-primary);
-}
-
-.edit-done {
-  color: #00b884;
 }
 
 /* Global floating toast styles live in theme.css */
@@ -1907,35 +2067,79 @@ function choose(event:Event,id:string,current:string) {
   margin-top: 10px;
 }
 
-.brand-pills {
+.house-top {
   display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 16px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
 }
 
-.brand-pill {
+.hero-ha-link {
   display: inline-flex;
-  align-items: baseline;
+  align-items: center;
   gap: 4px;
-  padding: 6px 12px;
+  padding: 5px 10px;
   border-radius: var(--radius-pill);
   background: rgba(255, 255, 255, 0.14);
-  border: 1px solid rgba(255, 255, 255, 0.18);
+  border: 1px solid rgba(255, 255, 255, 0.2);
   backdrop-filter: blur(8px);
-  font-size: 13px;
-  color: rgba(242, 253, 250, 0.95);
+  -webkit-backdrop-filter: blur(8px);
+  color: rgba(244, 253, 250, 0.94);
+  font-size: 12px;
+  font-weight: 600;
   white-space: nowrap;
+  flex: none;
+  transition: background-color var(--t-fast) ease;
 }
 
-.brand-pill b {
-  font-size: 15px;
+.hero-ha-link:hover {
+  background: rgba(255, 255, 255, 0.22);
+  text-decoration: none;
+}
+
+.house-stats {
+  margin-top: 12px;
+}
+
+.house-total {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  color: rgba(242, 253, 250, 0.92);
+}
+
+.house-total b {
+  font-size: 24px;
   font-weight: 700;
+  line-height: 1.1;
+  letter-spacing: -0.02em;
   color: #ffffff;
 }
 
-.brand-pill.muted {
+.house-total span {
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.house-brands {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  margin: 6px 0 0;
+  font-size: 12px;
+  line-height: 1.45;
   color: rgba(226, 251, 245, 0.78);
+}
+
+.house-brands .sep {
+  opacity: 0.55;
+}
+
+.house-status {
+  margin: 12px 0 0;
+  font-size: 13px;
+  color: rgba(226, 251, 245, 0.8);
 }
 
 /* Settings & Profile */
@@ -2017,42 +2221,6 @@ button.setting-row:hover:not(:disabled),
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.sync-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 4px 10px;
-  border-radius: var(--radius-pill);
-  background: #f2f4f5;
-  color: var(--ink-muted);
-  font-size: 12px;
-  font-weight: 600;
-  white-space: nowrap;
-  flex: none;
-}
-
-.sync-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: currentColor;
-}
-
-.sync-pill.ok {
-  background: var(--ok-bg);
-  color: var(--ok-text);
-}
-
-.sync-pill.busy {
-  background: var(--amber-50);
-  color: var(--warn-text);
-}
-
-.sync-pill.warn {
-  background: var(--danger-bg);
-  color: var(--danger-text);
 }
 
 @keyframes sync-spin {
@@ -2355,46 +2523,32 @@ button.setting-row:hover:not(:disabled),
   opacity: 0.7;
 }
 
-/* Weather & Sun Conditions Strip — sunlit frosted ambient pill */
-.conditions-card {
+/* Weather & Sun Conditions — airy frameless ambient line */
+.conditions-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 6px 10px;
-  padding: 7px 10px 7px 9px;
-  margin-bottom: 10px;
-  border-radius: 16px;
-  background: linear-gradient(110deg, rgba(255, 255, 255, 0.74) 0%, rgba(255, 251, 241, 0.64) 100%);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9), 0 3px 12px rgba(18, 52, 56, 0.04);
+  gap: 4px 12px;
+  padding: 2px 4px 7px;
+  margin-bottom: 2px;
 }
 
 .weather-main {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: 5px;
   white-space: nowrap;
-}
-
-.weather-badge {
-  display: grid;
-  place-items: center;
-  width: 24px;
-  height: 24px;
-  border-radius: 50%;
-  background: linear-gradient(135deg, #fef3d3, #fae0a2);
-  color: #bd7814;
-  flex: none;
 }
 
 .weather-icon {
   display: block;
+  color: #c8821c;
+  flex: none;
 }
 
 .weather-temp {
-  font-size: 15px;
+  font-size: 14px;
   font-weight: 700;
   letter-spacing: -0.015em;
   color: var(--ink-primary);
@@ -2402,45 +2556,37 @@ button.setting-row:hover:not(:disabled),
 
 .weather-sky {
   font-size: 12.5px;
-  font-weight: 600;
-  color: var(--teal-800);
-  opacity: 0.85;
+  font-weight: 500;
+  color: var(--ink-secondary);
 }
 
-.sun-pills {
+.sun-inline {
   display: inline-flex;
   align-items: center;
-  flex-wrap: wrap;
   gap: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink-secondary);
+  font-variant-numeric: tabular-nums;
 }
 
-.sun-pill {
+.sun-sep {
+  opacity: 0.4;
+}
+
+.sun-item {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 3px 8px;
-  border-radius: var(--radius-pill);
-  font-size: 11.5px;
-  font-weight: 600;
+  gap: 3.5px;
   white-space: nowrap;
 }
 
-.sun-pill.rise {
-  background: rgba(251, 236, 198, 0.62);
-  color: #9e6714;
-}
-
-.sun-pill.set {
-  background: rgba(246, 224, 208, 0.58);
-  color: #9b5534;
-}
-
-.sun-pill.rise svg {
+.sun-item.rise svg {
   color: #c78118;
 }
 
-.sun-pill.set svg {
-  color: #bf643c;
+.sun-item.set svg {
+  color: #bf6840;
 }
 
 /* Empty state */
@@ -2535,38 +2681,64 @@ button.setting-row:hover:not(:disabled),
   opacity: 0.25;
 }
 
-/* Card Editing Bottom Toolbar */
-.card-tools {
+/* Floating Instant-Save Edit Pill */
+.edit-dock {
   position: fixed;
-  bottom: 0;
-  left: 0;
-  right: 0;
   z-index: 9;
-  display: flex;
+  bottom: calc(28px + env(safe-area-inset-bottom));
+  left: 50%;
+  transform: translateX(-50%);
+  display: inline-flex;
   align-items: center;
-  justify-content: center;
-  padding: 9px 6px calc(12px + env(safe-area-inset-bottom));
-  background: rgba(250, 251, 251, 0.94);
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
-  border-top: 1px solid #e6e7ea;
+  gap: 6px;
+  max-width: calc(100% - 24px);
+  padding: 6px;
+  border-radius: var(--radius-pill);
+  background: rgba(255, 255, 255, 0.95);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  box-shadow: 0 10px 30px rgba(12, 42, 46, 0.12), 0 1px 4px rgba(0, 0, 0, 0.05);
 }
 
-.card-tools button {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
+.edit-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 42px;
+  padding: 0 14px;
+  border-radius: var(--radius-pill);
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ink-primary);
+  white-space: nowrap;
+}
+
+.edit-pill-btn:hover:not(:disabled) {
+  background: var(--surface-soft);
+}
+
+.edit-pill-btn.accent {
+  color: var(--teal-700);
+  background: var(--teal-50);
+}
+
+.edit-pill-btn.danger {
+  color: var(--danger-text);
+  background: var(--danger-bg);
+}
+
+.edit-pill-done {
+  display: inline-flex;
   align-items: center;
   gap: 4px;
-  max-width: 112px;
-  padding: 4px 0;
-  color: #1a1a1a;
-  font-size: 11px;
-  font-weight: 500;
-}
-
-.card-tools .tool-danger {
-  color: var(--danger-text);
+  height: 42px;
+  padding: 0 16px;
+  border-radius: var(--radius-pill);
+  background: var(--teal-700);
+  color: #ffffff;
+  font-size: 13.5px;
+  font-weight: 600;
+  white-space: nowrap;
 }
 
 /* Floating Dock with Centered Siri-style Voice Orb */
@@ -3168,13 +3340,13 @@ button.setting-row:hover:not(:disabled),
 .more-entities summary {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  padding: 11px 14px;
-  border-radius: 14px;
-  background: var(--surface-soft);
-  font-size: 13.5px;
-  font-weight: 600;
-  color: var(--ink-secondary);
+  justify-content: center;
+  gap: 4px;
+  padding: 4px 8px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--ink-muted);
+  opacity: 0.78;
   list-style: none;
   cursor: pointer;
 }
@@ -3188,7 +3360,9 @@ button.setting-row:hover:not(:disabled),
 }
 
 .more-entities[open] summary {
-  margin-bottom: 8px;
+  justify-content: space-between;
+  padding: 2px 4px 6px;
+  opacity: 1;
 }
 
 .more-entities[open] summary svg {

@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import {computed,ref,watch} from 'vue'
-import {ChevronLeft, Plus, Combine, Pencil, Unlink} from 'lucide-vue-next'
+import {computed,onBeforeUnmount,ref,watch} from 'vue'
+import {ChevronLeft, Plus, Combine, Check, Trash2} from 'lucide-vue-next'
 import type {Group,Source} from './rooms'
 
 const props=defineProps<{groups:Group[], sources:Map<string,Source & {count:number}>}>()
@@ -8,6 +8,9 @@ const emit=defineEmits<{save:[groups:Group[]], back:[]}>()
 const editing=ref<number|null>(null)
 const name=ref('')
 const selected=ref<string[]>([])
+const confirming=ref('')
+let confirmTimer:number|undefined
+
 const others=computed(()=>props.groups.filter((_,i)=>i!==editing.value))
 const options=computed(()=>{
   const list=new Map<string,Source>(props.sources)
@@ -20,26 +23,34 @@ const options=computed(()=>{
   }))
 })
 const problem=computed(()=>{
-  if(changed.value) return '房间分组已更新，请返回后重新编辑。'
+  if(changed.value) return '房间分组已更新，请返回后重新编辑'
   const label=name.value.trim()
-  if (!label) return '请输入新房间名称'
-  if (label==='全屋' || others.value.some(g=>g.name===label)) return '这个名称已使用，请换一个名称'
-  if (selected.value.length<2) return '请至少选择两个来源房间'
-  if (selected.value.some(key=>!options.value.some(s=>s.key===key && !s.owner))) return '来源房间已变化，请重新选择'
+  if (!label) return '请输入房间名称'
+  if (label==='全屋' || others.value.some(g=>g.name===label)) return '名称已使用'
+  if (selected.value.length<2) return '请至少选择 2 个来源'
+  if (selected.value.some(key=>!options.value.some(s=>s.key===key && !s.owner))) return '来源已变化，请重选'
   return ''
 })
+
 // A remote change can reorder the array while the editor holds an index.
 const changed=ref(false)
 watch(()=>JSON.stringify(props.groups),()=>{
   if(editing.value!==null) changed.value=true
 })
+
+function totalCount(group:Group){
+  return group.members.reduce((sum,m)=>sum+(props.sources.get(m.key)?.count ?? 0),0)
+}
+
 function edit(index:number) {
+  confirming.value=''
   changed.value=false
   const group=props.groups[index]
   name.value=group?.name ?? ''
   selected.value=group?.members.map(m=>m.key) ?? []
   editing.value=index
 }
+
 function submit() {
   if (problem.value || editing.value===null) return
   const members=options.value.filter(s=>selected.value.includes(s.key)).map(({key,name,brand})=>({key,name,brand}))
@@ -48,415 +59,458 @@ function submit() {
   emit('save',next)
   editing.value=null
 }
+
 function split(group:Group) {
-  if (confirm('解除「'+group.name+'」的合并？设备将按原房间显示。')) {
-    emit('save',props.groups.filter(g=>g!==group))
+  if (confirming.value!==group.name) {
+    confirming.value=group.name
+    window.clearTimeout(confirmTimer)
+    confirmTimer=window.setTimeout(()=>{confirming.value=''},3000)
+    return
   }
+  window.clearTimeout(confirmTimer)
+  confirming.value=''
+  emit('save',props.groups.filter(g=>g!==group))
 }
+
+onBeforeUnmount(()=>window.clearTimeout(confirmTimer))
 </script>
 
 <template>
   <div class="manager">
-    <div class="nav-row">
-      <button class="back-btn" @click="editing===null ? emit('back') : editing=null">
-        <ChevronLeft :size="18"/>{{editing===null?'返回我的':'取消编辑'}}
+    <!-- Compact 1-row header -->
+    <div class="head-bar">
+      <button type="button" class="back-icon" :aria-label="editing===null?'返回我的':'返回列表'" @click="editing===null ? emit('back') : editing=null">
+        <ChevronLeft :size="20" :stroke-width="2.1"/>
+      </button>
+      <h2>{{editing===null ? '合并房间' : editing===groups.length ? '新建合并' : '编辑合并'}}</h2>
+      <button v-if="editing===null" type="button" class="head-action" @click="edit(groups.length)">
+        <Plus :size="15" :stroke-width="2.4"/>新建
+      </button>
+      <button v-else type="button" class="head-action" :disabled="!!problem" @click="submit">
+        保存
       </button>
     </div>
 
     <template v-if="editing===null">
-      <div class="title-row">
-        <h2>合并房间</h2>
-        <button class="btn-primary add-btn" @click="edit(groups.length)"><Plus :size="17"/>新建合并</button>
-      </div>
-      <p class="subtitle">将不同平台的同一空间放在一起。设置随 HA 账号同步，不改变原平台分区。</p>
-
       <div v-if="!groups.length" class="empty-card">
-        <div class="empty-icon"><Combine :size="26"/></div>
-        <h3>还没有合并房间</h3>
-        <p>可以把米家与海尔智家的同一个房间（如厨房、干区）合并显示。</p>
-        <button class="btn-primary" @click="edit(groups.length)"><Plus :size="16"/>新建合并</button>
+        <span class="empty-icon"><Combine :size="22"/></span>
+        <p>把不同平台的同一空间合并展示，不影响原分区。</p>
+        <button type="button" class="btn-primary compact-btn" @click="edit(groups.length)">
+          <Plus :size="15"/>新建合并
+        </button>
       </div>
 
-      <div v-for="(group,index) in groups" :key="group.name" class="group-card">
-        <div class="group-head">
-          <span class="group-icon"><Combine :size="18"/></span>
-          <h3>{{group.name}}</h3>
-          <span class="count-pill">{{group.members.length}} 个来源</span>
-        </div>
-        <div class="member-list">
-          <div class="member-row" v-for="m in group.members" :key="m.key">
-            <span class="member-name">
-              <span class="brand-tag">{{sources.get(m.key)?.brand ?? m.brand}}</span>
+      <div v-else class="list-card">
+        <div
+          v-for="(group,index) in groups"
+          :key="group.name"
+          class="group-item"
+          role="button"
+          tabindex="0"
+          @click="edit(index)"
+          @keydown.enter.prevent="edit(index)"
+        >
+          <div class="group-top">
+            <div class="group-title">
+              <b>{{group.name}}</b>
+              <small v-if="totalCount(group)">{{totalCount(group)}} 台</small>
+            </div>
+            <div class="row-actions" @click.stop>
+              <button
+                type="button"
+                class="split-btn"
+                :class="{confirm:confirming===group.name}"
+                :aria-label="confirming===group.name ? '确认解除'+group.name : '解除'+group.name+'合并'"
+                @click="split(group)"
+              >
+                <template v-if="confirming===group.name">确认解除</template>
+                <Trash2 v-else :size="15" :stroke-width="1.9"/>
+              </button>
+            </div>
+          </div>
+
+          <div class="source-tags">
+            <span v-for="m in group.members" :key="m.key" class="source-tag" :class="{missing:!sources.has(m.key)}">
+              <em>{{sources.get(m.key)?.brand ?? m.brand}}</em>
               <span>{{sources.get(m.key)?.name ?? m.name}}</span>
-            </span>
-            <span class="member-count" :class="{missing:!sources.has(m.key)}">
-              {{sources.has(m.key)?sources.get(m.key)?.count+' 台':'暂未找到'}}
+              <small v-if="sources.has(m.key)">{{sources.get(m.key)?.count}}</small>
             </span>
           </div>
         </div>
-        <div class="card-actions">
-          <button class="btn-secondary action-btn" @click="edit(index)"><Pencil :size="14"/>编辑</button>
-          <button class="btn-danger-ghost action-btn" @click="split(group)"><Unlink :size="14"/>解除合并</button>
-        </div>
       </div>
+
+      <p v-if="groups.length" class="foot-note">轻点房间可编辑，不改变原平台分区。</p>
     </template>
 
     <form v-else class="editor" @submit.prevent="submit">
-      <div class="title-row">
-        <h2>{{editing===groups.length?'新建合并':'编辑合并'}}</h2>
-      </div>
-      <div class="form-card">
-        <label class="field-label">
-          <span>新房间名称</span>
+      <div class="panel-card">
+        <label class="field">
+          <span class="field-title">房间名称</span>
           <input class="name-input" v-model="name" maxlength="30" placeholder="例如：厨房">
         </label>
+      </div>
 
+      <div class="panel-card">
         <div class="section-head">
-          <h3>选择来源房间</h3>
-          <span class="count-pill" :class="{ready:selected.length>=2}">已选 {{selected.length}}</span>
+          <span>选择来源房间</span>
+          <small :class="{ready:selected.length>=2}">已选 {{selected.length}}</small>
         </div>
-
         <div class="option-list">
-          <label class="option-row" v-for="s in options" :key="s.key" :class="{taken:!!s.owner, checked:selected.includes(s.key)}">
-            <input type="checkbox" v-model="selected" :value="s.key" :disabled="!!s.owner">
-            <span class="option-main">
-              <span class="brand-tag">{{s.brand}}</span>
-              <span class="option-name">{{s.name}}</span>
+          <label
+            v-for="s in options"
+            :key="s.key"
+            class="option-row"
+            :class="{taken:!!s.owner, checked:selected.includes(s.key)}"
+          >
+            <input class="sr-check" type="checkbox" v-model="selected" :value="s.key" :disabled="!!s.owner">
+            <span class="check-dot" aria-hidden="true">
+              <Check v-if="selected.includes(s.key)" :size="12" :stroke-width="3"/>
             </span>
+            <span class="option-brand">{{s.brand}}</span>
+            <span class="option-name">{{s.name}}</span>
             <small class="option-meta">
-              {{s.owner?'已合并至 '+s.owner:sources.has(s.key)?sources.get(s.key)?.count+' 台':'暂未找到'}}
+              {{s.owner ? '已合并至 '+s.owner : sources.has(s.key) ? sources.get(s.key)?.count+' 台' : '未找到'}}
             </small>
           </label>
         </div>
       </div>
 
-      <div class="sticky-footer">
-        <span class="status-hint" :class="{valid:!problem}">{{problem || '已选 '+selected.length+' 个来源房间'}}</span>
-        <button class="btn-primary" :disabled="!!problem">保存合并</button>
-      </div>
+      <p v-if="problem" class="form-hint">{{problem}}</p>
     </form>
   </div>
 </template>
 
 <style scoped>
 .manager {
-  margin: 12px auto 0;
-  max-width: 680px;
+  margin: 6px auto 0;
+  max-width: 640px;
   overflow-wrap: anywhere;
 }
 
-.nav-row {
-  margin-bottom: 14px;
-}
-
-.back-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 8px 14px 8px 10px;
-  border-radius: var(--radius-pill);
-  background: var(--surface-glass);
-  border: 1px solid var(--border-subtle);
-  box-shadow: var(--shadow-xs);
-  color: var(--ink-primary);
-  font-size: 14px;
-  font-weight: 600;
-}
-
-.title-row {
+.head-bar {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 14px;
-  margin-bottom: 8px;
+  gap: 10px;
+  margin-bottom: 12px;
 }
 
-h2 {
+.back-icon {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.72);
+  color: var(--ink-primary);
+  flex: none;
+}
+
+.head-bar h2 {
   margin: 0;
-  font-size: 22px;
+  flex: 1;
+  font-size: 18px;
   font-weight: 700;
   letter-spacing: -0.01em;
   color: var(--ink-primary);
 }
 
-.subtitle {
-  margin: 0 0 16px;
-  font-size: 13.5px;
-  line-height: 1.55;
-  color: var(--ink-secondary);
+.head-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 7px 14px;
+  border-radius: var(--radius-pill);
+  background: var(--teal-700);
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 600;
+  flex: none;
 }
 
-.add-btn {
-  flex-shrink: 0;
+.head-action:disabled {
+  background: #cdd8da;
+  color: #ffffff;
+  opacity: 0.75;
 }
 
 .empty-card {
   text-align: center;
-  padding: 40px 22px;
+  padding: 32px 20px;
   border-radius: 20px;
   background: var(--surface);
-  box-shadow: var(--shadow-sm);
+  box-shadow: var(--card-ring), var(--shadow-sm);
 }
 
 .empty-icon {
   display: inline-grid;
   place-items: center;
-  width: 56px;
-  height: 56px;
-  border-radius: 18px;
+  width: 44px;
+  height: 44px;
+  border-radius: 14px;
   background: var(--teal-100);
   color: var(--teal-700);
-  margin-bottom: 12px;
-}
-
-.empty-card h3 {
-  margin: 0 0 6px;
-  font-size: 17px;
-  color: var(--ink-primary);
-}
-
-.empty-card p {
-  margin: 0 auto 20px;
-  max-width: 300px;
-  font-size: 13.5px;
-  color: var(--ink-secondary);
-}
-
-.group-card,
-.form-card {
-  padding: 15px 16px;
-  border-radius: 20px;
-  background: var(--surface);
-  box-shadow: var(--shadow-sm);
   margin-bottom: 10px;
 }
 
-.group-head {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin-bottom: 12px;
-}
-
-.group-icon {
-  display: grid;
-  place-items: center;
-  width: 34px;
-  height: 34px;
-  border-radius: 11px;
-  background: var(--teal-100);
-  color: var(--teal-700);
-  flex: none;
-}
-
-.group-head h3 {
-  margin: 0;
-  font-size: 17px;
-  font-weight: 700;
-  color: var(--ink-primary);
-  flex: 1;
-}
-
-.count-pill {
-  font-size: 12px;
-  font-weight: 600;
-  padding: 4px 10px;
-  border-radius: var(--radius-pill);
-  background: var(--surface-soft);
+.empty-card p {
+  margin: 0 auto 16px;
+  font-size: 13px;
   color: var(--ink-secondary);
 }
 
-.count-pill.ready {
-  background: var(--teal-100);
-  color: var(--teal-700);
+.compact-btn {
+  padding: 9px 18px;
+  font-size: 13.5px;
 }
 
-.member-list {
+.list-card,
+.panel-card {
+  border-radius: 20px;
+  background: var(--surface);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  box-shadow: var(--card-ring), var(--shadow-sm);
+  overflow: hidden;
+  margin-bottom: 10px;
+}
+
+.group-item {
+  padding: 14px 16px;
+  cursor: pointer;
+  transition: background-color var(--t-fast) ease;
+}
+
+.group-item + .group-item {
+  border-top: 1px solid var(--border-subtle);
+}
+
+.group-item:hover {
   background: var(--surface-soft);
-  border-radius: var(--radius-md);
-  padding: 4px 12px;
 }
 
-.member-row {
+.group-top {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 10px 0;
-  font-size: 14px;
+  margin-bottom: 9px;
 }
 
-.member-row + .member-row {
-  border-top: 1px solid var(--border-subtle);
-}
-
-.member-name {
-  display: flex;
-  align-items: center;
-  gap: 8px;
+.group-title {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 7px;
   min-width: 0;
 }
 
-.brand-tag {
-  flex: none;
-  font-size: 11.5px;
+.group-title b {
+  font-size: 15.5px;
   font-weight: 600;
-  padding: 2px 7px;
-  border-radius: 7px;
-  background: var(--surface);
-  color: var(--teal-700);
-  border: 1px solid var(--border-subtle);
+  color: var(--ink-primary);
 }
 
-.member-count {
+.group-title small {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink-muted);
+}
+
+.row-actions {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+}
+
+.split-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 30px;
+  height: 28px;
+  padding: 0 7px;
+  border-radius: var(--radius-pill);
+  color: var(--ink-muted);
+  font-size: 12px;
+  font-weight: 600;
+  transition: background-color var(--t-fast) ease, color var(--t-fast) ease;
+}
+
+.split-btn:hover {
+  background: var(--danger-bg);
+  color: var(--danger-text);
+}
+
+.split-btn.confirm {
+  padding: 0 10px;
+  background: var(--danger-bg);
+  color: var(--danger-text);
+}
+
+.source-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.source-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  border-radius: 9px;
+  background: rgba(235, 241, 242, 0.78);
+  font-size: 12.5px;
+  line-height: 1.3;
+  color: var(--ink-primary);
+}
+
+.source-tag em {
+  font-style: normal;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--teal-700);
+}
+
+.source-tag small {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink-muted);
+}
+
+.source-tag.missing {
+  opacity: 0.6;
+}
+
+.foot-note,
+.form-hint {
+  margin: 8px 4px 0;
+  font-size: 12px;
+  color: var(--ink-muted);
+}
+
+/* Editor */
+.panel-card {
+  padding: 14px 16px;
+}
+
+.field {
+  display: block;
+}
+
+.field-title {
+  display: block;
   font-size: 12.5px;
   font-weight: 600;
   color: var(--ink-secondary);
-  flex-shrink: 0;
-}
-
-.member-count.missing {
-  color: var(--ink-muted);
-  font-weight: 500;
-}
-
-.card-actions {
-  display: flex;
-  gap: 10px;
-  margin-top: 14px;
-}
-
-.action-btn {
-  padding: 8px 15px;
-  font-size: 13.5px;
-}
-
-.field-label {
-  display: block;
-  font-size: 13.5px;
-  font-weight: 600;
-  color: var(--ink-secondary);
-  margin-bottom: 18px;
+  margin-bottom: 8px;
 }
 
 .name-input {
   display: block;
   width: 100%;
-  margin-top: 8px;
-  padding: 12px 14px;
-  border: 1.5px solid var(--border-default);
-  border-radius: 14px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-default);
+  border-radius: 12px;
   background: var(--surface-soft);
-  font-size: 16px;
+  font-size: 15px;
   color: var(--ink-primary);
-  transition: border-color var(--t-fast) ease, background-color var(--t-fast) ease, box-shadow var(--t-fast) ease;
 }
 
 .name-input:focus {
   outline: none;
-  background: var(--surface);
+  background: #ffffff;
   border-color: var(--teal-600);
-  box-shadow: 0 0 0 3px rgba(24, 134, 118, 0.14);
+  box-shadow: 0 0 0 3px rgba(24, 134, 118, 0.12);
 }
 
 .section-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 10px;
+  margin-bottom: 8px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink-secondary);
 }
 
-.section-head h3 {
-  margin: 0;
-  font-size: 15px;
-  font-weight: 700;
-  color: var(--ink-primary);
+.section-head small {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-muted);
+}
+
+.section-head small.ready {
+  color: var(--teal-700);
 }
 
 .option-list {
   display: flex;
   flex-direction: column;
-  gap: 8px;
 }
 
 .option-row {
+  position: relative;
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 12px 13px;
-  border-radius: 14px;
-  background: var(--surface-soft);
-  border: 1.5px solid transparent;
+  gap: 9px;
+  padding: 11px 2px;
   cursor: pointer;
-  transition: background-color var(--t-fast) ease, border-color var(--t-fast) ease;
 }
 
-.option-row.checked {
-  background: var(--teal-50);
-  border-color: rgba(20, 110, 99, 0.32);
+.option-row + .option-row {
+  border-top: 1px solid var(--border-subtle);
 }
 
 .option-row.taken {
-  opacity: 0.56;
+  opacity: 0.45;
   cursor: default;
 }
 
-.option-row input {
-  width: 19px;
-  height: 19px;
-  accent-color: var(--teal-700);
-  flex-shrink: 0;
-  margin: 0;
+.sr-check {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
 }
 
-.option-main {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  flex: 1;
+.check-dot {
+  display: grid;
+  place-items: center;
+  width: 19px;
+  height: 19px;
+  border-radius: 50%;
+  border: 1.5px solid #c3d0d3;
+  background: #ffffff;
+  color: #ffffff;
+  flex: none;
+  transition: background-color var(--t-fast) ease, border-color var(--t-fast) ease;
+}
+
+.option-row.checked .check-dot {
+  background: var(--teal-600);
+  border-color: var(--teal-600);
+}
+
+.option-brand {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--teal-700);
+  flex: none;
 }
 
 .option-name {
   font-size: 14px;
   font-weight: 500;
   color: var(--ink-primary);
+  flex: 1;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .option-meta {
-  font-size: 12.5px;
+  font-size: 12px;
   color: var(--ink-muted);
-  flex-shrink: 0;
-  max-width: 44%;
-  text-align: right;
-}
-
-.sticky-footer {
-  position: sticky;
-  bottom: calc(14px + env(safe-area-inset-bottom));
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 12px 14px 12px 18px;
-  border-radius: 22px;
-  background: var(--surface-glass-strong);
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
-  border: 1px solid var(--border-subtle);
-  box-shadow: var(--shadow-md);
-}
-
-.status-hint {
-  font-size: 13.5px;
-  color: var(--ink-secondary);
-}
-
-.status-hint.valid {
-  color: var(--teal-700);
-  font-weight: 600;
+  flex: none;
 }
 </style>

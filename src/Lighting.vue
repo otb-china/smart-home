@@ -198,18 +198,43 @@ const GAP=10
 const ROW_H=62
 const FULL_H=ROW_H*2+GAP
 type Drag={id:string,room:string,pointer:number,resize:boolean,x:number,y:number,rect:DOMRect,
-  col:number,right:number,order:string[],el:HTMLElement}
+  col:number,right:number,order:string[],el:HTMLElement,armed:boolean,holdTimer?:number}
 let drag:Drag|undefined
 const active=ref('')
 const preview=ref<Size>()
 let frame=0
 let lastY=0
+function preventLampScroll(e:TouchEvent){
+  if(drag?.armed && e.cancelable) e.preventDefault()
+}
+function activateDrag(d:Drag){
+  if(active.value || drag!==d || !d.el.isConnected) return
+  window.clearTimeout(d.holdTimer)
+  d.holdTimer=undefined
+  d.armed=true
+  active.value=d.id
+  lastX=d.x
+  lastY=d.y
+  try{ d.el.setPointerCapture(d.pointer) }catch{}
+  Object.assign(d.el.style,{position:'fixed',left:d.rect.left+'px',top:d.rect.top+'px',
+    width:d.rect.width+'px',height:d.rect.height+'px',zIndex:'8',pointerEvents:'none',boxShadow:'0 10px 28px rgba(0,0,0,0.12)'})
+  if(!d.resize) frame=requestAnimationFrame(autoScroll)
+}
 function startDrag(event:PointerEvent,resize:boolean,id:string,room:string,el:HTMLElement){
   if(drag || !editing.value) return
   const grid=el.closest<HTMLElement>('.lamps')
   if(!grid) return
-  drag={id,room,resize,pointer:event.pointerId,x:event.clientX,y:event.clientY,rect:el.getBoundingClientRect(),
-    col:(grid.clientWidth-GAP)/2,right:grid.getBoundingClientRect().right,order:layout.value.order,el}
+  const scrollable=!!panel.value && panel.value.scrollHeight>panel.value.clientHeight+6
+  const armed=event.pointerType!=='touch' || resize || selected.value.has(id) || !scrollable
+  const d:Drag={id,room,resize,pointer:event.pointerId,x:event.clientX,y:event.clientY,rect:el.getBoundingClientRect(),
+    col:(grid.clientWidth-GAP)/2,right:grid.getBoundingClientRect().right,order:layout.value.order,el,armed}
+  if(!armed){
+    d.holdTimer=window.setTimeout(()=>{
+      if(drag===d) activateDrag(d)
+    },180)
+  }
+  drag=d
+  window.addEventListener('touchmove',preventLampScroll,{passive:false})
   window.addEventListener('pointermove',move)
   window.addEventListener('pointerup',release)
   window.addEventListener('pointercancel',cancelDrag)
@@ -246,11 +271,11 @@ function move(event:PointerEvent){
   if(!d.el.isConnected){cancelDrag();return}
   if(!active.value){
     if(Math.hypot(dx,dy)<7) return
-    if(event.pointerType==='touch' && !d.resize && !selected.value.has(d.id)){cancelDrag();return}
-    active.value=d.id
-    selected.value.add(d.id)
-    d.el.setPointerCapture(event.pointerId)
-    if(!d.resize) frame=requestAnimationFrame(autoScroll)
+    if(!d.armed){
+      if(Math.abs(dx)>Math.abs(dy)*1.25) d.armed=true
+      else {cancelDrag();return}
+    }
+    activateDrag(d)
   }
   lastX=event.clientX
   lastY=event.clientY
@@ -273,6 +298,7 @@ function cancelDrag(){
   stopDrag()
 }
 function stopDrag(){
+  window.clearTimeout(drag?.holdTimer)
   cancelAnimationFrame(frame)
   if(active.value && drag){
     drag.el.removeAttribute('style')
@@ -282,6 +308,7 @@ function stopDrag(){
   active.value=''
   preview.value=undefined
   drag=undefined
+  window.removeEventListener('touchmove',preventLampScroll)
   window.removeEventListener('pointermove',move)
   window.removeEventListener('pointerup',release)
   window.removeEventListener('pointercancel',cancelDrag)

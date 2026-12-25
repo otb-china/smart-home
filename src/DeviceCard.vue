@@ -3,7 +3,12 @@ import {computed,onBeforeUnmount,type Component} from 'vue'
 import {Check,ChevronsUpDown,ChevronRight,Power} from 'lucide-vue-next'
 import DeviceGlyph from './DeviceGlyph.vue'
 import type {DeviceGlyphKind} from './deviceGlyph'
-import {busy,status,toggle,setPlugPower,type Rocker} from './home'
+import {
+  busy, status, toggle, setPlugPower,
+  controlClimate, controlWaterHeater, controlFan, controlHumidifier, controlMedia,
+  type Rocker, type ApplianceType, type ClimateItem, type WaterHeaterItem,
+  type FanItem, type HumidifierItem, type MediaItem
+} from './home'
 import type {Size} from './cardLayout'
 
 export interface DeviceCardData {
@@ -12,6 +17,11 @@ export interface DeviceCardData {
   room:string
   brand:string
   isPlug?:boolean
+  isLock?:boolean
+  isVacuum?:boolean
+  isWirelessSwitch?:boolean
+  isAppliance?:boolean
+  applianceType?:ApplianceType | null
   plug?:{id:string,toggle:boolean,value:string,display:string}
   plugStatus?:string
   presence?:string
@@ -20,7 +30,21 @@ export interface DeviceCardData {
   icon:Component
   glyph:DeviceGlyphKind
   highlights:string[]
-  items:{id:string,name:string,value:string,display:string,toggle:boolean,choices:string[],powerBusy:boolean}[]
+  items:{
+    id:string
+    name:string
+    value:string
+    display:string
+    toggle:boolean
+    priority?:number
+    choices:string[]
+    powerBusy:boolean
+    climate?:ClimateItem['climate'] | null
+    waterHeater?:WaterHeaterItem['waterHeater'] | null
+    fan?:FanItem['fan'] | null
+    humidifier?:HumidifierItem['humidifier'] | null
+    media?:MediaItem['media'] | null
+  }[]
 }
 
 const props=defineProps<{
@@ -53,7 +77,7 @@ function start(event:PointerEvent){
     emit('drag',event,!!(event.target as Element).closest('.handle'),el)
     return
   }
-  if((event.target as Element).closest('.plug-power-btn')) return
+  if((event.target as Element).closest('.card-power-btn')) return
   el.setPointerCapture(event.pointerId)
   cancelHold()
   hold=window.setTimeout(()=>{
@@ -81,6 +105,7 @@ onBeforeUnmount(cancelHold)
 const primaryState=computed(()=>{
   if(props.card.plugStatus) return props.card.plugStatus
   if(props.card.presence) return props.card.presence
+  if(cardPower.value) return cardPower.value.on ? '已开启' : '已关闭'
   const toggleItem=props.card.items.find(i=>i.toggle)
   if(toggleItem) return toggleItem.display
   const first=props.card.items[0]?.display
@@ -100,12 +125,112 @@ const squareBadge=computed(()=>{
   return null
 })
 
-const hasPlugPower=computed(()=>!!(props.card.isPlug && props.card.plug))
+interface QuickPower {
+  on:boolean
+  disabled:boolean
+  run:()=>void
+}
+
+const cardPower=computed<QuickPower | null>(()=>{
+  const c=props.card
+  if(c.isLock || c.rockers.length || c.isWirelessSwitch || c.presence || c.isVacuum) return null
+  if(c.applianceType==='fridge' || c.applianceType==='cover') return null
+
+  if(c.isPlug && c.plug){
+    const on=c.plug.value==='on'
+    return {
+      on,
+      disabled:!c.plug.toggle || c.plug.value==='unavailable',
+      run:()=>{ void setPlugPower([c.id], on ? 'off' : 'on') }
+    }
+  }
+
+  const hum=c.items.find(i=>!!i.humidifier)
+  if(hum?.humidifier){
+    const drying=c.items.some(i=>i.id.startsWith('sensor.') && /(风干.*剩余|风干.*时间)/.test(i.name) && Number.parseFloat(i.value)>0)
+    const on=hum.humidifier.on
+    return {
+      on: on || drying,
+      disabled:hum.value==='unavailable',
+      run:()=>{ void controlHumidifier(hum.id, (on || drying) ? 'turn_off' : 'turn_on') }
+    }
+  }
+
+  const fan=c.items.find(i=>!!i.fan)
+  if(fan?.fan){
+    const on=fan.fan.on
+    return {
+      on,
+      disabled:fan.value==='unavailable',
+      run:()=>{ void controlFan(fan.id, on ? 'turn_off' : 'turn_on') }
+    }
+  }
+
+  const cli=c.items.find(i=>!!i.climate)
+  if(cli?.climate){
+    const info=cli.climate
+    const on=!['off','unavailable','unknown'].includes(info.hvacMode)
+    const fallbackOnMode=info.hvacModes.find(m=>m!=='off')
+    const canAct=on ? (info.canTurnOff || info.hvacModes.includes('off')) : (info.canTurnOn || !!fallbackOnMode)
+    if(canAct){
+      return {
+        on,
+        disabled:cli.value==='unavailable',
+        run:()=>{
+          if(on){
+            void (info.canTurnOff ? controlClimate(cli.id,'turn_off') : controlClimate(cli.id,'hvac_mode','off'))
+          } else {
+            void (info.canTurnOn ? controlClimate(cli.id,'turn_on') : controlClimate(cli.id,'hvac_mode',fallbackOnMode!))
+          }
+        }
+      }
+    }
+  }
+
+  const wh=c.items.find(i=>!!i.waterHeater)
+  if(wh?.waterHeater?.canPower){
+    const on=!['off','unavailable','unknown'].includes(wh.waterHeater.mode)
+    return {
+      on,
+      disabled:wh.value==='unavailable',
+      run:()=>{ void controlWaterHeater(wh.id, on ? 'turn_off' : 'turn_on') }
+    }
+  }
+
+  const mp=c.items.find(i=>!!i.media)
+  if(mp?.media && (mp.media.canTurnOn || mp.media.canTurnOff)){
+    const on=!['off','standby','unavailable','unknown'].includes(mp.media.state)
+    const canAct=on ? mp.media.canTurnOff : mp.media.canTurnOn
+    return {
+      on,
+      disabled:!canAct || mp.value==='unavailable',
+      run:()=>{ void controlMedia(mp.id, on ? 'turn_off' : 'turn_on') }
+    }
+  }
+
+  if(c.isAppliance){
+    const sw=c.items.find(i=>i.id.startsWith('switch.') && i.toggle && (i.priority ?? 0)>=5)
+    if(sw){
+      const on=sw.value==='on'
+      return {
+        on,
+        disabled:sw.value==='unavailable',
+        run:()=>{ void toggle(sw.id) }
+      }
+    }
+  }
+
+  return null
+})
+
+const hasCardPower=computed(()=>!!cardPower.value)
+const isCardOn=computed(()=>cardPower.value ? cardPower.value.on : props.card.active)
 const isLockedSafe=computed(()=>props.card.glyph==='lock' && /已上锁|安全/.test(shortSummary.value))
 
-function togglePlug(){
-  if(!props.card.plug?.toggle || props.editing || !!busy.value || status.value!=='已连接') return
-  void setPlugPower([props.card.id], props.card.active ? 'off' : 'on')
+function triggerCardPower(){
+  const p=cardPower.value
+  if(!p || p.disabled || props.editing || !!busy.value || status.value!=='已连接') return
+  p.run()
 }
 
 function splitChip(text:string){
@@ -118,7 +243,7 @@ function splitChip(text:string){
 <template>
   <div
     class="dcard"
-    :class="[size,{active:card.active,editing,selected,'has-power':hasPlugPower}]"
+    :class="[size,{active:isCardOn,editing,selected,'has-power':hasCardPower}]"
     :data-card="card.id"
     role="button"
     tabindex="0"
@@ -149,8 +274,8 @@ function splitChip(text:string){
       </div>
     </template>
     <template v-else>
-    <span class="glyph-box" :class="[card.glyph, {active:card.active}]" aria-hidden="true">
-      <DeviceGlyph :kind="card.glyph" :active="card.active"/>
+    <span class="glyph-box" :class="[card.glyph, {active:isCardOn}]" aria-hidden="true">
+      <DeviceGlyph :kind="card.glyph" :active="isCardOn"/>
     </span>
 
     <div class="title-block">
@@ -170,18 +295,18 @@ function splitChip(text:string){
       <Check v-if="selected" :size="13" :stroke-width="3"/>
     </button>
     <button
-      v-else-if="hasPlugPower"
+      v-else-if="cardPower"
       type="button"
-      class="plug-power-btn"
-      :class="{on:card.active}"
-      :disabled="!card.plug?.toggle || !!busy || status!=='已连接'"
-      :aria-label="(card.active?'关闭':'开启')+card.room+card.name"
-      :aria-pressed="card.active"
+      class="card-power-btn"
+      :class="{on:cardPower.on}"
+      :disabled="cardPower.disabled || !!busy || status!=='已连接'"
+      :aria-label="(cardPower.on?'关闭':'开启')+card.room+card.name"
+      :aria-pressed="cardPower.on"
       @pointerdown.stop
       @keydown.stop
-      @click.stop="togglePlug"
+      @click.stop="triggerCardPower"
     >
-      <Power :size="size==='mini'?15:17" :stroke-width="2.1"/>
+      <Power :size="size==='mini'?15:18" :stroke-width="2.1"/>
     </button>
     <template v-else-if="!card.rockers.length && size==='square'">
       <span v-if="squareBadge" class="status-badge" :class="{on:squareBadge.on}">{{squareBadge.text}}</span>
@@ -194,7 +319,7 @@ function splitChip(text:string){
     <!-- Wide card bottom bar -->
     <div v-if="!card.rockers.length && size==='wide'" class="wide-foot">
       <div v-if="card.highlights.length" class="chips">
-        <span v-for="(hl, idx) in card.highlights" :key="hl" class="chip" :class="{primary: card.active && idx===0}">
+        <span v-for="(hl, idx) in card.highlights" :key="hl" class="chip" :class="{primary: isCardOn && idx===0}">
           <template v-if="splitChip(hl).label">
             <em>{{splitChip(hl).label}}</em>
             <strong>{{splitChip(hl).value}}</strong>
@@ -203,7 +328,7 @@ function splitChip(text:string){
         </span>
       </div>
       <div v-else class="state-row">
-        <span v-if="primaryState" class="state-pill" :class="{on:card.active}">{{primaryState}}</span>
+        <span v-if="primaryState" class="state-pill" :class="{on:isCardOn}">{{primaryState}}</span>
         <span class="item-count">{{card.brand}}</span>
       </div>
     </div>
@@ -378,26 +503,26 @@ function splitChip(text:string){
   right: 60px;
 }
 
-.dcard .plug-power-btn {
+.dcard .card-power-btn {
   position: absolute;
-  top: 14px;
-  right: 14px;
+  top: 13px;
+  right: 13px;
   display: grid;
   place-items: center;
   width: 38px;
   height: 38px;
   border-radius: 50%;
-  background: #e6e7ea;
-  color: #222222;
+  background: rgba(218, 226, 229, 0.78);
+  color: #232c30;
   transition: transform 140ms var(--ease-out), background-color 180ms ease, color 180ms ease, box-shadow 180ms ease;
 }
 
-.dcard.square .plug-power-btn {
-  width: 36px;
-  height: 36px;
+.dcard.square .card-power-btn {
+  width: 38px;
+  height: 38px;
 }
 
-.dcard.mini .plug-power-btn {
+.dcard.mini .card-power-btn {
   top: 50%;
   right: 10px;
   transform: translateY(-50%);
@@ -405,18 +530,23 @@ function splitChip(text:string){
   height: 32px;
 }
 
-.dcard .plug-power-btn:active:not(:disabled) {
+.dcard .card-power-btn:active:not(:disabled) {
   transform: scale(0.91);
 }
 
-.dcard.mini .plug-power-btn:active:not(:disabled) {
+.dcard.mini .card-power-btn:active:not(:disabled) {
   transform: translateY(-50%) scale(0.91);
 }
 
-.dcard .plug-power-btn.on {
-  background: linear-gradient(135deg, #17826f, #229c87);
+.dcard .card-power-btn.on {
+  background: linear-gradient(135deg, #178e79, #22ae95);
   color: #ffffff;
-  box-shadow: 0 3px 10px rgba(23, 130, 111, 0.24);
+  box-shadow: 0 3px 11px rgba(23, 142, 121, 0.28);
+}
+
+.dcard .card-power-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
 }
 
 .mini .title-block b {

@@ -1151,7 +1151,7 @@ function chooseOption(event: Event, id: string, current: string) {
 
       <!-- Collapsible Raw Entities & Diagnostics -->
       <details class="all-entities">
-        <summary>全部设备属性与选区能力（{{card.items.length}} 项）<ChevronDown :size="16"/></summary>
+        <summary>全部状态 ({{card.items.length}})<ChevronDown :size="13"/></summary>
         <div v-if="vacuum && cap" class="diag-box">
           <div class="diag-title">选区能力核对（只读）</div>
           <div class="raw-row"><span class="raw-name">vacuum 实体</span><b class="raw-val">{{vacuum.id}}</b></div>
@@ -2212,24 +2212,42 @@ function chooseOption(event: Event, id: string, current: string) {
 
 /* Collapsible Raw Entities & Diagnostics */
 .all-entities {
-  border-radius: 16px;
+  padding: 2px 0 0;
+  border-radius: 14px;
+  transition: background-color 180ms ease, padding 180ms ease;
+}
+
+.all-entities[open] {
   background: #f5f7f8;
-  padding: 11px 13px;
+  padding: 10px 12px;
 }
 
 .all-entities summary {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--ink-secondary);
+  justify-content: center;
+  gap: 4px;
+  padding: 4px 8px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--ink-muted);
+  opacity: 0.78;
   cursor: pointer;
   list-style: none;
 }
 
+.all-entities[open] summary {
+  justify-content: space-between;
+  padding: 0;
+  opacity: 1;
+}
+
 .all-entities summary::-webkit-details-marker {
   display: none;
+}
+
+.all-entities summary svg {
+  transition: transform 180ms ease;
 }
 
 .all-entities[open] summary svg {

@@ -814,10 +814,36 @@ const authKey = (address:string) => `smart-home:ha:v1:${location.pathname}:${add
 const registryCacheKey = `smart-home:registry:v1:${location.pathname}:${hassUrl}`
 const key = authKey(hassUrl)
 const preference = key + ':remember'
+const accessCacheKey = key + ':access'
 export const remember = ref(false)
 export const hasSession = ref(false)
 export const storageWarning = ref('')
 let auth: Auth | undefined
+
+function readCachedAccess(): {access_token: string, expires: number, expires_in: number, clientId: string} | null {
+  try {
+    const raw = sessionStorage.getItem(accessCacheKey)
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as {access_token?: unknown, expires?: unknown, expires_in?: unknown, clientId?: unknown}
+    if (
+      typeof parsed?.access_token === 'string' && parsed.access_token &&
+      typeof parsed.expires === 'number' && parsed.expires > Date.now() + 30_000 &&
+      typeof parsed.expires_in === 'number'
+    ) {
+      return {
+        access_token: parsed.access_token,
+        expires: parsed.expires,
+        expires_in: parsed.expires_in,
+        clientId: typeof parsed.clientId === 'string' && parsed.clientId ? parsed.clientId : genClientId()
+      }
+    }
+  } catch {}
+  return null
+}
+
+function clearCachedAccess() {
+  try { sessionStorage.removeItem(accessCacheKey) } catch {}
+}
 
 function compactDevice(d: Device): Device {
   const out: Device = {id: d.id, name: d.name}
@@ -907,12 +933,25 @@ function write(key: string, value: string | null, persistent = false) {
 function saveTokens(data: AuthData | null) {
   if (!data?.refresh_token || auth?.data !== data) return
   write(key, data.refresh_token, remember.value)
+  if (data.access_token && data.expires > Date.now()) {
+    try {
+      sessionStorage.setItem(accessCacheKey, JSON.stringify({
+        access_token: data.access_token,
+        expires: data.expires,
+        expires_in: data.expires_in,
+        clientId: data.clientId
+      }))
+    } catch {}
+  } else {
+    clearCachedAccess()
+  }
 }
 
 function clearSession(remove = true) {
   stopRoute?.()
   stopRoute=undefined
   clearPreferences(remove)
+  clearCachedAccess()
   if (remove) clearRegistryCache()
   cancelSync()
   markStatesArrived()
@@ -969,6 +1008,7 @@ export async function login(input = home) {
   notice.value = ''
   const callback = new URLSearchParams(location.search).has('auth_callback')
   let current = auth
+  let usedCachedAccess = false
   try {
     if (!current) {
       if (callback) {
@@ -982,11 +1022,27 @@ export async function login(input = home) {
       history.replaceState(null,'',location.pathname)
       saveTokens(current.data)
       hasSession.value = true
+    } else {
+      usedCachedAccess = !current.expired && !!current.accessToken
     }
-    if (current.expired) await current.refreshAccessToken()
     if (current !== auth) return
     const route=createRoute()
-    const c = await createConnection({auth: current,createSocket:route.open})
+    let c: Connection
+    try {
+      // Let createSocket overlap token refresh with WebSocket opening when expired; skip refresh entirely if cached access_token is still valid.
+      c = await createConnection({auth: current, createSocket: route.open})
+    } catch (err) {
+      if (err === ERR_INVALID_AUTH && usedCachedAccess && current === auth) {
+        // Cached short-lived access_token may have been invalidated (e.g. HA restart); refresh once before giving up.
+        clearCachedAccess()
+        current.data.expires = 0
+        await current.refreshAccessToken()
+        if (current !== auth) return
+        c = await createConnection({auth: current, createSocket: route.open})
+      } else {
+        throw err
+      }
+    }
     if (current !== auth) return c.close()
     connection = c
     resetStatesArrival()
@@ -1004,11 +1060,10 @@ export async function login(input = home) {
       if (connection !== c) return
       status.value='已连接'
       void (async () => {
-        await refreshPreferences(c).catch(() => {})
-        if (connection !== c || !c.connected) return
-        // Let HA's auto-resubscribed entity states finish arriving before pulling any stale registry.
+        // Let HA's auto-resubscribed entity states arrive first on narrow remote tunnels.
         await waitForInitialStates(c, 5000)
         if (connection !== c || !c.connected) return
+        void refreshPreferences(c).catch(() => {})
         if (!registryLoaded.value || !!syncError.value || Date.now() - lastSynced.value >= REGISTRY_STALE_MS) {
           await sync()
         }
@@ -1016,17 +1071,17 @@ export async function login(input = home) {
     })
     c.addEventListener('reconnect-error',()=>{if (connection === c) expired()})
     status.value='已连接'
-    // Start live entity states & user preferences in parallel for near-instant hydration.
+    // Prioritize initial entity states on narrow remote tunnels so device statuses appear ASAP.
     subscribeEntities(c, data=>{
       if (connection !== c) return
-      states.value={...data}
+      states.value=data
       lightCommands.reconcile(data)
       markStatesArrived()
     })
-    watchRegistries(c)
-    void connectPreferences(c).catch(() => {})
     await waitForInitialStates(c, 5000)
     if (connection !== c) return
+    watchRegistries(c)
+    void connectPreferences(c).catch(() => {})
     const needRegistry = !registryLoaded.value || !!syncError.value || Date.now() - lastSynced.value >= REGISTRY_STALE_MS
     if (needRegistry) {
       await sync()
@@ -1446,9 +1501,14 @@ if (new URLSearchParams(location.search).has('auth_callback')) {
     hasSession.value = true
     preloadCachedPreferences()
     hydrateRegistryCache()
+    const cached = readCachedAccess()
     auth = new Auth({
-      hassUrl, clientId: genClientId(), refresh_token: token,
-      access_token: '', expires: 0, expires_in: 0
+      hassUrl,
+      clientId: cached?.clientId ?? genClientId(),
+      refresh_token: token,
+      access_token: cached?.access_token ?? '',
+      expires: cached?.expires ?? 0,
+      expires_in: cached?.expires_in ?? 0
     }, saveTokens)
     void login()
   }

@@ -4,7 +4,7 @@ import {ArrowLeft,ChevronRight,Power} from 'lucide-vue-next'
 import DeviceGlyph from './DeviceGlyph.vue'
 import OverviewCard from './OverviewCard.vue'
 import {SWITCHES_CARD_ID,type Size} from './cardLayout'
-import {busy,status,setWallGroupPower,toggle,type Rocker} from './home'
+import {busy,status,statesLoaded,setWallGroupPower,toggle,type Rocker} from './home'
 
 type Wall={id:string,name:string,room:string,roomKey:string,rockers:Rocker[]}
 export type WirelessSwitch={
@@ -58,7 +58,8 @@ function group(cards:Wall[],id:string,name:string){
   const available=keys.filter(k=>k.toggle)
   const on=available.filter(k=>k.value==='on').length
   const unknown=keys.length-available.length
-  const summary=status.value!=='已连接'?status.value:[
+  const syncingStates=!statesLoaded.value && (status.value==='连接中' || status.value==='重连中' || status.value==='已连接')
+  const summary=syncingStates ? '同步状态中…' : status.value!=='已连接'?status.value:[
     on?on+' 个按键开启':available.length?(unknown?'可控按键已关闭':'全部关闭'):keys.length?'':'全部为无线按键',
     unknown?unknown+' 个状态未知':''
   ].filter(Boolean).join(' · ')

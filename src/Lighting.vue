@@ -6,7 +6,7 @@ import {
 } from 'lucide-vue-next'
 import OverviewCard from './OverviewCard.vue'
 import LightCard from './LightCard.vue'
-import {home,status,toggleRoomLights,adjustLight,type cards,type LightItem} from './home'
+import {home,status,statesLoaded,toggleRoomLights,adjustLight,type cards,type LightItem} from './home'
 import {useLampLayout,type Size} from './lampLayout'
 import {LIGHTING_CARD_ID} from './cardLayout'
 import {vSheetDismiss} from './sheetDismiss'
@@ -61,6 +61,7 @@ const all=computed(()=>Array.from(groups.value.values()).flatMap(g=>g.lamps))
 const lit=(list:Lamp[])=>list.filter(l=>l.item.value==='on').length
 const litRooms=computed(()=>Array.from(groups.value.values()).filter(g=>lit(g.lamps)).length)
 function summary(list:Lamp[],whole=false){
+  if(!statesLoaded.value && (status.value==='连接中' || status.value==='重连中' || status.value==='已连接')) return '同步状态中…'
   const count=whole?litRooms.value:lit(list)
   const unknown=list.filter(l=>!l.item.toggle).length
   if(!count) return unknown ? (unknown===list.length?'灯光状态未知':unknown+'盏状态未知') : '灯全关着'

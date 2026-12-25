@@ -31,7 +31,7 @@ import {
   CookingPot, Coffee, AirVent, Blinds, Speaker
 } from 'lucide-vue-next'
 import {securePage,hubAddress} from './hub'
-import {home,cards,conditions,login,platforms,extras,showPlatform,logout,remember,hasSession,storageWarning,status,registryLoaded,syncOnReturn,syncError,subscriptionWarning,syncing,manualSync,setPlugPower,toggle,adjustLight,notice,busy,type LightItem} from './home'
+import {home,cards,conditions,login,platforms,extras,showPlatform,logout,remember,hasSession,storageWarning,status,registryLoaded,statesLoaded,syncOnReturn,syncError,subscriptionWarning,syncing,manualSync,setPlugPower,toggle,adjustLight,notice,busy,type LightItem} from './home'
 
 const editing=ref(false)
 const address=ref(home)
@@ -212,6 +212,7 @@ const haierProfiles = [
   { name:'冰箱', room:'厨房', icon:Refrigerator, fields:['冷藏室显示温度','冷冻室显示温度'] }
 ]
 const online=computed(()=>status.value==='已连接')
+const syncingStates=computed(()=>!statesLoaded.value && (status.value==='连接中' || status.value==='重连中' || status.value==='已连接'))
 const rawCards=computed(()=>cards.value.map(card=>{
   const glyph=resolveDeviceGlyph(card)
   if(card.isPlug) return {...card,icon:PlugZap,glyph,highlights:[] as string[],
@@ -247,6 +248,7 @@ const rawCards=computed(()=>cards.value.map(card=>{
     return {...card,icon:Lock,glyph,highlights}
   }
   if(card.brandKey==='ecovacs'){
+    if(syncingStates.value) return {...card,icon:Bot,glyph,highlights:['同步状态中…']}
     const vacuum=card.items.find(i=>i.id.startsWith('vacuum.'))
     const battery=card.items.find(i=>i.battery)
     const highlights=[vacuum?.display,battery && '电量 '+battery.display].filter((v):v is string=>Boolean(v))
@@ -439,6 +441,7 @@ const showPresence=computed(()=>!room.value && sensors.value.length>0 && !hidden
 watch(showPresence,visible=>{if(!visible) inPresence.value=false})
 const occupied=computed(()=>sensors.value.filter(s=>s.active).length)
 const presenceSummary=computed(()=>{
+  if(syncingStates.value) return '同步状态中…'
   const activeLabels=sensors.value.filter(s=>s.active).map(s=>s.label)
   const unknown=sensors.value.filter(s=>!s.active && s.state!=='无人').length
   if(!online.value) return '连接中断，状态未知'
@@ -462,6 +465,7 @@ const plugs=computed(()=>viewCards.value.filter(c=>c.isPlug))
 const showPlugs=computed(()=>!room.value && plugs.value.length>0 && !hiddenHomeIds.value.has(PLUGS_CARD_ID))
 watch(showPlugs,visible=>{if(!visible) inPlugs.value=false})
 function plugGroup(id:string,name:string,list:typeof plugs.value){
+  if(syncingStates.value) return {id,name,label:name,list,summary:'同步状态中…',active:false,disabled:true}
   const on=list.filter(c=>c.active).length
   const available=online.value?list.filter(c=>c.plug?.toggle).length:0
   const unknown=list.length-available

@@ -4,7 +4,7 @@ import {Check,ChevronsUpDown,ChevronRight,Power} from 'lucide-vue-next'
 import DeviceGlyph from './DeviceGlyph.vue'
 import type {DeviceGlyphKind} from './deviceGlyph'
 import {
-  busy, status, toggle, setPlugPower,
+  busy, status, statesLoaded, toggle, setPlugPower,
   controlClimate, controlWaterHeater, controlFan, controlHumidifier, controlMedia,
   type Rocker, type ApplianceType, type ClimateItem, type WaterHeaterItem,
   type FanItem, type HumidifierItem, type MediaItem
@@ -102,7 +102,10 @@ function activate(){
 
 onBeforeUnmount(cancelHold)
 
+const syncingStates=computed(()=>!statesLoaded.value && (status.value==='连接中' || status.value==='重连中' || status.value==='已连接'))
+
 const primaryState=computed(()=>{
+  if(syncingStates.value) return '同步中…'
   if(props.card.plugStatus) return props.card.plugStatus
   if(props.card.presence) return props.card.presence
   if(cardPower.value) return cardPower.value.on ? '已开启' : '已关闭'
@@ -114,11 +117,13 @@ const primaryState=computed(()=>{
 })
 
 const shortSummary=computed(()=>{
+  if(syncingStates.value) return '同步中…'
   if(props.card.highlights.length) return props.card.highlights[0]!
   return primaryState.value || props.card.brand
 })
 
 const squareBadge=computed(()=>{
+  if(syncingStates.value) return null
   if(props.card.active) return {text:props.card.presence || props.card.highlights[0] || '运行中', on:true}
   if(props.card.highlights.length) return {text:props.card.highlights[0]!, on:false}
   if(primaryState.value && primaryState.value.length<=6) return {text:primaryState.value, on:false}

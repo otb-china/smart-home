@@ -3,7 +3,7 @@ import {computed, nextTick, ref, watch} from 'vue'
 import {Zap, ChevronRight, ChevronDown, Check, ChevronsUpDown, Pencil} from 'lucide-vue-next'
 import type {ElectricityAccount} from './home'
 import {saveMeterAlias, accountName} from './preferences'
-import type {Size} from './cardLayout'
+import {ENERGY_CARD_ID, type Size} from './cardLayout'
 import {vSheetDismiss} from './sheetDismiss'
 
 const props = withDefaults(defineProps<{
@@ -274,6 +274,7 @@ function onCardClick() {
   <div
     class="energy-card"
     :class="[cardSize, {editing: cardEditing, selected: cardSelected, warn: anyLowBalance}]"
+    :data-card="ENERGY_CARD_ID"
     role="button"
     tabindex="0"
     :aria-label="headerTitle"

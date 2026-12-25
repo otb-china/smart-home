@@ -1,19 +1,15 @@
 <script setup lang="ts">
 import {computed,ref} from 'vue'
 import {
-  CloudSun, Sunrise, Sunset, Package, Wind, ChevronRight,
+  CloudSun, Sunrise, Sunset, Package, Wind, ChevronRight, AlertTriangle,
   Bot, WashingMachine, CookingPot, Flame, Fan, Droplets
 } from 'lucide-vue-next'
 import {vSheetDismiss} from './sheetDismiss'
-import type {cards} from './home'
+import type {cards, OutdoorWeather} from './home'
 
 type Card = (typeof cards.value)[number] & {roomKey?: string}
 
-export interface WeatherInfo {
-  temp: string
-  sky: string
-  sun: {kind: 'rise' | 'set', label: string, time: string}[]
-}
+export type WeatherInfo = OutdoorWeather
 
 const props = withDefaults(defineProps<{
   cards: readonly Card[]
@@ -523,18 +519,29 @@ const hasIndoorMetrics = computed(() =>
   props.showIndoor && (!!avgTemp.value || !!avgHumidity.value || !!worstAir.value)
 )
 
+const weatherCaption = computed(() => {
+  const w = props.weather
+  if (!w) return '室外天气'
+  const parts: string[] = []
+  if (w.apparentTemp) parts.push(`体感 ${w.apparentTemp}`)
+  if (w.aqi !== undefined) parts.push(`AQI ${w.aqiLabel ? `${w.aqiLabel} ` : ''}${w.aqi}`)
+  else if (w.aqiLabel) parts.push(`空气${w.aqiLabel}`)
+  return parts.length ? parts.join(' · ') : '室外天气'
+})
+
 const hasAlertsOrRunning = computed(() =>
-  props.showIndoor && (
+  !!props.weather?.warning ||
+  (props.showIndoor && (
     lowConsumables.value.length > 0 || runningHumidifiers.value.length > 0 ||
     runningPurifiers.value.length > 0 || runningAppliances.value.length > 0
-  )
+  ))
 )
 
 const hasAnyContent = computed(() =>
   hasWeather.value || hasIndoorMetrics.value || hasAlertsOrRunning.value
 )
 
-type DetailKind = 'temp' | 'humidity' | 'air' | 'consumable' | 'humidifier' | 'purifier' | null
+type DetailKind = 'temp' | 'humidity' | 'air' | 'consumable' | 'humidifier' | 'purifier' | 'warning' | null
 const activeSheet = ref<DetailKind>(null)
 
 function openTile(kind: Exclude<DetailKind, null>) {
@@ -561,6 +568,7 @@ const sheetTitle = computed(() => {
   if (activeSheet.value === 'consumable') return '耗材状态'
   if (activeSheet.value === 'humidifier') return '正在加湿'
   if (activeSheet.value === 'purifier') return '正在净化'
+  if (activeSheet.value === 'warning') return '气象预警'
   return ''
 })
 </script>
@@ -582,7 +590,7 @@ const sheetTitle = computed(() => {
         <strong v-if="weatherTempShort" class="w-temp">{{weatherTempShort}}</strong>
         <div v-if="weather.sky" class="w-meta">
           <span class="w-sky">{{weather.sky}}</span>
-          <span class="w-caption">室外天气</span>
+          <span class="w-caption">{{weatherCaption}}</span>
         </div>
       </div>
       <div v-if="weather.sun.length" class="w-sun">
@@ -614,21 +622,27 @@ const sheetTitle = computed(() => {
 
     <!-- Clean Single-Icon Actionable Tags -->
     <div v-if="hasAlertsOrRunning" class="env-tags" :class="{'with-top': hasWeather || hasIndoorMetrics}">
-      <button v-if="lowConsumables.length" type="button" class="env-tag warn" @click="openTile('consumable')">
+      <button v-if="weather?.warning" type="button" class="env-tag warn" @click="activeSheet = 'warning'">
+        <AlertTriangle :size="12.5" :stroke-width="2" class="tag-ico"/>
+        <span>{{weather.warning}}</span>
+      </button>
+
+      <button v-if="showIndoor && lowConsumables.length" type="button" class="env-tag warn" @click="openTile('consumable')">
         <Package :size="12.5" :stroke-width="2" class="tag-ico"/>
         <span>耗材不足</span>
       </button>
 
-      <button v-if="runningHumidifiers.length" type="button" class="env-tag live" @click="openTile('humidifier')">
+      <button v-if="showIndoor && runningHumidifiers.length" type="button" class="env-tag live" @click="openTile('humidifier')">
         <Droplets :size="12.5" :stroke-width="2" class="tag-ico"/>
         <span>{{runningHumidifiers.length > 1 ? runningHumidifiers.length + '台加湿' : '加湿中'}}</span>
       </button>
 
-      <button v-if="runningPurifiers.length" type="button" class="env-tag live" @click="openTile('purifier')">
+      <button v-if="showIndoor && runningPurifiers.length" type="button" class="env-tag live" @click="openTile('purifier')">
         <Wind :size="12.5" :stroke-width="2" class="tag-ico"/>
         <span>{{runningPurifiers.length > 1 ? runningPurifiers.length + '台净化' : '净化中'}}</span>
       </button>
 
+      <template v-if="showIndoor">
       <button
         v-for="ap in runningAppliances"
         :key="ap.cardId"
@@ -644,6 +658,7 @@ const sheetTitle = computed(() => {
         <Fan v-else :size="12.5" :stroke-width="2" class="tag-ico"/>
         <span>{{ap.text}}</span>
       </button>
+      </template>
     </div>
   </section>
 
@@ -704,6 +719,15 @@ const sheetTitle = computed(() => {
               <strong class="row-val good">{{d.status}}</strong>
               <ChevronRight :size="15" class="row-arrow"/>
             </button>
+          </template>
+
+          <template v-else-if="activeSheet === 'warning' && weather?.warning">
+            <div class="env-row warn-detail">
+              <span class="row-copy">
+                <b>{{weather.warning}}</b>
+                <small class="warn-text">{{weather.warningDetail || '请关注户外保暖与出行安全。'}}</small>
+              </span>
+            </div>
           </template>
         </div>
       </section>
@@ -1047,6 +1071,12 @@ const sheetTitle = computed(() => {
 .row-copy small {
   font-size: 12px;
   color: var(--ink-muted);
+}
+
+.warn-detail .warn-text {
+  white-space: normal;
+  line-height: 1.5;
+  color: var(--ink-secondary);
 }
 
 .row-val {

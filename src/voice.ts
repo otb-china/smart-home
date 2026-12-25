@@ -1,5 +1,5 @@
 import {
-  status, conditions, electricityAccounts, fetchWeatherForecast, haScenes, activateScene, toggleRoomLights, adjustLight, lampDisplayName,
+  status, conditions, outdoorWeather, electricityAccounts, fetchWeatherForecast, haScenes, haScripts, activateScene, toggleRoomLights, adjustLight, lampDisplayName,
   setWallGroupPower, setPlugPower, runVacuum, cleanVacuumRooms, resolveVacuumRooms,
   pressButton as rawPressButton, toggle as rawToggle,
   setNumberValue as rawSetNumberValue, controlClimate as rawControlClimate,
@@ -361,24 +361,25 @@ async function runLocalVoiceCommand(
 
   async function handle(): Promise<LocalVoiceReply> {
 
-  // 0. HA One-Tap Scenes (query or execute by exact/contains scene name)
-  if (haScenes.value.length) {
+  // 0. HA One-Tap Scenes & Scripts (query or execute by exact/contains name)
+  const allQuickScenes = [...haScripts.value.map(s => ({id: s.id, name: s.name})), ...haScenes.value]
+  if (allQuickScenes.length) {
     if (/(有哪些场景|什么场景|查看场景|场景列表)/.test(text)) {
       return {
-        text: `当前可用 HA 场景（${haScenes.value.length} 个）：${haScenes.value.map(s => s.name).join('、')}。`,
+        text: `当前可用一键场景（${allQuickScenes.length} 个）：${allQuickScenes.map(s => s.name).join('、')}。`,
         tone: 'info',
-        suggestions: haScenes.value.slice(0, 4).map(s => ({label: s.name, command: `执行${s.name}场景`}))
+        suggestions: allQuickScenes.slice(0, 4).map(s => ({label: s.name, command: `执行${s.name}场景`}))
       }
     }
     const strippedScene = text.replace(/^(?:执行|运行|启动|开启|打开|切换|进入|来一个|帮我)/, '').replace(/(?:场景|模式)$/, '').trim()
-    const exactScene = haScenes.value.find(s => {
+    const exactScene = allQuickScenes.find(s => {
       const sn = normalize(s.name)
       const snClean = sn.replace(/(?:场景|模式)$/, '')
       return sn === text || sn === strippedScene || (snClean.length >= 2 && snClean === strippedScene)
     })
     const sceneCue = /(场景|模式|执行|启动|进入)/.test(text)
     const matchedScene = exactScene ?? (sceneCue
-      ? [...haScenes.value].sort((a, b) => b.name.length - a.name.length).find(s => s.name.length >= 2 && text.includes(normalize(s.name)))
+      ? [...allQuickScenes].sort((a, b) => b.name.length - a.name.length).find(s => s.name.length >= 2 && text.includes(normalize(s.name)))
       : undefined)
     if (matchedScene && !isQuery(text)) {
       const ok = await fastAck(activateScene(matchedScene.id), true)
@@ -474,7 +475,14 @@ async function handleWeatherQuery(text: string): Promise<LocalVoiceReply> {
   }
 
   if (!conditions.value.length) return {text: '当前未获取到天气或日出日落信息。', tone: 'warn'}
-  return {text: `当前天气：${conditions.value.join(' · ')}。`, tone: 'info'}
+  const w = outdoorWeather.value
+  const extras: string[] = []
+  if (w?.apparentTemp) extras.push(`体感 ${w.apparentTemp}`)
+  if (w?.aqi !== undefined) extras.push(`室外空气质量${w.aqiLabel ? ` ${w.aqiLabel}` : ''}（AQI ${w.aqi}）`)
+  else if (w?.aqiLabel) extras.push(`室外空气质量${w.aqiLabel}`)
+  if (w?.warning) extras.push(`预警：${w.warning}`)
+  const extraStr = extras.length ? `，${extras.join('，')}` : ''
+  return {text: `当前天气：${conditions.value.join(' · ')}${extraStr}。`, tone: 'info'}
 }
 
 function fmtEnergyNum(n: number): string {
@@ -1975,7 +1983,8 @@ async function executeValidatedAiAction(
   }
 
   if (action.type === 'scene') {
-    const target = haScenes.value.find(s => s.name === action.name || normalize(s.name) === normalize(action.name))
+    const allQuick = [...haScripts.value.map(s => ({id: s.id, name: s.name})), ...haScenes.value]
+    const target = allQuick.find(s => s.name === action.name || normalize(s.name) === normalize(action.name))
     if (!target) return {text: `未找到「${action.name}」场景。`, tone: 'warn'}
     const ok = await fastAck(activateScene(target.id), true)
     return ok ? {text: `已执行「${target.name}」场景。`, tone: 'ok'} : {text: `「${target.name}」场景执行失败。`, tone: 'warn'}

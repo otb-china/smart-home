@@ -61,7 +61,9 @@
 
 ## 功能待办
 
-- [ ] **智能**：计划在「栖光」和「我的」之间增加「智能」入口，基于 HA 创建和管理一键场景及条件自动化，支持跨品牌联动。当前仅有跳转 HA 的场景入口，暂不开发新页面。
+- [x] **智能（已实现，待实测）**：已在底部三栏对称胶囊「栖光 / 智能 / 我的」+ 右侧独立语音光环中接入「智能」页（`SmartTab.vue`、`automationApi.ts`），复用 HA 原生配置接口（`/api/config/script/config/{id}` 与 `/api/config/automation/config/{id}`）及 WebSocket 实时订阅，支持跨品牌一键场景与条件自动化（定时、日出日落、人在传感器、室内温湿度/电费余额阈值、设备状态、生效时段）可视化创建、编辑、启停、试运行、删除及与 HA 双向同步；严格屏蔽门锁与报警实体。
+- [x] **家庭用电（蒙电e家，已实测）**：接入 HA 市场 `IMPC Energy`（`impc_energy`）双电表（居民阶梯表 + 车位充电桩表），首页展示双电表余额与最近日用电（`EnergyCard.vue`），支持 HA 账号同步的自定义别名（`qiguang_v1_cards.meterAliases`）、居民表本月三档进度估算与分档明细、充电桩基于近 3 月账单反推非阶梯单价与预估电费、近 7 天柱图/全部每日明细、历史月度账单及语音问答。
+- [x] **国内天气适配（已实测）**：`src/home.ts` 与 `HomeStatusStrip.vue` 已接入 HA 市场 `QWeather Pro`（`qweather_pro`，JWT 认证）并自动优先于 `met`，实测读取呼和浩特实时温度（`-20.5°`）、天气概况、体感温度（`-25°`）、室外实时 `AQI`（`优 47`）并过滤 `without_warning` 无预警状态，同时同步至语音天气播报。
 - [x] **AI 语音意图分析（方案 A，已实现，待实测）**：已采用「本地规则优先 + 智谱 GLM-4.7-Flash 兜底」混合解析架构（核心逻辑见 `server/llmIntent.ts`，本地开发由 `vite.config.ts` 的 `/__smart_home/ai-intent` 读取 `.env.local` 中 `LLM_BASE_URL` / `LLM_API_KEY` / `LLM_MODEL`，线上部署提供独立 Cloudflare Worker 代理 `worker/ai-intent.ts`，密钥严禁进入前端；前端由 `src/aiIntent.ts` 与 `src/voice.ts` 处理复合句检测、脱敏设备名录构建与白名单逐条执行）。简单单动作走本地 0 延迟执行，复合句或自然口语未命中时才调用 GLM-4.7-Flash（`thinking: { type: "disabled" }`、`temperature: 0.1`、`response_format: { type: "json_object" }`、`max_tokens: 256`），未配密钥或调用失败时自动无感降级回本地规则与简单分句。门锁/报警仍由本地硬拦截；各复合句与 Cloudflare Worker 线上部署待实测。
 - [ ] **长期历史统计（电热水器用电统计 & 冰箱净化周期统计）**：海尔 HA 集成仅同步设备实时属性，不拉取海尔智家云端历史月报/周报；当前 HA 运行在 Mac 虚拟机上，夜间休眠停机会漏记热水器补热与冰箱每小时净化。待后续迁移至 24 小时常开主机（NAS / Mac mini / 迷你主机）且历史采集稳定后，再补回按日/月/年的长期归档统计（电热水器近14天/近3月/年度估算用电与加热时长、冰箱近7天净化次数与记录）。
 

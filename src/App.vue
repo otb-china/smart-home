@@ -34,10 +34,12 @@ import AppliancePanel from './AppliancePanel.vue'
 import VoiceAssistant from './VoiceAssistant.vue'
 import SiriOrb from './SiriOrb.vue'
 import HomeStatusStrip from './HomeStatusStrip.vue'
+import WeatherCard from './WeatherCard.vue'
 import EnergyCard from './EnergyCard.vue'
+import SmartTab from './SmartTab.vue'
 import {vSheetDismiss} from './sheetDismiss'
 import {useBackLayer} from './backStack'
-import {useCardLayout,PLUGS_CARD_ID,PRESENCE_CARD_ID,SWITCHES_CARD_ID,LIGHTING_CARD_ID,ENV_CARD_ID,ENERGY_CARD_ID,type Size} from './cardLayout'
+import {useCardLayout,PLUGS_CARD_ID,PRESENCE_CARD_ID,SWITCHES_CARD_ID,LIGHTING_CARD_ID,ENV_CARD_ID,WEATHER_CARD_ID,ENERGY_CARD_ID,type Size} from './cardLayout'
 import logo from './assets/qiguang.png?inline'
 import {
   PlugZap, Radar, Radio, Combine, LogOut, ChevronRight, Power, ChevronDown,
@@ -48,7 +50,7 @@ import {
   CookingPot, Coffee, AirVent, Blinds, Speaker, Download
 } from 'lucide-vue-next'
 import {securePage,hubAddress} from './hub'
-import {home,cards,conditions,electricityAccounts,haScenes,activateScene,login,platforms,extras,showPlatform,logout,remember,hasSession,storageWarning,status,registryLoaded,statesLoaded,statesVisible,syncOnReturn,syncError,subscriptionWarning,syncing,manualSync,setPlugPower,toggle,adjustLight,lampDisplayName,notice,busy,exportDevDeviceSnapshot,type LightItem} from './home'
+import {home,cards,outdoorWeather,electricityAccounts,haScenes,haScripts,activateScene,login,platforms,extras,showPlatform,logout,remember,hasSession,storageWarning,status,registryLoaded,statesLoaded,statesVisible,syncOnReturn,syncError,subscriptionWarning,syncing,manualSync,setPlugPower,toggle,adjustLight,lampDisplayName,notice,busy,exportDevDeviceSnapshot,type LightItem} from './home'
 
 const runningSceneId=ref('')
 let scenePulseTimer:number|undefined
@@ -87,15 +89,15 @@ const editing=ref(false)
 const address=ref(home)
 const addressError=ref('')
 const brandsOpen=ref(false)
-const tab=ref<'home'|'me'>('home')
+const tab=ref<'home'|'smart'|'me'>('home')
 let homeScroll=0
 function switchTab(next:typeof tab.value){
   if(tab.value===next) return
   if(cardEditing.value) exitCardEdit()
   closeDetail()
   inVoice.value=inPlugs.value=inPresence.value=inSwitches.value=false
-  if(next==='me') homeScroll=window.scrollY
-  else syncOnReturn()
+  if(tab.value==='home') homeScroll=window.scrollY
+  if(next==='home') syncOnReturn()
   tab.value=next
   nextTick(()=>{
     window.scrollTo(0,next==='home'?homeScroll:0)
@@ -658,13 +660,23 @@ const homeDeviceCards=computed(()=>viewCards.value.filter(c=>!c.isLamp && !c.roc
 const defaultHomeDeviceIds=computed(()=>new Set(homeDeviceCards.value.map(c=>c.id)))
 const shown=computed(()=>room.value ? viewCards.value.filter(c=>room.value===c.roomKey) : homeDeviceCards.value)
 
-const AGGREGATE_IDS=[ENV_CARD_ID,LIGHTING_CARD_ID,SWITCHES_CARD_ID,PRESENCE_CARD_ID,PLUGS_CARD_ID,ENERGY_CARD_ID] as const
+const AGGREGATE_IDS=[WEATHER_CARD_ID,ENV_CARD_ID,LIGHTING_CARD_ID,SWITCHES_CARD_ID,PRESENCE_CARD_ID,PLUGS_CARD_ID,ENERGY_CARD_ID] as const
 const showEnvStrip=computed(()=>!hiddenHomeIds.value.has(ENV_CARD_ID))
+const showWeather=computed(()=>!room.value && !!weatherView.value && !hiddenHomeIds.value.has(WEATHER_CARD_ID))
 const showEnergy=computed(()=>!room.value && electricityAccounts.value.length>0 && !hiddenHomeIds.value.has(ENERGY_CARD_ID))
 const envCards=computed(()=>room.value ? viewCards.value.filter(c=>c.roomKey===room.value) : viewCards.value)
 const lampCount=computed(()=>viewCards.value.reduce((total,c)=>total+c.items.filter(i=>i.light).length,0))
 const aggregateOptions=computed<AggregateOption[]>(()=>[
-  {id:ENV_CARD_ID,name:'环境状态条',kind:'env',count:1,unit:'',subtitle:'温湿度 · 空气 · 耗材 · 加湿净化',visible:!hiddenHomeIds.value.has(ENV_CARD_ID)},
+  ...(weatherView.value ? [{
+    id:WEATHER_CARD_ID,
+    name:'室外天气',
+    kind:'weather' as const,
+    count:1,
+    unit:'',
+    subtitle:`${weatherView.value.source ? weatherView.value.source+' · ' : ''}温度 · AQI · 日出日落`,
+    visible:!hiddenHomeIds.value.has(WEATHER_CARD_ID)
+  }] : []),
+  {id:ENV_CARD_ID,name:'环境状态条',kind:'env',count:1,unit:'',subtitle:'室内温湿度 · 空气 · 耗材 · 加湿净化',visible:!hiddenHomeIds.value.has(ENV_CARD_ID)},
   ...(electricityAccounts.value.length ? [{
     id:ENERGY_CARD_ID,
     name:'家庭用电',
@@ -717,6 +729,7 @@ function isEntryOnHome(id:string){
 }
 
 type GridEntry =
+  | {kind:'weather', id:string}
   | {kind:'plugs', id:string}
   | {kind:'presence', id:string}
   | {kind:'switches', id:string}
@@ -733,6 +746,7 @@ const homeEntries=computed<GridEntry[]>(()=>{
     added.add(entry.id)
     list.push(entry)
   }
+  if(showWeather.value) push({kind:'weather',id:WEATHER_CARD_ID})
   if(showLighting.value) push({kind:'lighting',id:LIGHTING_CARD_ID})
   if(showSwitches.value) push({kind:'switches',id:SWITCHES_CARD_ID})
   if(showPresence.value) push({kind:'presence',id:PRESENCE_CARD_ID})
@@ -770,6 +784,7 @@ const homeEntries=computed<GridEntry[]>(()=>{
   const switchRank=rank.get(SWITCHES_CARD_ID) ?? (rank.get(LIGHTING_CARD_ID) ?? -1)+0.5
   const presenceRank=rank.get(PRESENCE_CARD_ID) ?? switchRank+0.25
   const priority=(entry:GridEntry)=>rank.get(entry.id) ?? (
+    entry.kind==='weather' ? -2 :
     entry.kind==='lighting' ? -1 :
     entry.kind==='switches' ? switchRank : entry.kind==='presence' ? presenceRank :
     entry.kind==='plugs' ? presenceRank+0.125 : Infinity
@@ -1047,7 +1062,7 @@ function moveCardDrag(event:PointerEvent){
   cardLastY=event.clientY
   const width=d.resize ? Math.max(d.col,Math.min(d.col*2+CARD_GAP,d.rect.width+dx)) : d.rect.width
   const left=d.resize ? Math.min(d.rect.left,d.right-width) : d.rect.left+dx
-  const wideHeight=d.id===PRESENCE_CARD_ID ? CARD_ROW_H : CARD_FULL_H
+  const wideHeight=(d.id===PRESENCE_CARD_ID || d.id===WEATHER_CARD_ID) ? CARD_ROW_H : CARD_FULL_H
   const height=d.resize
     ? (width>d.col*1.5 ? wideHeight : Math.max(CARD_ROW_H,Math.min(CARD_FULL_H,d.rect.height+dy)))
     : d.rect.height
@@ -1155,18 +1170,11 @@ watch(hasSession, active=>{
   room.value=''
   homeScroll=0
 })
-const weatherView=computed(()=>{
-  const sky:string[]=[]
-  let temp=''
-  const sun:{kind:'rise'|'set',label:string,time:string}[]=[]
-  for(const part of conditions.value){
-    if(part.startsWith('日出 ')) sun.push({kind:'rise',label:'日出',time:part.slice(3)})
-    else if(part.startsWith('日落 ')) sun.push({kind:'set',label:'日落',time:part.slice(3)})
-    else if(/°|℃|℉/.test(part)) temp=part
-    else sky.push(part)
-  }
-  return {sky:sky.join(' · '),temp,sun}
-})
+const quickScenes=computed(()=>[
+  ...haScripts.value.map(s=>({id:s.id,name:s.name})),
+  ...haScenes.value
+])
+const weatherView=computed(()=>outdoorWeather.value)
 const alerts=computed(()=>[
   preferenceWarning.value,
   storageWarning.value,
@@ -1211,7 +1219,7 @@ function choose(event:Event,id:string,current:string) {
     <div class="brand-mark">
       <img class="brand-logo" :src="logo" alt="" width="28" height="28">
       <span class="brand-title">
-        <strong>{{tab==='home'?'栖光':'我的'}}</strong>
+        <strong>{{tab==='home'?'栖光':tab==='smart'?'智能':'我的'}}</strong>
         <span v-if="tab==='home'" class="brand-pinyin" aria-hidden="true">Qīguāng</span>
       </span>
     </div>
@@ -1438,6 +1446,14 @@ function choose(event:Event,id:string,current:string) {
       </template>
     </div>
 
+    <!-- Smart Automation & Scenes tab -->
+    <SmartTab
+      v-if="tab==='smart'"
+      :cards="viewCards"
+      :rooms="rooms"
+      :online="online"
+    />
+
     <!-- Home Dashboard tab -->
     <div
       v-show="tab==='home'"
@@ -1467,18 +1483,18 @@ function choose(event:Event,id:string,current:string) {
       <div class="room-stage" :class="[roomSlideAnim,{swiping:swipingRoom}]" :style="roomStageStyle">
       <template v-if="!inLights">
         <HomeStatusStrip
-          v-if="statesVisible && (registryLoaded || (!room && conditions.length))"
+          v-if="statesVisible && registryLoaded && (!room ? showEnvStrip : true)"
           :cards="envCards"
           :online="statesVisible"
           :dimmed="cardEditing"
-          :weather="!room && conditions.length ? weatherView : null"
-          :show-indoor="registryLoaded && (!room ? showEnvStrip : true)"
+          :weather="null"
+          :show-indoor="true"
           @open-device="openDeviceDetail($event)"
         />
 
-        <div v-if="statesVisible && !room && haScenes.length" class="scenes-strip" :class="{'edit-dim':cardEditing}" role="group" aria-label="一键场景">
+        <div v-if="statesVisible && !room && quickScenes.length" class="scenes-strip" :class="{'edit-dim':cardEditing}" role="group" aria-label="一键场景">
           <button
-            v-for="sc in haScenes"
+            v-for="sc in quickScenes"
             :key="sc.id"
             type="button"
             class="scene-pill"
@@ -1536,7 +1552,24 @@ function choose(event:Event,id:string,current:string) {
       <div v-if="homeEntries.length" class="home-grid">
         <template v-for="entry in homeEntries" :key="entry.id">
           <div
-            v-if="entry.kind==='lighting'"
+            v-if="entry.kind==='weather' && !inLights && weatherView"
+            class="home-slot"
+            :class="[cardSizeOf(entry),{'compact-wide':cardSizeOf(entry)==='wide', moving:draggingCardId===entry.id}]"
+          >
+            <WeatherCard
+              :weather="weatherView"
+              :online="statesVisible"
+              :card-size="draggingCardId===entry.id && previewCardSize ? previewCardSize : cardSizeOf(entry)"
+              :card-editing="cardEditing"
+              :card-selected="cardSelected.has(entry.id)"
+              @edit="enterCardEdit(entry.id)"
+              @select="toggleSelectCard(entry.id)"
+              @resize="openResizeSheet(entry.id)"
+              @drag="(event,resize,el)=>startCardDrag(event,resize,entry.id,el)"
+            />
+          </div>
+          <div
+            v-else-if="entry.kind==='lighting'"
             class="home-slot"
             :class="[cardSizeOf(entry),{moving:draggingCardId===entry.id}]"
           >
@@ -1703,30 +1736,24 @@ function choose(event:Event,id:string,current:string) {
       </button>
     </div>
 
-    <!-- Floating Dock with Optional Centered AI Voice Ring -->
+    <!-- Floating Symmetric 3-Tab Dock + Independent AI Voice Orb -->
     <div v-else-if="!managing && !managingDisplay && !inLights" class="bottom-dock">
-      <nav class="tabbar" :class="{'no-orb':!showVoiceOrb}" :data-tab="tab" aria-label="主导航">
+      <nav class="tabbar" :data-tab="tab" aria-label="主导航">
         <span class="tab-slider" aria-hidden="true"></span>
         <button class="tab-btn" :aria-current="tab==='home'?'page':undefined" @click="switchTab('home')">
           <svg class="tab-glyph" viewBox="0 0 24 24" fill="none" aria-hidden="true">
             <path d="M10.7 3.5a2.2 2.2 0 0 1 2.6 0l6.4 5c.72.56 1.15 1.42 1.15 2.34V18a2.8 2.8 0 0 1-2.8 2.8H5.95A2.8 2.8 0 0 1 3.15 18v-7.16c0-.92.43-1.78 1.15-2.34l6.4-5Z" fill="currentColor"/>
-            <circle cx="12" cy="14" r="2.7" :fill="tab==='home' ? '#f5a623' : '#ffffff'"/>
+            <circle cx="12" cy="14" r="2.7" :fill="tab==='home' ? '#df8e22' : '#ffffff'"/>
           </svg>
           <span>栖光</span>
         </button>
-        <div v-if="showVoiceOrb" class="orb-slot">
-          <button
-            type="button"
-            class="siri-btn"
-            :class="{active: inVoice}"
-            :disabled="!online"
-            aria-label="语音控制"
-            title="语音控制"
-            @click="inVoice=true"
-          >
-            <SiriOrb :size="46" :active="inVoice" :disabled="!online"/>
-          </button>
-        </div>
+        <button class="tab-btn" :aria-current="tab==='smart'?'page':undefined" @click="switchTab('smart')">
+          <svg class="tab-glyph" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path d="M12 2.9c.53 0 .99.35 1.14.86l1.36 4.5a2.3 2.3 0 0 0 1.54 1.54l4.5 1.36a1.19 1.19 0 0 1 0 2.28l-4.5 1.36a2.3 2.3 0 0 0-1.54 1.54l-1.36 4.5a1.19 1.19 0 0 1-2.28 0l-1.36-4.5a2.3 2.3 0 0 0-1.54-1.54l-4.5-1.36a1.19 1.19 0 0 1 0-2.28l4.5-1.36a2.3 2.3 0 0 0 1.54-1.54l1.36-4.5c.15-.51.61-.86 1.14-.86Z" fill="currentColor"/>
+            <circle cx="12" cy="12.3" r="2.1" :fill="tab==='smart' ? '#df8e22' : '#ffffff'"/>
+          </svg>
+          <span>智能</span>
+        </button>
         <button class="tab-btn" :aria-current="tab==='me'?'page':undefined" @click="switchTab('me')">
           <svg class="tab-glyph" viewBox="0 0 24 24" fill="none" aria-hidden="true">
             <circle cx="12" cy="12" r="9.1" fill="currentColor"/>
@@ -1735,6 +1762,19 @@ function choose(event:Event,id:string,current:string) {
           <span>我的</span>
         </button>
       </nav>
+      <div v-if="showVoiceOrb" class="orb-dock">
+        <button
+          type="button"
+          class="siri-btn"
+          :class="{active: inVoice}"
+          :disabled="!online"
+          aria-label="语音控制"
+          title="语音控制"
+          @click="inVoice=true"
+        >
+          <SiriOrb :size="44" :active="inVoice" :disabled="!online"/>
+        </button>
+      </div>
     </div>
 
     <VoiceAssistant
@@ -2962,7 +3002,8 @@ button.setting-row:active:not(:disabled) {
 .home-slot > :deep(.overview),
 .home-slot > :deep(.dcard),
 .home-slot > :deep(.lamp),
-.home-slot > :deep(.energy-card) {
+.home-slot > :deep(.energy-card),
+.home-slot > :deep(.weather-card) {
   width: 100%;
   height: 100%;
 }
@@ -3037,7 +3078,7 @@ button.setting-row:active:not(:disabled) {
   white-space: nowrap;
 }
 
-/* Floating Dock with Centered Siri-style Voice Orb */
+/* Floating Symmetric 3-Tab Dock + Independent Circular AI Voice Orb */
 .bottom-dock {
   position: fixed;
   z-index: 5;
@@ -3046,16 +3087,16 @@ button.setting-row:active:not(:disabled) {
   transform: translateX(-50%);
   display: flex;
   align-items: center;
+  gap: 10px;
 }
 
 .tabbar {
-  --side-w: 84px;
-  --orb-slot: 56px;
+  --col-w: 68px;
   --pill-w: 14px;
-  --pad-x: 8px;
+  --pad-x: 6px;
   position: relative;
   display: grid;
-  grid-template-columns: var(--side-w) var(--orb-slot) var(--side-w);
+  grid-template-columns: repeat(3, var(--col-w));
   align-items: center;
   padding: 4px var(--pad-x);
   border-radius: var(--radius-pill);
@@ -3063,21 +3104,14 @@ button.setting-row:active:not(:disabled) {
   backdrop-filter: blur(20px);
   -webkit-backdrop-filter: blur(20px);
   box-shadow:
-    0 0 0 1px rgba(18, 42, 46, 0.06),
+    inset 0 0 0 1px rgba(18, 42, 46, 0.05),
     0 10px 30px rgba(18, 42, 46, 0.09);
-}
-
-.tabbar.no-orb {
-  --side-w: 72px;
-  --orb-slot: 0px;
-  --pad-x: 10px;
-  grid-template-columns: var(--side-w) var(--side-w);
 }
 
 .tab-slider {
   position: absolute;
   bottom: 5px;
-  left: calc(var(--pad-x) + (var(--side-w) - var(--pill-w)) / 2);
+  left: calc(var(--pad-x) + (var(--col-w) - var(--pill-w)) / 2);
   width: var(--pill-w);
   height: 2.5px;
   border-radius: var(--radius-pill);
@@ -3086,24 +3120,35 @@ button.setting-row:active:not(:disabled) {
   pointer-events: none;
 }
 
-.tabbar[data-tab="me"] .tab-slider {
-  transform: translateX(calc(var(--side-w) + var(--orb-slot)));
+.tabbar[data-tab="smart"] .tab-slider {
+  transform: translateX(var(--col-w));
 }
 
-.orb-slot {
-  position: relative;
-  z-index: 2;
+.tabbar[data-tab="me"] .tab-slider {
+  transform: translateX(calc(var(--col-w) * 2));
+}
+
+.orb-dock {
   display: grid;
   place-items: center;
-  height: 48px;
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.94);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  box-shadow:
+    inset 0 0 0 1px rgba(18, 42, 46, 0.05),
+    0 10px 30px rgba(18, 42, 46, 0.09);
+  flex: none;
 }
 
 .siri-btn {
   position: relative;
   display: grid;
   place-items: center;
-  width: 46px;
-  height: 46px;
+  width: 44px;
+  height: 44px;
   border-radius: 50%;
   transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
 }

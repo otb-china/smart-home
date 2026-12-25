@@ -1,0 +1,656 @@
+import {haCallHaService, haRequestConfig, haSendWsMessage} from './home'
+
+export type WeekdayKey = 'mon' | 'tue' | 'wed' | 'thu' | 'fri' | 'sat' | 'sun'
+
+export const ALL_WEEKDAYS: {key: WeekdayKey, label: string}[] = [
+  {key: 'mon', label: '周一'},
+  {key: 'tue', label: '周二'},
+  {key: 'wed', label: '周三'},
+  {key: 'thu', label: '周四'},
+  {key: 'fri', label: '周五'},
+  {key: 'sat', label: '周六'},
+  {key: 'sun', label: '周日'}
+]
+
+export type SmartTrigger =
+  | {type: 'time', at: string}
+  | {type: 'sun', event: 'sunrise' | 'sunset', offsetMinutes: number}
+  | {type: 'presence', entityId: string, label: string, occupied: boolean, forMinutes: number}
+  | {type: 'numeric', entityId: string, label: string, direction: 'above' | 'below', value: number, unit?: string}
+  | {type: 'device_state', entityId: string, label: string, state: 'on' | 'off', forMinutes: number}
+
+export interface SmartConditionWindow {
+  mode: 'always' | 'night' | 'custom'
+  after: string
+  before: string
+  weekdays: WeekdayKey[]
+}
+
+export type SmartAction =
+  | {type: 'light', entityIds: string[], label: string, state: 'on' | 'off', brightnessPct?: number}
+  | {type: 'switch', entityIds: string[], label: string, state: 'on' | 'off'}
+  | {type: 'vacuum', entityId: string, label: string, command: 'start' | 'return' | 'pause' | 'stop'}
+  | {type: 'appliance', domain: string, entityId: string, label: string, service: string, data?: Record<string, unknown>, summary: string}
+  | {type: 'delay', seconds: number}
+
+export interface SmartScriptDraft {
+  slug?: string
+  name: string
+  description?: string
+  actions: SmartAction[]
+}
+
+export interface SmartAutomationDraft {
+  configId?: string
+  entityId?: string
+  name: string
+  description?: string
+  triggers: SmartTrigger[]
+  window: SmartConditionWindow
+  actions: SmartAction[]
+}
+
+export interface LoadedConfigResult<T> {
+  draft: T
+  unsupported: boolean
+  notes: string[]
+}
+
+const UNSAFE_ENTITY_RE = /^(?:lock|alarm_control_panel)\.|门锁|智能锁|报警|童锁|物理锁|复位|出厂/i
+
+function assertSafeEntityIds(ids: string[]) {
+  for (const id of ids) {
+    if (!id || UNSAFE_ENTITY_RE.test(id)) {
+      throw new Error('出于安全考虑，自动化和场景不支持操作门锁或安防报警实体')
+    }
+  }
+}
+
+export function defaultConditionWindow(): SmartConditionWindow {
+  return {
+    mode: 'always',
+    after: '18:00',
+    before: '23:30',
+    weekdays: []
+  }
+}
+
+function formatOffsetStr(minutes: number): string {
+  const m = Math.round(minutes)
+  if (!m) return '00:00:00'
+  const sign = m < 0 ? '-' : '+'
+  const abs = Math.abs(m)
+  const hh = String(Math.floor(abs / 60)).padStart(2, '0')
+  const mm = String(abs % 60).padStart(2, '0')
+  return `${sign}${hh}:${mm}:00`
+}
+
+function parseOffsetMinutes(raw: unknown): number {
+  if (typeof raw === 'number' && Number.isFinite(raw)) return Math.round(raw / 60)
+  if (typeof raw !== 'string') return 0
+  const m = raw.trim().match(/^([+-])?(\d{1,2}):(\d{2})(?::(\d{2}))?$/)
+  if (!m) return 0
+  const sign = m[1] === '-' ? -1 : 1
+  return sign * (Number(m[2]) * 60 + Number(m[3]))
+}
+
+function parseDurationSeconds(raw: unknown): number {
+  if (typeof raw === 'number' && Number.isFinite(raw)) return Math.max(0, Math.round(raw))
+  if (typeof raw === 'string') {
+    const m = raw.trim().match(/^(\d{1,2}):(\d{2}):(\d{2})$/)
+    if (m) return Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3])
+  }
+  if (raw && typeof raw === 'object') {
+    const obj = raw as Record<string, unknown>
+    const h = Number(obj.hours ?? 0) || 0
+    const m = Number(obj.minutes ?? 0) || 0
+    const s = Number(obj.seconds ?? 0) || 0
+    return Math.max(0, Math.round(h * 3600 + m * 60 + s))
+  }
+  return 0
+}
+
+function formatTimeHHMM(raw: unknown, fallback: string): string {
+  if (typeof raw !== 'string') return fallback
+  const m = raw.trim().match(/^(\d{1,2}):(\d{2})/)
+  if (!m) return fallback
+  return `${m[1]!.padStart(2, '0')}:${m[2]}`
+}
+
+function toHaTrigger(t: SmartTrigger): Record<string, unknown> {
+  if (t.type === 'time') {
+    const hhmm = formatTimeHHMM(t.at, '08:00')
+    return {trigger: 'time', at: `${hhmm}:00`}
+  }
+  if (t.type === 'sun') {
+    const out: Record<string, unknown> = {trigger: 'sun', event: t.event}
+    if (t.offsetMinutes) out.offset = formatOffsetStr(t.offsetMinutes)
+    return out
+  }
+  if (t.type === 'presence') {
+    const out: Record<string, unknown> = {
+      trigger: 'state',
+      entity_id: [t.entityId],
+      to: t.occupied ? 'on' : 'off'
+    }
+    if (t.forMinutes > 0) out.for = {minutes: Math.round(t.forMinutes)}
+    return out
+  }
+  if (t.type === 'numeric') {
+    const out: Record<string, unknown> = {
+      trigger: 'numeric_state',
+      entity_id: [t.entityId]
+    }
+    if (t.direction === 'above') out.above = t.value
+    else out.below = t.value
+    return out
+  }
+  const out: Record<string, unknown> = {
+    trigger: 'state',
+    entity_id: [t.entityId],
+    to: t.state
+  }
+  if (t.forMinutes > 0) out.for = {minutes: Math.round(t.forMinutes)}
+  return out
+}
+
+function toHaConditions(w: SmartConditionWindow): Record<string, unknown>[] {
+  const list: Record<string, unknown>[] = []
+  if (w.mode === 'night') {
+    list.push({
+      condition: 'or',
+      conditions: [
+        {condition: 'sun', after: 'sunset'},
+        {condition: 'sun', before: 'sunrise'}
+      ]
+    })
+  } else if (w.mode === 'custom') {
+    const cond: Record<string, unknown> = {
+      condition: 'time',
+      after: `${formatTimeHHMM(w.after, '18:00')}:00`,
+      before: `${formatTimeHHMM(w.before, '23:30')}:00`
+    }
+    if (w.weekdays.length > 0 && w.weekdays.length < 7) cond.weekday = w.weekdays
+    list.push(cond)
+    return list
+  }
+  if (w.weekdays.length > 0 && w.weekdays.length < 7) {
+    list.push({condition: 'time', weekday: w.weekdays})
+  }
+  return list
+}
+
+function toHaActions(actions: SmartAction[]): Record<string, unknown>[] {
+  const out: Record<string, unknown>[] = []
+  for (const act of actions) {
+    if (act.type === 'delay') {
+      const secs = Math.max(1, Math.round(act.seconds))
+      if (secs % 60 === 0 && secs >= 60) out.push({delay: {minutes: secs / 60}})
+      else out.push({delay: {seconds: secs}})
+      continue
+    }
+    if (act.type === 'light') {
+      assertSafeEntityIds(act.entityIds)
+      if (!act.entityIds.length) continue
+      const lightIds = act.entityIds.filter(id => id.startsWith('light.'))
+      const switchIds = act.entityIds.filter(id => id.startsWith('switch.'))
+      if (lightIds.length) {
+        const step: Record<string, unknown> = {
+          alias: `${act.state === 'on' ? '打开' : '关闭'}${act.label}`,
+          action: act.state === 'on' ? 'light.turn_on' : 'light.turn_off',
+          target: {entity_id: lightIds.length === 1 ? lightIds[0] : lightIds}
+        }
+        if (act.state === 'on' && act.brightnessPct !== undefined) {
+          step.data = {brightness_pct: Math.max(1, Math.min(100, Math.round(act.brightnessPct)))}
+        }
+        out.push(step)
+      }
+      if (switchIds.length) {
+        out.push({
+          alias: `${act.state === 'on' ? '打开' : '关闭'}${act.label}`,
+          action: act.state === 'on' ? 'switch.turn_on' : 'switch.turn_off',
+          target: {entity_id: switchIds.length === 1 ? switchIds[0] : switchIds}
+        })
+      }
+      continue
+    }
+    if (act.type === 'switch') {
+      assertSafeEntityIds(act.entityIds)
+      if (!act.entityIds.length) continue
+      out.push({
+        alias: `${act.state === 'on' ? '打开' : '关闭'}${act.label}`,
+        action: act.state === 'on' ? 'switch.turn_on' : 'switch.turn_off',
+        target: {entity_id: act.entityIds.length === 1 ? act.entityIds[0] : act.entityIds}
+      })
+      continue
+    }
+    if (act.type === 'vacuum') {
+      assertSafeEntityIds([act.entityId])
+      if (act.command === 'return') {
+        out.push({
+          alias: `结束${act.label}任务`,
+          action: 'vacuum.stop',
+          target: {entity_id: act.entityId}
+        })
+        out.push({delay: {seconds: 1}})
+        out.push({
+          alias: `${act.label}返回基站`,
+          action: 'vacuum.return_to_base',
+          target: {entity_id: act.entityId}
+        })
+      } else {
+        const svc = act.command === 'start' ? 'start' : act.command === 'pause' ? 'pause' : 'stop'
+        out.push({
+          alias: `${act.label} ${act.command === 'start' ? '开始清扫' : act.command === 'pause' ? '暂停' : '停止'}`,
+          action: `vacuum.${svc}`,
+          target: {entity_id: act.entityId}
+        })
+      }
+      continue
+    }
+    if (act.type === 'appliance') {
+      assertSafeEntityIds([act.entityId])
+      const step: Record<string, unknown> = {
+        alias: `${act.label} · ${act.summary}`,
+        action: `${act.domain}.${act.service}`,
+        target: {entity_id: act.entityId}
+      }
+      if (act.data && Object.keys(act.data).length) step.data = act.data
+      out.push(step)
+    }
+  }
+  return out
+}
+
+function asArray<T = unknown>(v: unknown): T[] {
+  if (Array.isArray(v)) return v as T[]
+  if (v !== undefined && v !== null) return [v as T]
+  return []
+}
+
+function asStringArray(v: unknown): string[] {
+  return asArray(v).filter((x): x is string => typeof x === 'string' && !!x.trim())
+}
+
+function parseHaActions(
+  rawActions: unknown,
+  entityNameLookup: (id: string) => string
+): {actions: SmartAction[], unsupported: boolean, notes: string[]} {
+  const list = asArray<Record<string, unknown>>(rawActions)
+  const actions: SmartAction[] = []
+  const notes: string[] = []
+  let unsupported = false
+
+  for (let i = 0; i < list.length; i++) {
+    const item = list[i]
+    if (!item || typeof item !== 'object') continue
+
+    if (item.delay !== undefined) {
+      const secs = parseDurationSeconds(item.delay)
+      if (secs > 0) actions.push({type: 'delay', seconds: secs})
+      continue
+    }
+
+    const actionName = String(item.action ?? item.service ?? '').trim()
+    if (!actionName.includes('.')) {
+      unsupported = true
+      notes.push('包含高级步骤（条件分支/模板等）')
+      continue
+    }
+    const [domain, service] = actionName.split('.') as [string, string]
+    const target = (item.target ?? {}) as Record<string, unknown>
+    const data = (item.data ?? item.service_data ?? {}) as Record<string, unknown>
+    const entityIds = asStringArray(target.entity_id ?? item.entity_id ?? data.entity_id)
+
+    if (!entityIds.length) {
+      unsupported = true
+      notes.push(`动作 ${actionName} 未指定实体`)
+      continue
+    }
+
+    if (domain === 'light' && (service === 'turn_on' || service === 'turn_off')) {
+      const pct = typeof data.brightness_pct === 'number' ? Math.round(data.brightness_pct) : undefined
+      const label = typeof item.alias === 'string' && item.alias.trim()
+        ? item.alias.trim().replace(/^(?:打开|关闭)/, '')
+        : entityIds.map(entityNameLookup).slice(0, 2).join('、')
+      actions.push({
+        type: 'light',
+        entityIds,
+        label,
+        state: service === 'turn_on' ? 'on' : 'off',
+        ...(pct !== undefined ? {brightnessPct: pct} : {})
+      })
+      continue
+    }
+
+    if (domain === 'switch' && (service === 'turn_on' || service === 'turn_off')) {
+      const label = typeof item.alias === 'string' && item.alias.trim()
+        ? item.alias.trim().replace(/^(?:打开|关闭)/, '')
+        : entityIds.map(entityNameLookup).slice(0, 2).join('、')
+      actions.push({
+        type: 'switch',
+        entityIds,
+        label,
+        state: service === 'turn_on' ? 'on' : 'off'
+      })
+      continue
+    }
+
+    if (domain === 'vacuum' && ['start', 'pause', 'stop', 'return_to_base'].includes(service)) {
+      // Collapse our stop + 1s delay + return_to_base pattern back into one 'return' action
+      const next1 = list[i + 1]
+      const next2 = list[i + 2]
+      const next2Act = next2 ? String(next2.action ?? next2.service ?? '') : ''
+      if (service === 'stop' && next1?.delay !== undefined && next2Act === 'vacuum.return_to_base') {
+        actions.push({
+          type: 'vacuum',
+          entityId: entityIds[0]!,
+          label: entityNameLookup(entityIds[0]!),
+          command: 'return'
+        })
+        i += 2
+        continue
+      }
+      actions.push({
+        type: 'vacuum',
+        entityId: entityIds[0]!,
+        label: entityNameLookup(entityIds[0]!),
+        command: service === 'return_to_base' ? 'return' : (service as 'start' | 'pause' | 'stop')
+      })
+      continue
+    }
+
+    if (['climate', 'water_heater', 'fan', 'humidifier', 'cover', 'media_player', 'select', 'number'].includes(domain)) {
+      const cleanData = {...data}
+      delete cleanData.entity_id
+      const summary = service === 'turn_on' ? '开启'
+        : service === 'turn_off' ? '关闭'
+          : service === 'open_cover' ? '打开'
+            : service === 'close_cover' ? '关闭'
+              : service === 'set_temperature' && cleanData.temperature !== undefined ? `调至 ${cleanData.temperature}°C`
+                : service === 'set_humidity' && cleanData.humidity !== undefined ? `湿度 ${cleanData.humidity}%`
+                  : service === 'set_preset_mode' && cleanData.preset_mode ? `模式 ${cleanData.preset_mode}`
+                    : service === 'set_hvac_mode' && cleanData.hvac_mode ? `模式 ${cleanData.hvac_mode}`
+                      : service === 'select_option' && cleanData.option ? `${cleanData.option}`
+                        : service
+      actions.push({
+        type: 'appliance',
+        domain,
+        entityId: entityIds[0]!,
+        label: entityNameLookup(entityIds[0]!),
+        service,
+        ...(Object.keys(cleanData).length ? {data: cleanData} : {}),
+        summary
+      })
+      continue
+    }
+
+    unsupported = true
+    notes.push(`含暂不支持可视化编辑的动作：${actionName}`)
+  }
+
+  return {actions, unsupported, notes}
+}
+
+function parseHaTriggers(
+  rawTriggers: unknown,
+  entityNameLookup: (id: string) => string
+): {triggers: SmartTrigger[], unsupported: boolean, notes: string[]} {
+  const list = asArray<Record<string, unknown>>(rawTriggers)
+  const triggers: SmartTrigger[] = []
+  const notes: string[] = []
+  let unsupported = false
+
+  for (const item of list) {
+    if (!item || typeof item !== 'object') continue
+    const kind = String(item.trigger ?? item.platform ?? '').trim()
+    if (kind === 'time' && typeof item.at === 'string') {
+      triggers.push({type: 'time', at: formatTimeHHMM(item.at, '08:00')})
+      continue
+    }
+    if (kind === 'sun' && (item.event === 'sunrise' || item.event === 'sunset')) {
+      triggers.push({type: 'sun', event: item.event, offsetMinutes: parseOffsetMinutes(item.offset)})
+      continue
+    }
+    if (kind === 'state') {
+      const eids = asStringArray(item.entity_id)
+      const toVal = typeof item.to === 'string' ? item.to : ''
+      if (eids.length && (toVal === 'on' || toVal === 'off')) {
+        const eid = eids[0]!
+        const forMins = Math.round(parseDurationSeconds(item.for) / 60)
+        if (eid.startsWith('binary_sensor.')) {
+          triggers.push({type: 'presence', entityId: eid, label: entityNameLookup(eid), occupied: toVal === 'on', forMinutes: forMins})
+        } else {
+          triggers.push({type: 'device_state', entityId: eid, label: entityNameLookup(eid), state: toVal, forMinutes: forMins})
+        }
+        continue
+      }
+    }
+    if (kind === 'numeric_state') {
+      const eids = asStringArray(item.entity_id)
+      const above = typeof item.above === 'number' ? item.above : typeof item.above === 'string' ? Number(item.above) : NaN
+      const below = typeof item.below === 'number' ? item.below : typeof item.below === 'string' ? Number(item.below) : NaN
+      if (eids.length && (Number.isFinite(above) || Number.isFinite(below))) {
+        triggers.push({
+          type: 'numeric',
+          entityId: eids[0]!,
+          label: entityNameLookup(eids[0]!),
+          direction: Number.isFinite(above) ? 'above' : 'below',
+          value: Number.isFinite(above) ? above : below
+        })
+        continue
+      }
+    }
+    unsupported = true
+    notes.push(`含高级触发方式（${kind || '未知'}）`)
+  }
+
+  return {triggers, unsupported, notes}
+}
+
+function parseHaConditions(rawConditions: unknown): {window: SmartConditionWindow, unsupported: boolean, notes: string[]} {
+  const list = asArray<Record<string, unknown>>(rawConditions)
+  const window = defaultConditionWindow()
+  const notes: string[] = []
+  let unsupported = false
+
+  for (const item of list) {
+    if (!item || typeof item !== 'object') continue
+    const kind = String(item.condition ?? '').trim()
+    if (kind === 'or') {
+      const sub = asArray<Record<string, unknown>>(item.conditions)
+      const isNight = sub.length === 2 &&
+        sub.some(s => s.condition === 'sun' && s.after === 'sunset') &&
+        sub.some(s => s.condition === 'sun' && s.before === 'sunrise')
+      if (isNight) {
+        window.mode = 'night'
+        continue
+      }
+    }
+    if (kind === 'time') {
+      if (typeof item.after === 'string' || typeof item.before === 'string') {
+        window.mode = 'custom'
+        window.after = formatTimeHHMM(item.after, '18:00')
+        window.before = formatTimeHHMM(item.before, '23:30')
+      }
+      const wds = asStringArray(item.weekday).filter((w): w is WeekdayKey =>
+        ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'].includes(w)
+      )
+      if (wds.length) window.weekdays = wds
+      continue
+    }
+    unsupported = true
+    notes.push(`含高级生效条件（${kind || '未知'}）`)
+  }
+
+  return {window, unsupported, notes}
+}
+
+export async function toggleHaAutomation(entityId: string, enabled: boolean): Promise<void> {
+  await haCallHaService('automation', enabled ? 'turn_on' : 'turn_off', {}, {entity_id: entityId})
+}
+
+export async function triggerHaAutomation(entityId: string): Promise<void> {
+  await haCallHaService('automation', 'trigger', {skip_condition: true}, {entity_id: entityId})
+}
+
+export async function runHaScript(entityId: string): Promise<void> {
+  await haCallHaService('script', 'turn_on', {}, {entity_id: entityId})
+}
+
+export async function loadHaAutomation(
+  entityId: string,
+  configId: string,
+  fallbackName: string,
+  entityNameLookup: (id: string) => string
+): Promise<LoadedConfigResult<SmartAutomationDraft>> {
+  let raw: Record<string, unknown> | null = null
+  try {
+    const res = await haSendWsMessage<{config?: Record<string, unknown>}>({
+      type: 'automation/config',
+      entity_id: entityId
+    })
+    if (res?.config) raw = res.config
+  } catch {
+    // fallback to REST endpoint
+  }
+  if (!raw && configId) {
+    raw = await haRequestConfig<Record<string, unknown>>(`/api/config/automation/config/${encodeURIComponent(configId)}`)
+  }
+  if (!raw) {
+    throw new Error('无法读取该自动化配置（可能为 YAML 手写规则，仅支持在 HA 中编辑）')
+  }
+
+  const trig = parseHaTriggers(raw.triggers ?? raw.trigger, entityNameLookup)
+  const cond = parseHaConditions(raw.conditions ?? raw.condition)
+  const act = parseHaActions(raw.actions ?? raw.action, entityNameLookup)
+  return {
+    draft: {
+      configId: String(raw.id ?? configId),
+      entityId,
+      name: typeof raw.alias === 'string' && raw.alias.trim() ? raw.alias.trim() : fallbackName,
+      description: typeof raw.description === 'string' ? raw.description : '',
+      triggers: trig.triggers,
+      window: cond.window,
+      actions: act.actions
+    },
+    unsupported: trig.unsupported || cond.unsupported || act.unsupported,
+    notes: [...trig.notes, ...cond.notes, ...act.notes]
+  }
+}
+
+export async function saveHaAutomation(draft: SmartAutomationDraft): Promise<string> {
+  const name = draft.name.trim()
+  if (!name) throw new Error('请填写自动化名称')
+  if (!draft.triggers.length) throw new Error('请至少添加 1 个触发条件')
+  if (!draft.actions.length) throw new Error('请至少添加 1 个执行动作')
+
+  const id = draft.configId?.trim() || `qg_${Date.now().toString(36)}`
+  const payload = {
+    id,
+    alias: name,
+    description: draft.description?.trim() ?? '',
+    triggers: draft.triggers.map(toHaTrigger),
+    conditions: toHaConditions(draft.window),
+    actions: toHaActions(draft.actions),
+    mode: 'single'
+  }
+  await haRequestConfig(`/api/config/automation/config/${encodeURIComponent(id)}`, {
+    method: 'POST',
+    body: JSON.stringify(payload)
+  })
+  return id
+}
+
+export async function deleteHaAutomation(configId: string): Promise<void> {
+  if (!configId) throw new Error('该自动化无法从网页删除，请前往 HA 管理')
+  await haRequestConfig(`/api/config/automation/config/${encodeURIComponent(configId)}`, {
+    method: 'DELETE'
+  })
+}
+
+export async function loadHaScript(
+  slug: string,
+  fallbackName: string,
+  entityNameLookup: (id: string) => string
+): Promise<LoadedConfigResult<SmartScriptDraft>> {
+  const raw = await haRequestConfig<Record<string, unknown>>(`/api/config/script/config/${encodeURIComponent(slug)}`)
+  if (!raw) throw new Error('无法读取该场景配置')
+  const act = parseHaActions(raw.sequence, entityNameLookup)
+  return {
+    draft: {
+      slug,
+      name: typeof raw.alias === 'string' && raw.alias.trim() ? raw.alias.trim() : fallbackName,
+      description: typeof raw.description === 'string' ? raw.description : '',
+      actions: act.actions
+    },
+    unsupported: act.unsupported,
+    notes: act.notes
+  }
+}
+
+export async function saveHaScript(draft: SmartScriptDraft): Promise<string> {
+  const name = draft.name.trim()
+  if (!name) throw new Error('请填写场景名称')
+  if (!draft.actions.length) throw new Error('请至少添加 1 个执行动作')
+
+  const slug = draft.slug?.trim() || `qg_${Date.now().toString(36)}`
+  const payload = {
+    alias: name,
+    description: draft.description?.trim() ?? '',
+    sequence: toHaActions(draft.actions),
+    mode: 'single'
+  }
+  await haRequestConfig(`/api/config/script/config/${encodeURIComponent(slug)}`, {
+    method: 'POST',
+    body: JSON.stringify(payload)
+  })
+  return slug
+}
+
+export async function deleteHaScript(slug: string): Promise<void> {
+  if (!slug) throw new Error('缺少场景标识')
+  await haRequestConfig(`/api/config/script/config/${encodeURIComponent(slug)}`, {
+    method: 'DELETE'
+  })
+}
+
+export function describeTrigger(t: SmartTrigger): string {
+  if (t.type === 'time') return `每天 ${t.at}`
+  if (t.type === 'sun') {
+    const base = t.event === 'sunrise' ? '日出' : '日落'
+    if (!t.offsetMinutes) return `${base}时`
+    return t.offsetMinutes > 0 ? `${base}后 ${t.offsetMinutes} 分钟` : `${base}前 ${Math.abs(t.offsetMinutes)} 分钟`
+  }
+  if (t.type === 'presence') {
+    const st = t.occupied ? '检测到有人' : '无人'
+    return `${t.label} ${st}${t.forMinutes > 0 ? `持续 ${t.forMinutes} 分钟` : ''}`
+  }
+  if (t.type === 'numeric') {
+    const dir = t.direction === 'above' ? '高于' : '低于'
+    return `${t.label} ${dir} ${t.value}${t.unit || ''}`
+  }
+  const st = t.state === 'on' ? '开启' : '关闭'
+  return `${t.label} ${st}${t.forMinutes > 0 ? `持续 ${t.forMinutes} 分钟` : ''}`
+}
+
+export function describeAction(a: SmartAction): string {
+  if (a.type === 'delay') {
+    return a.seconds >= 60 && a.seconds % 60 === 0
+      ? `等待 ${a.seconds / 60} 分钟`
+      : `等待 ${a.seconds} 秒`
+  }
+  if (a.type === 'light') {
+    const verb = a.state === 'on' ? '打开' : '关闭'
+    const bright = a.state === 'on' && a.brightnessPct !== undefined ? `（亮度 ${a.brightnessPct}%）` : ''
+    return `${verb}${a.label}${bright}`
+  }
+  if (a.type === 'switch') {
+    return `${a.state === 'on' ? '打开' : '关闭'}${a.label}`
+  }
+  if (a.type === 'vacuum') {
+    const map = {start: '开始清扫', return: '结束并返回基站', pause: '暂停清扫', stop: '停止清扫'} as const
+    return `${a.label} · ${map[a.command]}`
+  }
+  return `${a.label} · ${a.summary}`
+}

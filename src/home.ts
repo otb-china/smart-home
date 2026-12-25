@@ -11,7 +11,7 @@ interface Device { entry_type?:string; manufacturer?:string; id:string; name:str
 interface Entity { name?:string; original_name?:string; entity_id:string; platform:string; device_id:string; area_id?:string; disabled_by?:string }
 interface Area { area_id:string; name:string }
 const brands:Record<string,string> = { xiaomi_home:'米家', haier:'海尔智家', ecovacs:'科沃斯' }
-const services = new Set(['sun','backup','google_translate','met','hassio','radio_browser','shopping_list','impc_energy'])
+const services = new Set(['sun','backup','google_translate','met','hassio','radio_browser','shopping_list','impc_energy','qweather','ha_qweather_pro','qweather_pro','tianqi','colorfulclouds','caiyun'])
 const devices = ref<Device[]>([])
 const entities = ref<Entity[]>([])
 const areas = ref<Area[]>([])
@@ -24,8 +24,42 @@ const weatherLabels:Record<string,string> = {
   'snowy-rainy':'雨夹雪', windy:'有风', 'windy-variant':'多云有风', exceptional:'异常天气'
 }
 const sunTime = new Intl.DateTimeFormat('zh-CN',{hour:'2-digit',minute:'2-digit',hour12:false})
-const weatherIds = computed(()=>entities.value.filter(e=>e.platform==='met' && !e.disabled_by &&
-  e.entity_id.startsWith('weather.')).map(e=>e.entity_id))
+const WEATHER_PLATFORM_RANK: Record<string, number> = {
+  qweather: 1,
+  ha_qweather_pro: 1,
+  qweather_pro: 1,
+  colorfulclouds: 2,
+  caiyun: 2,
+  tianqi: 3,
+  met: 9
+}
+
+const weatherIds = computed(() => {
+  const disabled = new Set(entities.value.filter(e => !!e.disabled_by && e.entity_id.startsWith('weather.')).map(e => e.entity_id))
+  const list: {id: string, rank: number}[] = []
+  const seen = new Set<string>()
+  for (const e of entities.value) {
+    if (!e.disabled_by && e.entity_id.startsWith('weather.')) {
+      seen.add(e.entity_id)
+      list.push({id: e.entity_id, rank: WEATHER_PLATFORM_RANK[e.platform] ?? 5})
+    }
+  }
+  for (const id of Object.keys(states.value)) {
+    if (id.startsWith('weather.') && !disabled.has(id) && !seen.has(id)) {
+      const rank = /qweather|hefeng/i.test(id) ? 1 : /caiyun|colorful/i.test(id) ? 2 : /tianqi/i.test(id) ? 3 : /met/i.test(id) ? 9 : 5
+      list.push({id, rank})
+    }
+  }
+  return list.sort((a, b) => a.rank - b.rank).map(x => x.id)
+})
+
+const weatherSensorIds = computed(() => {
+  const cnPlatforms = new Set(['qweather', 'ha_qweather_pro', 'qweather_pro', 'colorfulclouds', 'caiyun', 'tianqi'])
+  return entities.value
+    .filter(e => !e.disabled_by && e.entity_id.startsWith('sensor.') && cnPlatforms.has(e.platform))
+    .map(e => e.entity_id)
+    .slice(0, 24)
+})
 
 const impcEnergyIds = computed(()=>{
   const disabled = new Set(entities.value.filter(e=>!!e.disabled_by).map(e=>e.entity_id))
@@ -458,21 +492,256 @@ export const haScenes = computed<HaScene[]>(()=>{
   }
   return list.sort((a, b) => a.name.localeCompare(b.name, 'zh-Hans-CN'))
 })
-export const conditions = computed(()=>{
-  const parts:string[]=[]
-  const weather=weatherIds.value.map(id=>states.value[id]).find(w=>w && !['unknown','unavailable'].includes(w.state))
-  if(weather){
-    const {temperature,temperature_unit}=weather.attributes
-    if(weatherLabels[weather.state]) parts.push(weatherLabels[weather.state])
-    if(typeof temperature==='number' && temperature_unit) parts.push(temperature+' '+temperature_unit)
+
+export interface HaScript {
+  id: string
+  slug: string
+  name: string
+  running: boolean
+  lastTriggered?: string
+  icon?: string
+  isQiguang: boolean
+}
+
+export const haScripts = computed<HaScript[]>(() => {
+  const disabled = new Set(entities.value.filter(e => !!e.disabled_by && e.entity_id.startsWith('script.')).map(e => e.entity_id))
+  const list: HaScript[] = []
+  for (const [id, st] of Object.entries(states.value)) {
+    if (!id.startsWith('script.') || disabled.has(id) || st.state === 'unavailable') continue
+    const slug = id.slice(7)
+    const attrs = (st.attributes ?? {}) as Record<string, unknown>
+    const rawName = typeof attrs.friendly_name === 'string' ? attrs.friendly_name.trim() : ''
+    const lastTriggered = typeof attrs.last_triggered === 'string' && attrs.last_triggered ? attrs.last_triggered : undefined
+    const icon = typeof attrs.icon === 'string' ? attrs.icon : undefined
+    list.push({
+      id,
+      slug,
+      name: rawName || slug,
+      running: st.state === 'on',
+      lastTriggered,
+      icon,
+      isQiguang: slug.startsWith('qg_')
+    })
   }
-  const sun=states.value['sun.sun']
-  if(sun && ['above_horizon','below_horizon'].includes(sun.state)){
-    for(const [key,label] of [['next_rising','日出'],['next_setting','日落']] as const){
-      const date=Date.parse(sun.attributes[key])
-      if(Number.isFinite(date)) parts.push(label+' '+sunTime.format(date))
+  return list.sort((a, b) => Number(b.isQiguang) - Number(a.isQiguang) || a.name.localeCompare(b.name, 'zh-Hans-CN'))
+})
+
+export interface HaAutomation {
+  id: string
+  configId: string
+  name: string
+  enabled: boolean
+  running: boolean
+  lastTriggered?: string
+  description?: string
+  isQiguang: boolean
+}
+
+export const haAutomations = computed<HaAutomation[]>(() => {
+  const disabled = new Set(entities.value.filter(e => !!e.disabled_by && e.entity_id.startsWith('automation.')).map(e => e.entity_id))
+  const list: HaAutomation[] = []
+  for (const [id, st] of Object.entries(states.value)) {
+    if (!id.startsWith('automation.') || disabled.has(id) || st.state === 'unavailable') continue
+    const attrs = (st.attributes ?? {}) as Record<string, unknown>
+    const configId = typeof attrs.id === 'string' || typeof attrs.id === 'number' ? String(attrs.id).trim() : ''
+    const rawName = typeof attrs.friendly_name === 'string' ? attrs.friendly_name.trim() : ''
+    const lastTriggered = typeof attrs.last_triggered === 'string' && attrs.last_triggered ? attrs.last_triggered : undefined
+    const currentCount = typeof attrs.current === 'number' ? attrs.current : 0
+    const description = typeof attrs.description === 'string' && attrs.description.trim() ? attrs.description.trim() : undefined
+    list.push({
+      id,
+      configId,
+      name: rawName || id.slice(11),
+      enabled: st.state === 'on',
+      running: currentCount > 0,
+      lastTriggered,
+      description,
+      isQiguang: configId.startsWith('qg_')
+    })
+  }
+  return list.sort((a, b) => Number(b.isQiguang) - Number(a.isQiguang) || Number(b.enabled) - Number(a.enabled) || a.name.localeCompare(b.name, 'zh-Hans-CN'))
+})
+
+export interface OutdoorWeather {
+  temp: string
+  sky: string
+  sun: {kind: 'rise' | 'set', label: string, time: string}[]
+  source?: string
+  apparentTemp?: string
+  humidity?: number
+  aqi?: number
+  aqiLabel?: string
+  aqiTone?: 'good' | 'ok' | 'warn' | 'bad'
+  pm25?: number
+  precipSummary?: string
+  warning?: string
+  warningDetail?: string
+}
+
+function classifyAqi(aqi: number): {label: string, tone: 'good' | 'ok' | 'warn' | 'bad'} {
+  if (aqi <= 50) return {label: '优', tone: 'good'}
+  if (aqi <= 100) return {label: '良', tone: 'ok'}
+  if (aqi <= 150) return {label: '轻度', tone: 'warn'}
+  return {label: '较差', tone: 'bad'}
+}
+
+function translateSkyCondition(raw: string, attrs: Record<string, unknown>): string {
+  const cnAttr = typeof attrs.condition_cn === 'string' ? attrs.condition_cn.trim()
+    : typeof attrs.skycon === 'string' ? attrs.skycon.trim()
+      : typeof attrs.text === 'string' ? attrs.text.trim() : ''
+  if (cnAttr && /[\u4e00-\u9fff]/.test(cnAttr)) return cnAttr
+  if (weatherLabels[raw]) return weatherLabels[raw]!
+  if (/[\u4e00-\u9fff]/.test(raw)) return raw
+  return raw
+}
+
+export const outdoorWeather = computed<OutdoorWeather | null>(() => {
+  const weatherId = weatherIds.value.find(id => {
+    const w = states.value[id]
+    return !!w && !['unknown', 'unavailable'].includes(w.state)
+  })
+  const weather = weatherId ? states.value[weatherId] : undefined
+  const weatherPlatform = weatherId ? entities.value.find(e => e.entity_id === weatherId)?.platform : undefined
+  const source = weatherPlatform === 'qweather_pro' || weatherPlatform === 'ha_qweather_pro' || weatherPlatform === 'qweather' || (weatherId && /qweather|hefeng/i.test(weatherId))
+    ? '和风天气'
+    : weatherPlatform === 'colorfulclouds' || weatherPlatform === 'caiyun' || (weatherId && /caiyun|colorful/i.test(weatherId))
+      ? '彩云天气'
+      : weatherPlatform === 'tianqi' || (weatherId && /tianqi/i.test(weatherId))
+        ? '中国天气'
+        : weatherPlatform === 'met' ? 'Met.no' : undefined
+  const sun = states.value['sun.sun']
+  const sunList: {kind: 'rise' | 'set', label: string, time: string}[] = []
+  if (sun && ['above_horizon', 'below_horizon'].includes(sun.state)) {
+    for (const [key, label, kind] of [['next_rising', '日出', 'rise'], ['next_setting', '日落', 'set']] as const) {
+      const date = Date.parse(sun.attributes[key])
+      if (Number.isFinite(date)) sunList.push({kind, label, time: sunTime.format(date)})
     }
   }
+  if (!weather && !sunList.length) return null
+
+  const attrs = (weather?.attributes ?? {}) as Record<string, unknown>
+  const tempNum = toFiniteNumber(attrs.temperature)
+  const tempUnit = typeof attrs.temperature_unit === 'string' ? attrs.temperature_unit : '°C'
+  const temp = tempNum !== undefined ? `${tempNum} ${tempUnit}` : ''
+  const sky = weather ? translateSkyCondition(weather.state, attrs) : ''
+
+  let apparentNum = toFiniteNumber(attrs.apparent_temperature ?? attrs.feels_like ?? attrs.feel_temp)
+  let humidity = toFiniteNumber(attrs.humidity)
+  let aqi = toFiniteNumber(attrs.aqi)
+  let aqiLabel = typeof attrs.aqi_category === 'string' ? attrs.aqi_category.trim()
+    : typeof attrs.air_quality === 'string' ? attrs.air_quality.trim() : undefined
+  let pm25 = toFiniteNumber(attrs.pm25 ?? attrs.pm2_5)
+  let precipSummary: string | undefined
+  let warning: string | undefined
+  let warningDetail: string | undefined
+
+  // Check QWeather / ColorfulClouds / Tianqi embedded warning attributes
+  const NO_WARNING_RE = /^(?:0|none|null|off|false|ok|normal|clear|safe|no[_ -]?(?:warning|alert)s?|without[_ -]?(?:warning|alert)s?|无|暂无|无预警|暂无预警)$/i
+  const extractAlertList = (raw: unknown) => {
+    if (typeof raw === 'string') {
+      const s = raw.trim()
+      if (s && !NO_WARNING_RE.test(s)) warning = s
+      return
+    }
+    if (Array.isArray(raw) && raw.length) {
+      const first = raw[0]
+      if (typeof first === 'string' && first.trim() && !NO_WARNING_RE.test(first.trim())) {
+        warning = first.trim()
+      } else if (first && typeof first === 'object') {
+        const obj = first as Record<string, unknown>
+        const title = typeof obj.title === 'string' && obj.title.trim() ? obj.title.trim()
+          : typeof obj.headline === 'string' && obj.headline.trim() ? obj.headline.trim()
+            : typeof obj.typeName === 'string' ? `${obj.typeName}${typeof obj.level === 'string' ? obj.level : ''}预警` : ''
+        if (title && !NO_WARNING_RE.test(title)) warning = title
+        const detail = typeof obj.text === 'string' ? obj.text.trim()
+          : typeof obj.description === 'string' ? obj.description.trim() : ''
+        if (detail) warningDetail = detail
+      }
+    }
+  }
+  extractAlertList(attrs.warning ?? attrs.warnings ?? attrs.alert ?? attrs.alerts)
+
+  // Also scan companion Chinese weather sensors (e.g. QWeather Pro AQI / warning / feels_like / precip sensors)
+  for (const sid of weatherSensorIds.value) {
+    const st = states.value[sid]
+    if (!st || ['unknown', 'unavailable'].includes(st.state)) continue
+    const sAttrs = (st.attributes ?? {}) as Record<string, unknown>
+    const label = `${sid} ${String(sAttrs.friendly_name ?? '')}`
+    if (/(?:^|[_.\s])aqi(?:$|[_.\s])|air.?quality|空气质量/i.test(label)) {
+      const n = toFiniteNumber(st.state) ?? toFiniteNumber(sAttrs.aqi ?? sAttrs.aqi_value ?? sAttrs.index)
+      if (aqi === undefined && n !== undefined && n >= 0 && n <= 600) aqi = Math.round(n)
+      if (pm25 === undefined) {
+        const p = toFiniteNumber(sAttrs.pm25 ?? sAttrs.pm2_5 ?? sAttrs.pm2p5)
+        if (p !== undefined && p >= 0 && p <= 1000) pm25 = Math.round(p)
+      }
+      if (!aqiLabel) {
+        const grade = /优|良|轻度|中度|重度|严重/.test(st.state) ? st.state.trim()
+          : typeof sAttrs.category === 'string' && sAttrs.category.trim() ? sAttrs.category.trim()
+            : typeof sAttrs.level_name === 'string' && sAttrs.level_name.trim() ? sAttrs.level_name.trim() : ''
+        if (grade) aqiLabel = grade
+      }
+    } else if (pm25 === undefined && /pm2[_.]?5/i.test(label)) {
+      const n = toFiniteNumber(st.state)
+      if (n !== undefined && n >= 0 && n <= 1000) pm25 = Math.round(n)
+    } else if (apparentNum === undefined && /apparent|feels.?like|体感温度/i.test(label)) {
+      const n = toFiniteNumber(st.state)
+      if (n !== undefined) apparentNum = n
+    } else if (humidity === undefined && /humidity|实时湿度|湿度/i.test(label)) {
+      const n = toFiniteNumber(st.state)
+      if (n !== undefined && n >= 0 && n <= 100) humidity = Math.round(n)
+    } else if (!precipSummary && /minutely|precip|降水简报|分钟降水/i.test(label)) {
+      const val = st.state.trim()
+      if (val && /[\u4e00-\u9fff]/.test(val)) precipSummary = val
+    } else if (!warning && /warning|alert|预警/i.test(label)) {
+      const val = st.state.trim()
+      if (!val || NO_WARNING_RE.test(val)) continue
+      extractAlertList(sAttrs.warnings ?? sAttrs.warning ?? sAttrs.alerts ?? sAttrs.alert)
+      if (!warning) {
+        const title = typeof sAttrs.title === 'string' && sAttrs.title.trim() ? sAttrs.title.trim()
+          : typeof sAttrs.headline === 'string' && sAttrs.headline.trim() ? sAttrs.headline.trim()
+            : /^[a-z0-9_-]+$/i.test(val) ? '气象预警' : val
+        warning = title
+        const detail = typeof sAttrs.text === 'string' ? sAttrs.text.trim()
+          : typeof sAttrs.description === 'string' ? sAttrs.description.trim() : ''
+        if (detail) warningDetail = detail
+      }
+    }
+  }
+
+  const aqiMeta = aqi !== undefined
+    ? classifyAqi(aqi)
+    : aqiLabel
+      ? (/优/.test(aqiLabel) ? {label: aqiLabel, tone: 'good' as const}
+        : /良/.test(aqiLabel) ? {label: aqiLabel, tone: 'ok' as const}
+          : /轻度/.test(aqiLabel) ? {label: aqiLabel, tone: 'warn' as const}
+            : {label: aqiLabel, tone: 'bad' as const})
+      : undefined
+  if (!aqiLabel && aqiMeta) aqiLabel = aqiMeta.label
+
+  return {
+    temp,
+    sky,
+    sun: sunList,
+    source,
+    apparentTemp: apparentNum !== undefined ? `${Math.round(apparentNum)}°` : undefined,
+    humidity: humidity !== undefined ? Math.round(humidity) : undefined,
+    aqi,
+    aqiLabel,
+    aqiTone: aqiMeta?.tone,
+    pm25,
+    precipSummary,
+    warning: warning ? warning.replace(/^.*?(?:发布)?(.{2,10}预警).*$/, '$1').slice(0, 20) : undefined,
+    warningDetail: warningDetail || (warning && warning.length > 20 ? warning : undefined)
+  }
+})
+
+export const conditions = computed(()=>{
+  const w = outdoorWeather.value
+  if (!w) return []
+  const parts: string[] = []
+  if (w.sky) parts.push(w.sky)
+  if (w.temp) parts.push(w.temp)
+  for (const s of w.sun) parts.push(`${s.label} ${s.time}`)
   return parts
 })
 
@@ -1544,9 +1813,9 @@ function applyCompressedDiff(cur: HassEntity, diff: CompressedDiff): HassEntity 
 // avoiding waiting for 1,300+ diagnostic/event entities over slow remote tunnels.
 function priorityEntityIds(): string[] {
   if (!registryLoaded.value || entities.value.length <= 220) return []
-  const ids = new Set<string>(['sun.sun', 'sensor.qiguang_miot_link', ...weatherIds.value, ...impcEnergyIds.value])
+  const ids = new Set<string>(['sun.sun', 'sensor.qiguang_miot_link', ...weatherIds.value, ...weatherSensorIds.value, ...impcEnergyIds.value])
   for (const e of entities.value) {
-    if (!e.disabled_by && e.entity_id.startsWith('scene.')) ids.add(e.entity_id)
+    if (!e.disabled_by && (e.entity_id.startsWith('scene.') || e.entity_id.startsWith('script.'))) ids.add(e.entity_id)
   }
   const devMap = new Map(devices.value.map(d => [d.id, d]))
   for (const e of deviceEntities.value) {
@@ -1654,13 +1923,13 @@ function priorityEntityIds(): string[] {
   }
   let autoCount = 0
   for (const e of entities.value) {
-    if (ids.size >= 340 || autoCount >= 40) break
+    if (ids.size >= 400 || autoCount >= 60) break
     if (!e.disabled_by && e.entity_id.startsWith('automation.')) {
       ids.add(e.entity_id)
       autoCount++
     }
   }
-  return ids.size > 0 && ids.size <= 360 ? [...ids] : []
+  return ids.size > 0 && ids.size <= 420 ? [...ids] : []
 }
 
 function compactDevice(d: Device): Device {
@@ -2881,8 +3150,61 @@ export async function stopSpeakerAlarm(buttonId: string): Promise<boolean> {
 }
 
 export async function activateScene(sceneId: string): Promise<boolean> {
-  if (!sceneId.startsWith('scene.') || !states.value[sceneId] || states.value[sceneId]?.state === 'unavailable') return false
-  return invokeControl(sceneId, 'scene', 'turn_on', {}, sceneId)
+  const st = states.value[sceneId]
+  if (!st || st.state === 'unavailable') return false
+  if (sceneId.startsWith('scene.')) return invokeControl(sceneId, 'scene', 'turn_on', {}, sceneId)
+  if (sceneId.startsWith('script.')) return invokeControl(sceneId, 'script', 'turn_on', {}, sceneId)
+  return false
+}
+
+// Decoupled HA config & service bridge for Smart Automations / Scripts (two-way HA sync)
+export async function haRequestConfig<T = unknown>(path: string, init: RequestInit = {}): Promise<T> {
+  if (!auth || !hassUrl || status.value !== '已连接') {
+    throw new Error('中枢未连接，请稍后重试')
+  }
+  if (auth.expired) {
+    await auth.refreshAccessToken()
+  }
+  const token = auth.accessToken
+  if (!token) throw new Error('登录状态已过期，请重新登录')
+  const controller = new AbortController()
+  const timer = window.setTimeout(() => controller.abort(), 12000)
+  try {
+    const res = await fetch(`${hassUrl}${path}`, {
+      ...init,
+      headers: {
+        Authorization: `Bearer ${token}`,
+        ...(init.body ? {'Content-Type': 'application/json'} : {}),
+        ...(init.headers as Record<string, string> | undefined)
+      },
+      signal: controller.signal
+    })
+    if (!res.ok) {
+      const txt = await res.text().catch(() => '')
+      throw new Error(txt ? `HA 返回 ${res.status}：${txt.slice(0, 120)}` : `HA 请求失败（HTTP ${res.status}）`)
+    }
+    const text = await res.text()
+    return (text ? JSON.parse(text) : null) as T
+  } finally {
+    window.clearTimeout(timer)
+  }
+}
+
+export async function haSendWsMessage<T = unknown>(payload: Record<string, unknown>, timeoutMs = 10000): Promise<T> {
+  const c = connection
+  if (!c || status.value !== '已连接') throw new Error('中枢未连接')
+  return withTimeout(c.sendMessagePromise<T>(payload as {type: string} & Record<string, unknown>), timeoutMs, 'ha_ws_timeout')
+}
+
+export async function haCallHaService(
+  domain: string,
+  service: string,
+  data: Record<string, unknown> = {},
+  target?: {entity_id?: string | string[]}
+): Promise<void> {
+  const c = connection
+  if (!c || status.value !== '已连接') throw new Error('中枢未连接')
+  await withTimeout(callService(c, domain, service, data, target), 10000, 'ha_service_timeout')
 }
 
 export async function toggle(id:string, choice?:string) {

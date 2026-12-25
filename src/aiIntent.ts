@@ -1,4 +1,4 @@
-import {electricityAccounts, haScenes, lampDisplayName, resolveVacuumRooms, type LightItem, type VacuumItem} from './home'
+import {electricityAccounts, haScenes, haScripts, lampDisplayName, resolveVacuumRooms, type LightItem, type VacuumItem} from './home'
 import type {VoiceCard, VoiceContext} from './voice'
 import {
   sanitizeAiActions,
@@ -101,7 +101,7 @@ export function buildAiCatalog(viewCards: readonly VoiceCard[], rooms: Map<strin
     appliances: appliances.slice(0, 24),
     plugs: plugs.slice(0, 16),
     switchRooms: Array.from(switchRoomSet).slice(0, 16),
-    scenes: haScenes.value.map(s => s.name).slice(0, 20),
+    scenes: [...haScripts.value.map(s => s.name), ...haScenes.value.map(s => s.name)].slice(0, 20),
     ...(electricityAccounts.value.length ? {energyMeters: electricityAccounts.value.map(a => a.shortName).slice(0, 6)} : {})
   }
 }

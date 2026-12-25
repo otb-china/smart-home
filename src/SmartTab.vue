@@ -1,0 +1,1911 @@
+<script setup lang="ts">
+import {computed, ref} from 'vue'
+import {
+  Sparkles, Plus, Play, Pencil, Trash2, Clock, Sun, Radar,
+  Thermometer, Lightbulb, PlugZap, Bot, Layers, Timer, ExternalLink,
+  AlertTriangle, Check
+} from 'lucide-vue-next'
+import {
+  home, haScenes, haScripts, haAutomations, electricityAccounts,
+  activateScene, lampDisplayName, notice,
+  type cards, type LightItem, type HaAutomation
+} from './home'
+import {
+  ALL_WEEKDAYS, defaultConditionWindow,
+  toggleHaAutomation, triggerHaAutomation, runHaScript,
+  loadHaAutomation, saveHaAutomation, deleteHaAutomation,
+  loadHaScript, saveHaScript, deleteHaScript,
+  describeTrigger, describeAction,
+  type SmartTrigger, type SmartAction, type SmartConditionWindow, type WeekdayKey
+} from './automationApi'
+import {vSheetDismiss} from './sheetDismiss'
+
+type ViewCard = (typeof cards.value)[number] & {roomKey: string}
+
+const props = defineProps<{
+  cards: readonly ViewCard[]
+  rooms: Map<string, string>
+  online: boolean
+}>()
+
+// ── Live Lists ──
+const runningId = ref('')
+let runPulseTimer: number | undefined
+const togglingAuto = ref(new Set<string>())
+
+interface SceneTile {
+  id: string
+  kind: 'script' | 'scene'
+  slug?: string
+  name: string
+  running: boolean
+  lastTriggered?: string
+  editable: boolean
+}
+
+const sceneTiles = computed<SceneTile[]>(() => {
+  const scripts: SceneTile[] = haScripts.value.map(s => ({
+    id: s.id,
+    kind: 'script',
+    slug: s.slug,
+    name: s.name,
+    running: s.running || runningId.value === s.id,
+    lastTriggered: s.lastTriggered,
+    editable: true
+  }))
+  const scenes: SceneTile[] = haScenes.value.map(s => ({
+    id: s.id,
+    kind: 'scene',
+    name: s.name,
+    running: runningId.value === s.id,
+    editable: false
+  }))
+  return [...scripts, ...scenes]
+})
+
+function fmtRelativeTime(iso?: string): string {
+  if (!iso) return '尚未触发'
+  const ts = Date.parse(iso)
+  if (!Number.isFinite(ts)) return '尚未触发'
+  const diffMin = Math.floor((Date.now() - ts) / 60000)
+  if (diffMin < 1) return '刚刚执行'
+  if (diffMin < 60) return `${diffMin} 分钟前`
+  const d = new Date(ts)
+  const now = new Date()
+  const hhmm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+  if (d.toDateString() === now.toDateString()) return `今天 ${hhmm}`
+  const yest = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1)
+  if (d.toDateString() === yest.toDateString()) return `昨天 ${hhmm}`
+  return `${d.getMonth() + 1}/${d.getDate()} ${hhmm}`
+}
+
+async function runSceneTile(tile: SceneTile) {
+  if (!props.online || runningId.value) return
+  runningId.value = tile.id
+  window.clearTimeout(runPulseTimer)
+  try {
+    if (tile.kind === 'script') await runHaScript(tile.id)
+    else await activateScene(tile.id)
+  } catch (err) {
+    notice.value = err instanceof Error ? err.message : '执行失败，请检查中枢连接'
+  } finally {
+    runPulseTimer = window.setTimeout(() => {
+      if (runningId.value === tile.id) runningId.value = ''
+    }, 850)
+  }
+}
+
+async function onToggleAutomation(auto: HaAutomation, enabled: boolean) {
+  if (!props.online || togglingAuto.value.has(auto.id)) return
+  const next = new Set(togglingAuto.value)
+  next.add(auto.id)
+  togglingAuto.value = next
+  try {
+    await toggleHaAutomation(auto.id, enabled)
+  } catch (err) {
+    notice.value = err instanceof Error ? err.message : '切换失败，请检查连接'
+  } finally {
+    const after = new Set(togglingAuto.value)
+    after.delete(auto.id)
+    togglingAuto.value = after
+  }
+}
+
+// ── Entity Catalogs (strictly safe: zero locks/alarms) ──
+const safeCards = computed(() =>
+  props.cards.filter(c => !c.isLock && !/门锁|智能锁|报警/.test(c.name))
+)
+
+const entityNameMap = computed(() => {
+  const map = new Map<string, string>()
+  for (const c of safeCards.value) {
+    for (const item of c.items) {
+      if (item.light) map.set(item.id, lampDisplayName(c, item as LightItem))
+      else map.set(item.id, `${c.room} ${c.name}`.trim())
+    }
+  }
+  for (const acc of electricityAccounts.value) {
+    const balId = acc.entityIds.find(id => id.endsWith('_balance'))
+    if (balId) map.set(balId, `${acc.shortName}电费余额`)
+  }
+  return map
+})
+
+function lookupEntityName(id: string): string {
+  return entityNameMap.value.get(id) ?? id.split('.').slice(1).join('.')
+}
+
+interface LightTargetOption {
+  key: string
+  label: string
+  entityIds: string[]
+  dimmable: boolean
+}
+
+const lightTargetOptions = computed<LightTargetOption[]>(() => {
+  const allIds: string[] = []
+  let anyDim = false
+  const byRoom = new Map<string, {label: string, ids: string[], dimmable: boolean}>()
+  const singles: LightTargetOption[] = []
+
+  for (const c of safeCards.value) {
+    if (!c.hasLamp) continue
+    const lamps = c.items.filter((i): i is LightItem => !!i.light)
+    if (!lamps.length) continue
+    const roomLabel = (props.rooms.get(c.roomKey) || c.room).replace(/^\S+\s+/, '') || c.room
+    let rg = byRoom.get(c.roomKey)
+    if (!rg) {
+      rg = {label: `${roomLabel}全部灯光`, ids: [], dimmable: false}
+      byRoom.set(c.roomKey, rg)
+    }
+    for (const l of lamps) {
+      allIds.push(l.id)
+      rg.ids.push(l.id)
+      if (l.light.dimmable) { anyDim = true; rg.dimmable = true }
+      singles.push({
+        key: `one:${l.id}`,
+        label: lampDisplayName(c, l),
+        entityIds: [l.id],
+        dimmable: l.light.dimmable
+      })
+    }
+  }
+
+  const out: LightTargetOption[] = []
+  if (allIds.length) out.push({key: 'all', label: '全屋灯光', entityIds: allIds, dimmable: anyDim})
+  for (const [k, g] of byRoom) {
+    if (g.ids.length > 1) out.push({key: `room:${k}`, label: g.label, entityIds: g.ids, dimmable: g.dimmable})
+  }
+  out.push(...singles)
+  return out
+})
+
+interface SwitchTargetOption {
+  key: string
+  label: string
+  entityIds: string[]
+}
+
+const switchTargetOptions = computed<SwitchTargetOption[]>(() => {
+  const out: SwitchTargetOption[] = []
+  const plugIds: string[] = []
+  for (const c of safeCards.value) {
+    if (c.isPlug && c.plug) {
+      plugIds.push(c.plug.id)
+      out.push({key: c.plug.id, label: `${c.room} · ${c.name}`, entityIds: [c.plug.id]})
+    }
+    for (const r of c.rockers) {
+      if (r.toggle && r.rocker?.mode !== '无线开关') {
+        const title = r.rocker?.title || r.rocker?.label || r.name
+        out.push({key: r.id, label: `${c.room} · ${title}`, entityIds: [r.id]})
+      }
+    }
+  }
+  if (plugIds.length > 1) {
+    out.unshift({key: 'all_plugs', label: '全部智能插座', entityIds: plugIds})
+  }
+  return out
+})
+
+const vacuumOptions = computed(() =>
+  safeCards.value
+    .filter(c => c.isVacuum)
+    .flatMap(c => {
+      const v = c.items.find(i => !!i.vacuum)
+      return v ? [{id: v.id, label: c.name}] : []
+    })
+)
+
+interface ApplianceActionOption {
+  key: string
+  label: string
+  domain: string
+  entityId: string
+  actions: {service: string, data?: Record<string, unknown>, summary: string}[]
+}
+
+const applianceOptions = computed<ApplianceActionOption[]>(() => {
+  const out: ApplianceActionOption[] = []
+  for (const c of safeCards.value) {
+    if (c.isLamp || c.isPlug || c.isVacuum || c.rockers.length || c.isWirelessSwitch || c.presence) continue
+    const label = `${c.room} · ${c.name}`
+    const cli = c.items.find(i => !!i.climate)
+    if (cli?.climate) {
+      const acts: ApplianceActionOption['actions'] = [
+        {service: 'turn_off', summary: '关闭'}
+      ]
+      for (const p of cli.climate.presetModes.slice(0, 6)) {
+        acts.unshift({service: 'set_preset_mode', data: {preset_mode: p}, summary: p})
+      }
+      if (!cli.climate.presetModes.length) {
+        if (cli.climate.canTurnOn) acts.unshift({service: 'turn_on', summary: '开启'})
+        for (const m of cli.climate.hvacModes.filter(x => x !== 'off').slice(0, 4)) {
+          const zh: Record<string, string> = {heat: '暖风/制热', cool: '制冷', fan_only: '换气/送风', dry: '除湿', auto: '自动'}
+          acts.push({service: 'set_hvac_mode', data: {hvac_mode: m}, summary: zh[m] || m})
+        }
+      }
+      out.push({key: cli.id, label, domain: 'climate', entityId: cli.id, actions: acts})
+      continue
+    }
+    const hum = c.items.find(i => !!i.humidifier)
+    if (hum?.humidifier) {
+      out.push({
+        key: hum.id, label, domain: 'humidifier', entityId: hum.id,
+        actions: [
+          {service: 'turn_on', summary: '开启'},
+          {service: 'turn_off', summary: '关闭'},
+          {service: 'set_humidity', data: {humidity: 50}, summary: '目标湿度 50%'},
+          {service: 'set_humidity', data: {humidity: 55}, summary: '目标湿度 55%'}
+        ]
+      })
+      continue
+    }
+    const fan = c.items.find(i => !!i.fan)
+    if (fan?.fan) {
+      const acts: ApplianceActionOption['actions'] = [
+        {service: 'turn_on', summary: '开启'},
+        {service: 'turn_off', summary: '关闭'}
+      ]
+      for (const p of fan.fan.presetModes.slice(0, 4)) {
+        acts.push({service: 'set_preset_mode', data: {preset_mode: p}, summary: p})
+      }
+      out.push({key: fan.id, label, domain: 'fan', entityId: fan.id, actions: acts})
+      continue
+    }
+    const wh = c.items.find(i => !!i.waterHeater)
+    if (wh?.waterHeater) {
+      out.push({
+        key: wh.id, label, domain: 'water_heater', entityId: wh.id,
+        actions: [
+          {service: 'turn_on', summary: '开启加热'},
+          {service: 'turn_off', summary: '关闭'},
+          {service: 'set_temperature', data: {temperature: 55}, summary: '水温 55°C'},
+          {service: 'set_temperature', data: {temperature: 65}, summary: '水温 65°C'}
+        ]
+      })
+      continue
+    }
+    const cov = c.items.find(i => !!i.cover)
+    if (cov?.cover) {
+      out.push({
+        key: cov.id, label, domain: 'cover', entityId: cov.id,
+        actions: [
+          {service: 'open_cover', summary: '打开'},
+          {service: 'close_cover', summary: '关闭'},
+          {service: 'stop_cover', summary: '停止'}
+        ]
+      })
+      continue
+    }
+    const mp = c.items.find(i => !!i.media)
+    if (mp?.media) {
+      out.push({
+        key: mp.id, label, domain: 'media_player', entityId: mp.id,
+        actions: [
+          {service: 'turn_on', summary: '开启'},
+          {service: 'turn_off', summary: '关闭'},
+          {service: 'media_pause', summary: '暂停播放'}
+        ]
+      })
+      continue
+    }
+    const sw = c.items.find(i => i.id.startsWith('switch.') && i.toggle && (i.priority ?? 0) >= 5)
+    if (sw) {
+      out.push({
+        key: sw.id, label, domain: 'switch', entityId: sw.id,
+        actions: [{service: 'turn_on', summary: '开启'}, {service: 'turn_off', summary: '关闭'}]
+      })
+    }
+  }
+  return out
+})
+
+const presenceSensorOptions = computed(() =>
+  safeCards.value
+    .filter(c => !!c.presence)
+    .flatMap(c => {
+      const bin = c.items.find(i => i.id.startsWith('binary_sensor.') && /有人|无人|存在|presence|occupancy/i.test(i.id + ' ' + i.name))
+        ?? c.items.find(i => i.id.startsWith('binary_sensor.'))
+      return bin ? [{id: bin.id, label: `${c.room}人在传感器`}] : []
+    })
+)
+
+interface NumericSensorOption {
+  id: string
+  label: string
+  unit: string
+  defaultDir: 'above' | 'below'
+  defaultVal: number
+}
+
+const numericSensorOptions = computed<NumericSensorOption[]>(() => {
+  const out: NumericSensorOption[] = []
+  for (const acc of electricityAccounts.value) {
+    const balId = acc.entityIds.find(id => id.endsWith('_balance'))
+    if (balId) {
+      out.push({id: balId, label: `${acc.shortName}电费余额`, unit: '元', defaultDir: 'below', defaultVal: 30})
+    }
+  }
+  for (const c of safeCards.value) {
+    if (c.isLamp || c.isPlug || c.isVacuum || c.rockers.length) continue
+    for (const item of c.items) {
+      if (!item.id.startsWith('sensor.')) continue
+      if (item.deviceClass === 'humidity' || /湿度/.test(item.name)) {
+        if (/目标|设定/.test(item.name)) continue
+        out.push({id: item.id, label: `${c.room}湿度`, unit: '%', defaultDir: 'below', defaultVal: 35})
+        break
+      }
+    }
+    for (const item of c.items) {
+      if (!item.id.startsWith('sensor.')) continue
+      if (item.deviceClass === 'temperature' && !/目标|设定|冷藏|冷冻|水温|室外/.test(item.name)) {
+        out.push({id: item.id, label: `${c.room}温度`, unit: '°C', defaultDir: 'above', defaultVal: 26})
+        break
+      }
+    }
+  }
+  return out
+})
+
+const stateDeviceOptions = computed(() => {
+  const out: {id: string, label: string}[] = []
+  for (const l of lightTargetOptions.value) {
+    if (l.entityIds.length === 1) out.push({id: l.entityIds[0]!, label: l.label})
+  }
+  for (const s of switchTargetOptions.value) {
+    if (s.entityIds.length === 1) out.push({id: s.entityIds[0]!, label: s.label})
+  }
+  return out.slice(0, 40)
+})
+
+// ── Visual Editor Sheet State ──
+const editorOpen = ref(false)
+const editorKind = ref<'script' | 'automation'>('script')
+const editorLoading = ref(false)
+const editorSaving = ref(false)
+const editorError = ref('')
+const editorUnsupported = ref(false)
+const editorNotes = ref<string[]>([])
+const confirmDelete = ref(false)
+
+const editSlug = ref<string | undefined>()
+const editConfigId = ref<string | undefined>()
+const editEntityId = ref<string | undefined>()
+const editName = ref('')
+const editTriggers = ref<SmartTrigger[]>([])
+const editWindow = ref<SmartConditionWindow>(defaultConditionWindow())
+const editActions = ref<SmartAction[]>([])
+
+// Inline Trigger Adder State
+const addingTrigger = ref(false)
+const trigTab = ref<'time' | 'sun' | 'presence' | 'numeric' | 'device'>('time')
+const trigTime = ref('22:30')
+const trigSunEvent = ref<'sunrise' | 'sunset'>('sunset')
+const trigSunOffset = ref(0)
+const trigPresenceId = ref('')
+const trigPresenceOccupied = ref(true)
+const trigPresenceFor = ref(0)
+const trigNumId = ref('')
+const trigNumDir = ref<'above' | 'below'>('below')
+const trigNumVal = ref(35)
+const trigDevId = ref('')
+const trigDevState = ref<'on' | 'off'>('on')
+const trigDevFor = ref(0)
+
+// Inline Action Adder State
+const addingAction = ref(false)
+const actTab = ref<'light' | 'switch' | 'vacuum' | 'appliance' | 'delay'>('light')
+const actLightKey = ref('')
+const actLightState = ref<'on' | 'off'>('off')
+const actLightUseBright = ref(false)
+const actLightBright = ref(60)
+const actSwitchKey = ref('')
+const actSwitchState = ref<'on' | 'off'>('off')
+const actVacuumId = ref('')
+const actVacuumCmd = ref<'start' | 'return' | 'pause' | 'stop'>('start')
+const actAppKey = ref('')
+const actAppIdx = ref(0)
+const actDelaySec = ref(60)
+
+const isEditingExisting = computed(() =>
+  editorKind.value === 'script' ? !!editSlug.value : !!editConfigId.value
+)
+
+function resetEditorState() {
+  editorError.value = ''
+  editorUnsupported.value = false
+  editorNotes.value = []
+  confirmDelete.value = false
+  addingTrigger.value = false
+  addingAction.value = false
+}
+
+function openNewScript(preset?: {name: string, actions: SmartAction[]}) {
+  resetEditorState()
+  editorKind.value = 'script'
+  editSlug.value = undefined
+  editConfigId.value = undefined
+  editEntityId.value = undefined
+  editName.value = preset?.name ?? ''
+  editTriggers.value = []
+  editWindow.value = defaultConditionWindow()
+  editActions.value = preset ? [...preset.actions] : []
+  editorOpen.value = true
+}
+
+function openNewAutomation(preset?: {name: string, triggers: SmartTrigger[], window?: SmartConditionWindow, actions: SmartAction[]}) {
+  resetEditorState()
+  editorKind.value = 'automation'
+  editSlug.value = undefined
+  editConfigId.value = undefined
+  editEntityId.value = undefined
+  editName.value = preset?.name ?? ''
+  editTriggers.value = preset ? [...preset.triggers] : []
+  editWindow.value = preset?.window ? {...preset.window} : defaultConditionWindow()
+  editActions.value = preset ? [...preset.actions] : []
+  editorOpen.value = true
+}
+
+async function openEditScript(tile: SceneTile) {
+  if (!tile.slug) return
+  resetEditorState()
+  editorKind.value = 'script'
+  editSlug.value = tile.slug
+  editEntityId.value = tile.id
+  editName.value = tile.name
+  editActions.value = []
+  editorLoading.value = true
+  editorOpen.value = true
+  try {
+    const res = await loadHaScript(tile.slug, tile.name, lookupEntityName)
+    editName.value = res.draft.name
+    editActions.value = res.draft.actions
+    editorUnsupported.value = res.unsupported
+    editorNotes.value = res.notes
+  } catch (err) {
+    editorError.value = err instanceof Error ? err.message : '读取场景配置失败'
+  } finally {
+    editorLoading.value = false
+  }
+}
+
+async function openEditAutomation(auto: HaAutomation) {
+  resetEditorState()
+  editorKind.value = 'automation'
+  editConfigId.value = auto.configId || undefined
+  editEntityId.value = auto.id
+  editName.value = auto.name
+  editTriggers.value = []
+  editWindow.value = defaultConditionWindow()
+  editActions.value = []
+  editorLoading.value = true
+  editorOpen.value = true
+  try {
+    const res = await loadHaAutomation(auto.id, auto.configId, auto.name, lookupEntityName)
+    editConfigId.value = res.draft.configId || auto.configId
+    editName.value = res.draft.name
+    editTriggers.value = res.draft.triggers
+    editWindow.value = res.draft.window
+    editActions.value = res.draft.actions
+    editorUnsupported.value = res.unsupported
+    editorNotes.value = res.notes
+  } catch (err) {
+    editorUnsupported.value = true
+    editorError.value = err instanceof Error ? err.message : '读取自动化配置失败'
+  } finally {
+    editorLoading.value = false
+  }
+}
+
+function openTriggerAdder() {
+  addingTrigger.value = true
+  addingAction.value = false
+  if (!trigPresenceId.value && presenceSensorOptions.value.length) trigPresenceId.value = presenceSensorOptions.value[0]!.id
+  if (!trigNumId.value && numericSensorOptions.value.length) {
+    const first = numericSensorOptions.value[0]!
+    trigNumId.value = first.id
+    trigNumDir.value = first.defaultDir
+    trigNumVal.value = first.defaultVal
+  }
+  if (!trigDevId.value && stateDeviceOptions.value.length) trigDevId.value = stateDeviceOptions.value[0]!.id
+}
+
+function onSelectNumericSensor() {
+  const s = numericSensorOptions.value.find(x => x.id === trigNumId.value)
+  if (!s) return
+  trigNumDir.value = s.defaultDir
+  trigNumVal.value = s.defaultVal
+}
+
+function commitTrigger() {
+  if (trigTab.value === 'time') {
+    editTriggers.value.push({type: 'time', at: trigTime.value || '22:30'})
+  } else if (trigTab.value === 'sun') {
+    editTriggers.value.push({type: 'sun', event: trigSunEvent.value, offsetMinutes: Number(trigSunOffset.value) || 0})
+  } else if (trigTab.value === 'presence') {
+    const opt = presenceSensorOptions.value.find(x => x.id === trigPresenceId.value)
+    if (!opt) return
+    editTriggers.value.push({
+      type: 'presence',
+      entityId: opt.id,
+      label: opt.label,
+      occupied: trigPresenceOccupied.value,
+      forMinutes: Math.max(0, Math.round(Number(trigPresenceFor.value) || 0))
+    })
+  } else if (trigTab.value === 'numeric') {
+    const opt = numericSensorOptions.value.find(x => x.id === trigNumId.value)
+    if (!opt || !Number.isFinite(Number(trigNumVal.value))) return
+    editTriggers.value.push({
+      type: 'numeric',
+      entityId: opt.id,
+      label: opt.label,
+      direction: trigNumDir.value,
+      value: Number(trigNumVal.value),
+      unit: opt.unit
+    })
+  } else {
+    const opt = stateDeviceOptions.value.find(x => x.id === trigDevId.value)
+    if (!opt) return
+    editTriggers.value.push({
+      type: 'device_state',
+      entityId: opt.id,
+      label: opt.label,
+      state: trigDevState.value,
+      forMinutes: Math.max(0, Math.round(Number(trigDevFor.value) || 0))
+    })
+  }
+  addingTrigger.value = false
+}
+
+function openActionAdder() {
+  addingAction.value = true
+  addingTrigger.value = false
+  if (!actLightKey.value && lightTargetOptions.value.length) actLightKey.value = lightTargetOptions.value[0]!.key
+  if (!actSwitchKey.value && switchTargetOptions.value.length) actSwitchKey.value = switchTargetOptions.value[0]!.key
+  if (!actVacuumId.value && vacuumOptions.value.length) actVacuumId.value = vacuumOptions.value[0]!.id
+  if (!actAppKey.value && applianceOptions.value.length) {
+    actAppKey.value = applianceOptions.value[0]!.key
+    actAppIdx.value = 0
+  }
+}
+
+const selectedLightOpt = computed(() => lightTargetOptions.value.find(x => x.key === actLightKey.value))
+const selectedAppOpt = computed(() => applianceOptions.value.find(x => x.key === actAppKey.value))
+
+function commitAction() {
+  if (actTab.value === 'light') {
+    const opt = selectedLightOpt.value
+    if (!opt) return
+    editActions.value.push({
+      type: 'light',
+      entityIds: opt.entityIds,
+      label: opt.label,
+      state: actLightState.value,
+      ...(actLightState.value === 'on' && opt.dimmable && actLightUseBright.value ? {brightnessPct: actLightBright.value} : {})
+    })
+  } else if (actTab.value === 'switch') {
+    const opt = switchTargetOptions.value.find(x => x.key === actSwitchKey.value)
+    if (!opt) return
+    editActions.value.push({type: 'switch', entityIds: opt.entityIds, label: opt.label, state: actSwitchState.value})
+  } else if (actTab.value === 'vacuum') {
+    const opt = vacuumOptions.value.find(x => x.id === actVacuumId.value)
+    if (!opt) return
+    editActions.value.push({type: 'vacuum', entityId: opt.id, label: opt.label, command: actVacuumCmd.value})
+  } else if (actTab.value === 'appliance') {
+    const opt = selectedAppOpt.value
+    const act = opt?.actions[actAppIdx.value]
+    if (!opt || !act) return
+    editActions.value.push({
+      type: 'appliance',
+      domain: opt.domain,
+      entityId: opt.entityId,
+      label: opt.label,
+      service: act.service,
+      data: act.data,
+      summary: act.summary
+    })
+  } else {
+    editActions.value.push({type: 'delay', seconds: Math.max(1, Number(actDelaySec.value) || 60)})
+  }
+  addingAction.value = false
+}
+
+function toggleWeekday(k: WeekdayKey) {
+  const list = editWindow.value.weekdays
+  const idx = list.indexOf(k)
+  if (idx >= 0) list.splice(idx, 1)
+  else list.push(k)
+}
+
+async function submitEditor() {
+  if (editorSaving.value || editorUnsupported.value) return
+  editorError.value = ''
+  editorSaving.value = true
+  try {
+    if (editorKind.value === 'script') {
+      await saveHaScript({
+        slug: editSlug.value,
+        name: editName.value,
+        actions: editActions.value
+      })
+    } else {
+      await saveHaAutomation({
+        configId: editConfigId.value,
+        entityId: editEntityId.value,
+        name: editName.value,
+        triggers: editTriggers.value,
+        window: editWindow.value,
+        actions: editActions.value
+      })
+    }
+    editorOpen.value = false
+  } catch (err) {
+    editorError.value = err instanceof Error ? err.message : '保存失败，请检查中枢连接'
+  } finally {
+    editorSaving.value = false
+  }
+}
+
+async function testRunInEditor() {
+  if (!editEntityId.value || editorSaving.value) return
+  try {
+    if (editorKind.value === 'script') await runHaScript(editEntityId.value)
+    else await triggerHaAutomation(editEntityId.value)
+    notice.value = '已触发执行'
+  } catch (err) {
+    editorError.value = err instanceof Error ? err.message : '试运行失败'
+  }
+}
+
+async function removeInEditor() {
+  if (!confirmDelete.value) {
+    confirmDelete.value = true
+    return
+  }
+  editorSaving.value = true
+  editorError.value = ''
+  try {
+    if (editorKind.value === 'script' && editSlug.value) {
+      await deleteHaScript(editSlug.value)
+    } else if (editorKind.value === 'automation' && editConfigId.value) {
+      await deleteHaAutomation(editConfigId.value)
+    }
+    editorOpen.value = false
+  } catch (err) {
+    editorError.value = err instanceof Error ? err.message : '删除失败，请前往 HA 管理'
+  } finally {
+    editorSaving.value = false
+    confirmDelete.value = false
+  }
+}
+
+// ── One-Tap Starter Presets built from real user devices ──
+const scenePresets = computed(() => {
+  const list: {name: string, desc: string, actions: SmartAction[]}[] = []
+  const allLights = lightTargetOptions.value.find(o => o.key === 'all')
+  if (allLights) {
+    list.push({
+      name: '晚安关灯',
+      desc: '关闭全屋灯光',
+      actions: [{type: 'light', entityIds: allLights.entityIds, label: allLights.label, state: 'off'}]
+    })
+  }
+  const vac = vacuumOptions.value[0]
+  if (allLights && vac) {
+    list.push({
+      name: '出门离家',
+      desc: `关全屋灯 · 启动${vac.label}`,
+      actions: [
+        {type: 'light', entityIds: allLights.entityIds, label: allLights.label, state: 'off'},
+        {type: 'vacuum', entityId: vac.id, label: vac.label, command: 'start'}
+      ]
+    })
+  }
+  const entryLight = lightTargetOptions.value.find(o => /玄关/.test(o.label)) ?? lightTargetOptions.value.find(o => /客厅/.test(o.label))
+  if (entryLight) {
+    list.push({
+      name: '回家亮灯',
+      desc: `打开${entryLight.label}`,
+      actions: [{type: 'light', entityIds: entryLight.entityIds, label: entryLight.label, state: 'on'}]
+    })
+  }
+  return list
+})
+
+const autoPresets = computed(() => {
+  const list: {name: string, desc: string, triggers: SmartTrigger[], window?: SmartConditionWindow, actions: SmartAction[]}[] = []
+  const entryPres = presenceSensorOptions.value.find(p => /玄关/.test(p.label)) ?? presenceSensorOptions.value[0]
+  const entryLight = lightTargetOptions.value.find(o => /玄关/.test(o.label)) ?? lightTargetOptions.value[1]
+  if (entryPres && entryLight) {
+    list.push({
+      name: '夜间玄关感应亮灯',
+      desc: `日落后 · ${entryPres.label}有人 → 开${entryLight.label}`,
+      triggers: [{type: 'presence', entityId: entryPres.id, label: entryPres.label, occupied: true, forMinutes: 0}],
+      window: {mode: 'night', after: '18:00', before: '07:00', weekdays: []},
+      actions: [{type: 'light', entityIds: entryLight.entityIds, label: entryLight.label, state: 'on'}]
+    })
+  }
+  const allLights = lightTargetOptions.value.find(o => o.key === 'all')
+  if (allLights) {
+    list.push({
+      name: '定时晚安关灯',
+      desc: '每天 23:30 → 关闭全屋灯光',
+      triggers: [{type: 'time', at: '23:30'}],
+      actions: [{type: 'light', entityIds: allLights.entityIds, label: allLights.label, state: 'off'}]
+    })
+  }
+  return list
+})
+</script>
+
+<template>
+  <div class="smart-view">
+    <!-- Section 1: One-Tap Scenes -->
+    <section class="smart-section">
+      <div class="sec-head">
+        <h2>一键场景</h2>
+        <button type="button" class="add-pill" :disabled="!online" @click="openNewScript()">
+          <Plus :size="14" :stroke-width="2.4"/>
+          <span>新建</span>
+        </button>
+      </div>
+
+      <div v-if="sceneTiles.length" class="scene-grid">
+        <div
+          v-for="tile in sceneTiles"
+          :key="tile.id"
+          class="scene-card"
+          :class="{running: tile.running}"
+          role="button"
+          tabindex="0"
+          :aria-label="'执行' + tile.name"
+          @click="runSceneTile(tile)"
+          @keydown.enter.prevent="runSceneTile(tile)"
+          @keydown.space.prevent="runSceneTile(tile)"
+        >
+          <span class="scene-ico-well" :class="{running: tile.running}" aria-hidden="true">
+            <Check v-if="tile.running" :size="16" :stroke-width="2.6"/>
+            <Play v-else :size="15" :stroke-width="2.2" fill="currentColor"/>
+          </span>
+          <button
+            v-if="tile.editable"
+            type="button"
+            class="tile-edit-btn"
+            :aria-label="'编辑' + tile.name"
+            @click.stop="openEditScript(tile)"
+          >
+            <Pencil :size="13" :stroke-width="2"/>
+          </button>
+          <div class="scene-copy">
+            <b>{{tile.name}}</b>
+            <small>{{tile.running ? '正在执行…' : (tile.lastTriggered ? fmtRelativeTime(tile.lastTriggered) : (tile.kind === 'scene' ? 'HA 场景' : '点击执行'))}}</small>
+          </div>
+        </div>
+      </div>
+
+      <div v-else class="starter-card">
+        <div class="starter-head">
+          <Sparkles :size="15" :stroke-width="2" class="starter-ico"/>
+          <span>快速创建常用场景（自动同步至 HA）</span>
+        </div>
+        <div class="starter-list">
+          <button
+            v-for="p in scenePresets"
+            :key="p.name"
+            type="button"
+            class="starter-chip"
+            :disabled="!online"
+            @click="openNewScript(p)"
+          >
+            <b>{{p.name}}</b>
+            <small>{{p.desc}}</small>
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 2: Conditional Automations -->
+    <section class="smart-section">
+      <div class="sec-head">
+        <h2>条件自动化</h2>
+        <button type="button" class="add-pill" :disabled="!online" @click="openNewAutomation()">
+          <Plus :size="14" :stroke-width="2.4"/>
+          <span>新建</span>
+        </button>
+      </div>
+
+      <div v-if="haAutomations.length" class="auto-card">
+        <div
+          v-for="auto in haAutomations"
+          :key="auto.id"
+          class="auto-row"
+          :class="{off: !auto.enabled}"
+        >
+          <button
+            type="button"
+            class="auto-main"
+            @click="openEditAutomation(auto)"
+          >
+            <span class="auto-copy">
+              <b>{{auto.name}}</b>
+              <small>{{auto.enabled ? fmtRelativeTime(auto.lastTriggered) : '已停用'}}</small>
+            </span>
+          </button>
+          <input
+            type="checkbox"
+            role="switch"
+            class="switch-input"
+            :checked="auto.enabled"
+            :disabled="!online || togglingAuto.has(auto.id)"
+            :aria-label="(auto.enabled ? '停用' : '启用') + auto.name"
+            @change="onToggleAutomation(auto, ($event.target as HTMLInputElement).checked)"
+          />
+        </div>
+      </div>
+
+      <div v-else class="starter-card">
+        <div class="starter-head">
+          <Clock :size="15" :stroke-width="2" class="starter-ico"/>
+          <span>暂无自动化，可从模板开始</span>
+        </div>
+        <div class="starter-list">
+          <button
+            v-for="p in autoPresets"
+            :key="p.name"
+            type="button"
+            class="starter-chip"
+            :disabled="!online"
+            @click="openNewAutomation(p)"
+          >
+            <b>{{p.name}}</b>
+            <small>{{p.desc}}</small>
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <div v-if="home" class="smart-foot">
+      <a :href="home + '/config/automation/dashboard'" target="_blank" rel="noopener noreferrer">
+        <span>在 Home Assistant 中管理高级规则</span>
+        <ExternalLink :size="12" :stroke-width="2"/>
+      </a>
+    </div>
+  </div>
+
+  <!-- Visual Automation / Scene Editor Bottom Sheet -->
+  <Teleport to="body">
+    <div v-if="editorOpen" class="smart-mask device-sheet-mask" @click.self="editorOpen = false">
+      <section
+        v-sheet-dismiss="() => { editorOpen = false }"
+        class="smart-sheet"
+        role="dialog"
+        aria-modal="true"
+        :aria-label="editorKind === 'script' ? '场景编辑' : '自动化编辑'"
+      >
+        <div class="sheet-sticky-top">
+          <div class="sheet-grabber" aria-hidden="true"></div>
+          <div class="sheet-head">
+            <b>
+              {{editorKind === 'script' ? (isEditingExisting ? '编辑场景' : '新建一键场景') : (isEditingExisting ? '编辑自动化' : '新建条件自动化')}}
+            </b>
+            <button
+              v-if="!editorUnsupported"
+              type="button"
+              class="save-btn"
+              :disabled="editorSaving || editorLoading || !online"
+              @click="submitEditor"
+            >
+              {{editorSaving ? '保存中…' : '保存'}}
+            </button>
+          </div>
+        </div>
+
+        <p v-if="editorLoading" class="sheet-hint">正在从 HA 读取配置…</p>
+
+        <template v-else>
+          <div v-if="editorError" class="sheet-alert warn">
+            <AlertTriangle :size="15"/>
+            <span>{{editorError}}</span>
+          </div>
+
+          <div v-if="editorUnsupported" class="sheet-alert info">
+            <AlertTriangle :size="15"/>
+            <span>
+              该规则包含 HA 高级配置{{editorNotes.length ? `（${editorNotes[0]}）` : ''}}，为避免覆盖原配置，请在 HA 后台修改，此处可试运行或删除。
+            </span>
+          </div>
+
+          <!-- Name Card -->
+          <div class="ed-card">
+            <label class="ed-label" for="smart-name-input">名称</label>
+            <input
+              id="smart-name-input"
+              v-model="editName"
+              type="text"
+              maxlength="32"
+              class="ed-input"
+              :disabled="editorUnsupported"
+              :placeholder="editorKind === 'script' ? '如：晚安关灯、出门模式' : '如：夜间玄关有人开灯'"
+            />
+          </div>
+
+          <!-- Triggers Card (Automation only) -->
+          <div v-if="editorKind === 'automation'" class="ed-card">
+            <div class="ed-head">
+              <b>当满足任一触发</b>
+              <button
+                v-if="!editorUnsupported"
+                type="button"
+                class="ed-add-btn"
+                @click="addingTrigger ? (addingTrigger = false) : openTriggerAdder()"
+              >
+                <Plus :size="13" :stroke-width="2.4"/>
+                <span>{{addingTrigger ? '收起' : '添加触发'}}</span>
+              </button>
+            </div>
+
+            <div v-if="editTriggers.length" class="rule-list">
+              <div v-for="(t, idx) in editTriggers" :key="idx" class="rule-item">
+                <span class="rule-ico">
+                  <Clock v-if="t.type === 'time'" :size="14"/>
+                  <Sun v-else-if="t.type === 'sun'" :size="14"/>
+                  <Radar v-else-if="t.type === 'presence'" :size="14"/>
+                  <Thermometer v-else-if="t.type === 'numeric'" :size="14"/>
+                  <Layers v-else :size="14"/>
+                </span>
+                <span class="rule-text">{{describeTrigger(t)}}</span>
+                <button
+                  v-if="!editorUnsupported"
+                  type="button"
+                  class="rule-del"
+                  aria-label="删除触发"
+                  @click="editTriggers.splice(idx, 1)"
+                >
+                  <Trash2 :size="14"/>
+                </button>
+              </div>
+            </div>
+            <p v-else-if="!addingTrigger" class="ed-empty">点右上角添加时间、日出日落、人在传感器或阈值触发</p>
+
+            <!-- Inline Trigger Builder -->
+            <div v-if="addingTrigger" class="inline-adder">
+              <div class="adder-tabs">
+                <button type="button" :class="{on: trigTab === 'time'}" @click="trigTab = 'time'">定时</button>
+                <button type="button" :class="{on: trigTab === 'sun'}" @click="trigTab = 'sun'">日出日落</button>
+                <button v-if="presenceSensorOptions.length" type="button" :class="{on: trigTab === 'presence'}" @click="trigTab = 'presence'">人在</button>
+                <button v-if="numericSensorOptions.length" type="button" :class="{on: trigTab === 'numeric'}" @click="trigTab = 'numeric'">数值</button>
+                <button v-if="stateDeviceOptions.length" type="button" :class="{on: trigTab === 'device'}" @click="trigTab = 'device'">设备</button>
+              </div>
+
+              <div v-if="trigTab === 'time'" class="adder-fields">
+                <label>每天时间</label>
+                <input v-model="trigTime" type="time" class="ed-select"/>
+              </div>
+
+              <div v-else-if="trigTab === 'sun'" class="adder-fields">
+                <div class="seg-pair">
+                  <button type="button" :class="{on: trigSunEvent === 'sunset'}" @click="trigSunEvent = 'sunset'">日落时</button>
+                  <button type="button" :class="{on: trigSunEvent === 'sunrise'}" @click="trigSunEvent = 'sunrise'">日出时</button>
+                </div>
+                <label>偏移（分钟，负数为提前）</label>
+                <select v-model.number="trigSunOffset" class="ed-select">
+                  <option :value="-30">提前 30 分钟</option>
+                  <option :value="-15">提前 15 分钟</option>
+                  <option :value="0">准点</option>
+                  <option :value="15">延后 15 分钟</option>
+                  <option :value="30">延后 30 分钟</option>
+                </select>
+              </div>
+
+              <div v-else-if="trigTab === 'presence'" class="adder-fields">
+                <select v-model="trigPresenceId" class="ed-select">
+                  <option v-for="p in presenceSensorOptions" :key="p.id" :value="p.id">{{p.label}}</option>
+                </select>
+                <div class="seg-pair">
+                  <button type="button" :class="{on: trigPresenceOccupied}" @click="trigPresenceOccupied = true">检测到有人</button>
+                  <button type="button" :class="{on: !trigPresenceOccupied}" @click="trigPresenceOccupied = false">变为无人</button>
+                </div>
+                <select v-model.number="trigPresenceFor" class="ed-select">
+                  <option :value="0">立即触发</option>
+                  <option :value="2">持续 2 分钟</option>
+                  <option :value="5">持续 5 分钟</option>
+                  <option :value="15">持续 15 分钟</option>
+                  <option :value="30">持续 30 分钟</option>
+                </select>
+              </div>
+
+              <div v-else-if="trigTab === 'numeric'" class="adder-fields">
+                <select v-model="trigNumId" class="ed-select" @change="onSelectNumericSensor">
+                  <option v-for="n in numericSensorOptions" :key="n.id" :value="n.id">{{n.label}}</option>
+                </select>
+                <div class="inline-row">
+                  <select v-model="trigNumDir" class="ed-select">
+                    <option value="below">低于</option>
+                    <option value="above">高于</option>
+                  </select>
+                  <input v-model.number="trigNumVal" type="number" step="any" class="ed-select"/>
+                </div>
+              </div>
+
+              <div v-else class="adder-fields">
+                <select v-model="trigDevId" class="ed-select">
+                  <option v-for="d in stateDeviceOptions" :key="d.id" :value="d.id">{{d.label}}</option>
+                </select>
+                <div class="seg-pair">
+                  <button type="button" :class="{on: trigDevState === 'on'}" @click="trigDevState = 'on'">变为开启</button>
+                  <button type="button" :class="{on: trigDevState === 'off'}" @click="trigDevState = 'off'">变为关闭</button>
+                </div>
+                <select v-model.number="trigDevFor" class="ed-select">
+                  <option :value="0">立即触发</option>
+                  <option :value="5">持续 5 分钟</option>
+                  <option :value="15">持续 15 分钟</option>
+                  <option :value="30">持续 30 分钟</option>
+                </select>
+              </div>
+
+              <button type="button" class="adder-commit" @click="commitTrigger">确认添加触发</button>
+            </div>
+          </div>
+
+          <!-- Effective Time Window (Automation only) -->
+          <div v-if="editorKind === 'automation' && !editorUnsupported" class="ed-card">
+            <div class="ed-head">
+              <b>生效时段</b>
+              <small>{{editWindow.mode === 'always' ? '全天' : editWindow.mode === 'night' ? '日落至日出' : `${editWindow.after}–${editWindow.before}`}}</small>
+            </div>
+            <div class="seg-triple">
+              <button type="button" :class="{on: editWindow.mode === 'always'}" @click="editWindow.mode = 'always'">全天</button>
+              <button type="button" :class="{on: editWindow.mode === 'night'}" @click="editWindow.mode = 'night'">仅夜间</button>
+              <button type="button" :class="{on: editWindow.mode === 'custom'}" @click="editWindow.mode = 'custom'">自定义</button>
+            </div>
+            <div v-if="editWindow.mode === 'custom'" class="inline-row">
+              <input v-model="editWindow.after" type="time" class="ed-select" aria-label="开始时间"/>
+              <span class="time-sep">至</span>
+              <input v-model="editWindow.before" type="time" class="ed-select" aria-label="结束时间"/>
+            </div>
+            <div class="weekday-row">
+              <button
+                v-for="w in ALL_WEEKDAYS"
+                :key="w.key"
+                type="button"
+                class="wd-chip"
+                :class="{on: editWindow.weekdays.includes(w.key)}"
+                @click="toggleWeekday(w.key)"
+              >{{w.label.slice(1)}}</button>
+            </div>
+          </div>
+
+          <!-- Actions Card (Both Scene & Automation) -->
+          <div class="ed-card">
+            <div class="ed-head">
+              <b>执行动作</b>
+              <button
+                v-if="!editorUnsupported"
+                type="button"
+                class="ed-add-btn"
+                @click="addingAction ? (addingAction = false) : openActionAdder()"
+              >
+                <Plus :size="13" :stroke-width="2.4"/>
+                <span>{{addingAction ? '收起' : '添加动作'}}</span>
+              </button>
+            </div>
+
+            <div v-if="editActions.length" class="rule-list">
+              <div v-for="(a, idx) in editActions" :key="idx" class="rule-item">
+                <span class="rule-ico">
+                  <Lightbulb v-if="a.type === 'light'" :size="14"/>
+                  <PlugZap v-else-if="a.type === 'switch'" :size="14"/>
+                  <Bot v-else-if="a.type === 'vacuum'" :size="14"/>
+                  <Timer v-else-if="a.type === 'delay'" :size="14"/>
+                  <Layers v-else :size="14"/>
+                </span>
+                <span class="rule-text">{{describeAction(a)}}</span>
+                <button
+                  v-if="!editorUnsupported"
+                  type="button"
+                  class="rule-del"
+                  aria-label="删除动作"
+                  @click="editActions.splice(idx, 1)"
+                >
+                  <Trash2 :size="14"/>
+                </button>
+              </div>
+            </div>
+            <p v-else-if="!addingAction" class="ed-empty">点右上角添加灯光、开关插座、扫地机、家电或延时动作</p>
+
+            <!-- Inline Action Builder -->
+            <div v-if="addingAction" class="inline-adder">
+              <div class="adder-tabs">
+                <button v-if="lightTargetOptions.length" type="button" :class="{on: actTab === 'light'}" @click="actTab = 'light'">灯光</button>
+                <button v-if="switchTargetOptions.length" type="button" :class="{on: actTab === 'switch'}" @click="actTab = 'switch'">开关插座</button>
+                <button v-if="vacuumOptions.length" type="button" :class="{on: actTab === 'vacuum'}" @click="actTab = 'vacuum'">扫地机</button>
+                <button v-if="applianceOptions.length" type="button" :class="{on: actTab === 'appliance'}" @click="actTab = 'appliance'">家电</button>
+                <button type="button" :class="{on: actTab === 'delay'}" @click="actTab = 'delay'">延时</button>
+              </div>
+
+              <div v-if="actTab === 'light'" class="adder-fields">
+                <select v-model="actLightKey" class="ed-select">
+                  <option v-for="o in lightTargetOptions" :key="o.key" :value="o.key">{{o.label}}</option>
+                </select>
+                <div class="seg-pair">
+                  <button type="button" :class="{on: actLightState === 'on'}" @click="actLightState = 'on'">打开</button>
+                  <button type="button" :class="{on: actLightState === 'off'}" @click="actLightState = 'off'">关闭</button>
+                </div>
+                <label v-if="actLightState === 'on' && selectedLightOpt?.dimmable" class="bright-check">
+                  <input v-model="actLightUseBright" type="checkbox"/>
+                  <span>同时设定亮度：{{actLightBright}}%</span>
+                </label>
+                <input
+                  v-if="actLightState === 'on' && selectedLightOpt?.dimmable && actLightUseBright"
+                  v-model.number="actLightBright"
+                  type="range"
+                  min="5"
+                  max="100"
+                  step="5"
+                  class="bright-range"
+                />
+              </div>
+
+              <div v-else-if="actTab === 'switch'" class="adder-fields">
+                <select v-model="actSwitchKey" class="ed-select">
+                  <option v-for="o in switchTargetOptions" :key="o.key" :value="o.key">{{o.label}}</option>
+                </select>
+                <div class="seg-pair">
+                  <button type="button" :class="{on: actSwitchState === 'on'}" @click="actSwitchState = 'on'">开启</button>
+                  <button type="button" :class="{on: actSwitchState === 'off'}" @click="actSwitchState = 'off'">关闭</button>
+                </div>
+              </div>
+
+              <div v-else-if="actTab === 'vacuum'" class="adder-fields">
+                <select v-model="actVacuumId" class="ed-select">
+                  <option v-for="v in vacuumOptions" :key="v.id" :value="v.id">{{v.label}}</option>
+                </select>
+                <select v-model="actVacuumCmd" class="ed-select">
+                  <option value="start">开始全屋清扫</option>
+                  <option value="return">结束并返回基站</option>
+                  <option value="pause">暂停清扫</option>
+                  <option value="stop">停止清扫</option>
+                </select>
+              </div>
+
+              <div v-else-if="actTab === 'appliance'" class="adder-fields">
+                <select v-model="actAppKey" class="ed-select" @change="actAppIdx = 0">
+                  <option v-for="a in applianceOptions" :key="a.key" :value="a.key">{{a.label}}</option>
+                </select>
+                <select v-if="selectedAppOpt" v-model.number="actAppIdx" class="ed-select">
+                  <option v-for="(act, idx) in selectedAppOpt.actions" :key="idx" :value="idx">{{act.summary}}</option>
+                </select>
+              </div>
+
+              <div v-else class="adder-fields">
+                <select v-model.number="actDelaySec" class="ed-select">
+                  <option :value="5">等待 5 秒</option>
+                  <option :value="30">等待 30 秒</option>
+                  <option :value="60">等待 1 分钟</option>
+                  <option :value="300">等待 5 分钟</option>
+                  <option :value="900">等待 15 分钟</option>
+                  <option :value="1800">等待 30 分钟</option>
+                </select>
+              </div>
+
+              <button type="button" class="adder-commit" @click="commitAction">确认添加动作</button>
+            </div>
+          </div>
+
+          <!-- Existing Item Footer Actions -->
+          <div v-if="isEditingExisting" class="ed-footer-actions">
+            <button
+              v-if="editEntityId"
+              type="button"
+              class="ed-foot-btn"
+              :disabled="!online || editorSaving"
+              @click="testRunInEditor"
+            >
+              <Play :size="14" :stroke-width="2.2"/>
+              <span>立即试运行</span>
+            </button>
+            <button
+              type="button"
+              class="ed-foot-btn danger"
+              :disabled="!online || editorSaving"
+              @click="removeInEditor"
+            >
+              <Trash2 :size="14" :stroke-width="2.1"/>
+              <span>{{confirmDelete ? '再点一次确认删除' : '删除'}}</span>
+            </button>
+          </div>
+        </template>
+      </section>
+    </div>
+  </Teleport>
+</template>
+
+<style scoped>
+.smart-view {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding-top: 2px;
+}
+
+.smart-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.sec-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 4px;
+}
+
+.sec-head h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  color: var(--ink-primary);
+}
+
+.add-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 29px;
+  padding: 0 11px;
+  border-radius: 999px;
+  background: #ffffff;
+  color: var(--teal-700);
+  font-size: 12.5px;
+  font-weight: 600;
+  box-shadow: var(--card-ring), var(--shadow-xs);
+}
+
+.scene-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.scene-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  min-height: 98px;
+  padding: 13px 14px;
+  border-radius: 20px;
+  background: #ffffff;
+  box-shadow: var(--card-ring), var(--shadow-sm);
+  cursor: pointer;
+  transition: transform 140ms var(--ease-out), box-shadow 180ms ease;
+}
+
+.scene-card:active {
+  transform: scale(0.98);
+}
+
+.scene-card.running {
+  box-shadow: inset 0 0 0 1px rgba(25, 94, 90, 0.22), var(--shadow-sm);
+}
+
+.scene-ico-well {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 11px;
+  background: #eef5f4;
+  color: var(--teal-700);
+  transition: background-color 180ms ease, color 180ms ease;
+}
+
+.scene-ico-well.running {
+  background: var(--teal-700);
+  color: #ffffff;
+}
+
+.tile-edit-btn {
+  position: absolute;
+  top: 11px;
+  right: 11px;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: #f4f6f6;
+  color: var(--ink-muted);
+}
+
+.scene-copy {
+  margin-top: 10px;
+  min-width: 0;
+}
+
+.scene-copy b {
+  display: block;
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--ink-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.scene-copy small {
+  display: block;
+  margin-top: 2px;
+  font-size: 11.5px;
+  color: var(--ink-muted);
+}
+
+.auto-card {
+  border-radius: 20px;
+  background: #ffffff;
+  box-shadow: var(--card-ring), var(--shadow-sm);
+  overflow: hidden;
+}
+
+.auto-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 15px 0 0;
+  transition: opacity 160ms ease;
+}
+
+.auto-row + .auto-row::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 15px;
+  right: 15px;
+  height: 1px;
+  background: rgba(18, 42, 46, 0.055);
+}
+
+.auto-row.off {
+  opacity: 0.68;
+}
+
+.auto-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  padding: 14px 4px 14px 15px;
+  text-align: left;
+}
+
+.auto-copy {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.auto-copy b {
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--ink-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.auto-copy small {
+  font-size: 12px;
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.switch-input {
+  appearance: none;
+  -webkit-appearance: none;
+  position: relative;
+  width: 44px;
+  height: 26px;
+  border-radius: 999px;
+  background: #dfe5e6;
+  flex: none;
+  cursor: pointer;
+  transition: background-color 180ms ease;
+}
+
+.switch-input::after {
+  content: '';
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.16);
+  transition: transform 180ms var(--ease-out);
+}
+
+.switch-input:checked {
+  background: var(--teal-700);
+}
+
+.switch-input:checked::after {
+  transform: translateX(18px);
+}
+
+.starter-card {
+  padding: 14px;
+  border-radius: 20px;
+  background: #ffffff;
+  box-shadow: var(--card-ring), var(--shadow-sm);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.starter-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--ink-muted);
+}
+
+.starter-ico {
+  color: var(--teal-700);
+}
+
+.starter-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.starter-chip {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 13px;
+  background: #f5f7f7;
+  text-align: left;
+}
+
+.starter-chip b {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ink-primary);
+}
+
+.starter-chip small {
+  font-size: 11.5px;
+  color: var(--ink-muted);
+}
+
+.smart-foot {
+  display: flex;
+  justify-content: center;
+  padding-top: 2px;
+}
+
+.smart-foot a {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--ink-muted);
+}
+
+/* Editor Bottom Sheet */
+.smart-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 24;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.34);
+  animation: sm-fade 160ms ease;
+}
+
+.smart-sheet {
+  width: min(100%, 600px);
+  max-height: 88dvh;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  background: #f3f6f6;
+  border-radius: 26px 26px 0 0;
+  padding: 0 14px calc(24px + env(safe-area-inset-bottom));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  animation: sm-rise 220ms var(--ease-out);
+}
+
+.sheet-sticky-top {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  margin: 0 -14px;
+  padding: 10px 14px 10px;
+  background: rgba(243, 246, 246, 0.92);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.sheet-grabber {
+  width: 36px;
+  height: 4px;
+  border-radius: 4px;
+  background: rgba(18, 42, 46, 0.14);
+  margin: 0 auto;
+}
+
+.sheet-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 0 2px;
+}
+
+.sheet-head b {
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--ink-primary);
+}
+
+.save-btn {
+  height: 32px;
+  padding: 0 16px;
+  border-radius: 999px;
+  background: var(--teal-700);
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.sheet-hint {
+  margin: 24px 0;
+  text-align: center;
+  font-size: 13px;
+  color: var(--ink-muted);
+}
+
+.sheet-alert {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 11px 13px;
+  border-radius: 14px;
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.sheet-alert.warn {
+  background: #faeeed;
+  color: var(--danger-text);
+}
+
+.sheet-alert.info {
+  background: #fcf4e6;
+  color: var(--amber-600);
+}
+
+.sheet-alert svg {
+  flex: none;
+  margin-top: 2px;
+}
+
+.ed-card {
+  padding: 14px;
+  border-radius: 18px;
+  background: #ffffff;
+  box-shadow: var(--card-ring), 0 2px 8px rgba(18, 42, 46, 0.03);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ed-label {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink-muted);
+}
+
+.ed-input {
+  width: 100%;
+  height: 40px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 12px;
+  background: #f5f7f7;
+  font-size: 14.5px;
+  font-weight: 500;
+  color: var(--ink-primary);
+}
+
+.ed-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ed-head b {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink-primary);
+}
+
+.ed-head small {
+  font-size: 12px;
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.ed-add-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 27px;
+  padding: 0 10px;
+  border-radius: 999px;
+  background: #eef5f4;
+  color: var(--teal-700);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.ed-empty {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--ink-muted);
+}
+
+.rule-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.rule-item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 10px 11px;
+  border-radius: 12px;
+  background: #f6f8f8;
+}
+
+.rule-ico {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  background: #ffffff;
+  color: var(--teal-700);
+  flex: none;
+}
+
+.rule-text {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ink-primary);
+}
+
+.rule-del {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  color: var(--ink-muted);
+  flex: none;
+}
+
+.inline-adder {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 14px;
+  background: #f5f7f7;
+}
+
+.adder-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.adder-tabs button {
+  height: 29px;
+  padding: 0 11px;
+  border-radius: 999px;
+  background: #ffffff;
+  color: var(--ink-secondary);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.adder-tabs button.on {
+  background: var(--teal-700);
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.adder-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.adder-fields label {
+  font-size: 12px;
+  color: var(--ink-muted);
+}
+
+.ed-select {
+  width: 100%;
+  height: 38px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 11px;
+  background: #ffffff;
+  font-size: 13.5px;
+  color: var(--ink-primary);
+  box-shadow: inset 0 0 0 1px rgba(18, 42, 46, 0.06);
+}
+
+.inline-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.time-sep {
+  font-size: 12px;
+  color: var(--ink-muted);
+  flex: none;
+}
+
+.seg-pair,
+.seg-triple {
+  display: grid;
+  gap: 6px;
+  padding: 3px;
+  border-radius: 11px;
+  background: rgba(18, 42, 46, 0.055);
+}
+
+.seg-pair { grid-template-columns: repeat(2, 1fr); }
+.seg-triple { grid-template-columns: repeat(3, 1fr); }
+
+.seg-pair button,
+.seg-triple button {
+  height: 32px;
+  border-radius: 9px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--ink-secondary);
+}
+
+.seg-pair button.on,
+.seg-triple button.on {
+  background: #ffffff;
+  color: var(--ink-primary);
+  font-weight: 600;
+  box-shadow: 0 1px 3px rgba(18, 42, 46, 0.07);
+}
+
+.weekday-row {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 5px;
+}
+
+.wd-chip {
+  height: 30px;
+  border-radius: 9px;
+  background: #f4f6f6;
+  color: var(--ink-secondary);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.wd-chip.on {
+  background: var(--teal-700);
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.bright-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+  color: var(--ink-secondary);
+}
+
+.bright-range {
+  width: 100%;
+  accent-color: var(--teal-700);
+}
+
+.adder-commit {
+  height: 36px;
+  border-radius: 11px;
+  background: var(--teal-700);
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.ed-footer-actions {
+  display: flex;
+  gap: 10px;
+}
+
+.ed-foot-btn {
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 44px;
+  border-radius: 16px;
+  background: #ffffff;
+  color: var(--teal-700);
+  font-size: 13.5px;
+  font-weight: 600;
+  box-shadow: var(--card-ring), var(--shadow-xs);
+}
+
+.ed-foot-btn.danger {
+  color: var(--danger-text);
+}
+
+@keyframes sm-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes sm-rise {
+  from { transform: translateY(28px); opacity: 0.7; }
+  to { transform: translateY(0); opacity: 1; }
+}
+</style>

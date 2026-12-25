@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import {computed,ref} from 'vue'
 import {
-  Thermometer, Droplets, Leaf, Package, Wind, ChevronRight
+  Thermometer, Droplets, Leaf, Package, Wind, ChevronRight,
+  Bot, WashingMachine, CookingPot, Flame, Fan
 } from 'lucide-vue-next'
 import {vSheetDismiss} from './sheetDismiss'
 import type {cards} from './home'
@@ -33,6 +34,23 @@ interface ActiveDeviceInfo {
   device: string
   room: string
   status: string
+}
+
+interface RunningAppliancePill {
+  cardId: string
+  kind: 'vacuum' | 'laundry' | 'cooker' | 'kettle' | 'hood' | 'bath'
+  text: string
+  tone: 'live' | 'warm' | 'done' | 'warn'
+}
+
+function fmtShortMins(mins: number) {
+  if (!Number.isFinite(mins) || mins <= 0) return ''
+  const total = Math.round(mins)
+  const h = Math.floor(total / 60)
+  const m = total % 60
+  if (h && m) return `${h}时${m}分`
+  if (h) return `${h}时`
+  return `${m}分`
 }
 
 const EXCLUDE_AMBIENT = /目标|设定|预设|室外|户外|冷藏|冷冻|变温|水温|内胆|出水|进水|油温|芯片|电池|cpu|target|setpoint|outdoor/i
@@ -296,6 +314,167 @@ const runningPurifiers = computed<ActiveDeviceInfo[]>(() => {
   return list
 })
 
+// 7. Other actively running appliances (hidden when idle; 1-tap straight to device panel)
+const runningAppliances = computed<RunningAppliancePill[]>(() => {
+  if (!props.online) return []
+  const list: RunningAppliancePill[] = []
+
+  for (const card of props.cards) {
+    // 7a. Robot Vacuum & Station
+    if (card.isVacuum) {
+      const vac = card.items.find(i => i.vacuum)
+      const st = vac?.value ?? ''
+      const station = card.items.find(i => /站点状态|基站状态/.test(i.name) && isValidVal(i.value))
+      if (st === 'cleaning') {
+        const area = card.items.find(i => /清扫区域/.test(i.name) && isValidVal(i.value))
+        const areaNum = area ? Number.parseFloat(area.value) : 0
+        list.push({
+          cardId: card.id,
+          kind: 'vacuum',
+          text: areaNum > 0 ? `${card.name} 已扫 ${area!.display}` : `${card.name} 清扫中`,
+          tone: 'live'
+        })
+      } else if (st === 'returning') {
+        list.push({cardId: card.id, kind: 'vacuum', text: `${card.name} 回充中`, tone: 'live'})
+      } else if (st === 'paused') {
+        list.push({cardId: card.id, kind: 'vacuum', text: `${card.name} 已暂停`, tone: 'warm'})
+      } else if (st === 'error') {
+        list.push({cardId: card.id, kind: 'vacuum', text: `${card.name} 异常`, tone: 'warn'})
+      } else if (station && ['emptying_dustbin', 'washing_mop', 'drying_mop'].includes(station.value)) {
+        const label = station.value === 'washing_mop' ? '洗拖布中' : station.value === 'drying_mop' ? '烘干拖布' : '自动集尘'
+        list.push({cardId: card.id, kind: 'vacuum', text: `${card.name} ${label}`, tone: 'live'})
+      }
+      continue
+    }
+
+    // 7b. Washer
+    if (card.applianceType === 'washer') {
+      const pwr = card.items.find(i => i.id.startsWith('switch.') && /(onoffstatus|开关机状态|电源)/i.test(i.id + ' ' + i.name))
+      if (pwr?.value !== 'on') continue
+      const runSel = card.items.find(i => i.id.startsWith('select.') && /(runningmode_sel|运行状态)/i.test(i.id + ' ' + i.name))
+      const phase = card.items.find(i => i.id.startsWith('sensor.') && isValidVal(i.value) && /(cyclephase|洗涤阶段)/i.test(i.id + ' ' + i.name))
+      const phaseText = phase?.display ?? ''
+      const running = runSel?.value === '启动' || /洗涤|漂洗|脱水|进水|排水|烘干|称重|预约|护理|抖散/.test(phaseText)
+      const done = /结束|完成/.test(phaseText)
+      if (!running && !done) continue
+      const rh = card.items.find(i => i.id.startsWith('sensor.') && isValidVal(i.value) && /(remainingtimehh|时间小时)/i.test(i.id + ' ' + i.name))
+      const rm = card.items.find(i => i.id.startsWith('sensor.') && isValidVal(i.value) && /(remainingtimemm|时间分钟)/i.test(i.id + ' ' + i.name))
+      const mins = (rh ? Math.max(0, Math.round(Number.parseFloat(rh.value) || 0)) : 0) * 60 +
+        (rm ? Math.max(0, Math.round(Number.parseFloat(rm.value) || 0)) : 0)
+      const rem = running && mins > 0 ? `剩${fmtShortMins(mins)}` : ''
+      list.push({
+        cardId: card.id,
+        kind: 'laundry',
+        text: done ? '洗衣机 已完成' : `洗衣机 ${rem || (phaseText && !/待机/.test(phaseText) ? phaseText : '运行中')}`,
+        tone: done ? 'done' : 'live'
+      })
+      continue
+    }
+
+    // 7c. Dryer
+    if (card.applianceType === 'dryer') {
+      const pwr = card.items.find(i => i.id.startsWith('switch.') && /(onoffstatus|开关机状态|电源)/i.test(i.id + ' ' + i.name))
+      if (pwr?.value !== 'on') continue
+      const runSel = card.items.find(i => i.id.startsWith('select.') && /(runningmode_sel|运行状态)/i.test(i.id + ' ' + i.name))
+      const phase = card.items.find(i => i.id.startsWith('sensor.') && isValidVal(i.value) && /(cyclephase|程序运行节点)/i.test(i.id + ' ' + i.name))
+      const phaseText = phase?.display ?? ''
+      const running = runSel?.value === '启动' || /加热|冷风|预烘|护理|防皱|预约/.test(phaseText)
+      const done = /结束|完成/.test(phaseText)
+      if (!running && !done) continue
+      const remItem = /预约/.test(phaseText)
+        ? card.items.find(i => i.id.startsWith('sensor.') && isValidVal(i.value) && /(remainingresntime|剩余预约时间)/i.test(i.id + ' ' + i.name))
+        : /防皱/.test(phaseText)
+          ? card.items.find(i => i.id.startsWith('sensor.') && isValidVal(i.value) && /(remaininganticreasetime|剩余防皱时间)/i.test(i.id + ' ' + i.name))
+          : card.items.find(i => i.id.startsWith('sensor.') && isValidVal(i.value) && /(remainingdrytime|剩余定时时间)/i.test(i.id + ' ' + i.name))
+      const mins = remItem ? Number.parseFloat(remItem.value) : 0
+      const rem = running && Number.isFinite(mins) && mins > 0 ? `剩${fmtShortMins(mins)}` : ''
+      list.push({
+        cardId: card.id,
+        kind: 'laundry',
+        text: done ? '干衣机 已完成' : `干衣机 ${rem || (phaseText && !/待机/.test(phaseText) ? phaseText : '烘干中')}`,
+        tone: done ? 'done' : 'live'
+      })
+      continue
+    }
+
+    // 7d. Rice Cooker
+    if (card.applianceType === 'cooker') {
+      const st = card.items.find(i => i.id.startsWith('sensor.') && isValidVal(i.value) && /工作状态|运行状态|烹饪状态/.test(i.name))
+      const stText = st?.display ?? ''
+      if (!/(烹饪中|预约中|保温中|烹饪完成)/.test(stText)) continue
+      if (/烹饪中/.test(stText)) {
+        const rem = card.items.find(i => i.id.startsWith('sensor.') && isValidVal(i.value) && /left_time|剩余时长|剩余时间/.test(i.id + ' ' + i.name) && !/预约|pre_/.test(i.id + ' ' + i.name))
+        const raw = rem ? Number.parseFloat(rem.value) : 0
+        const mins = rem && Number.isFinite(raw) && raw > 0
+          ? (/^(s|sec|秒)$/i.test(rem.unit) ? Math.ceil(raw / 60) : raw)
+          : 0
+        list.push({
+          cardId: card.id,
+          kind: 'cooker',
+          text: mins > 0 ? `电饭锅 剩${fmtShortMins(mins)}` : '电饭锅 烹饪中',
+          tone: 'warm'
+        })
+      } else if (/预约中/.test(stText)) {
+        list.push({cardId: card.id, kind: 'cooker', text: '电饭锅 预约中', tone: 'live'})
+      } else if (/保温中/.test(stText)) {
+        list.push({cardId: card.id, kind: 'cooker', text: '电饭锅 保温中', tone: 'warm'})
+      } else {
+        list.push({cardId: card.id, kind: 'cooker', text: '电饭锅 已煮好', tone: 'done'})
+      }
+      continue
+    }
+
+    // 7e. Kettle
+    if (card.applianceType === 'kettle') {
+      const st = card.items.find(i => i.id.startsWith('sensor.') && isValidVal(i.value) && /工作状态|运行状态|status_p_2_1/.test(i.id + ' ' + i.name))
+      const stText = st?.display ?? ''
+      if (!/(加热中|沸腾中|定温中|降温中)/.test(stText)) continue
+      const temp = card.items.find(i => i.id.startsWith('sensor.') && isValidVal(i.value) && (i.deviceClass === 'temperature' || /temperature_p_2_3|水温|温度$/.test(i.id + ' ' + i.name)))
+      const tVal = temp ? Number.parseFloat(temp.value) : NaN
+      const tStr = Number.isFinite(tVal) ? ` ${Math.round(tVal)}°` : ''
+      const word = /沸腾/.test(stText) ? '沸腾' : /加热/.test(stText) ? '加热' : /降温/.test(stText) ? '降温' : '定温'
+      list.push({
+        cardId: card.id,
+        kind: 'kettle',
+        text: `水壶 ${word}${tStr}`,
+        tone: /加热|沸腾/.test(stText) ? 'warm' : 'live'
+      })
+      continue
+    }
+
+    // 7f. Range Hood
+    if (card.applianceType === 'hood') {
+      const pwr = card.items.find(i => i.id.startsWith('switch.') && /(onoffstatus|开关机状态|电源)/i.test(i.id + ' ' + i.name))
+      const vent = card.items.find(i => i.id.startsWith('switch.') && /smartventilationstatus|智能换气/i.test(i.id + ' ' + i.name))
+      if (pwr?.value === 'on') {
+        list.push({cardId: card.id, kind: 'hood', text: '油烟机 运行中', tone: 'live'})
+      } else if (vent?.value === 'on') {
+        list.push({cardId: card.id, kind: 'hood', text: '油烟机 换气中', tone: 'live'})
+      }
+      continue
+    }
+
+    // 7g. Bath Heater (active heating / ventilation only; lighting already shown in Lighting card)
+    if (card.isBathHeater) {
+      const cli = card.items.find(i => i.climate)
+      const hvac = cli?.climate?.hvacMode ?? 'off'
+      if (!cli?.climate || ['off', 'unavailable', 'unknown'].includes(hvac)) continue
+      const modeName = cli.climate.presetMode || ({heat: '暖风', fan_only: '换气', dry: '干燥', auto: '自动', heat_cool: '恒温'}[hvac] ?? '运行中')
+      const rem = card.items.find(i => i.id.startsWith('sensor.') && isValidVal(i.value) && /left_time|剩余时间/.test(i.id + ' ' + i.name))
+      const mins = rem ? Number.parseFloat(rem.value) : 0
+      const remStr = Number.isFinite(mins) && mins > 0 ? ` ${fmtShortMins(mins)}` : ''
+      const shortName = card.name.replace(/浴霸$/, '') + '浴霸'
+      list.push({
+        cardId: card.id,
+        kind: 'bath',
+        text: `${shortName} ${modeName}${remStr}`,
+        tone: /暖|制热|heat/.test(modeName + hvac) ? 'warm' : 'live'
+      })
+    }
+  }
+  return list
+})
+
 // Computed tile summaries
 const avgTemp = computed(() => {
   if (!tempReadings.value.length) return ''
@@ -316,7 +495,8 @@ const worstAir = computed(() => {
 
 const hasAnyTile = computed(() =>
   !!avgTemp.value || !!avgHumidity.value || !!worstAir.value ||
-  lowConsumables.value.length > 0 || runningHumidifiers.value.length > 0 || runningPurifiers.value.length > 0
+  lowConsumables.value.length > 0 || runningHumidifiers.value.length > 0 ||
+  runningPurifiers.value.length > 0 || runningAppliances.value.length > 0
 )
 
 type DetailKind = 'temp' | 'humidity' | 'air' | 'consumable' | 'humidifier' | 'purifier' | null
@@ -390,6 +570,23 @@ const sheetTitle = computed(() => {
       <i class="pill-dot live" aria-hidden="true"/>
       <Wind :size="13.5" :stroke-width="2.1" class="pill-icon"/>
       <span class="pill-val">{{runningPurifiers.length > 1 ? runningPurifiers.length + '台净化' : '净化中'}}</span>
+    </button>
+
+    <button
+      v-for="ap in runningAppliances"
+      :key="ap.cardId"
+      type="button"
+      class="env-pill running"
+      :class="['app-' + ap.tone]"
+      @click="emit('openDevice', ap.cardId)"
+    >
+      <i class="pill-dot" :class="ap.tone === 'warn' ? 'warn' : ap.tone === 'warm' ? 'warm' : 'live'" aria-hidden="true"/>
+      <Bot v-if="ap.kind === 'vacuum'" :size="13.5" :stroke-width="2.1" class="pill-icon"/>
+      <WashingMachine v-else-if="ap.kind === 'laundry'" :size="13.5" :stroke-width="2.1" class="pill-icon"/>
+      <CookingPot v-else-if="ap.kind === 'cooker'" :size="13.5" :stroke-width="2.1" class="pill-icon"/>
+      <Flame v-else-if="ap.kind === 'kettle' || (ap.kind === 'bath' && ap.tone === 'warm')" :size="13.5" :stroke-width="2.1" class="pill-icon"/>
+      <Fan v-else :size="13.5" :stroke-width="2.1" class="pill-icon"/>
+      <span class="pill-val">{{ap.text}}</span>
     </button>
   </section>
 
@@ -562,6 +759,26 @@ const sheetTitle = computed(() => {
   color: #198574;
 }
 
+.env-pill.running.app-warm {
+  background: rgba(255, 244, 232, 0.84);
+  box-shadow: inset 0 0 0 1px rgba(218, 128, 42, 0.2), 0 1px 5px rgba(164, 92, 20, 0.05);
+  color: #9c5612;
+}
+
+.env-pill.running.app-warm .pill-icon {
+  color: #d4721c;
+}
+
+.env-pill.running.app-warn {
+  background: rgba(253, 237, 237, 0.86);
+  box-shadow: inset 0 0 0 1px rgba(204, 68, 60, 0.2), 0 1px 5px rgba(156, 38, 32, 0.05);
+  color: var(--danger-text);
+}
+
+.env-pill.running.app-warn .pill-icon {
+  color: var(--danger-text);
+}
+
 .pill-dot {
   width: 5px;
   height: 5px;
@@ -571,6 +788,11 @@ const sheetTitle = computed(() => {
 
 .pill-dot.warn {
   background: #e59d28;
+}
+
+.pill-dot.warm {
+  background: #e07b24;
+  box-shadow: 0 0 0 2.5px rgba(224, 123, 36, 0.2);
 }
 
 .pill-dot.live {

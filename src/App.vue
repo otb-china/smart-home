@@ -37,7 +37,7 @@ import HomeStatusStrip from './HomeStatusStrip.vue'
 import {vSheetDismiss} from './sheetDismiss'
 import {useBackLayer} from './backStack'
 import {useCardLayout,PLUGS_CARD_ID,PRESENCE_CARD_ID,SWITCHES_CARD_ID,LIGHTING_CARD_ID,ENV_CARD_ID,type Size} from './cardLayout'
-import logo from './assets/qiguang.png'
+import logo from './assets/qiguang.png?inline'
 import {
   PlugZap, Radar, Radio, Combine, LogOut, ChevronRight, Power, ChevronDown,
   Bot, CloudSun, Sunrise, Sunset, Layers, LampDesk, Refrigerator,

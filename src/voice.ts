@@ -1,5 +1,5 @@
 import {
-  status, conditions, haScenes, activateScene, toggleRoomLights, adjustLight, lampDisplayName,
+  status, conditions, fetchWeatherForecast, haScenes, activateScene, toggleRoomLights, adjustLight, lampDisplayName,
   setWallGroupPower, setPlugPower, runVacuum, cleanVacuumRooms, resolveVacuumRooms,
   pressButton as rawPressButton, toggle as rawToggle,
   setNumberValue as rawSetNumberValue, controlClimate as rawControlClimate,
@@ -7,7 +7,7 @@ import {
   controlHumidifier as rawControlHumidifier, controlCover as rawControlCover,
   controlMedia as rawControlMedia, startRiceCooker as rawStartRiceCooker,
   startKettleMode as rawStartKettleMode, hasHaService, setHaierWaterHeaterTemp as rawSetHaierWaterHeaterTemp,
-  type cards, type LightItem, type VacuumItem, type ApplianceType
+  type cards, type LightItem, type VacuumItem, type ApplianceType, type WeatherForecastDay
 } from './home'
 import {buildAiCatalog, isCompoundCommand, requestAiIntent, type AiAction} from './aiIntent'
 
@@ -388,10 +388,137 @@ async function runLocalVoiceCommand(
     }
   }
 
-  // 1. Weather & Sun queries
-  if (/(天气|日出|日落|室外温度|外面.*度|今天.*度|现在几度)/.test(text)) {
-    if (!conditions.value.length) return {text: '当前未获取到天气或日出日落信息。', tone: 'warn'}
-    return {text: `当前环境信息：${conditions.value.join(' · ')}。`, tone: 'info'}
+function localDateKey(d: Date): string {
+  const y = d.getFullYear()
+  const m = String(d.getMonth() + 1).padStart(2, '0')
+  const day = String(d.getDate()).padStart(2, '0')
+  return `${y}-${m}-${day}`
+}
+
+function formatForecastLine(label: string, day: WeatherForecastDay): string {
+  const d = new Date(day.datetime)
+  const dateTag = Number.isNaN(d.getTime()) ? '' : `（${d.getMonth() + 1}月${d.getDate()}日）`
+  const tempPart = day.templow !== undefined && day.temperature !== undefined
+    ? `${Math.round(day.templow)}～${Math.round(day.temperature)}${day.unit}`
+    : day.temperature !== undefined
+      ? `${Math.round(day.temperature)}${day.unit}`
+      : ''
+  const rainPart = day.precipitationProbability !== undefined && day.precipitationProbability >= 30
+    ? `，降水概率 ${Math.round(day.precipitationProbability)}%`
+    : ''
+  return `${label}${dateTag}${day.conditionLabel}${tempPart ? ` ${tempPart}` : ''}${rainPart}`
+}
+
+async function handleWeatherQuery(text: string): Promise<LocalVoiceReply> {
+  const wantsTomorrow = /(明天|明日)/.test(text)
+  const wantsDayAfter = /后天/.test(text) && !/大后天/.test(text)
+  const wantsDayAfter2 = /大后天/.test(text)
+  const weekdayMatch = text.match(/(?:周|星期)([一二三四五六日天])/)
+  const wantsWeek = /(未来|这几天|接下来|预报|一周|几日|几天)/.test(text)
+  const wantsForecast = wantsTomorrow || wantsDayAfter || wantsDayAfter2 || !!weekdayMatch || wantsWeek
+
+  if (wantsForecast) {
+    const days = await fetchWeatherForecast()
+    if (!days.length) {
+      const nowHint = conditions.value.length ? `当前实时：${conditions.value.join(' · ')}。` : ''
+      return {text: `暂未从 HA 获取到未来天气预报。${nowHint}`, tone: 'info'}
+    }
+    const today = new Date()
+    const byDate = new Map<string, WeatherForecastDay>()
+    for (const item of days) {
+      const parsed = new Date(item.datetime)
+      if (!Number.isNaN(parsed.getTime())) byDate.set(localDateKey(parsed), item)
+    }
+    const pickOffset = (offset: number): WeatherForecastDay | undefined => {
+      const target = new Date(today.getFullYear(), today.getMonth(), today.getDate() + offset)
+      return byDate.get(localDateKey(target)) ?? days[offset]
+    }
+    if (wantsTomorrow) {
+      const d = pickOffset(1)
+      if (d) return {text: `${formatForecastLine('明天', d)}。`, tone: 'info'}
+    }
+    if (wantsDayAfter) {
+      const d = pickOffset(2)
+      if (d) return {text: `${formatForecastLine('后天', d)}。`, tone: 'info'}
+    }
+    if (wantsDayAfter2) {
+      const d = pickOffset(3)
+      if (d) return {text: `${formatForecastLine('大后天', d)}。`, tone: 'info'}
+    }
+    if (weekdayMatch) {
+      const wdMap: Record<string, number> = {日: 0, 天: 0, 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6}
+      const wantWd = wdMap[weekdayMatch[1]!]
+      const hit = days.find(item => {
+        const dt = new Date(item.datetime)
+        return !Number.isNaN(dt.getTime()) && dt.getDay() === wantWd
+      })
+      if (hit) return {text: `${formatForecastLine(`周${weekdayMatch[1]}`, hit)}。`, tone: 'info'}
+    }
+    const summary = days.slice(0, 3).map((d, i) => formatForecastLine(i === 0 ? '今天' : i === 1 ? '明天' : '后天', d))
+    return {text: `未来天气预报：${summary.join('；')}。`, tone: 'info'}
+  }
+
+  if (!conditions.value.length) return {text: '当前未获取到天气或日出日落信息。', tone: 'warn'}
+  return {text: `当前天气：${conditions.value.join(' · ')}。`, tone: 'info'}
+}
+
+function handleEnergyQuery(viewCards: readonly VoiceCard[]): LocalVoiceReply {
+  const plugCards = viewCards.filter(c => c.isPlug)
+  let totalW = 0
+  const drawing: string[] = []
+  let powerSensors = 0
+  for (const c of plugCards) {
+    const pItem = c.items.find(i =>
+      i.id.startsWith('sensor.') && isValidItem(i) &&
+      /(electric_power|电功率)/i.test(i.id + ' ' + i.name) &&
+      !/_p_10_1$|保护|阈值/.test(i.id + ' ' + i.name)
+    )
+    if (!pItem) continue
+    const val = Number.parseFloat(pItem.value)
+    if (!Number.isFinite(val)) continue
+    powerSensors++
+    totalW += val
+    if (val >= 1) drawing.push(`${c.name} ${val.toFixed(1)}W`)
+  }
+
+  const extraStats: string[] = []
+  for (const c of viewCards) {
+    const eItem = c.items.find(i =>
+      i.id.startsWith('sensor.') && isValidItem(i) &&
+      /(totalelectricityused|累计用电量)/i.test(i.id + ' ' + i.name)
+    )
+    if (eItem) {
+      const val = Number.parseFloat(eItem.value)
+      if (Number.isFinite(val)) extraStats.push(`${c.name}累计用电 ${val.toFixed(1)} 度`)
+    }
+  }
+
+  const available: string[] = []
+  if (powerSensors) {
+    available.push(
+      drawing.length
+        ? `${powerSensors} 台智能插座实时总功率 ${totalW.toFixed(1)} W（${drawing.slice(0, 3).join('、')}）`
+        : `${powerSensors} 台智能插座实时总功率 ${totalW.toFixed(1)} W`
+    )
+  }
+  available.push(...extraStats)
+
+  return {
+    text: available.length
+      ? `家里暂未接入全屋电表，没有总用电统计。目前可查：${available.join('，')}。`
+      : '家里暂未接入全屋电表，目前没有家庭用电统计数据。',
+    tone: 'info'
+  }
+}
+
+  // 1. Weather & Forecast queries
+  if (/(天气|日出|日落|室外温度|外面.*度|今天.*度|明天.*度|后天.*度|现在几度|降雨|下雨|下雪)/.test(text)) {
+    return handleWeatherQuery(text)
+  }
+
+  // 1b. Whole-house energy / electricity stats query (honest report of available power/energy sensors)
+  if (/(家庭用电|全屋用电|用电统计|电费|总用电|耗电|电功率|功耗|用了多少电|用电量)/.test(text) && !/(热水器|洗衣机|干衣机|冰箱|插座)/.test(text)) {
+    return handleEnergyQuery(viewCards)
   }
 
   // 2. Presence sensor queries
@@ -1737,10 +1864,15 @@ async function executeValidatedAiAction(
 
   // query
   const r = action.room || ''
+  const weatherQuery = action.day === 'tomorrow' ? '明天天气怎么样'
+    : action.day === 'day_after' ? '后天天气怎么样'
+      : action.day === 'week' ? '未来几天天气预报'
+        : '天气怎么样'
   const queryMap: Record<typeof action.topic, string> = {
     lights: r ? `${r}亮着灯吗` : '哪些房间亮着灯',
     presence: r ? `${r}有人吗` : '现在哪有人',
-    weather: '天气怎么样',
+    weather: weatherQuery,
+    energy: '家庭用电统计',
     gas: '厨房天然气正常吗',
     climate: '家里温湿度多少',
     vacuum: '小科现在什么状态',

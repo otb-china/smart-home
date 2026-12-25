@@ -112,8 +112,11 @@ export function formatSpokenText(raw: string): string {
   return raw
     .replace(/[「」『』【】]/g, '')
     .replace(/\s*·\s*/g, '，')
-    .replace(/(-?\d+(?:\.\d+)?)\s*°C/gi, '$1度')
-    .replace(/(-?\d+(?:\.\d+)?)\s*℃/g, '$1度')
+    .replace(/(-?\d+(?:\.\d+)?)\s*[～~]\s*(-?\d+(?:\.\d+)?)\s*(?:°C|℃)/gi, (_, a: string, b: string) => {
+      const fmt = (n: string) => n.startsWith('-') ? `零下${n.slice(1)}` : n
+      return `${fmt(a)}到${fmt(b)}度`
+    })
+    .replace(/(-?\d+(?:\.\d+)?)\s*(?:°C|℃)/gi, (_, n: string) => (n.startsWith('-') ? `零下${n.slice(1)}度` : `${n}度`))
     .replace(/(\d+(?:\.\d+)?)\s*%/g, '百分之$1')
     .replace(/(\d+(?:\.\d+)?)\s*m²/gi, '$1平方米')
     .replace(/PM\s*2\.?5/gi, 'PM二点五')

@@ -55,6 +55,84 @@ export const conditions = computed(()=>{
   }
   return parts
 })
+
+export interface WeatherForecastDay {
+  datetime: string
+  condition: string
+  conditionLabel: string
+  temperature?: number
+  templow?: number
+  precipitationProbability?: number
+  unit: string
+}
+
+let forecastCache: {entityId: string, ts: number, days: WeatherForecastDay[]} | null = null
+const FORECAST_CACHE_MS = 15 * 60 * 1000
+
+function parseForecastList(raw: unknown, unit: string): WeatherForecastDay[] {
+  if (!Array.isArray(raw)) return []
+  const out: WeatherForecastDay[] = []
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue
+    const obj = item as Record<string, unknown>
+    const dt = typeof obj.datetime === 'string' ? obj.datetime : ''
+    if (!dt) continue
+    const cond = typeof obj.condition === 'string' ? obj.condition : ''
+    const temp = typeof obj.temperature === 'number' && Number.isFinite(obj.temperature) ? obj.temperature : undefined
+    const low = typeof obj.templow === 'number' && Number.isFinite(obj.templow) ? obj.templow : undefined
+    const pop = typeof obj.precipitation_probability === 'number' && Number.isFinite(obj.precipitation_probability)
+      ? obj.precipitation_probability : undefined
+    out.push({
+      datetime: dt,
+      condition: cond,
+      conditionLabel: weatherLabels[cond] || cond || '未知',
+      temperature: temp,
+      templow: low,
+      precipitationProbability: pop,
+      unit
+    })
+  }
+  return out
+}
+
+export async function fetchWeatherForecast(): Promise<WeatherForecastDay[]> {
+  const c = connection
+  if (!c || status.value !== '已连接') return []
+  const entityId = weatherIds.value.find(id => states.value[id] && !['unknown', 'unavailable'].includes(states.value[id]!.state))
+    ?? Object.keys(states.value).find(id => id.startsWith('weather.') && !['unknown', 'unavailable'].includes(states.value[id]!.state))
+  if (!entityId) return []
+
+  if (forecastCache && forecastCache.entityId === entityId && Date.now() - forecastCache.ts < FORECAST_CACHE_MS) {
+    return forecastCache.days
+  }
+
+  const unit = String(states.value[entityId]?.attributes?.temperature_unit || '°C')
+  try {
+    const res = await withTimeout(
+      c.sendMessagePromise<{response?: Record<string, {forecast?: unknown}>}>({
+        type: 'call_service',
+        domain: 'weather',
+        service: 'get_forecasts',
+        service_data: {type: 'daily'},
+        target: {entity_id: entityId},
+        return_response: true
+      }),
+      6000,
+      'weather_forecast_timeout'
+    )
+    const days = parseForecastList(res?.response?.[entityId]?.forecast, unit)
+    if (days.length) {
+      forecastCache = {entityId, ts: Date.now(), days}
+      return days
+    }
+  } catch { /* fall back to entity attributes if present */ }
+
+  const fallbackDays = parseForecastList(states.value[entityId]?.attributes?.forecast, unit)
+  if (fallbackDays.length) {
+    forecastCache = {entityId, ts: Date.now(), days: fallbackDays}
+  }
+  return fallbackDays
+}
 export const status = ref('未连接')
 export const statesVisible = computed(() => status.value === '已连接' || (status.value === '重连中' && statesLoaded.value))
 export const busy = ref('')

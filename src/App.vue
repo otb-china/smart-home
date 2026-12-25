@@ -20,7 +20,15 @@ import GatewayPanel from './GatewayPanel.vue'
 import PlugPanel from './PlugPanel.vue'
 import ThermometerPanel from './ThermometerPanel.vue'
 import WirelessSwitchPanel from './WirelessSwitchPanel.vue'
+import GasGuardPanel from './GasGuardPanel.vue'
 import BathHeaterPanel from './BathHeaterPanel.vue'
+import CookerPanel from './CookerPanel.vue'
+import KettlePanel from './KettlePanel.vue'
+import WaterHeaterPanel from './WaterHeaterPanel.vue'
+import FridgePanel from './FridgePanel.vue'
+import HoodPanel from './HoodPanel.vue'
+import DryerPanel from './DryerPanel.vue'
+import WasherPanel from './WasherPanel.vue'
 import AppliancePanel from './AppliancePanel.vue'
 import VoiceAssistant from './VoiceAssistant.vue'
 import SiriOrb from './SiriOrb.vue'
@@ -34,10 +42,32 @@ import {
   WashingMachine, Wind, Flame, Fan, AlertTriangle, Info, ExternalLink,
   RefreshCw, X, Check, CheckSquare,
   Sun, Thermometer, SlidersHorizontal, EyeOff, Lock, Tv, Router, Droplets, Sparkles, Home,
-  CookingPot, Coffee, AirVent, Blinds, Speaker
+  CookingPot, Coffee, AirVent, Blinds, Speaker, Download
 } from 'lucide-vue-next'
 import {securePage,hubAddress} from './hub'
-import {home,cards,conditions,login,platforms,extras,showPlatform,logout,remember,hasSession,storageWarning,status,registryLoaded,statesLoaded,syncOnReturn,syncError,subscriptionWarning,syncing,manualSync,setPlugPower,toggle,adjustLight,notice,busy,type LightItem} from './home'
+import {home,cards,conditions,login,platforms,extras,showPlatform,logout,remember,hasSession,storageWarning,status,registryLoaded,statesLoaded,syncOnReturn,syncError,subscriptionWarning,syncing,manualSync,setPlugPower,toggle,adjustLight,notice,busy,exportDevDeviceSnapshot,type LightItem} from './home'
+
+const isDev=import.meta.env.DEV
+const exportingSnapshot=ref(false)
+async function syncDevSnapshot(){
+  if(!isDev || !online.value || exportingSnapshot.value) return
+  exportingSnapshot.value=true
+  notice.value=''
+  try{
+    const payload=exportDevDeviceSnapshot()
+    const res=await fetch('/__smart_home/dev-snapshot',{
+      method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify(payload)
+    })
+    if(!res.ok) throw new Error('export_failed')
+    notice.value=`已导出 ${payload.deviceCount} 台设备结构到本机开发文件`
+  }catch{
+    notice.value='导出设备结构失败，请确认使用本机 pnpm dev 访问'
+  }finally{
+    exportingSnapshot.value=false
+  }
+}
 
 const editing=ref(false)
 const address=ref(home)
@@ -213,7 +243,7 @@ function setVoiceOrb(visible:boolean){
 const haierProfiles = [
   { name:'洗衣机', room:'干区', icon:WashingMachine, fields:['运行状态','剩余时间'] },
   { name:'干衣机', room:'干区', icon:Wind, fields:['运行状态','干燥程序'] },
-  { name:'电热水器', room:'客卫', icon:Flame, fields:['当前温度','目标温度'] },
+  { name:'电热水器', room:'客卫', icon:Flame, fields:['当前温度','保温/加热功能状态'] },
   { name:'吸油烟机', room:'厨房', icon:Fan, fields:['开关机状态','照明状态','工作模式'] },
   { name:'冰箱', room:'厨房', icon:Refrigerator, fields:['冷藏室显示温度','冷冻室显示温度'] }
 ]
@@ -253,6 +283,16 @@ const rawCards=computed(()=>cards.value.map(card=>{
       : []
     return {...card,icon:Lock,glyph,highlights}
   }
+  if(card.isGasGuard){
+    if(syncingStates.value) return {...card,icon:Flame,glyph,highlights:['同步中…']}
+    const validItem=(match:(i:(typeof card.items)[number])=>boolean)=>
+      card.items.find(i=>match(i) && !['unknown','unavailable'].includes(i.value))
+    const st=validItem(i=>i.id.startsWith('sensor.') && /(工作状态|监测状态|运行状态|状态$)/.test(i.name) && !/(电池|自检|故障)/.test(i.name))
+    const conc=validItem(i=>i.id.startsWith('sensor.') && /(天然气浓度|燃气浓度|浓度|%LEL|烟雾浓度)/i.test(i.name))
+    const concText=conc ? (/lel/i.test(conc.display) ? conc.display : (/lel/i.test(conc.name) ? `${conc.display} LEL` : conc.display)) : ''
+    const highlights=online.value ? [st?.display, concText && `浓度 ${concText}`].filter((v):v is string=>Boolean(v)) : []
+    return {...card,icon:Flame,glyph,highlights}
+  }
   if(card.isBathHeater){
     if(syncingStates.value) return {...card,icon:Flame,glyph,highlights:['同步中…']}
     const cli=card.items.find(i=>!!i.climate && !['unknown','unavailable'].includes(i.value))
@@ -261,7 +301,10 @@ const rawCards=computed(()=>cards.value.map(card=>{
     const modeMap:Record<string,string>={heat:'暖风',dry:'干燥',fan_only:'换气',auto:'恒温暖',heat_cool:'恒温暖',cool:'吹风'}
     const parts:string[]=[]
     if(online.value){
-      if(cli?.climate && cli.climate.hvacMode!=='off') parts.push(modeMap[cli.climate.hvacMode] ?? cli.display)
+      if(cli?.climate && cli.climate.hvacMode!=='off'){
+        const preset=cli.climate.presetMode && !/^(none|off|待机|空闲|idle|standby)$/i.test(cli.climate.presetMode) ? cli.climate.presetMode : ''
+        parts.push(preset || modeMap[cli.climate.hvacMode] || cli.display)
+      }
       if(lamp?.value==='on') parts.push('照明开')
       else if(night) parts.push('夜灯开')
       if(!parts.length) parts.push('已关闭')
@@ -297,12 +340,61 @@ const rawCards=computed(()=>cards.value.map(card=>{
   }
   const profile=card.brand==='海尔智家' && haierProfiles.find(p=>card.name.includes(p.name))
   if(profile){
+    const room=card.room==='未分区'?profile.room:card.room
+    if(card.applianceType==='dryer' || card.applianceType==='washer'){
+      if(syncingStates.value) return {...card, icon:profile.icon, glyph, highlights:['同步中…'], room}
+      const validItem=(match:(i:(typeof card.items)[number])=>boolean)=>
+        card.items.find(i=>match(i) && !['unknown','unavailable'].includes(i.value))
+      const pwr=card.items.find(i=>i.id.startsWith('switch.') && /(onoffstatus|开关机状态)/.test(i.id+' '+i.name))
+      const isOn=online.value && pwr?.value==='on'
+      const msg=validItem(i=>i.id.startsWith('sensor.') && /(^|_)message$|提示信息/.test(i.id+' '+i.name))
+      const alert=msg && !/^(无提示信息|无|正常|none)$/i.test(msg.display.trim()) ? msg.display.trim() : ''
+      const prog=card.applianceType==='dryer'
+        ? (validItem(i=>i.id.startsWith('select.') && /(drycycle_sel|干燥程序)/.test(i.id+' '+i.name))
+            ?? validItem(i=>i.id.startsWith('sensor.') && /(drycycle$|干燥程序)/.test(i.id+' '+i.name)))
+        : validItem(i=>i.id.startsWith('sensor.') && /(laundrycycle$|洗衣程序)/.test(i.id+' '+i.name))
+      const fmtDur=(mins:number)=>{
+        const h=Math.floor(mins/60), m=mins%60
+        if(h && m) return `${h}小时${m}分`
+        return h ? `${h}小时` : `${m}分钟`
+      }
+      let highlights:string[]=[]
+      if(online.value){
+        if(!isOn){
+          highlights=['已关机', alert || prog?.display || ''].filter(Boolean)
+        } else {
+          const runSel=validItem(i=>i.id.startsWith('select.') && /(runningmode_sel|运行状态)/.test(i.id+' '+i.name))
+          const isRunning=runSel?.value==='启动'
+          const phase=validItem(i=>i.id.startsWith('sensor.') && /(cyclephase|程序运行节点|洗涤阶段)/.test(i.id+' '+i.name))
+          const phaseLabel=phase && !/待机|未启动/.test(phase.display)
+            ? phase.display
+            : (isRunning ? (card.applianceType==='dryer' ? '烘干中' : '洗涤中') : '待机中')
+          let remain=''
+          if(card.applianceType==='dryer'){
+            const resn=validItem(i=>i.id.startsWith('sensor.') && /(remainingresntime|剩余预约时间)/.test(i.id+' '+i.name))
+            const dry=validItem(i=>i.id.startsWith('sensor.') && /(remainingdrytime|剩余定时时间)/.test(i.id+' '+i.name))
+            const rm=resn ? Number.parseFloat(resn.value) : 0
+            const dm=dry ? Number.parseFloat(dry.value) : 0
+            if(Number.isFinite(rm) && rm>0) remain=`预约余 ${fmtDur(Math.round(rm))}`
+            else if(Number.isFinite(dm) && dm>0) remain=`${isRunning ? '剩余' : '预计'} ${fmtDur(Math.round(dm))}`
+          } else {
+            const hh=validItem(i=>i.id.startsWith('sensor.') && /(remainingtimehh|时间小时)/.test(i.id+' '+i.name))
+            const mm=validItem(i=>i.id.startsWith('sensor.') && /(remainingtimemm|时间分钟)/.test(i.id+' '+i.name))
+            const total=(hh ? Math.max(0, Math.round(Number.parseFloat(hh.value) || 0)) : 0)*60
+              + (mm ? Math.max(0, Math.round(Number.parseFloat(mm.value) || 0)) : 0)
+            if(total>0) remain=`${isRunning ? '剩余' : '预计'} ${fmtDur(total)}`
+          }
+          highlights=[phaseLabel, remain || prog?.display || ''].filter(Boolean)
+        }
+      }
+      return {...card, icon:profile.icon, glyph, highlights, room}
+    }
     const highlights=profile.fields.flatMap(field=>{
       const matches=card.items.filter(i=>i.name.includes(field))
       const item=matches.find(i=>!['unknown','unavailable'].includes(i.value)) ?? matches[0]
-      return item ? [field.replace('室显示温度','')+' '+item.display] : []
+      return item ? [field.replace('室显示温度','').replace('保温/加热功能状态','状态')+' '+item.display] : []
     })
-    return {...card, icon:profile.icon, glyph, highlights, room:card.room==='未分区'?profile.room:card.room}
+    return {...card, icon:profile.icon, glyph, highlights, room}
   }
   if(card.isAppliance){
     const validItem=(match:(i:(typeof card.items)[number])=>boolean)=>
@@ -375,15 +467,30 @@ const rawCards=computed(()=>cards.value.map(card=>{
         hl.push(speakerStandby ? '音箱待机' : sleepStandby ? '睡眠待机' : mp.display)
         if(mp.media.volume!==null) hl.push('音量 '+mp.media.volume+'%')
       } else if(card.applianceType==='kettle'){
-        const temp=validItem(i=>!i.id.startsWith('event.') && /(当前温度|当前水温|实时温度|水温)/.test(i.name))
-        const st=validItem(i=>!i.id.startsWith('event.') && /(工作状态|运行状态|保温|状态$)/.test(i.name))
+        const temp=validItem(i=>i.id.startsWith('sensor.') && (i.deviceClass==='temperature' || /(当前温度|当前水温|实时温度|水温|温度$)/.test(i.name)))
+        const st=validItem(i=>i.id.startsWith('sensor.') && /(工作状态|运行状态|保温|状态$)/.test(i.name))
+        const lifted=validItem(i=>i.id.startsWith('binary_sensor.') && /lifting|提起/.test(i.id+' '+i.name))?.value==='on'
         if(temp) hl.push('水温 '+temp.display)
-        if(st) hl.push(st.display)
+        if(lifted) hl.push('已提起')
+        else if(st) hl.push(st.display)
       } else if(card.applianceType==='cooker'){
-        const st=validItem(i=>!i.id.startsWith('event.') && /(工作状态|运行状态|烹饪状态|状态$)/.test(i.name))
-        const rem=validItem(i=>!i.id.startsWith('event.') && /(剩余时间|剩余时长)/.test(i.name))
+        const st=validItem(i=>i.id.startsWith('sensor.') && /(工作状态|运行状态|烹饪状态|状态$)/.test(i.name))
+        const rem=validItem(i=>i.id.startsWith('sensor.') && /(剩余时间|剩余时长)/.test(i.name) && !/预约/.test(i.name))
+        const remVal=rem ? Number.parseFloat(rem.value) : 0
+        const kw=validItem(i=>i.id.startsWith('sensor.') && /保温计时/.test(i.name))
+        const kwVal=kw ? Number.parseFloat(kw.value) : 0
+        const pan=validItem(i=>/no_pan|有锅|无锅/.test(i.id+' '+i.name))
         if(st) hl.push(st.display)
-        if(rem) hl.push('剩余 '+rem.display)
+        if(rem && Number.isFinite(remVal) && remVal>0){
+          const mins=rem.unit==='s' ? Math.max(1, Math.ceil(remVal/60)) : Math.round(remVal)
+          hl.push(`剩余 ${mins}分钟`)
+        } else if(st?.display==='保温中' && kw && Number.isFinite(kwVal) && kwVal>0){
+          hl.push(`已保温 ${Math.round(kwVal)}分钟`)
+        } else if(pan && /NoPan|无锅|^1$/i.test(pan.value)){
+          hl.push('未放内胆')
+        } else if(pan && /HavePan|有锅|^0$/i.test(pan.value)){
+          hl.push('已放内胆')
+        }
       } else {
         const st=validItem(i=>!i.id.startsWith('event.') && /(运行状态|工作状态|开关机状态)/.test(i.name))
         const temp=validItem(i=>!i.id.startsWith('event.') && /(当前温度|温度)/.test(i.name))
@@ -1262,6 +1369,22 @@ function choose(event:Event,id:string,current:string) {
               >
             </span>
           </label>
+
+          <button
+            v-if="isDev"
+            type="button"
+            class="setting-row"
+            :disabled="!online || exportingSnapshot"
+            @click="syncDevSnapshot"
+          >
+            <span class="setting-icon"><Download :size="19"/></span>
+            <div class="setting-copy">
+              <span class="setting-title">导出设备结构（开发用）</span>
+              <small class="setting-sub">脱敏保存全屋实体与参数到本地，免反复截图</small>
+            </div>
+            <span class="setting-meta">{{exportingSnapshot ? '导出中…' : '仅本机'}}</span>
+            <ChevronRight :size="18" class="chevron"/>
+          </button>
         </div>
 
         <button class="signout-card" :disabled="status==='连接中' || status==='退出中'" @click="logout">
@@ -1678,7 +1801,15 @@ function choose(event:Event,id:string,current:string) {
     <PlugPanel v-else-if="detailCard?.isPlug && !inLights" :card="detailCard" @close="closeDetail"/>
     <ThermometerPanel v-else-if="detailCard?.isThermometer && !inLights" :card="detailCard" @close="closeDetail"/>
     <WirelessSwitchPanel v-else-if="detailCard?.isWirelessSwitch && !inLights" :card="detailCard" @close="closeDetail"/>
+    <GasGuardPanel v-else-if="detailCard?.isGasGuard && !inLights" :card="detailCard" @close="closeDetail"/>
     <BathHeaterPanel v-else-if="detailCard?.isBathHeater && !inLights && !detailLamp" :card="detailCard" @close="closeDetail"/>
+    <CookerPanel v-else-if="detailCard?.applianceType==='cooker' && !inLights" :card="detailCard" @close="closeDetail"/>
+    <KettlePanel v-else-if="detailCard?.applianceType==='kettle' && !inLights" :card="detailCard" @close="closeDetail"/>
+    <WaterHeaterPanel v-else-if="detailCard?.applianceType==='water_heater' && !inLights" :card="detailCard" @close="closeDetail"/>
+    <FridgePanel v-else-if="detailCard?.applianceType==='fridge' && !inLights" :card="detailCard" @close="closeDetail"/>
+    <HoodPanel v-else-if="detailCard?.applianceType==='hood' && !inLights" :card="detailCard" @close="closeDetail"/>
+    <DryerPanel v-else-if="detailCard?.applianceType==='dryer' && !inLights" :card="detailCard" @close="closeDetail"/>
+    <WasherPanel v-else-if="detailCard?.applianceType==='washer' && !inLights" :card="detailCard" @close="closeDetail"/>
     <AppliancePanel v-else-if="detailCard?.isAppliance && !inLights" :card="detailCard" @close="closeDetail"/>
     <div v-else-if="detailCard && !inLights" class="sheet-mask device-sheet-mask" @click.self="backFromDetail">
       <div v-sheet-dismiss="backFromDetail" class="sheet-box detail-sheet" role="dialog" aria-modal="true" :aria-label="detailCard.name">

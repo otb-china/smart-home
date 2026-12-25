@@ -19,6 +19,7 @@ export interface DeviceCardData {
   isPlug?:boolean
   isLock?:boolean
   isGateway?:boolean
+  isGasGuard?:boolean
   isBathHeater?:boolean
   isVacuum?:boolean
   isWirelessSwitch?:boolean
@@ -160,12 +161,24 @@ const bathActions=computed(()=>{
 
   if(cli?.climate){
     const c=cli.climate
+    const cliOn=!['off','unavailable','unknown'].includes(c.hvacMode)
     const turnOff=()=>{
       if(c.hvacModes.includes('off')) void controlClimate(cli.id,'hvac_mode','off')
       else if(c.canTurnOff) void controlClimate(cli.id,'turn_off')
     }
+    const ventPreset=c.presetModes.find(p=>/换气/.test(p))
     const ventMode=c.hvacModes.includes('fan_only') ? 'fan_only' : c.hvacModes.includes('dry') ? 'dry' : ''
-    if(ventMode){
+    if(ventPreset){
+      const on=cliOn && c.presetMode===ventPreset
+      list.push({
+        key:'vent',
+        icon:'vent',
+        label:(on?'关闭':'开启')+props.card.name+'换气',
+        on,
+        disabled:cli.value==='unavailable',
+        run:()=>{ if(on) turnOff(); else void controlClimate(cli.id,'preset_mode',ventPreset) }
+      })
+    } else if(ventMode){
       const on=c.hvacMode===ventMode
       list.push({
         key:'vent',
@@ -176,8 +189,19 @@ const bathActions=computed(()=>{
         run:()=>{ if(on) turnOff(); else void controlClimate(cli.id,'hvac_mode',ventMode) }
       })
     }
+    const heatPreset=c.presetModes.find(p=>/恒温暖|暖风|制热/.test(p))
     const heatMode=c.hvacModes.includes('heat') ? 'heat' : c.hvacModes.includes('auto') ? 'auto' : c.hvacModes.includes('heat_cool') ? 'heat_cool' : ''
-    if(heatMode){
+    if(heatPreset){
+      const on=cliOn && c.presetMode===heatPreset
+      list.push({
+        key:'heat',
+        icon:'heat',
+        label:(on?'关闭':'开启')+props.card.name+'暖风',
+        on,
+        disabled:cli.value==='unavailable',
+        run:()=>{ if(on) turnOff(); else void controlClimate(cli.id,'preset_mode',heatPreset) }
+      })
+    } else if(heatMode){
       const on=c.hvacMode===heatMode
       list.push({
         key:'heat',
@@ -194,7 +218,7 @@ const bathActions=computed(()=>{
 
 const cardPower=computed<QuickPower | null>(()=>{
   const c=props.card
-  if(c.isLock || c.isGateway || c.isBathHeater || c.rockers.length || c.isWirelessSwitch || c.presence || c.isVacuum) return null
+  if(c.isLock || c.isGateway || c.isGasGuard || c.isBathHeater || c.rockers.length || c.isWirelessSwitch || c.presence || c.isVacuum) return null
   if(c.applianceType==='fridge' || c.applianceType==='cover') return null
 
   if(c.isPlug && c.plug){
@@ -492,8 +516,14 @@ function splitChip(text:string){
 .glyph-box.fan,
 .glyph-box.purifier,
 .glyph-box.cover,
-.glyph-box.gateway {
+.glyph-box.gateway,
+.glyph-box.gas {
   background: linear-gradient(145deg, #ecf5f3, #def0ec);
+}
+
+.glyph-box.gas.active {
+  background: linear-gradient(145deg, #fde8e6, #fad4d0);
+  box-shadow: 0 3px 10px rgba(220, 76, 62, 0.18);
 }
 
 .glyph-box.kettle,

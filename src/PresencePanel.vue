@@ -60,7 +60,9 @@ const durationHint = computed(() => {
   if (!item) return ''
   const num = Number.parseFloat(item.value)
   if (Number.isFinite(num) && num <= 0) return ''
-  return `已持续${isOccupied.value ? '有人' : '无人'} ${item.display}`
+  return /(有人|无人)/.test(item.display)
+    ? item.display
+    : `已持续${isOccupied.value ? '有人' : '无人'} ${item.display}`
 })
 
 // Battery info
@@ -83,10 +85,16 @@ const batteryInfo = computed(() => {
   }
 })
 
-// Sensing timeline logs (24h from HA history, with graceful live fallback)
+// Sensing timeline logs (defaults to today's latest records; optional 24h view)
 const logs = ref<PresenceLogEntry[]>([])
 const loadingLogs = ref(false)
 const showAllLogs = ref(false)
+const show24h = ref(false)
+
+function startOfTodayMs() {
+  const now = new Date()
+  return new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()
+}
 
 const historyTargets = computed(() => {
   const targets: Item[] = []
@@ -94,7 +102,7 @@ const historyTargets = computed(() => {
   for (const item of props.card.items) {
     if (item.id === presenceItem.value?.id) continue
     const label = shortLabel(item.name)
-    if (item.id.startsWith('event.') && !/(光照|亮度|变亮|变暗|电量|电池|按键|点击)/.test(label)) {
+    if (item.id.startsWith('event.') && !/(光照|亮度|变亮|变暗|电量|电池|按键|点击|重置|reset)/i.test(label)) {
       targets.push(item)
     } else if (item.id.startsWith('sensor.') && /(无人持续时长|有人持续时长)/.test(label)) {
       targets.push(item)
@@ -133,7 +141,13 @@ const fallbackLogs = computed<PresenceLogEntry[]>(() => {
 })
 
 const displayLogs = computed(() => (logs.value.length ? logs.value : fallbackLogs.value))
-const visibleLogs = computed(() => showAllLogs.value ? displayLogs.value : displayLogs.value.slice(0, 4))
+const todayLogs = computed(() => {
+  const todayStart = startOfTodayMs()
+  return displayLogs.value.filter(item => item.time >= todayStart)
+})
+const hasEarlierLogs = computed(() => displayLogs.value.length > todayLogs.value.length)
+const activeLogs = computed(() => show24h.value ? displayLogs.value : todayLogs.value)
+const visibleLogs = computed(() => showAllLogs.value ? activeLogs.value : activeLogs.value.slice(0, 4))
 
 async function loadLogs() {
   if (!online.value || !historyTargets.value.length) return
@@ -152,6 +166,7 @@ onMounted(() => { void loadLogs() })
 watch(() => props.card.id, () => {
   logs.value = []
   showAllLogs.value = false
+  show24h.value = false
   void loadLogs()
 })
 
@@ -221,14 +236,20 @@ const filteredItems = computed(() => {
       <!-- Sensing Timeline Card -->
       <section class="p-card">
         <div class="card-head">
-          <h4>感应记录</h4>
+          <h4>{{show24h ? '近 24 小时感应记录' : '今日感应记录'}}</h4>
           <div class="head-right">
             <button
-              v-if="displayLogs.length > 4"
+              v-if="hasEarlierLogs"
+              type="button"
+              class="text-btn"
+              @click="show24h = !show24h; showAllLogs = false"
+            >{{show24h ? '仅看今日' : `近24h (${displayLogs.length})`}}</button>
+            <button
+              v-if="activeLogs.length > 4"
               type="button"
               class="text-btn"
               @click="showAllLogs = !showAllLogs"
-            >{{showAllLogs ? '收起' : `全部 (${displayLogs.length})`}}</button>
+            >{{showAllLogs ? '收起' : `全部 (${activeLogs.length})`}}</button>
             <button
               type="button"
               class="icon-btn"
@@ -241,8 +262,8 @@ const filteredItems = computed(() => {
           </div>
         </div>
 
-        <p v-if="loadingLogs && !displayLogs.length" class="log-empty">正在读取近 24 小时感应记录…</p>
-        <p v-else-if="!displayLogs.length" class="log-empty">近 24 小时暂无感应记录</p>
+        <p v-if="loadingLogs && !activeLogs.length" class="log-empty">正在读取今日感应记录…</p>
+        <p v-else-if="!activeLogs.length" class="log-empty">今日暂无感应记录</p>
 
         <ol v-else class="timeline">
           <li v-for="(item, idx) in visibleLogs" :key="item.id" class="tl-row">

@@ -14,6 +14,7 @@ docs
 stock-statistics
 dist-ssr
 *.local
+.dev-ha-snapshot.local.json
 
 # Editor directories and files
 .vscode/*

@@ -278,8 +278,9 @@ export async function runVoiceCommand(
       const speedMap: [RegExp, RegExp][] = [
         [/静音/, /quiet|silent/i],
         [/标准|普通|正常/, /normal|standard/i],
-        [/超强|最大/, /max/i],
-        [/强劲|强力|高/, /strong|turbo|high/i]
+        [/超强|最大/, /max[_+]?plus|max\+|turbo/i],
+        [/强劲|强力|高/, /^max$|strong|high/i],
+        [/超强|最大/, /^max$/i]
       ]
       let targetSpeed = vItem.vacuum.fanSpeeds.find(s => text.toLowerCase().includes(s.toLowerCase()))
       if (!targetSpeed) {

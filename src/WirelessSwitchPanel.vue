@@ -50,12 +50,10 @@ const gestures = computed(() => {
   for (const item of props.card.items) {
     if (!item.id.startsWith('event.')) continue
     const clean = shortLabel(item.name)
-    if (/(设备被重置|重置|reset|升级|绑定)/i.test(clean)) continue
+    if (/(设备被重置|重置|reset|升级|绑定|电池|电量|低电|充电|故障|告警|报警|battery|low)/i.test(clean)) continue
     const match = clean.match(GESTURE_RE)
-    const label = match
-      ? match[1]!
-      : clean.replace(/^(?:BLE专用开关传感器|无线开关传感器|开关传感器)\s*/, '').trim()
-    if (!label) continue
+    if (!match) continue
+    const label = match[1]!
     const ts = online.value && isValid(item) ? Date.parse(item.value) : NaN
     found.push({id: item.id, label, time: Number.isFinite(ts) ? ts : null})
   }
@@ -82,7 +80,6 @@ const latestAction = computed(() => {
 // Auto-read HA related automations per gesture entity and device
 const related = ref<RelatedAutomationsResult>({byEntity: {}, byDevice: [], ok: false})
 const loadingAuto = ref(false)
-const loadedAuto = ref(false)
 let loadSeq = 0
 
 const gestureIdsKey = computed(() => gestures.value.map(g => g.id).join(','))
@@ -95,7 +92,6 @@ async function loadAutomations() {
     const res = await fetchRelatedAutomations(props.card.id, gestures.value.map(g => g.id))
     if (seq !== loadSeq) return
     related.value = res
-    loadedAuto.value = true
   } finally {
     if (seq === loadSeq) loadingAuto.value = false
   }
@@ -105,16 +101,17 @@ onMounted(() => { void loadAutomations() })
 watch([() => props.card.id, online, gestureIdsKey], ([id, isOnline], [prevId]) => {
   if (id !== prevId) {
     related.value = {byEntity: {}, byDevice: [], ok: false}
-    loadedAuto.value = false
   }
   if (isOnline) void loadAutomations()
 })
 
-const gestureRows = computed(() =>
-  gestures.value.map(g => ({
-    ...g,
-    automations: (related.value.byEntity[g.id] ?? []).map(resolveAutomation)
-  }))
+const linkedGestureRows = computed(() =>
+  gestures.value
+    .map(g => ({
+      ...g,
+      automations: (related.value.byEntity[g.id] ?? []).map(resolveAutomation)
+    }))
+    .filter(g => g.automations.length > 0)
 )
 
 const deviceAutomations = computed(() =>
@@ -123,10 +120,14 @@ const deviceAutomations = computed(() =>
 
 const totalAutoCount = computed(() => {
   const ids = new Set<string>()
-  for (const row of gestureRows.value) for (const a of row.automations) ids.add(a.id)
+  for (const row of linkedGestureRows.value) for (const a of row.automations) ids.add(a.id)
   for (const a of deviceAutomations.value) ids.add(a.id)
   return ids.size
 })
+
+const hasLinkedAutomations = computed(() => linkedGestureRows.value.length > 0 || deviceAutomations.value.length > 0)
+
+const gestureSummary = computed(() => gestures.value.map(g => g.label).join(' · '))
 
 const hmFmt = new Intl.DateTimeFormat('zh-CN', {hour: '2-digit', minute: '2-digit', hour12: false})
 const mdHmFmt = new Intl.DateTimeFormat('zh-CN', {month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false})
@@ -184,18 +185,21 @@ const showRaw = ref(false)
           <template v-if="latestAction">
             最近触发：{{latestAction.label}} · {{formatTime(latestAction.time)}}
           </template>
+          <template v-else-if="gestureSummary">
+            无线触发按键 · 支持 {{gestureSummary}}
+          </template>
           <template v-else>
             无线触发按键 · 仅用于联动自动化，无远程开关
           </template>
         </p>
       </section>
 
-      <!-- Gesture Triggers & Auto-Read HA Automations -->
-      <section v-if="gestureRows.length || deviceAutomations.length || loadingAuto" class="ws-card auto-card">
+      <!-- Auto-Read HA Automations (shown only when linked) -->
+      <section v-if="hasLinkedAutomations" class="ws-card auto-card">
         <div class="card-head">
           <h4>按键联动</h4>
           <div class="head-right">
-            <span v-if="totalAutoCount" class="auto-count">{{totalAutoCount}} 条</span>
+            <span class="auto-count">{{totalAutoCount}} 条</span>
             <button
               type="button"
               class="icon-btn"
@@ -209,7 +213,7 @@ const showRaw = ref(false)
         </div>
 
         <div class="gesture-list">
-          <div v-for="g in gestureRows" :key="g.id" class="gesture-item">
+          <div v-for="g in linkedGestureRows" :key="g.id" class="gesture-item">
             <div class="g-left">
               <span
                 class="g-badge"
@@ -219,22 +223,16 @@ const showRaw = ref(false)
             </div>
 
             <div class="g-right">
-              <span v-if="loadingAuto && !loadedAuto" class="auto-muted">读取中…</span>
-              <span v-else-if="!online" class="auto-muted">未连接</span>
-              <template v-else-if="g.automations.length">
-                <span
-                  v-for="a in g.automations"
-                  :key="a.id"
-                  class="auto-chip"
-                  :class="{off: !a.enabled}"
-                >
-                  <Zap :size="12" aria-hidden="true"/>
-                  <span class="auto-name">{{a.name}}</span>
-                  <em v-if="!a.enabled">停用</em>
-                </span>
-              </template>
-              <span v-else-if="loadedAuto && !related.ok" class="auto-muted">读取失败</span>
-              <span v-else class="auto-muted">未关联</span>
+              <span
+                v-for="a in g.automations"
+                :key="a.id"
+                class="auto-chip"
+                :class="{off: !a.enabled}"
+              >
+                <Zap :size="12" aria-hidden="true"/>
+                <span class="auto-name">{{a.name}}</span>
+                <em v-if="!a.enabled">停用</em>
+              </span>
             </div>
           </div>
 
@@ -256,13 +254,6 @@ const showRaw = ref(false)
             </div>
           </div>
         </div>
-
-        <p v-if="loadedAuto && online && related.ok && !totalAutoCount" class="auto-foot">
-          仅自动读取 HA 中的自动化，米家 App 内联动不会同步
-        </p>
-        <p v-else-if="loadedAuto && online && !related.ok" class="auto-foot">
-          暂未能读取 HA 关联自动化，可点右上角重试
-        </p>
       </section>
 
       <!-- Battery Card -->
@@ -611,22 +602,6 @@ const showRaw = ref(false)
   background: rgba(15, 28, 36, 0.07);
   color: var(--ink-muted);
   flex: none;
-}
-
-.auto-muted {
-  font-size: 12px;
-  color: var(--ink-muted);
-  opacity: 0.78;
-}
-
-.auto-foot {
-  margin: 6px 0 0;
-  padding-top: 8px;
-  border-top: 1px solid rgba(20, 56, 60, 0.06);
-  font-size: 11.5px;
-  color: var(--ink-muted);
-  opacity: 0.85;
-  text-align: center;
 }
 
 /* Battery Card */

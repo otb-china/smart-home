@@ -44,7 +44,12 @@ function shortLabel(raw: string) {
 const wirelessEvents = computed(() => {
   if (!hasWirelessKey.value) return []
   return props.card.items
-    .filter(i => i.id.startsWith('event.') && !/(设备被重置|重置|reset|升级|绑定)/i.test(shortLabel(i.name)))
+    .filter(i => {
+      if (!i.id.startsWith('event.')) return false
+      const clean = shortLabel(i.name)
+      return !/(设备被重置|重置|reset|升级|绑定|电池|电量|低电|故障|告警|报警|battery|low)/i.test(clean) &&
+        /(单击|双击|三击|长按|同时按|旋转)/.test(clean)
+    })
     .map(i => ({
       id: i.id,
       label: shortLabel(i.name).replace(/(?:BLE专用|无线)?开关传感器\s*/g, '').trim() || shortLabel(i.name)

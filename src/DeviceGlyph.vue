@@ -245,7 +245,15 @@ defineProps<{
       <circle cx="20" cy="20" r="2" fill="#8fa2a8"/>
     </svg>
 
-    <!-- 22. Generic Sensor (传感器) -->
+    <!-- 22. Gas / Smoke Guard (天然气卫士) -->
+    <svg v-else-if="kind==='gas'" viewBox="0 0 40 40" fill="none">
+      <circle cx="20" cy="20" r="14" :fill="active ? '#fdecec' : '#f7f9fa'" :stroke="active ? '#dc4c3e' : '#b7c4ca'" stroke-width="1.5"/>
+      <circle cx="20" cy="20" r="9.4" fill="none" :stroke="active ? '#ef7f73' : '#cfd9dd'" stroke-width="1.3" stroke-dasharray="2.4 2.4"/>
+      <path d="M20 13.8c1.9 2.3 3.4 4.1 3.4 6.2a3.4 3.4 0 0 1-6.8 0c0-2.1 1.5-3.9 3.4-6.2Z" :fill="active ? '#dc4c3e' : '#2b9a87'"/>
+      <circle cx="20" cy="21" r="1.2" fill="#ffffff"/>
+    </svg>
+
+    <!-- 23. Generic Sensor (传感器) -->
     <svg v-else-if="kind==='sensor'" viewBox="0 0 40 40" fill="none">
       <rect x="8.5" y="8.5" width="23" height="23" rx="6.5" fill="#f6f9fa" stroke="#b5c4ca" stroke-width="1.5"/>
       <path d="M20 14v8.2" stroke="#1f8578" stroke-width="2.2" stroke-linecap="round"/>

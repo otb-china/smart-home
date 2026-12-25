@@ -95,12 +95,45 @@ const modeTiles = computed<ModeTile[]>(() => {
     else if (c.canTurnOff) void controlClimate(cli.id, 'turn_off')
   }
 
-  // If climate exposes meaningful presetModes (like AI恒温暖 / 干燥 / 吹风 / 换气 / 除臭), check them alongside hvacModes
-  const usefulPresets = c.presetModes.filter(p => !/^(none|off|关闭|无)$/i.test(p.trim()))
+  // If climate exposes meaningful presetModes (like 恒温暖 / 干燥 / 吹风 / 换气 / 除臭), use them as primary modes
+  // when hvac_modes is only ['auto', 'off'] (like AUPU aupu.bhf_light.s01md2).
+  const usefulPresets = c.presetModes.filter(p => !/^(none|off|关闭|无|待机|空闲|idle|standby)$/i.test(p.trim()))
   const activeHvac = c.hvacMode
+  const presetOrder = ['恒温暖', 'AI恒温暖', '暖风', '干燥', '吹风', '换气', '除臭']
+  const sortedPresets = [...usefulPresets].sort((a, b) => {
+    const ia = presetOrder.indexOf(a)
+    const ib = presetOrder.indexOf(b)
+    if (ia !== -1 && ib !== -1) return ia - ib
+    if (ia !== -1) return -1
+    if (ib !== -1) return 1
+    return 0
+  })
+
+  if (sortedPresets.length) {
+    for (const p of sortedPresets) {
+      const label = modeText(p)
+      if (seen.has(label)) continue
+      seen.add(label)
+      const visual = classifyMode(label, p)
+      const active = climateOn.value && c.presetMode === p
+      tiles.push({
+        key: 'preset:' + p,
+        label,
+        icon: visual.icon,
+        tone: visual.tone,
+        active,
+        run: () => {
+          if (active) turnOffClimate()
+          else void controlClimate(cli.id, 'preset_mode', p)
+        }
+      })
+    }
+  }
 
   for (const m of c.hvacModes) {
     if (m === 'off') continue
+    // Skip generic 'auto' when preset_modes already expose concrete operating modes
+    if (m === 'auto' && sortedPresets.length) continue
     const label = modeText(m)
     if (seen.has(label)) continue
     seen.add(label)
@@ -115,25 +148,6 @@ const modeTiles = computed<ModeTile[]>(() => {
       run: () => {
         if (active) turnOffClimate()
         else void controlClimate(cli.id, 'hvac_mode', m)
-      }
-    })
-  }
-
-  for (const p of usefulPresets) {
-    const label = modeText(p)
-    if (seen.has(label)) continue
-    seen.add(label)
-    const visual = classifyMode(label, p)
-    const active = climateOn.value && c.presetMode === p
-    tiles.push({
-      key: 'preset:' + p,
-      label,
-      icon: visual.icon,
-      tone: visual.tone,
-      active,
-      run: () => {
-        if (active) turnOffClimate()
-        else void controlClimate(cli.id, 'preset_mode', p)
       }
     })
   }
@@ -182,13 +196,17 @@ const gearGroups = computed<GearGroup[]>(() => {
   const cli = climateItem.value
   if (cli && cli.climate.fanModes.length) {
     const cur = cli.climate.fanMode ?? ''
+    const fmt = (v: string) => {
+      const m = v.trim().match(/^(?:level[\s_-]*|档位)?(\d+)$/i)
+      return m ? `${m[1]}档` : v
+    }
     groups.push({
       id: cli.id + ':fan',
-      title: '风速档位',
-      currentLabel: cur ? (/^\d+$/.test(cur) ? `${cur}档` : cur) : '—',
+      title: '吹风档位',
+      currentLabel: cur ? fmt(cur) : '—',
       options: cli.climate.fanModes.map(fm => ({
         key: fm,
-        label: /^\d+$/.test(fm) ? `${fm}档` : fm,
+        label: fmt(fm),
         active: cur === fm
       })),
       pick: (k) => { void controlClimate(cli.id, 'fan_mode', k) }

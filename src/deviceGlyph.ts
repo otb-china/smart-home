@@ -4,7 +4,7 @@ export type DeviceGlyphKind =
   | 'vacuum' | 'lock' | 'fridge' | 'washer' | 'dryer' | 'water_heater'
   | 'hood' | 'kettle' | 'cooker' | 'climate' | 'bathheater' | 'fan'
   | 'purifier' | 'humidifier' | 'cover' | 'tv' | 'speaker' | 'gateway'
-  | 'plug' | 'presence' | 'wireless_switch' | 'sensor' | 'generic'
+  | 'plug' | 'presence' | 'wireless_switch' | 'gas' | 'sensor' | 'generic'
 
 export function resolveDeviceGlyph(card: {
   name: string
@@ -14,6 +14,7 @@ export function resolveDeviceGlyph(card: {
   isWirelessSwitch?: boolean
   isVacuum?: boolean
   isLock?: boolean
+  isGasGuard?: boolean
   applianceType?: ApplianceType | null
 }): DeviceGlyphKind {
   if (card.isVacuum) return 'vacuum'
@@ -21,6 +22,7 @@ export function resolveDeviceGlyph(card: {
   if (card.isPlug) return 'plug'
   if (card.presence) return 'presence'
   if (card.isWirelessSwitch) return 'wireless_switch'
+  if (card.isGasGuard) return 'gas'
 
   const name = card.name || ''
   const kind = card.model?.split('.')[1] ?? ''
@@ -47,6 +49,7 @@ export function resolveDeviceGlyph(card: {
   if (/风扇|落地扇|循环扇/.test(name)) return 'fan'
   if (/加湿|除湿/.test(name)) return 'humidifier'
   if (/窗帘|晾衣/.test(name)) return 'cover'
-  if (/传感|温湿度|门窗|水浸|烟雾|燃气|光照/.test(name)) return 'sensor'
+  if (/天然气|燃气|可燃气体|烟雾卫士|烟感/.test(name) || ['sensor_natgas', 'sensor_smoke'].includes(kind)) return 'gas'
+  if (/传感|温湿度|门窗|水浸|烟雾|光照/.test(name)) return 'sensor'
   return 'generic'
 }

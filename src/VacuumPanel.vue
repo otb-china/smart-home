@@ -1,18 +1,18 @@
 <script setup lang="ts">
-import {computed, ref, watch} from 'vue'
+import {computed, onBeforeUnmount, ref, watch} from 'vue'
 import {
-  X, Play, Pause, Square, Home, Volume2, Trash2, Check, MapPin, Pencil, RotateCcw,
-  BatteryCharging, Battery, Droplets, Sparkles, Power, ChevronDown, Map as MapIcon, RefreshCw,
-  Wand2
+  X, Play, Pause, Square, Home, Volume2, Check, MapPin, Pencil, RotateCcw,
+  BatteryCharging, Battery, Droplets, Sparkles, ChevronDown, Map as MapIcon, RefreshCw,
+  Wand2, Route
 } from 'lucide-vue-next'
 import DeviceGlyph from './DeviceGlyph.vue'
 import {
-  busy, status, signPath, runVacuum, cleanVacuumRooms, enableVacuumEntities, pressButton, toggle,
+  busy, status, signPath, runVacuum, cleanVacuumRooms, enableVacuumEntities, toggle,
   fetchVacuumSegments, resolveVacuumRooms, translateRoomLabel, vacuumSegments, vacuumMapKey,
   savedVacuumMaps, saveVacuumMap,
   type cards, type VacuumItem, type VacuumRoomMeta
 } from './home'
-import {parseVacuumSvgMap, type ParsedVacuumMap} from './vacuumMap'
+import {parseVacuumSvgMap, type MapRegion, type ParsedVacuumMap} from './vacuumMap'
 import {vSheetDismiss} from './sheetDismiss'
 
 type Card = (typeof cards.value)[number]
@@ -40,18 +40,51 @@ const mop = computed(() => findValid(/附有拖把|拖布/))
 const activeMap = computed(() => findValid(/活动地图|active.?map/i))
 const cleanArea = computed(() => findValid(/清扫区域/))
 const cleanTime = computed(() => findValid(/清扫时长/))
+const cleanTimeText = computed(() => {
+  const item = cleanTime.value
+  if (!item) return ''
+  const raw = Number.parseFloat(item.value)
+  if (!Number.isFinite(raw) || raw < 0) return item.display
+  const unit = (item.unit || '').toLowerCase()
+  const totalMins = unit === 's' || unit === 'sec'
+    ? Math.round(raw / 60)
+    : unit === 'h' || unit === 'hr'
+      ? Math.round(raw * 60)
+      : Math.round(raw)
+  const h = Math.floor(totalMins / 60)
+  const m = totalMins % 60
+  if (h > 0 && m > 0) return `${h}小时${m}分钟`
+  if (h > 0) return `${h}小时`
+  return `${m}分钟`
+})
 const totalArea = computed(() => findValid(/总清扫面积/))
 const totalTime = computed(() => findValid(/总清洁时长/))
 const totalCount = computed(() => findValid(/总清扫次数/))
-const emptyBtn = computed(() => props.card.items.find(i => i.pressable))
 const mapEntity = computed(() => props.card.items.find(i => i.imagePicture))
 
-// Map image loading + SVG room polygon parsing + segments sync
+// Map image loading + 4-tier floorplan region parsing + segments sync
 const mapUrl = ref('')
 const mapLoading = ref(false)
 const mapFailed = ref(false)
 const parsedMap = ref<ParsedVacuumMap | null>(null)
+const imgAspect = ref<number | null>(null)
+const showTrace = ref(true)
 let mapRequestSeq = 0
+
+watch(isCleaning, cleaning => {
+  if (cleaning) showTrace.value = true
+}, {immediate: true})
+
+function setParsedMap(next: ParsedVacuumMap | null) {
+  const prev = parsedMap.value
+  parsedMap.value = next
+  if (prev && prev !== next) prev.dispose()
+}
+
+onBeforeUnmount(() => {
+  parsedMap.value?.dispose()
+  parsedMap.value = null
+})
 
 const mapUpdatedLabel = computed(() => {
   const raw = mapEntity.value?.value
@@ -61,6 +94,50 @@ const mapUpdatedLabel = computed(() => {
   return new Intl.DateTimeFormat('zh-CN', {month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false}).format(ts)
 })
 
+const activeMapSrc = computed(() => {
+  const pm = parsedMap.value
+  if (pm) {
+    if (!showTrace.value && pm.cleanSvgUrl) return pm.cleanSvgUrl
+    if (pm.svgUrl) return pm.svgUrl
+  }
+  return mapUrl.value
+})
+
+const mapAspect = computed(() => {
+  const ar = parsedMap.value?.aspectRatio || imgAspect.value || 1.05
+  return Math.max(0.55, Math.min(2.2, ar))
+})
+
+const mapFrameStyle = computed(() => ({
+  aspectRatio: `${mapAspect.value}`,
+  width: `min(100%, ${(340 * mapAspect.value).toFixed(1)}px)`
+}))
+
+function onMapImgLoad(event: Event) {
+  mapFailed.value = false
+  const img = event.target as HTMLImageElement | null
+  if (img && img.naturalWidth > 0 && img.naturalHeight > 0) {
+    imgAspect.value = img.naturalWidth / img.naturalHeight
+  }
+}
+
+function onMapImgError() {
+  // If Blob SVG failed for any reason, fall back to direct signed URL once
+  if (parsedMap.value?.svgUrl && activeMapSrc.value !== mapUrl.value && mapUrl.value) {
+    setParsedMap(null)
+    return
+  }
+  mapFailed.value = true
+}
+
+function devProxyUrl(signed: string) {
+  return import.meta.env.DEV ? `/__smart_home/image-proxy?url=${encodeURIComponent(signed)}` : undefined
+}
+
+function roomParseInputs() {
+  return (cap.value?.rooms ?? []).map(r => ({id: r.id, rawName: r.name}))
+}
+
 async function loadMap(alsoSegments = false) {
   if (alsoSegments && online.value && vacuum.value) {
     void fetchVacuumSegments(vacuum.value.id)
@@ -68,7 +145,7 @@ async function loadMap(alsoSegments = false) {
   const path = mapEntity.value?.imagePicture
   if (!online.value || !path) {
     mapUrl.value = ''
-    parsedMap.value = null
+    setParsedMap(null)
     return
   }
   const seq = ++mapRequestSeq
@@ -78,16 +155,15 @@ async function loadMap(alsoSegments = false) {
   if (seq !== mapRequestSeq) return
   mapLoading.value = false
   if (signed) {
-    const sep = signed.includes('?') ? '&' : '?'
-    const fullUrl = signed + sep + '_v=' + encodeURIComponent(mapEntity.value?.value || String(seq))
-    mapUrl.value = fullUrl
-    const ids = cap.value?.rooms.map(r => r.id) ?? []
-    void parseVacuumSvgMap(fullUrl, ids).then(parsed => {
-      if (seq === mapRequestSeq) parsedMap.value = parsed
+    // Use exact HA signed path untouched (signPath generates a fresh authSig every call)
+    mapUrl.value = signed
+    void parseVacuumSvgMap(signed, roomParseInputs(), devProxyUrl(signed)).then(parsed => {
+      if (seq === mapRequestSeq) setParsedMap(parsed)
+      else parsed?.dispose()
     })
   } else {
     mapUrl.value = ''
-    parsedMap.value = null
+    setParsedMap(null)
     mapFailed.value = true
   }
 }
@@ -102,18 +178,20 @@ watch([online, () => vacuum.value?.id], ([isOnline, id]) => {
 
 watch(() => (cap.value?.rooms.map(r => r.id) ?? []).join(','), idsStr => {
   if (!idsStr || !mapUrl.value) return
-  if (parsedMap.value && Object.keys(parsedMap.value.shapes).length > 0) return
+  if (parsedMap.value && parsedMap.value.regions.length > 0) return
   const seq = mapRequestSeq
-  void parseVacuumSvgMap(mapUrl.value, idsStr.split(',')).then(parsed => {
-    if (seq === mapRequestSeq && parsed) parsedMap.value = parsed
+  void parseVacuumSvgMap(mapUrl.value, roomParseInputs(), devProxyUrl(mapUrl.value)).then(parsed => {
+    if (seq === mapRequestSeq && parsed) setParsedMap(parsed)
+    else parsed?.dispose()
   })
 })
 
-// Room resolution, ordering & map pin calibration
+// Room resolution, extracted region binding & map pin calibration
 const currentMapKey = computed(() => vacuumMapKey(props.card.id, activeMap.value?.display))
 const calibrating = ref(false)
 const draftMeta = ref<Record<string, VacuumRoomMeta>>({})
 const activeEditRoomId = ref('')
+const pendingRegionKey = ref('')
 const mapFrameRef = ref<HTMLElement | null>(null)
 const draggingPinId = ref('')
 let skipNextMapClick = false
@@ -123,41 +201,120 @@ const baseRooms = computed(() => {
   return resolveVacuumRooms(props.card.id, vacuum.value.id, cap.value.rooms, activeMap.value?.display)
 })
 
+const autoMatchedRegionByRoomId = computed(() => {
+  const map = new Map<string, MapRegion>()
+  for (const reg of parsedMap.value?.regions ?? []) {
+    if (reg.matchedRoomId && !map.has(reg.matchedRoomId)) map.set(reg.matchedRoomId, reg)
+  }
+  return map
+})
+
 const displayRooms = computed(() => {
-  const svgShapes = parsedMap.value?.shapes ?? {}
+  const autoMap = autoMatchedRegionByRoomId.value
   if (!calibrating.value) {
     return baseRooms.value.map(r => {
-      const shape = svgShapes[r.id]
+      const autoReg = autoMap.get(r.id)
       return {
         ...r,
-        x: r.x ?? shape?.cx,
-        y: r.y ?? shape?.cy,
-        shape
+        x: r.x ?? autoReg?.cx,
+        y: r.y ?? autoReg?.cy
       }
     })
   }
   return baseRooms.value.map(r => {
     const d = draftMeta.value[r.id]
-    const shape = svgShapes[r.id]
+    const autoReg = autoMap.get(r.id)
     const customName = d?.name?.trim() ?? ''
     const autoLabel = translateRoomLabel(r.segmentName) || translateRoomLabel(r.rawName) || `区域 ${r.id}`
     return {
       ...r,
       customName,
       name: customName || autoLabel,
-      x: d?.x ?? shape?.cx,
-      y: d?.y ?? shape?.cy,
-      shape
+      x: d?.x ?? autoReg?.cx,
+      y: d?.y ?? autoReg?.cy
     }
   })
 })
 
+// Bind extracted floorplan regions <-> HA room IDs (auto-matched by SVG ID or matched via saved pin coordinates)
+const regionBindings = computed(() => {
+  const roomToRegion = new Map<string, MapRegion>()
+  const regionToRoom = new Map<string, string>()
+  const pm = parsedMap.value
+  if (!pm || !pm.regions.length) return {roomToRegion, regionToRoom}
+
+  // Pass 1: explicit SVG ID matches
+  for (const reg of pm.regions) {
+    if (reg.matchedRoomId && !roomToRegion.has(reg.matchedRoomId)) {
+      roomToRegion.set(reg.matchedRoomId, reg)
+      regionToRoom.set(reg.key, reg.matchedRoomId)
+    }
+  }
+
+  // Pass 2: match pinned rooms via exact region hit-test
+  for (const r of displayRooms.value) {
+    if (roomToRegion.has(r.id)) continue
+    if (typeof r.x !== 'number' || typeof r.y !== 'number') continue
+    const hit = pm.hitTest(r.x, r.y)
+    if (hit && !regionToRoom.has(hit.key)) {
+      roomToRegion.set(r.id, hit)
+      regionToRoom.set(hit.key, r.id)
+    }
+  }
+
+  // Pass 3: soft fallback if a dragged pin sits slightly outside its region edge (within bbox)
+  for (const r of displayRooms.value) {
+    if (roomToRegion.has(r.id)) continue
+    if (typeof r.x !== 'number' || typeof r.y !== 'number') continue
+    let best: MapRegion | null = null
+    let bestDist = Infinity
+    for (const reg of pm.regions) {
+      if (regionToRoom.has(reg.key)) continue
+      const pad = 3
+      if (r.x >= reg.bbox.minX - pad && r.x <= reg.bbox.maxX + pad &&
+          r.y >= reg.bbox.minY - pad && r.y <= reg.bbox.maxY + pad) {
+        const d = Math.hypot(r.x - reg.cx, r.y - reg.cy)
+        if (d < bestDist) {
+          bestDist = d
+          best = reg
+        }
+      }
+    }
+    if (best) {
+      roomToRegion.set(r.id, best)
+      regionToRoom.set(best.key, r.id)
+    }
+  }
+
+  return {roomToRegion, regionToRoom}
+})
+
+const extractedRegionCount = computed(() => parsedMap.value?.regions.length ?? 0)
+
 const pinnedRooms = computed(() =>
   displayRooms.value.filter(r => typeof r.x === 'number' && typeof r.y === 'number')
 )
-const svgRoomShapes = computed(() =>
-  displayRooms.value.flatMap(r => r.shape ? [{room: r, shape: r.shape}] : [])
+
+const pendingRegion = computed(() =>
+  pendingRegionKey.value ? (parsedMap.value?.regions.find(r => r.key === pendingRegionKey.value) ?? null) : null
 )
+
+// Regions to visually highlight on top of the floorplan
+const overlayRegions = computed(() => {
+  const pm = parsedMap.value
+  if (!pm || !pm.regions.length) return []
+  const {regionToRoom} = regionBindings.value
+  return pm.regions.map(reg => {
+    const roomId = regionToRoom.get(reg.key) ?? null
+    const selected = !calibrating.value && !!roomId && roomOrder(roomId) > 0
+    const editing = calibrating.value && (
+      pendingRegionKey.value === reg.key ||
+      (!!roomId && activeEditRoomId.value === roomId)
+    )
+    const bound = !!roomId
+    return {reg, roomId, selected, editing, bound}
+  })
+})
 
 const selectedRoomIds = ref<string[]>([])
 watch(baseRooms, list => {
@@ -175,8 +332,23 @@ const selectedRooms = computed(() =>
     .filter((r): r is (typeof displayRooms.value)[number] => Boolean(r))
 )
 
+function bindPendingRegionToRoom(roomId: string) {
+  const reg = pendingRegion.value
+  if (!reg) return
+  draftMeta.value = {
+    ...draftMeta.value,
+    [roomId]: {...draftMeta.value[roomId], x: reg.cx, y: reg.cy}
+  }
+  pendingRegionKey.value = ''
+  activeEditRoomId.value = roomId
+}
+
 function toggleRoom(id: string) {
   if (calibrating.value) {
+    if (pendingRegionKey.value) {
+      bindPendingRegionToRoom(id)
+      return
+    }
     activeEditRoomId.value = id
     return
   }
@@ -189,29 +361,36 @@ function clearSelection() {
   selectedRoomIds.value = []
 }
 
-function startCalibration() {
+function startCalibration(pickDefaultRoom = true) {
   const current = savedVacuumMaps.value[currentMapKey.value] ?? {}
-  const svgShapes = parsedMap.value?.shapes ?? {}
+  const autoMap = autoMatchedRegionByRoomId.value
   const clone: Record<string, VacuumRoomMeta> = {}
   for (const r of baseRooms.value) {
     const saved = current[r.id]
     const entry: VacuumRoomMeta = {...saved}
-    if (entry.x === undefined && svgShapes[r.id]) {
-      entry.x = svgShapes[r.id]!.cx
-      entry.y = svgShapes[r.id]!.cy
+    const autoReg = autoMap.get(r.id)
+    if (entry.x === undefined && autoReg) {
+      entry.x = autoReg.cx
+      entry.y = autoReg.cy
     }
     if (entry.x !== undefined || entry.name !== undefined) clone[r.id] = entry
   }
   draftMeta.value = clone
   calibrating.value = true
-  const firstUnpinned = baseRooms.value.find(r => typeof clone[r.id]?.x !== 'number')
-  activeEditRoomId.value = firstUnpinned?.id ?? baseRooms.value[0]?.id ?? ''
+  pendingRegionKey.value = ''
+  if (pickDefaultRoom) {
+    const firstUnpinned = baseRooms.value.find(r => typeof clone[r.id]?.x !== 'number')
+    activeEditRoomId.value = firstUnpinned?.id ?? baseRooms.value[0]?.id ?? ''
+  } else {
+    activeEditRoomId.value = ''
+  }
 }
 
 function cancelCalibration() {
   calibrating.value = false
   draftMeta.value = {}
   activeEditRoomId.value = ''
+  pendingRegionKey.value = ''
 }
 
 function saveCalibration() {
@@ -230,6 +409,7 @@ function saveCalibration() {
   calibrating.value = false
   draftMeta.value = {}
   activeEditRoomId.value = ''
+  pendingRegionKey.value = ''
 }
 
 const activeEditRoom = computed(() =>
@@ -261,16 +441,22 @@ function resetAllPins() {
     if (meta.name?.trim()) next[id] = {name: meta.name.trim()}
   }
   draftMeta.value = next
+  pendingRegionKey.value = ''
   activeEditRoomId.value = baseRooms.value[0]?.id ?? ''
 }
 
-function placeRoomAtClientPoint(roomId: string, clientX: number, clientY: number) {
+function clientPointToMapPct(clientX: number, clientY: number): [number, number] | null {
   const frame = mapFrameRef.value
-  if (!frame || !roomId) return
+  if (!frame) return null
   const rect = frame.getBoundingClientRect()
-  if (rect.width <= 0 || rect.height <= 0) return
-  const x = Math.max(6, Math.min(94, ((clientX - rect.left) / rect.width) * 100))
-  const y = Math.max(8, Math.min(92, ((clientY - rect.top) / rect.height) * 100))
+  if (rect.width <= 0 || rect.height <= 0) return null
+  const x = Math.max(4, Math.min(96, ((clientX - rect.left) / rect.width) * 100))
+  const y = Math.max(5, Math.min(95, ((clientY - rect.top) / rect.height) * 100))
+  return [x, y]
+}
+
+function placeRoomAtPoint(roomId: string, x: number, y: number) {
+  if (!roomId) return
   draftMeta.value = {
     ...draftMeta.value,
     [roomId]: {...draftMeta.value[roomId], x, y}
@@ -282,22 +468,94 @@ function onMapClick(event: MouseEvent) {
     skipNextMapClick = false
     return
   }
-  // If user clicks directly on an uncalibrated map with no auto-matched polygons, open calibration and place first room right away!
+  const pt = clientPointToMapPct(event.clientX, event.clientY)
+  if (!pt) return
+  const [xPct, yPct] = pt
+  const hitRegion = parsedMap.value?.hitTest(xPct, yPct) ?? null
+
   if (!calibrating.value) {
+    // Normal mode: clicking anywhere inside a bound room selects/deselects that room directly!
+    if (hitRegion) {
+      const boundRoomId = regionBindings.value.regionToRoom.get(hitRegion.key)
+      if (boundRoomId) {
+        toggleRoom(boundRoomId)
+        return
+      }
+      // Clicked an unbound auto-detected room shape: light it up and ask which room it is!
+      if (baseRooms.value.length) {
+        startCalibration(false)
+        pendingRegionKey.value = hitRegion.key
+        return
+      }
+    }
+    // Fallback when SVG regions weren't extracted (e.g. cross-origin CORS block): select nearest pinned room
+    if (pinnedRooms.value.length) {
+      let nearestId = ''
+      let nearestDist = 17
+      for (const r of pinnedRooms.value) {
+        if (typeof r.x !== 'number' || typeof r.y !== 'number') continue
+        const d = Math.hypot(r.x - xPct, r.y - yPct)
+        if (d < nearestDist) {
+          nearestDist = d
+          nearestId = r.id
+        }
+      }
+      if (nearestId) {
+        toggleRoom(nearestId)
+        return
+      }
+    }
+    // Fallback when no auto-regions detected and no rooms pinned yet: start quick pin calibration
     if (!pinnedRooms.value.length && baseRooms.value.length) {
-      startCalibration()
+      startCalibration(true)
       const targetId = activeEditRoomId.value
       if (targetId) {
-        placeRoomAtClientPoint(targetId, event.clientX, event.clientY)
+        placeRoomAtPoint(targetId, xPct, yPct)
         const nextUnpinned = displayRooms.value.find(r => r.id !== targetId && typeof draftMeta.value[r.id]?.x !== 'number')
         if (nextUnpinned) activeEditRoomId.value = nextUnpinned.id
       }
     }
     return
   }
+
+  // Calibrating mode:
+  if (pendingRegionKey.value && hitRegion) {
+    const existing = regionBindings.value.regionToRoom.get(hitRegion.key)
+    if (existing) {
+      pendingRegionKey.value = ''
+      activeEditRoomId.value = existing
+    } else {
+      pendingRegionKey.value = hitRegion.key
+    }
+    return
+  }
+
   const id = activeEditRoomId.value
+  const activeAlreadyPinned = !!id && typeof draftMeta.value[id]?.x === 'number'
+
+  // If the currently focused room is already pinned and user taps another detected room shape,
+  // switch focus to that shape (or highlight it to pick a room) instead of accidentally moving the pinned room!
+  if (hitRegion && (!id || activeAlreadyPinned)) {
+    const existing = regionBindings.value.regionToRoom.get(hitRegion.key)
+    if (existing) {
+      pendingRegionKey.value = ''
+      activeEditRoomId.value = existing
+      return
+    }
+    if (activeAlreadyPinned || !id) {
+      activeEditRoomId.value = ''
+      pendingRegionKey.value = hitRegion.key
+      return
+    }
+  }
+
   if (!id) return
-  placeRoomAtClientPoint(id, event.clientX, event.clientY)
+
+  // Snap dead-center into the tapped extracted room shape (or use tap coordinates if no shape)
+  const targetX = hitRegion ? hitRegion.cx : xPct
+  const targetY = hitRegion ? hitRegion.cy : yPct
+  placeRoomAtPoint(id, targetX, targetY)
+  pendingRegionKey.value = ''
   const nextUnpinned = displayRooms.value.find(r => r.id !== id && typeof draftMeta.value[r.id]?.x !== 'number')
   if (nextUnpinned) activeEditRoomId.value = nextUnpinned.id
 }
@@ -306,6 +564,7 @@ function onPinPointerDown(event: PointerEvent, roomId: string) {
   if (!calibrating.value) return
   event.stopPropagation()
   event.preventDefault()
+  pendingRegionKey.value = ''
   activeEditRoomId.value = roomId
   draggingPinId.value = roomId
   const target = event.currentTarget as HTMLElement
@@ -317,7 +576,8 @@ function onPinPointerDown(event: PointerEvent, roomId: string) {
   function onMove(ev: PointerEvent) {
     if (ev.pointerId !== event.pointerId) return
     if (!moved && Math.hypot(ev.clientX - startX, ev.clientY - startY) > 3) moved = true
-    placeRoomAtClientPoint(roomId, ev.clientX, ev.clientY)
+    const pt = clientPointToMapPct(ev.clientX, ev.clientY)
+    if (pt) placeRoomAtPoint(roomId, pt[0], pt[1])
   }
   function onUp(ev: PointerEvent) {
     if (ev.pointerId !== event.pointerId) return
@@ -335,44 +595,38 @@ function onPinPointerDown(event: PointerEvent, roomId: string) {
 // Cleaning parameters (dedicated video-style controls backed by real HA entities)
 const optionLabels: Record<string, string> = {
   auto: '自动', quiet: '静音', silent: '静音', normal: '标准', standard: '标准',
-  strong: '强劲', max: '超强', 'max+': '超强+', turbo: '强劲',
+  strong: '强劲', max: '强劲', 'max+': '超强', max_plus: '超强', turbo: '超强',
   low: '低', medium: '中', high: '高', very_high: '超高', ultrahigh: '超高',
   smart: '智能', custom: '自定义', off: '关闭', once: '单次', twice: '两次',
   vacuum: '扫地', vacuum_only: '扫地', sweep: '扫地',
   mop: '单拖', mop_only: '单拖',
   vacuum_and_mop: '边扫边拖', sweep_and_mop: '边扫边拖',
   mop_after_vacuum: '先扫后拖', vacuum_then_mop: '先扫后拖',
-  deep: '精细', fine: '精细', deep_plus: '深度', fast: '快速', quick: '快速', energy_efficient: '快速'
+  deep: '精细', fine: '精细', deep_plus: '深度',
+  fast: '高效', quick: '高效', energy_efficient: '高效'
 }
 function optionLabel(val: string) {
-  return optionLabels[val.toLowerCase().replace(/[\s-]+/g, '_')] ?? optionLabels[val.toLowerCase()] ?? val
+  const norm = val.toLowerCase().replace(/[\s-]+/g, '_')
+  return optionLabels[norm] ?? optionLabels[norm.replace(/_mode$/, '')] ?? optionLabels[val.toLowerCase()] ?? val
 }
 
 const workModeItem = computed(() =>
   props.card.items.find(i => i.id.startsWith('select.') && i.choices.length > 0 && /(工作模式|清扫模式|清洁模式|work.?mode)/i.test(i.name))
 )
+const workModeChoices = computed(() => {
+  const choices = workModeItem.value?.choices ?? []
+  const order = ['vacuum', 'vacuum_and_mop', 'mop_after_vacuum', 'mop']
+  return [...choices].sort((a, b) => {
+    const ia = order.indexOf(a.toLowerCase())
+    const ib = order.indexOf(b.toLowerCase())
+    return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib)
+  })
+})
 const waterItem = computed(() =>
   props.card.items.find(i => (i.id.startsWith('number.') || i.id.startsWith('select.')) && i.choices.length > 0 && /(水流级别|水量|water)/i.test(i.name))
 )
-const efficiencyItem = computed(() =>
-  props.card.items.find(i => i.id.startsWith('select.') && i.choices.length > 0 && /(清洁效率|效率|efficiency)/i.test(i.name))
-)
 const cleanCountItem = computed(() =>
   props.card.items.find(i => i.id.startsWith('number.') && i.choices.length > 0 && /(清扫次数|清洁次数|clean.?count)/i.test(i.name))
-)
-const autoEmptySwitch = computed(() =>
-  props.card.items.find(i => i.toggle && /(Auto-empty|自动清空|自动集尘)/i.test(i.name))
-)
-const autoEmptyFreq = computed(() =>
-  props.card.items.find(i => i.id.startsWith('select.') && i.choices.length > 0 && /(自动清空频率)/.test(i.name))
-)
-
-const dedicatedIds = computed(() => new Set(
-  [activeMap.value, workModeItem.value, waterItem.value, efficiencyItem.value, cleanCountItem.value, autoEmptySwitch.value, autoEmptyFreq.value]
-    .filter(Boolean).map(i => i!.id)
-))
-const otherControls = computed(() =>
-  props.card.items.filter(i => (i.toggle || i.choices.length > 0) && !dedicatedIds.value.has(i.id))
 )
 
 const isVacuumOnlyMode = computed(() => {
@@ -380,12 +634,11 @@ const isVacuumOnlyMode = computed(() => {
   return v === 'vacuum' || v === 'vacuum_only' || v === 'sweep'
 })
 
-// One-click HA enablement for disabled Work Mode / Efficiency / Clean Count entities
+// One-click HA enablement for disabled Work Mode / Clean Count entities
 const enableableEntities = computed(() => {
   const disabled = props.card.disabledEntities ?? []
   const targets: {label: string, test: RegExp}[] = [
     {label: '清洁模式', test: /工作模式|work.?mode/i},
-    {label: '清洁效率', test: /efficiency|效率/i},
     {label: '清扫次数', test: /清扫次数|clean.?count/i}
   ]
   const found: {id: string, label: string}[] = []
@@ -489,13 +742,6 @@ function onWaterSliderDown(event: PointerEvent) {
   window.addEventListener('pointercancel', onUp)
 }
 
-function efficiencyKind(opt: string): 'fast' | 'fine' | 'standard' {
-  const k = opt.toLowerCase()
-  if (/deep|fine|精细|深度/.test(k)) return 'fine'
-  if (/fast|quick|energy|快速|节能/.test(k)) return 'fast'
-  return 'standard'
-}
-
 // Primary launch handler
 async function launchCleaning() {
   if (!vacuum.value || !cap.value || locked.value) return
@@ -526,19 +772,26 @@ function cleanName(raw: string) {
 }
 
 const lifespans = computed(() =>
-  props.card.items.flatMap(item => {
-    if (!/(寿命|lifespan)/i.test(item.name)) return []
-    const num = Number.parseFloat(item.value)
-    if (!Number.isFinite(num)) return []
-    const pct = Math.max(0, Math.min(100, Math.round(num)))
-    return [{
-      id: item.id,
-      label: cleanName(item.name),
-      pct,
-      low: pct <= 15
-    }]
-  })
+  props.card.items
+    .flatMap(item => {
+      if (!/(寿命|lifespan)/i.test(item.name)) return []
+      // Skip non-applicable / noisy telemetry on plumbed station models (still viewable in 全部状态)
+      if (/(hand.?filter|sewage.?box|手持过滤器|污水箱)/i.test(item.id + ' ' + item.name)) return []
+      const num = Number.parseFloat(item.value)
+      if (!Number.isFinite(num)) return []
+      const pct = Math.max(0, Math.min(100, Math.round(num)))
+      return [{
+        id: item.id,
+        label: cleanName(item.name),
+        pct,
+        low: pct <= 15
+      }]
+    })
+    .sort((a, b) => a.pct - b.pct)
 )
+
+const lowestLifespan = computed(() => lifespans.value[0] ?? null)
+const lowLifespanCount = computed(() => lifespans.value.filter(i => i.low).length)
 
 const stats = computed(() => [
   totalArea.value && {label: '总清扫面积', value: totalArea.value.display},
@@ -600,8 +853,8 @@ function chooseOption(event: Event, id: string, current: string) {
         </div>
         <div v-if="online" class="status-tags">
           <span v-if="station" class="meta-chip">基站 {{station.display}}</span>
-          <span v-if="mop && mop.value==='on'" class="meta-chip"><Droplets :size="12"/>已装拖布</span>
-          <span v-if="cleanArea" class="meta-chip"><Sparkles :size="12"/>本次 {{cleanArea.display}}<template v-if="cleanTime"> · {{cleanTime.display}}</template></span>
+          <span v-if="mop && mop.value==='off'" class="meta-chip warn"><Droplets :size="12"/>未装拖布</span>
+          <span v-if="cleanArea" class="meta-chip"><Sparkles :size="12"/>本次 {{cleanArea.display}}<template v-if="cleanTimeText"> · {{cleanTimeText}}</template></span>
         </div>
       </section>
 
@@ -624,10 +877,21 @@ function chooseOption(event: Event, id: string, current: string) {
             <small v-if="mapUpdatedLabel">{{mapUpdatedLabel}}</small>
           </div>
           <div class="map-head-actions">
+            <button
+              v-if="parsedMap?.hasTrace && !calibrating"
+              type="button"
+              class="map-action-btn trace-btn"
+              :class="{active: showTrace}"
+              :aria-pressed="showTrace"
+              @click="showTrace = !showTrace"
+            >
+              <Route :size="12"/>
+              <span>轨迹</span>
+            </button>
             <template v-if="displayRooms.length && mapUrl && !mapFailed">
-              <button v-if="!calibrating" class="map-action-btn" @click="startCalibration">
+              <button v-if="!calibrating" class="map-action-btn" @click="startCalibration(true)">
                 <MapPin :size="13"/>
-                <span>{{pinnedRooms.length ? '调整标注' : '标注房间'}}</span>
+                <span>{{pinnedRooms.length ? '调整标注' : '绑定房间'}}</span>
               </button>
               <template v-else>
                 <button class="map-action-btn ghost" @click="cancelCalibration">取消</button>
@@ -637,63 +901,89 @@ function chooseOption(event: Event, id: string, current: string) {
                 </button>
               </template>
             </template>
-            <button
-              v-if="mapEntity && !calibrating"
-              class="map-refresh"
-              :disabled="mapLoading"
-              aria-label="刷新地图"
-              @click="loadMap(true)"
-            >
-              <RefreshCw :size="14" :class="{spinning: mapLoading}"/>
-            </button>
           </div>
         </div>
 
-        <!-- Map Image + Auto SVG Room Polygons + Floating Room Pills -->
+        <!-- Floorplan Canvas + Full-Room Highlight Overlay + Floating Room Pills -->
         <div v-if="mapEntity" class="map-stage" :class="{calibrating}" :data-no-sheet-dismiss="calibrating ? '' : undefined">
           <div
-            v-if="mapUrl && !mapFailed"
+            v-if="activeMapSrc && !mapFailed"
             ref="mapFrameRef"
             class="map-frame"
-            :class="{calibrating, tappable: !calibrating && !pinnedRooms.length && displayRooms.length > 0}"
+            :class="{calibrating, tappable: !calibrating && (extractedRegionCount > 0 || !pinnedRooms.length) && displayRooms.length > 0}"
+            :style="mapFrameStyle"
             @click="onMapClick"
           >
             <img
-              :src="mapUrl"
+              :src="activeMapSrc"
               alt="扫地机器人实时地图"
               class="map-img"
               draggable="false"
               referrerpolicy="no-referrer"
-              @error="mapFailed = true"
+              @load="onMapImgLoad"
+              @error="onMapImgError"
             >
-            <!-- Auto-parsed SVG Room Click & Highlight Overlay -->
+
+            <!-- Full-Room Highlight Overlay (Vector Polygons/Paths OR Pixel-Exact Raster Masks) -->
             <svg
-              v-if="parsedMap?.viewBox && svgRoomShapes.length && !calibrating"
+              v-if="parsedMap?.viewBox && overlayRegions.length"
               class="map-svg-overlay"
               :viewBox="parsedMap.viewBox"
               preserveAspectRatio="xMidYMid meet"
             >
-              <template v-for="{room, shape} in svgRoomShapes" :key="room.id">
-                <polygon
-                  v-if="shape.tag === 'polygon' && shape.points"
-                  :points="shape.points"
-                  :transform="shape.transform"
-                  class="svg-room-hit"
-                  :class="{selected: roomOrder(room.id) > 0}"
-                  @click.stop="toggleRoom(room.id)"
-                />
-                <path
-                  v-else-if="shape.tag === 'path' && shape.d"
-                  :d="shape.d"
-                  :transform="shape.transform"
-                  class="svg-room-hit"
-                  :class="{selected: roomOrder(room.id) > 0}"
-                  @click.stop="toggleRoom(room.id)"
-                />
+              <template v-for="{reg, selected, editing, bound} in overlayRegions" :key="reg.key">
+                <template v-if="reg.kind === 'vector'">
+                  <polygon
+                    v-if="reg.tag === 'polygon' && reg.points"
+                    :points="reg.points"
+                    :transform="reg.transform"
+                    class="svg-room-hit"
+                    :class="{selected, editing, bound}"
+                  />
+                  <path
+                    v-else-if="reg.tag === 'path' && reg.d"
+                    :d="reg.d"
+                    :transform="reg.transform"
+                    class="svg-room-hit"
+                    :class="{selected, editing, bound}"
+                  />
+                </template>
+                <template v-else-if="reg.kind === 'raster' && reg.maskRect">
+                  <image
+                    v-if="selected && reg.selectedMaskUrl"
+                    :href="reg.selectedMaskUrl"
+                    :x="reg.maskRect.x"
+                    :y="reg.maskRect.y"
+                    :width="reg.maskRect.width"
+                    :height="reg.maskRect.height"
+                    :transform="reg.maskRect.transform"
+                    class="raster-room-mask selected"
+                  />
+                  <image
+                    v-else-if="editing && reg.editingMaskUrl"
+                    :href="reg.editingMaskUrl"
+                    :x="reg.maskRect.x"
+                    :y="reg.maskRect.y"
+                    :width="reg.maskRect.width"
+                    :height="reg.maskRect.height"
+                    :transform="reg.maskRect.transform"
+                    class="raster-room-mask editing"
+                  />
+                </template>
               </template>
             </svg>
 
-            <!-- Floating Room Labels ON the Map -->
+            <!-- Soft Area Aura Fallback (only for selected rooms when CORS prevented full-room mask extraction) -->
+            <span
+              v-for="room in pinnedRooms"
+              v-show="!calibrating && roomOrder(room.id) > 0 && !regionBindings.roomToRegion.has(room.id)"
+              :key="'aura:' + room.id"
+              class="room-aura"
+              :style="{left: room.x + '%', top: room.y + '%'}"
+              aria-hidden="true"
+            ></span>
+
+            <!-- Floating Room Labels ON the Floorplan -->
             <button
               v-for="room in pinnedRooms"
               :key="room.id"
@@ -715,23 +1005,30 @@ function chooseOption(event: Event, id: string, current: string) {
             </button>
           </div>
           <div v-else-if="mapLoading" class="map-placeholder">正在加载实时地图…</div>
-          <div v-else class="map-placeholder">暂未获取到地图图片，可点击右上角重试</div>
+          <div v-else class="map-placeholder">
+            <span>暂未获取到地图图片</span>
+            <button type="button" class="map-retry-btn" :disabled="mapLoading" @click="loadMap(true)">
+              <RefreshCw :size="13" :class="{spinning: mapLoading}"/>
+              <span>点击重试</span>
+            </button>
+          </div>
         </div>
 
-        <!-- Calibration Helper Bar -->
-        <div v-if="calibrating && activeEditRoom" class="calib-bar" data-no-sheet-dismiss>
+        <!-- Calibration / Room Binding Helper Bar -->
+        <div v-if="calibrating && (pendingRegion || activeEditRoom)" class="calib-bar" data-no-sheet-dismiss>
           <div class="calib-tip">
             <MapPin :size="13"/>
-            <span>轻点地图放置「{{activeEditRoom.name}}」，或直接拖动已有标签微调</span>
+            <span v-if="pendingRegion">已高亮该区域，点击下方对应房间名称即可绑定</span>
+            <span v-else-if="activeEditRoom">轻点地图上「{{activeEditRoom.name}}」所在区域，或拖动标签微调</span>
           </div>
-          <div class="calib-row">
+          <div v-if="activeEditRoom && !pendingRegion" class="calib-row">
             <label class="calib-input-wrap">
               <Pencil :size="13"/>
               <input
                 type="text"
                 maxlength="24"
                 :value="draftMeta[activeEditRoom.id]?.name ?? activeEditRoom.name"
-                :placeholder="`房间 #${activeEditRoom.id} 名称`"
+                :placeholder="`房间 #${activeEditRoom.id} 名称（如 厨房）`"
                 @input="updateActiveRoomName"
               >
             </label>
@@ -753,11 +1050,13 @@ function chooseOption(event: Event, id: string, current: string) {
           </div>
         </div>
 
-        <!-- Selectable Room Chips -->
-        <div v-if="displayRooms.length" class="rooms-picker">
+        <!-- Selectable Room Chips (auto-hidden once all rooms are labeled on the live floorplan) -->
+        <div v-if="displayRooms.length && (calibrating || !activeMapSrc || mapFailed || pinnedRooms.length < displayRooms.length)" class="rooms-picker">
           <div class="rooms-picker-head">
-            <small v-if="calibrating">选择房间标注位置（已标 {{pinnedRooms.length}}/{{displayRooms.length}}）</small>
-            <small v-else-if="pinnedRooms.length">点击地图上的房间或下方标签按顺序选择</small>
+            <small v-if="calibrating && pendingRegion">点选房间绑定至高亮区域（已绑定 {{pinnedRooms.length}}/{{displayRooms.length}}）</small>
+            <small v-else-if="calibrating">选择房间并在户型图上点击对应区域（已绑定 {{pinnedRooms.length}}/{{displayRooms.length}}）</small>
+            <small v-else-if="pinnedRooms.length">直接点击户型图房间或下方标签，按顺序选区打扫</small>
+            <small v-else-if="extractedRegionCount">已识别 {{extractedRegionCount}} 个户型分区，点上方房间即可快速绑定名称；也可点下方标签直接打扫</small>
             <small v-else>点下方房间直接选区打扫；轻点上方地图可快速标注房间位置</small>
           </div>
           <div class="room-chips">
@@ -788,7 +1087,7 @@ function chooseOption(event: Event, id: string, current: string) {
           <div class="launch-head">
             <div class="launch-title-group">
               <strong class="launch-title">{{selectedRooms.length ? '区域清洁中' : '正在清洁'}}</strong>
-              <small v-if="cleanArea">已清扫 {{cleanArea.display}}<template v-if="cleanTime"> · {{cleanTime.display}}</template></small>
+              <small v-if="cleanArea">已清扫 {{cleanArea.display}}<template v-if="cleanTimeText"> · {{cleanTimeText}}</template></small>
             </div>
           </div>
           <div class="primary-actions">
@@ -860,12 +1159,8 @@ function chooseOption(event: Event, id: string, current: string) {
           </div>
         </template>
 
-        <div v-if="emptyBtn || cap.locate || (!isDocked && !isReturning && !isCleaning && cap.returnHome) || (isPaused && cap.stop)" class="quick-actions">
-          <button v-if="emptyBtn" class="act-sub" :disabled="locked" @click="pressButton(emptyBtn.id)">
-            <Trash2 :size="15" :stroke-width="2"/>
-            <span>清空垃圾桶</span>
-          </button>
-          <button v-if="cap.locate" class="act-sub" :disabled="locked" @click="runVacuum(vacuum.id, 'locate')">
+        <div v-if="(!isDocked && cap.locate) || (!isDocked && !isReturning && !isCleaning && cap.returnHome) || (isPaused && cap.stop)" class="quick-actions">
+          <button v-if="!isDocked && cap.locate" class="act-sub" :disabled="locked" @click="runVacuum(vacuum.id, 'locate')">
             <Volume2 :size="15" :stroke-width="2"/>
             <span>寻找机器</span>
           </button>
@@ -891,7 +1186,7 @@ function chooseOption(event: Event, id: string, current: string) {
       </section>
 
       <!-- Ecovacs-Style Cleaning Parameters Card -->
-      <section v-if="(cap?.fanSpeeds.length && vacuum) || workModeItem || waterItem || efficiencyItem || enableableEntities.length || cap?.sendCommand" class="block-card params-card">
+      <section v-if="(cap?.fanSpeeds.length && vacuum) || workModeItem || waterItem || enableableEntities.length || cap?.sendCommand" class="block-card params-card">
         <!-- 1-Click Enable Banner when HA has disabled Work Mode / Efficiency / Clean Count -->
         <div v-if="enableableEntities.length" class="enable-banner">
           <div class="enable-text">
@@ -915,9 +1210,9 @@ function chooseOption(event: Event, id: string, current: string) {
             <span class="param-name">清洁模式</span>
             <small class="param-val">{{optionLabel(workModeItem.value)}}</small>
           </div>
-          <div class="tile-grid" :style="{gridTemplateColumns: `repeat(${Math.min(4, workModeItem.choices.length)}, minmax(0, 1fr))`}">
+          <div class="tile-grid" :style="{gridTemplateColumns: `repeat(${Math.min(4, workModeChoices.length)}, minmax(0, 1fr))`}">
             <button
-              v-for="mode in workModeItem.choices"
+              v-for="mode in workModeChoices"
               :key="mode"
               type="button"
               class="tile-btn"
@@ -1019,33 +1314,7 @@ function chooseOption(event: Event, id: string, current: string) {
           </div>
         </div>
 
-        <!-- 4. Cleaning Efficiency (3 path-density icons matching Ecovacs App) -->
-        <div v-if="efficiencyItem" class="param-block">
-          <div class="param-head">
-            <span class="param-name">清洁效率</span>
-            <small class="param-val">{{optionLabel(efficiencyItem.value)}}</small>
-          </div>
-          <div class="tile-grid" :style="{gridTemplateColumns: `repeat(${Math.min(4, efficiencyItem.choices.length)}, minmax(0, 1fr))`}">
-            <button
-              v-for="opt in efficiencyItem.choices"
-              :key="opt"
-              type="button"
-              class="tile-btn icon-tile"
-              :class="{active: efficiencyItem.value === opt}"
-              :disabled="locked"
-              @click="toggle(efficiencyItem.id, opt)"
-            >
-              <svg class="path-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path v-if="efficiencyKind(opt) === 'fast'" d="M6 17V7h6v10h6V7"/>
-                <path v-else-if="efficiencyKind(opt) === 'fine'" d="M4.5 17V7h3v10h3V7h3v10h3V7h3v10"/>
-                <path v-else d="M5 17V7h4.5v10H14V7h4.5v10"/>
-              </svg>
-              <span class="tile-sub">{{optionLabel(opt)}}</span>
-            </button>
-          </div>
-        </div>
-
-        <!-- 5. Cleaning Passes (×1 / ×2 matching Ecovacs App) -->
+        <!-- 4. Cleaning Passes (×1 / ×2 matching Ecovacs App) -->
         <div v-if="cap?.sendCommand || cleanCountItem" class="param-block">
           <div class="param-head">
             <span class="param-name">次数</span>
@@ -1065,73 +1334,19 @@ function chooseOption(event: Event, id: string, current: string) {
         </div>
       </section>
 
-      <!-- Station Settings -->
-      <section v-if="autoEmptySwitch || autoEmptyFreq || otherControls.length" class="block-card">
-        <h4 class="block-title">基站与自动集尘</h4>
-        <div class="setting-list">
-          <div v-if="autoEmptySwitch" class="setting-row">
-            <div class="setting-label">
-              <span class="setting-name">自动集尘</span>
-              <small class="setting-sub" :class="{on: autoEmptySwitch.value==='on'}">{{autoEmptySwitch.display}}</small>
-            </div>
-            <button
-              class="setting-toggle"
-              :class="{on: autoEmptySwitch.value==='on'}"
-              :disabled="locked"
-              @click="toggle(autoEmptySwitch.id)"
-            >
-              <Power :size="14" :stroke-width="2.3"/>
-              <span>{{autoEmptySwitch.value==='on' ? '关闭' : '开启'}}</span>
-            </button>
-          </div>
-
-          <div v-if="autoEmptyFreq" class="setting-row">
-            <span class="setting-name">自动清空频率</span>
-            <select
-              class="setting-select"
-              aria-label="自动清空频率"
-              :disabled="locked"
-              :value="selectedChoice(autoEmptyFreq)"
-              @change="chooseOption($event, autoEmptyFreq.id, selectedChoice(autoEmptyFreq))"
-            >
-              <option v-if="!autoEmptyFreq.choices.includes(selectedChoice(autoEmptyFreq))" disabled :value="selectedChoice(autoEmptyFreq)">{{optionLabel(autoEmptyFreq.display)}}</option>
-              <option v-for="choice in autoEmptyFreq.choices" :key="choice" :value="choice">{{optionLabel(choice)}}</option>
-            </select>
-          </div>
-
-          <div v-for="i in otherControls" :key="i.id" class="setting-row">
-            <div class="setting-label">
-              <span class="setting-name">{{cleanName(i.name)}}</span>
-              <small v-if="i.toggle" class="setting-sub" :class="{on: i.value==='on'}">{{i.display}}</small>
-            </div>
-            <button
-              v-if="i.toggle"
-              class="setting-toggle"
-              :class="{on: i.value==='on'}"
-              :disabled="locked"
-              @click="toggle(i.id)"
-            >
-              <Power :size="14" :stroke-width="2.3"/>
-              <span>{{i.value==='on' ? '关闭' : '开启'}}</span>
-            </button>
-            <select
-              v-else-if="i.choices.length"
-              class="setting-select"
-              :aria-label="cleanName(i.name)"
-              :disabled="locked"
-              :value="selectedChoice(i)"
-              @change="chooseOption($event, i.id, selectedChoice(i))"
-            >
-              <option v-if="!i.choices.includes(selectedChoice(i))" disabled :value="selectedChoice(i)">{{optionLabel(i.display)}}</option>
-              <option v-for="choice in i.choices" :key="choice" :value="choice">{{optionLabel(choice)}}</option>
-            </select>
-          </div>
-        </div>
-      </section>
-
-      <!-- Lifespans -->
-      <section v-if="online && lifespans.length" class="block-card">
-        <h4 class="block-title">耗材寿命</h4>
+      <!-- Collapsible Single-Row Lifespan Summary -->
+      <details v-if="online && lifespans.length" class="life-details" :class="{warn: lowLifespanCount > 0}">
+        <summary class="life-summary">
+          <span class="life-sum-title">耗材寿命</span>
+          <span class="life-sum-right">
+            <span v-if="lowestLifespan" class="life-sum-val" :class="{low: lowLifespanCount > 0}">
+              <template v-if="lowLifespanCount > 1">{{lowLifespanCount}} 项待更换 · {{lowestLifespan.label}} {{lowestLifespan.pct}}%</template>
+              <template v-else-if="lowestLifespan.low">{{lowestLifespan.label}} 仅余 {{lowestLifespan.pct}}%</template>
+              <template v-else>最低 {{lowestLifespan.label}} {{lowestLifespan.pct}}%</template>
+            </span>
+            <ChevronDown :size="15" class="life-chevron"/>
+          </span>
+        </summary>
         <div class="life-grid">
           <div v-for="item in lifespans" :key="item.id" class="life-item" :class="{low: item.low}">
             <div class="life-head">
@@ -1141,7 +1356,7 @@ function chooseOption(event: Event, id: string, current: string) {
             <div class="life-bar"><i :style="{width: item.pct + '%'}"/></div>
           </div>
         </div>
-      </section>
+      </details>
 
       <!-- Cumulative Stats -->
       <section v-if="online && stats.length" class="stats-grid">
@@ -1332,6 +1547,12 @@ function chooseOption(event: Event, id: string, current: string) {
   font-weight: 500;
 }
 
+.meta-chip.warn {
+  background: #fbf2e1;
+  color: #a8640b;
+  font-weight: 600;
+}
+
 /* Interactive Floorplan Map */
 .map-card {
   padding: 12px;
@@ -1416,6 +1637,17 @@ function chooseOption(event: Event, id: string, current: string) {
   color: #ffffff;
 }
 
+.map-action-btn.trace-btn {
+  padding: 0 8.5px;
+  color: var(--ink-secondary);
+  background: rgba(255, 255, 255, 0.8);
+}
+
+.map-action-btn.trace-btn.active {
+  background: #e3f2f0;
+  color: var(--teal-800);
+}
+
 .map-refresh {
   display: grid;
   place-items: center;
@@ -1435,11 +1667,11 @@ function chooseOption(event: Event, id: string, current: string) {
   display: flex;
   align-items: center;
   justify-content: center;
-  min-height: 170px;
-  border-radius: 14px;
-  background: #e9eff0;
+  min-height: 220px;
+  border-radius: 15px;
+  background: #e9eff3;
   overflow: hidden;
-  padding: 6px;
+  padding: 10px;
 }
 
 .map-stage.calibrating {
@@ -1449,7 +1681,8 @@ function chooseOption(event: Event, id: string, current: string) {
 
 .map-frame {
   position: relative;
-  display: inline-block;
+  display: block;
+  width: 100%;
   max-width: 100%;
   line-height: 0;
   user-select: none;
@@ -1467,10 +1700,9 @@ function chooseOption(event: Event, id: string, current: string) {
 
 .map-img {
   display: block;
-  max-width: 100%;
-  max-height: 290px;
-  width: auto;
-  height: auto;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
   border-radius: 10px;
   pointer-events: none;
 }
@@ -1481,24 +1713,54 @@ function chooseOption(event: Event, id: string, current: string) {
   width: 100%;
   height: 100%;
   z-index: 1;
+  pointer-events: none;
 }
 
 .svg-room-hit {
   fill: transparent;
   stroke: transparent;
   stroke-width: 2;
-  cursor: pointer;
-  transition: fill 140ms ease, stroke 140ms ease;
-}
-
-.svg-room-hit:hover {
-  fill: rgba(23, 108, 99, 0.12);
+  transition: fill 150ms ease, stroke 150ms ease;
 }
 
 .svg-room-hit.selected {
-  fill: rgba(23, 108, 99, 0.28);
-  stroke: #176c63;
+  fill: rgba(21, 118, 107, 0.34);
+  stroke: #12665d;
+  stroke-width: 2.2;
   vector-effect: non-scaling-stroke;
+}
+
+.svg-room-hit.editing {
+  fill: rgba(15, 148, 136, 0.3);
+  stroke: #0d766d;
+  stroke-width: 2.4;
+  vector-effect: non-scaling-stroke;
+  animation: room-pulse 1.3s ease-in-out infinite;
+}
+
+.raster-room-mask {
+  pointer-events: none;
+  image-rendering: auto;
+}
+
+.raster-room-mask.editing {
+  animation: room-pulse 1.3s ease-in-out infinite;
+}
+
+@keyframes room-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.62; }
+}
+
+.room-aura {
+  position: absolute;
+  width: 24%;
+  aspect-ratio: 1;
+  transform: translate(-50%, -50%);
+  border-radius: 26%;
+  background: radial-gradient(circle, rgba(21, 118, 107, 0.34) 0%, rgba(21, 118, 107, 0.14) 58%, rgba(21, 118, 107, 0) 78%);
+  pointer-events: none;
+  z-index: 1;
 }
 
 /* Floating Room Labels ON the Map */
@@ -1507,16 +1769,16 @@ function chooseOption(event: Event, id: string, current: string) {
   transform: translate(-50%, -50%);
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 3.5px 8px 3.5px 6px;
+  gap: 3.5px;
+  padding: 3px 7.5px 3px 5.5px;
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.94);
   color: #1f2b2d;
-  font-size: 11.5px;
+  font-size: 11px;
   font-weight: 600;
   line-height: 1.1;
   white-space: nowrap;
-  box-shadow: 0 2px 7px rgba(15, 36, 38, 0.18), 0 0 0 1px rgba(15, 36, 38, 0.06);
+  box-shadow: 0 2px 7px rgba(15, 36, 38, 0.16), 0 0 0 1px rgba(15, 36, 38, 0.06);
   transition: transform 120ms ease, background-color 140ms ease, color 140ms ease;
   z-index: 2;
 }
@@ -1572,10 +1834,31 @@ function chooseOption(event: Event, id: string, current: string) {
 }
 
 .map-placeholder {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
   padding: 28px 16px;
   font-size: 12.5px;
   color: var(--ink-muted);
   text-align: center;
+}
+
+.map-retry-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 13px;
+  border-radius: 999px;
+  background: #ffffff;
+  color: var(--teal-800);
+  font-size: 12px;
+  font-weight: 600;
+  box-shadow: 0 1px 3px rgba(15, 36, 38, 0.08);
+}
+
+.map-retry-btn .spinning {
+  animation: map-spin 0.9s linear infinite;
 }
 
 /* Calibration Bar */
@@ -2124,11 +2407,69 @@ function chooseOption(event: Event, id: string, current: string) {
   font-weight: 600;
 }
 
-/* Lifespans */
+/* Lifespans (Compact Single-Row Disclosure) */
+.life-details {
+  border-radius: 16px;
+  background: #f5f7f8;
+  padding: 0 14px;
+}
+
+.life-details.warn {
+  background: #fbf4e6;
+}
+
+.life-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 44px;
+  cursor: pointer;
+  list-style: none;
+}
+
+.life-summary::-webkit-details-marker {
+  display: none;
+}
+
+.life-sum-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ink-primary);
+}
+
+.life-sum-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ink-muted);
+}
+
+.life-sum-val {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.life-sum-val.low {
+  color: #b86c08;
+}
+
+.life-chevron {
+  transition: transform 180ms ease;
+  flex: none;
+}
+
+.life-details[open] .life-chevron {
+  transform: rotate(180deg);
+}
+
 .life-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
+  padding: 2px 0 13px;
 }
 
 .life-item {
@@ -2156,6 +2497,7 @@ function chooseOption(event: Event, id: string, current: string) {
   font-weight: 700;
   color: var(--ink-primary);
   font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
 }
 
 .life-item.low .life-head b {
@@ -2165,7 +2507,7 @@ function chooseOption(event: Event, id: string, current: string) {
 .life-bar {
   height: 5px;
   border-radius: 999px;
-  background: #eceff1;
+  background: #e9eef0;
   margin-top: 7px;
   overflow: hidden;
 }
@@ -2174,11 +2516,11 @@ function chooseOption(event: Event, id: string, current: string) {
   display: block;
   height: 100%;
   border-radius: inherit;
-  background: linear-gradient(90deg, var(--teal-600), var(--teal-400));
+  background: linear-gradient(90deg, var(--teal-700), var(--teal-500));
 }
 
 .life-item.low .life-bar i {
-  background: linear-gradient(90deg, #e59d28, #f2be5c);
+  background: linear-gradient(90deg, #e59d28, #f0b84b);
 }
 
 /* Cumulative Stats */

@@ -6,7 +6,7 @@ import {createLightCommands} from './lightCommands'
 import { computed, ref, shallowRef } from 'vue'
 import { Auth, ERR_INVALID_AUTH, genClientId, getAuth, createConnection, subscribeEntities, callService, type AuthData, type Connection, type HassEntities, type HassEntity } from 'home-assistant-js-websocket'
 
-interface Device { entry_type?:string; manufacturer?:string; id:string; name:string; name_by_user?:string; area_id?:string; model?:string }
+interface Device { entry_type?:string; manufacturer?:string; id:string; name:string; name_by_user?:string; area_id?:string; model?:string; serial_number?:string; identifiers?:[string,string][] }
 interface Entity { name?:string; original_name?:string; entity_id:string; platform:string; device_id:string; area_id?:string; disabled_by?:string }
 interface Area { area_id:string; name:string }
 const brands:Record<string,string> = { xiaomi_home:'米家', haier:'海尔智家', ecovacs:'科沃斯' }
@@ -90,7 +90,7 @@ function ecovacsRange(domain:string, name:string, attrs:Record<string,unknown>) 
   return {min, max, step, count}
 }
 function ecovacsChoices(domain:string, name:string, attrs:Record<string,unknown>):string[] {
-  if (domain==='select' && /(自动清空频率|水流级别|水量|清扫模式|清洁模式|工作模式|清洁效率|efficiency|work.?mode|water|活动地图|active.?map)/i.test(name)) {
+  if (domain==='select' && /(自动清空频率|水流级别|水量|清扫模式|清洁模式|工作模式|work.?mode|water|活动地图|active.?map)/i.test(name)) {
     return Array.isArray(attrs.options) ? attrs.options.filter((v):v is string=>typeof v==='string') : []
   }
   const range = ecovacsRange(domain, name, attrs)
@@ -244,7 +244,7 @@ export type ApplianceType =
   | 'hood' | 'climate' | 'fan' | 'humidifier' | 'cover' | 'media'
 
 const UNSAFE_CONTROL = /(童锁|儿童锁|物理锁|安全锁|门锁|锁门|防撬|报警|告警|恢复出厂|出厂设置|重置|复位|校准|固件|升级|重启|解绑|清除数据|滤芯重置|耗材重置|child.?lock|factory|reset|alarm|firmware|reboot|calibrat)/i
-const SAFE_APPLIANCE_BUTTON = /(开始|启动|暂停|继续|停止|取消|烧水|加热|保温|烹饪|煮饭|烘干|洗涤|脱水|清空|集尘|一键|除菌|换气|速冷|速冻|start|pause|stop|cancel|boil|cook|warm)/i
+const SAFE_APPLIANCE_BUTTON = /(开始|启动|暂停|继续|停止|取消|烧水|加热|保温|烹饪|煮饭|烘干|洗涤|脱水|清空|集尘|一键|除菌|杀菌|净化|换气|速冷|速冻|start|pause|stop|cancel|boil|cook|warm)/i
 
 function detectApplianceType(platform: string, kind: string | undefined, name: string, entries: Entity[]): ApplianceType | null {
   if (!['xiaomi_home', 'haier'].includes(platform) && !entries.some(e => /^(climate|water_heater|fan|humidifier|cover|media_player)\./.test(e.entity_id))) {
@@ -297,9 +297,9 @@ function climateSettings(stateVal: string, attrs: Record<string, unknown>) {
     maxTemp,
     step,
     fanMode: typeof attrs.fan_mode === 'string' ? attrs.fan_mode : null,
-    fanModes: (features & 8) && fanModes.length ? fanModes : [],
+    fanModes: ((features & 8) || fanModes.length) ? fanModes : [],
     swingMode: typeof attrs.swing_mode === 'string' ? attrs.swing_mode : null,
-    swingModes: (features & 32) && swingModes.length ? swingModes : [],
+    swingModes: ((features & 32) || swingModes.length) ? swingModes : [],
     canTargetTemp: !!(features & 1) && maxTemp > minTemp,
     canTurnOn: !!(features & 256) || hvacModes.some(m => m !== 'off'),
     canTurnOff: !!(features & 128) || hvacModes.includes('off')
@@ -490,7 +490,7 @@ export const cards = computed(() => devices.value.flatMap(device => {
     const field = e.original_name || ''
     const displayName = (state?.attributes.friendly_name || field || e.entity_id).trim()
     const safeApplianceEntity = !!applianceType && !UNSAFE_CONTROL.test(displayName) && !UNSAFE_CONTROL.test(field) && !UNSAFE_CONTROL.test(e.entity_id)
-    const hoodSwitch = hood && domain==='switch' && ['开关机状态','照明状态','智能换气功能状态'].includes(field)
+    const hoodSwitch = hood && domain==='switch' && ['开关机状态','照明状态'].includes(field)
     const applianceSwitch = safeApplianceEntity && !hood && domain==='switch'
     const applianceLight = safeApplianceEntity && domain==='light' && kind!=='light' && kind!=='bhf_light'
     const applianceButton = safeApplianceEntity && domain==='button' && (SAFE_APPLIANCE_BUTTON.test(displayName) || SAFE_APPLIANCE_BUTTON.test(field))
@@ -626,6 +626,20 @@ export const cards = computed(() => devices.value.flatMap(device => {
     (items.some(i=>i.id.startsWith('sensor.') && (i.deviceClass==='temperature' || /温度/.test(i.name))) &&
       items.some(i=>i.id.startsWith('sensor.') && (i.deviceClass==='humidity' || /湿度/.test(i.name))))
   )
+  const isGasGuard = !isPlug && !isLamp && !isPresence && !rockers.length && !isLock && !isWirelessSwitch && !vacuumItem && !isGateway && !isBathHeater && !isAppliance && !isThermometer && (
+    ['sensor_natgas', 'sensor_smoke'].includes(kind ?? '') ||
+    /天然气|燃气|可燃气体|烟雾卫士|烟感/.test(deviceLabel) ||
+    items.some(i => /(天然气浓度|燃气浓度|%LEL|烟雾浓度)/i.test(i.name))
+  )
+  const gasGuardActive = isGasGuard && status.value==='已连接' && items.some(i => {
+    if (i.id.startsWith('event.') || ['unknown','unavailable'].includes(i.value)) return false
+    if (/(工作状态|监测状态|状态$)/.test(i.name)) return /(报警|告警|泄漏|超标|异常|故障|alarm|leak|warning)/i.test(i.display)
+    if (/(天然气浓度|燃气浓度|%LEL)/i.test(i.name)) {
+      const n = Number.parseFloat(i.value)
+      return Number.isFinite(n) && n >= 8
+    }
+    return false
+  })
   const hasPrimaryApplianceDomain = items.some(i => !!(i.climate || i.waterHeater || i.fan || i.humidifier || i.cover || i.media))
   const applianceActive = isAppliance && status.value==='已连接' && (
     hasPrimaryApplianceDomain
@@ -639,7 +653,7 @@ export const cards = computed(() => devices.value.flatMap(device => {
         )
       : (
           items.some(i => i.priority >= 5 && i.toggle && i.value==='on') ||
-          items.some(i => !i.id.startsWith('event.') && /(运行状态|工作状态|烹饪状态|加热状态|洗涤状态|烘干状态)/.test(i.name) && /(运行|洗涤|漂洗|脱水|烘干|干燥|加热|烧水|沸腾|保温|烹饪|煮饭|工作|预约)/.test(i.display))
+          items.some(i => !i.id.startsWith('event.') && /(运行状态|工作状态|烹饪状态|加热状态|洗涤状态|烘干状态)/.test(i.name) && /(运行|洗涤|漂洗|脱水|烘干|干燥|加热|烧水|沸腾|保温|定温|降温|烹饪|煮饭|工作|预约)/.test(i.display))
         )
   )
   const bathHeaterActive = isBathHeater && status.value==='已连接' && (
@@ -647,7 +661,13 @@ export const cards = computed(() => devices.value.flatMap(device => {
     items.some(i => i.light && i.value==='on') ||
     items.some(i => i.toggle && /小夜灯|夜灯/.test(i.name) && i.value==='on')
   )
-  return [{isPlug,plug,presence,isWirelessSwitch,isVacuum:!!vacuumItem,isLock,isGateway,isThermometer,isBathHeater,isAppliance,applianceType,model:device.model || '',disabledEntities,id:device.id, name:deviceLabel,
+  const haierDeviceId = first.platform === 'haier'
+    ? (device.serial_number?.trim() ||
+      device.identifiers?.find(([dom]) => dom === 'haier')?.[1]?.trim() ||
+      entries.map(e => e.entity_id.match(/^[^.]+\.haier_([0-9a-f]{8,})_/i)?.[1]).find(Boolean)?.toUpperCase() ||
+      '')
+    : ''
+  return [{isPlug,plug,presence,isWirelessSwitch,isVacuum:!!vacuumItem,isLock,isGateway,isThermometer,isGasGuard,isBathHeater,isAppliance,applianceType,model:device.model || '',haierDeviceId,disabledEntities,id:device.id, name:deviceLabel,
     rockers,
     isLamp,
     areaId:device.area_id || first.area_id,
@@ -655,6 +675,8 @@ export const cards = computed(() => devices.value.flatMap(device => {
     brandKey:first.platform, brand:platformNames.value.get(first.platform) || first.platform, items,
     active:vacuumItem
       ? status.value==='已连接' && ['cleaning','returning'].includes(vacuumItem.value)
+      : isGasGuard
+        ? gasGuardActive
       : isBathHeater
         ? bathHeaterActive
         : isGateway
@@ -991,8 +1013,31 @@ function priorityEntityIds(): string[] {
       if (domain !== 'event' && domain !== 'button') ids.add(e.entity_id)
       continue
     }
+    if (['sensor_natgas', 'sensor_smoke'].includes(kind ?? '') || /天然气|燃气|烟雾/.test(dName)) {
+      if (domain === 'sensor' || domain === 'binary_sensor') ids.add(e.entity_id)
+      continue
+    }
+    if (kind === 'kettle' || /水壶|烧水/.test(dName)) {
+      if (
+        (domain === 'sensor' && /(status|temperature|warming_time|fault|工作状态|温度|定温时长|故障)/i.test(probe)) ||
+        (domain === 'binary_sensor' && /(lifting|提起)/i.test(probe)) ||
+        (domain === 'text' && /(heat_mode|boil_mode|通用模式)/i.test(probe))
+      ) {
+        ids.add(e.entity_id)
+      }
+      continue
+    }
+    if (kind === 'cooker' || /电饭|饭煲|饭锅/.test(dName)) {
+      if (
+        (domain === 'sensor' && /(status|left_time|keepwarm_time|pre_left_time|total_time|no_pan|taste|fault|menu_id|工作状态|剩余|保温|有锅|口感|故障)/i.test(probe)) ||
+        (domain === 'binary_sensor' && /(auto_keepwarm|自动保温)/i.test(probe))
+      ) {
+        ids.add(e.entity_id)
+      }
+      continue
+    }
     if (e.platform === 'haier') {
-      if (/(开关机状态|照明状态|工作模式|运行状态|剩余时间|干燥程序|当前温度|目标温度|冷藏室显示温度|冷冻室显示温度)/.test(fname)) {
+      if (/(开关机状态|照明状态|工作模式|智慧风档位|爆炒档风量|智慧风档风量|炖煮档风量|智能换气|风机风量|风机风压|延时状态|运行状态|剩余时间|剩余加热时间|干燥程序|程序运行节点|洗涤阶段|洗衣程序|剩余定时时间|剩余预约时间|剩余防皱时间|时间小时|时间分钟|提示信息|筒门状态|温度等级|干燥程度|洗涤水温|脱水转速|累计用电量|累计用水量|累计洗涤周期|快烘功能状态|除菌功能状态|加速洗功能状态|夜间洗功能状态|蒸汽洗状态|新风功能|当前温度|目标温度|室内温度|保温\/加热功能状态|加热模式|亮度等级|动态增容|手动3D|抑菌模式|抑菌提醒|云smart|冷藏室显示温度|冷冻室显示温度|珍品变温|冷藏杀菌|门开关状态|门2开关状态)/i.test(fname)) {
         ids.add(e.entity_id)
       }
       continue
@@ -1034,6 +1079,8 @@ function compactDevice(d: Device): Device {
   if (d.model) out.model = d.model
   if (d.entry_type) out.entry_type = d.entry_type
   if (d.manufacturer) out.manufacturer = d.manufacturer
+  if (d.serial_number) out.serial_number = d.serial_number
+  if (d.identifiers?.length) out.identifiers = d.identifiers
   return out
 }
 
@@ -1580,6 +1627,89 @@ export async function fetchPresenceLogs(
   return deduped.slice(0, 40)
 }
 
+export interface GasGuardLogEntry {
+  id: string
+  time: number
+  title: string
+  tone: 'ok' | 'warn' | 'alert'
+}
+
+export async function fetchGasGuardLogs(
+  entityIds: string[],
+  hours = 168
+): Promise<GasGuardLogEntry[]> {
+  const c = connection
+  if (!c || status.value !== '已连接' || !entityIds.length) return []
+  const now = new Date()
+  const start = new Date(now.getTime() - hours * 3600 * 1000)
+  const startMs = start.getTime()
+
+  const historyRes = await withTimeout(
+    c.sendMessagePromise<Record<string, unknown[]>>({
+      type: 'history/history_during_period',
+      start_time: start.toISOString(),
+      end_time: now.toISOString(),
+      entity_ids: entityIds,
+      minimal_response: false,
+      no_attributes: true,
+      significant_changes_only: false,
+      include_start_time_state: false
+    }),
+    12000,
+    'gas_history_timeout'
+  ).catch(() => null)
+
+  if (!historyRes || typeof historyRes !== 'object') return []
+
+  const labelMap: Record<string, string> = {
+    normal: '监测正常',
+    preheating: '预热',
+    preheat: '预热',
+    warming: '预热',
+    alarm: '气体泄漏报警',
+    leak: '气体泄漏报警',
+    warning: '浓度异常',
+    fault: '设备故障',
+    error: '设备故障',
+    self_check: '自检中',
+    checking: '自检中',
+    offline: '设备离线'
+  }
+  const classifyTone = (title: string): 'ok' | 'warn' | 'alert' => {
+    if (/(报警|告警|泄漏|超标|高浓度|故障|alarm|leak|fault|error)/i.test(title)) return 'alert'
+    if (/(预热|自检|测试|异常|离线|preheat|warm|check|test|offline)/i.test(title)) return 'warn'
+    return 'ok'
+  }
+
+  const entries: GasGuardLogEntry[] = []
+  for (const [eid, rows] of Object.entries(historyRes)) {
+    if (!Array.isArray(rows)) continue
+    let prev = ''
+    for (let i = 0; i < rows.length; i++) {
+      const row = rows[i] as Record<string, unknown>
+      const raw = String(row.s ?? row.state ?? '').trim()
+      if (!raw || raw === 'unknown' || raw === 'unavailable') continue
+      const title = labelMap[raw.toLowerCase()] ?? raw
+      if (title === prev) continue
+      prev = title
+      const lu = typeof row.lc === 'number' ? row.lc * 1000
+        : typeof row.lu === 'number' ? row.lu * 1000
+          : typeof row.last_changed === 'string' ? Date.parse(row.last_changed)
+            : typeof row.last_updated === 'string' ? Date.parse(row.last_updated) : NaN
+      if (!Number.isFinite(lu) || lu < startMs - 1000) continue
+      entries.push({
+        id: `${eid}:${Math.round(lu / 1000)}:${i}`,
+        time: lu,
+        title,
+        tone: classifyTone(title)
+      })
+    }
+  }
+
+  entries.sort((a, b) => b.time - a.time)
+  return entries.slice(0, 30)
+}
+
 export interface RelatedAutomation {
   id: string
   name: string
@@ -1666,6 +1796,76 @@ export async function fetchRelatedAutomations(
   return {byEntity, byDevice, ok: anyOk}
 }
 
+const SNAPSHOT_SECRET_KEY = /(token|secret|password|passwd|cookie|auth|picture|url|uri|ip|mac|bssid|ssid|uid|did|serial|sn$|latitude|longitude|gps|attribution|restored|icon|context)/i
+
+export function exportDevDeviceSnapshot() {
+  const areaMap = new Map(areas.value.map(a => [a.area_id, a.name]))
+  const byDev = new Map<string, Entity[]>()
+  for (const e of entities.value) {
+    if (!e.device_id || services.has(e.platform)) continue
+    const list = byDev.get(e.device_id) ?? []
+    list.push(e)
+    byDev.set(e.device_id, list)
+  }
+  const sanitizeAttrs = (attrs: Record<string, unknown> | undefined, sensitiveDevice: boolean) => {
+    if (!attrs) return undefined
+    const out: Record<string, unknown> = {}
+    for (const [k, v] of Object.entries(attrs)) {
+      if (SNAPSHOT_SECRET_KEY.test(k) || v === null || v === undefined || v === '') continue
+      if (sensitiveDevice && !['friendly_name', 'unit_of_measurement', 'device_class', 'options', 'supported_features'].includes(k)) {
+        continue
+      }
+      if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') {
+        out[k] = typeof v === 'string' && v.length > 260 ? v.slice(0, 260) + '…' : v
+      } else if (Array.isArray(v) && v.length <= 60) {
+        out[k] = v
+      } else if (typeof v === 'object' && Object.keys(v as object).length <= 30) {
+        out[k] = v
+      }
+    }
+    return Object.keys(out).length ? out : undefined
+  }
+
+  const snapshotDevices = devices.value
+    .filter(d => d.entry_type !== 'service')
+    .flatMap(d => {
+      const list = byDev.get(d.id) ?? []
+      if (!list.length) return []
+      const first = list.find(e => brands[e.platform]) ?? list[0]!
+      const name = d.name_by_user || d.name || d.model || '未命名设备'
+      const kind = d.model?.split('.')[1] ?? ''
+      const isLockOrPresence = kind === 'lock' || /门锁|智能锁|人在传感器/.test(name)
+      return [{
+        id: d.id,
+        name,
+        room: areaMap.get(d.area_id || first.area_id || '') || '未分区',
+        platform: first.platform,
+        brand: platformNames.value.get(first.platform) || first.platform,
+        manufacturer: d.manufacturer || '',
+        model: d.model || '',
+        entities: list.map(e => {
+          const st = states.value[e.entity_id]
+          const domain = e.entity_id.split('.')[0] ?? ''
+          return {
+            entity_id: e.entity_id,
+            domain,
+            name: (typeof st?.attributes.friendly_name === 'string' && st.attributes.friendly_name) || e.name || e.original_name || e.entity_id,
+            original_name: e.original_name || '',
+            disabled_by: e.disabled_by || null,
+            state: isLockOrPresence && domain === 'event' ? '[redacted]' : (st?.state ?? null),
+            attributes: sanitizeAttrs(st?.attributes as Record<string, unknown> | undefined, isLockOrPresence)
+          }
+        })
+      }]
+    })
+
+  return {
+    exportedAt: new Date().toISOString(),
+    deviceCount: snapshotDevices.length,
+    devices: snapshotDevices
+  }
+}
+
 export async function signPath(path:string, expires=300):Promise<string | null> {
   const c=connection
   if(!c || status.value!=='已连接' || !path.startsWith('/')) return null
@@ -1681,7 +1881,7 @@ export async function signPath(path:string, expires=300):Promise<string | null> 
 export async function enableVacuumEntities(entityIds:string[]):Promise<boolean> {
   const c=connection
   if (!c || status.value!=='已连接' || busy.value || !entityIds.length) return false
-  const allowPattern=/(工作模式|清扫模式|清洁模式|work.?mode|efficiency|清洁效率|清扫次数|清洁次数|clean.?count)/i
+  const allowPattern=/(工作模式|清扫模式|清洁模式|work.?mode|清扫次数|清洁次数|clean.?count)/i
   const valid=entities.value.filter(e=>
     e.platform==='ecovacs' && !!e.disabled_by && entityIds.includes(e.entity_id) &&
     (allowPattern.test(e.original_name || '') || allowPattern.test(e.entity_id))
@@ -1793,7 +1993,7 @@ export async function controlClimate(
   if (action === 'hvac_mode' && typeof value === 'string' && c.hvacModes.includes(value) && c.hvacMode !== value) {
     return invokeControl(id + ':mode', 'climate', 'set_hvac_mode', {hvac_mode: value}, id)
   }
-  if (action === 'preset_mode' && typeof value === 'string' && c.presetModes.includes(value) && c.presetMode !== value) {
+  if (action === 'preset_mode' && typeof value === 'string' && c.presetModes.includes(value) && (c.presetMode !== value || c.hvacMode === 'off')) {
     return invokeControl(id + ':preset', 'climate', 'set_preset_mode', {preset_mode: value}, id)
   }
   if (action === 'temperature' && typeof value === 'number' && c.canTargetTemp && value >= c.minTemp && value <= c.maxTemp && c.targetTemp !== value) {
@@ -1825,6 +2025,47 @@ export async function controlWaterHeater(
     return invokeControl(id + ':mode', 'water_heater', 'set_operation_mode', {operation_mode: value}, id)
   }
   return false
+}
+
+let cachedServicesConn: Connection | undefined
+let cachedServices: Record<string, Record<string, unknown>> | null = null
+
+export async function hasHaService(domain: string, service: string): Promise<boolean> {
+  const c = connection
+  if (!c || status.value !== '已连接') return false
+  if (cachedServicesConn !== c || !cachedServices) {
+    const res = await withTimeout(
+      c.sendMessagePromise<Record<string, Record<string, unknown>>>({type: 'get_services'}),
+      8000,
+      'services_timeout'
+    ).catch(() => null)
+    if (connection === c && res && typeof res === 'object') {
+      cachedServicesConn = c
+      cachedServices = res
+    }
+  }
+  return Boolean(cachedServices?.[domain]?.[service])
+}
+
+export async function setHaierWaterHeaterTemp(cardId: string, temp: number): Promise<boolean> {
+  const card = cards.value.find(c => c.id === cardId && c.brandKey === 'haier' && c.applianceType === 'water_heater')
+  if (!card?.haierDeviceId || !connection || status.value !== '已连接' || busy.value) return false
+  const rounded = Math.round(temp)
+  if (!Number.isFinite(rounded) || rounded < 35 || rounded > 80) return false
+  busy.value = cardId + ':temp'
+  notice.value = ''
+  try {
+    await callService(connection, 'haier', 'send_raw_command', {
+      device_id: card.haierDeviceId,
+      attrs: {targetTemperature: String(rounded)}
+    })
+    return true
+  } catch {
+    notice.value = '调温失败，请确认已关闭云智能且设备在线'
+    return false
+  } finally {
+    busy.value = ''
+  }
 }
 
 export async function controlFan(
@@ -1916,6 +2157,37 @@ export async function pressButton(id:string) {
     await callService(connection,'button','press',{},{entity_id:id})
   } catch { notice.value='操作失败，请检查设备连接' }
   finally { busy.value='' }
+}
+
+export async function startRiceCooker(notifyId: string, mode: 1 | 2 | 3 | 4): Promise<boolean> {
+  if (![1, 2, 3, 4].includes(mode) || !notifyId.startsWith('notify.')) return false
+  const card = cards.value.find(c => c.applianceType === 'cooker' && c.items.some(i => i.id === notifyId))
+  const item = card?.items.find(i => i.id === notifyId)
+  if (!item || !/(start_cook|开始烹饪)/i.test(item.id + ' ' + item.name) || /自检|check|setting|log/i.test(item.id + ' ' + item.name)) {
+    return false
+  }
+  return invokeControl(notifyId + ':' + mode, 'notify', 'send_message', {message: JSON.stringify([mode])}, notifyId)
+}
+
+export async function startKettleMode(
+  textId: string,
+  params: {heatTemp: number, keepWarm: boolean, keepWarmTemp: number, keepWarmMins: number}
+): Promise<boolean> {
+  if (!textId.startsWith('text.')) return false
+  const card = cards.value.find(c => c.applianceType === 'kettle' && c.items.some(i => i.id === textId))
+  const item = card?.items.find(i => i.id === textId)
+  if (!item || !/(heat_mode|boil_mode|通用模式-加热|通用模式-煮沸)/i.test(item.id + ' ' + item.name)) {
+    return false
+  }
+  const heatTemp = Math.round(params.heatTemp)
+  const keepWarm = params.keepWarm ? 1 : 0
+  const keepWarmTemp = Math.round(params.keepWarmTemp)
+  const keepWarmMins = Math.round(params.keepWarmMins)
+  if (heatTemp < 40 || heatTemp > 99 || keepWarmTemp < 35 || keepWarmTemp > 99 || keepWarmMins < 60 || keepWarmMins > 1440) {
+    return false
+  }
+  const value = `${heatTemp},${keepWarm},${keepWarmTemp},${keepWarmMins}`
+  return invokeControl(textId, 'text', 'set_value', {value}, textId)
 }
 
 export async function toggle(id:string, choice?:string) {

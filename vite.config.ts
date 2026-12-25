@@ -1,4 +1,6 @@
 import {createMiotProbe} from './miotLink'
+import {writeFile} from 'node:fs/promises'
+import {resolve} from 'node:path'
 import { fileURLToPath, URL } from 'node:url'
 import { defineConfig, loadEnv } from 'vite'
 import vue from '@vitejs/plugin-vue'
@@ -22,6 +24,75 @@ export default defineConfig({
           const link = await probe()
           res.writeHead(200, {'Content-Type':'application/json','Cache-Control':'no-store'})
           res.end(JSON.stringify({link}))
+        })
+        server.middlewares.use('/__smart_home/image-proxy', async (req, res) => {
+          const remote = req.socket.remoteAddress ?? ''
+          const isLocal = remote === '127.0.0.1' || remote === '::1' || remote === '::ffff:127.0.0.1'
+          if (req.method !== 'GET' || !isLocal ||
+              !/^(127\.0\.0\.1|localhost)(:\d+)?$/.test(req.headers.host ?? '') ||
+              (req.headers['sec-fetch-site'] && req.headers['sec-fetch-site'] !== 'same-origin')) {
+            res.writeHead(403).end()
+            return
+          }
+          try {
+            const parsedReq = new URL(req.url ?? '', 'http://127.0.0.1')
+            const targetRaw = parsedReq.searchParams.get('url') ?? ''
+            const target = new URL(targetRaw)
+            const host = target.hostname.toLowerCase()
+            const allowedHost = host === 'ha.otblab.cc' || host.endsWith('.local') ||
+              /^192\.168\.\d+\.\d+$/.test(host) || /^10\.\d+\.\d+\.\d+$/.test(host) ||
+              /^172\.(1[6-9]|2\d|3[01])\.\d+\.\d+$/.test(host) || host === '127.0.0.1' || host === 'localhost'
+            if (!['http:', 'https:'].includes(target.protocol) || !allowedHost || !target.pathname.startsWith('/api/image_proxy/image.')) {
+              res.writeHead(400).end()
+              return
+            }
+            const upstream = await fetch(target.toString(), {redirect: 'error'})
+            const ct = (upstream.headers.get('content-type') ?? '').toLowerCase()
+            if (!upstream.ok || !ct.startsWith('image/')) {
+              res.writeHead(upstream.ok ? 415 : upstream.status).end()
+              return
+            }
+            const buf = Buffer.from(await upstream.arrayBuffer())
+            res.writeHead(200, {'Content-Type': ct, 'Cache-Control': 'no-store'})
+            res.end(buf)
+          } catch {
+            res.writeHead(502).end()
+          }
+        })
+        server.middlewares.use('/__smart_home/dev-snapshot', (req, res) => {
+          const remote = req.socket.remoteAddress ?? ''
+          const isLocal = remote === '127.0.0.1' || remote === '::1' || remote === '::ffff:127.0.0.1'
+          if (req.method !== 'POST' || !isLocal ||
+              !/^(127\.0\.0\.1|localhost)(:\d+)?$/.test(req.headers.host ?? '') ||
+              (req.headers['sec-fetch-site'] && req.headers['sec-fetch-site'] !== 'same-origin')) {
+            res.writeHead(403).end()
+            return
+          }
+          const chunks: Buffer[] = []
+          let bytes = 0
+          const MAX_BYTES = 4 * 1024 * 1024
+          req.on('data', (chunk: Buffer) => {
+            bytes += chunk.length
+            if (bytes > MAX_BYTES) {
+              res.writeHead(413).end()
+              req.destroy()
+              return
+            }
+            chunks.push(chunk)
+          })
+          req.on('end', async () => {
+            if (res.writableEnded) return
+            try {
+              const raw = Buffer.concat(chunks).toString('utf8')
+              const parsed = JSON.parse(raw) as {devices?: unknown[]}
+              const outPath = resolve(server.config.root, '.dev-ha-snapshot.local.json')
+              await writeFile(outPath, JSON.stringify(parsed, null, 2), 'utf8')
+              res.writeHead(200, {'Content-Type':'application/json','Cache-Control':'no-store'})
+              res.end(JSON.stringify({ok: true, count: Array.isArray(parsed.devices) ? parsed.devices.length : 0}))
+            } catch {
+              res.writeHead(400, {'Content-Type':'application/json'}).end(JSON.stringify({ok: false}))
+            }
+          })
         })
       },
     },

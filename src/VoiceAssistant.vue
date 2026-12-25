@@ -1,10 +1,13 @@
 <script setup lang="ts">
 import {computed,nextTick,onBeforeUnmount,onMounted,ref} from 'vue'
-import {Mic,Trash2,X} from 'lucide-vue-next'
+import {Mic,Trash2,Volume2,VolumeX,X} from 'lucide-vue-next'
 import SiriOrb from './SiriOrb.vue'
-import {runVoiceCommand,type VoiceCard,type VoiceReply,type VoiceSuggestion} from './voice'
-import {hasNativeSpeech,hasWebSpeech,startSpeechSession,type SpeechSession} from './nativeSpeech'
+import {runVoiceCommand,type VoiceCard,type VoiceContext,type VoiceReply,type VoiceSuggestion} from './voice'
+import {hasAnyTTS,hasNativeSpeech,hasNativeTTS,hasWebSpeech,speakText,startSpeechSession,stopSpeaking,type SpeechSession} from './nativeSpeech'
 import {vSheetDismiss} from './sheetDismiss'
+
+const TTS_KEY = 'smart-home:voice-tts:v1'
+const TAIL_RELEASE_MS = 220
 
 const props=defineProps<{
   cards: readonly VoiceCard[]
@@ -27,9 +30,17 @@ const liveTranscript=ref('')
 const speechHint=ref('')
 const feedEl=ref<HTMLElement>()
 const nativeReady=ref(hasNativeSpeech())
+const ttsAvailable=ref(hasAnyTTS())
+const ttsEnabled=ref(false)
+let lastContext: VoiceContext | undefined
 let msgSeq=0
 
+try {
+  ttsEnabled.value = localStorage.getItem(TTS_KEY) === 'on'
+} catch { /* ignore */ }
+
 let session: SpeechSession | null = null
+let tailTimer: number | undefined
 let abortedByUser=false
 let activePointerId: number | null = null
 let pressStartTime=0
@@ -66,12 +77,14 @@ async function submit(raw: string) {
   const command=raw.trim()
   if (!command || running.value) return
   cancelListening()
+  stopSpeaking()
   speechHint.value=''
   messages.value.push({id: ++msgSeq, role: 'user', text: command})
   scrollToBottom()
   running.value=true
   try {
-    const reply=await runVoiceCommand(command, props.cards, props.rooms)
+    const reply=await runVoiceCommand(command, props.cards, props.rooms, lastContext)
+    if (reply.context) lastContext = reply.context
     messages.value.push({
       id: ++msgSeq,
       role: 'bot',
@@ -79,22 +92,52 @@ async function submit(raw: string) {
       tone: reply.tone,
       suggestions: reply.suggestions
     })
+    if (ttsEnabled.value) speakText(reply.text)
   } finally {
     running.value=false
     scrollToBottom()
   }
 }
 
-function finishListening() {
+function toggleTts() {
+  ttsEnabled.value = !ttsEnabled.value
+  try { localStorage.setItem(TTS_KEY, ttsEnabled.value ? 'on' : 'off') } catch { /* ignore */ }
+  if (ttsEnabled.value) speakText('已开启语音播报')
+  else stopSpeaking()
+}
+
+function clearMessages() {
+  stopSpeaking()
+  messages.value = []
+  lastContext = undefined
+}
+
+function clearTailTimer() {
+  if (tailTimer !== undefined) {
+    window.clearTimeout(tailTimer)
+    tailTimer = undefined
+  }
+}
+
+function finishListening(withTail = false) {
   holding.value=false
   cancelling.value=false
-  if (session) {
-    stopping.value=true
-    session.stop()
+  clearTailTimer()
+  if (!session) return
+  stopping.value=true
+  const target=session
+  if (withTail) {
+    tailTimer=window.setTimeout(() => {
+      tailTimer=undefined
+      if (session===target) target.stop()
+    }, TAIL_RELEASE_MS)
+  } else {
+    target.stop()
   }
 }
 
 function cancelListening() {
+  clearTailTimer()
   holding.value=false
   cancelling.value=false
   stopping.value=false
@@ -111,6 +154,7 @@ function cancelListening() {
 }
 
 function startListening(): boolean {
+  stopSpeaking()
   nativeReady.value=hasNativeSpeech()
   if (!nativeReady.value && !hasWebSpeech()) {
     speechHint.value='当前环境暂不支持语音识别，请更新随手开或轻点上方快捷指令。'
@@ -191,11 +235,15 @@ function startListening(): boolean {
 }
 
 function onVisibilityChange() {
-  if (document.hidden && listening.value) cancelListening()
+  if (document.hidden) {
+    if (listening.value) cancelListening()
+    stopSpeaking()
+  }
 }
 
 onMounted(() => {
   nativeReady.value=hasNativeSpeech()
+  ttsAvailable.value=hasAnyTTS()
   document.addEventListener('visibilitychange', onVisibilityChange)
 })
 
@@ -249,7 +297,7 @@ function onBarPointerUp(event: PointerEvent) {
   if (shouldCancel) {
     cancelListening()
   } else if (elapsed >= 420) {
-    finishListening()
+    finishListening(true)
   }
   // Quick tap (<420ms): stay in hands-free listening mode until speech ends or user taps again.
 }
@@ -267,6 +315,7 @@ function onBarPointerCancel(event: PointerEvent) {
 onBeforeUnmount(() => {
   document.removeEventListener('visibilitychange', onVisibilityChange)
   cancelListening()
+  stopSpeaking()
 })
 </script>
 
@@ -279,13 +328,26 @@ onBeforeUnmount(() => {
         <SiriOrb :size="36" :active="listening || running" :disabled="!online"/>
         <div class="v-title">
           <b>语音控制</b>
-          <small>{{nativeReady ? '鸿蒙原生语音 · 本地解析' : '本地解析 · 不上传家庭数据'}}</small>
+          <small>{{nativeReady ? (hasNativeTTS() && ttsEnabled ? '鸿蒙原生语音 · 播报开' : '鸿蒙原生语音 · 本地解析') : '本地解析 · 不上传家庭数据'}}</small>
         </div>
         <button
+          v-if="ttsAvailable"
+          type="button"
+          class="head-btn"
+          :class="{on: ttsEnabled}"
+          :aria-pressed="ttsEnabled"
+          :aria-label="ttsEnabled ? '关闭语音播报' : '开启语音播报'"
+          @click="toggleTts"
+        >
+          <Volume2 v-if="ttsEnabled" :size="16"/>
+          <VolumeX v-else :size="16"/>
+        </button>
+        <button
           v-if="messages.length"
+          type="button"
           class="head-btn"
           aria-label="清空记录"
-          @click="messages = []"
+          @click="clearMessages"
         >
           <Trash2 :size="16"/>
         </button>
@@ -427,6 +489,12 @@ onBeforeUnmount(() => {
   background: #f2f4f5;
   color: var(--ink-secondary);
   flex: none;
+  transition: background-color 160ms ease, color 160ms ease;
+}
+
+.head-btn.on {
+  background: var(--teal-100);
+  color: var(--teal-700);
 }
 
 .feed {

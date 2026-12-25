@@ -16,19 +16,147 @@ export interface VoiceSuggestion {
   command: string
 }
 
+export interface VoiceContext {
+  domain?: 'light' | 'vacuum' | 'appliance' | 'plug' | 'switch' | 'presence'
+  room?: {key: string, label: string}
+  subject?: string
+  action?: 'on' | 'off'
+}
+
 export interface VoiceReply {
   text: string
   tone: 'ok' | 'info' | 'warn'
   suggestions?: VoiceSuggestion[]
+  context?: VoiceContext
+}
+
+function parseZhSmallInt(raw: string): number | null {
+  const digits: Record<string, number> = {零: 0, 〇: 0, 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9}
+  if (raw === '一百' || raw === '百') return 100
+  if (raw === '十') return 10
+  if (raw.includes('十')) {
+    const [tens, ones] = raw.split('十')
+    const t = tens ? digits[tens] : 1
+    const o = ones ? digits[ones] : 0
+    if (t === undefined || o === undefined) return null
+    return t * 10 + o
+  }
+  if (raw.length === 1 && digits[raw] !== undefined) return digits[raw]
+  return null
+}
+
+function normalizeSpokenNumbers(text: string): string {
+  return text
+    .replace(/百分之([一二两三四五六七八九十零〇百]{1,3})/g, (m, num: string) => {
+      const n = parseZhSmallInt(num)
+      return n !== null ? `${n}%` : m
+    })
+    .replace(/([一二两三四五六七八九十零〇百]{1,3})(?=(?:度|℃|°|%|次|遍|档))/g, (m, num: string) => {
+      const n = parseZhSmallInt(num)
+      return n !== null ? String(n) : m
+    })
+}
+
+function normalizeHomophones(text: string): string {
+  return text
+    .replace(/小(?:柯|磕|刻|壳)(?![以能])/g, '小科')
+    .replace(/小可(?![以能爱])/g, '小科')
+    .replace(/(?:玉|预|育|雨|遇|御|郁)霸|浴(?:把|爸|罢|吧)/g, '浴霸')
+    .replace(/(?:干一|乾衣|甘衣|感衣)机/g, '干衣机')
+    .replace(/(?:洗一|细衣|喜衣)机/g, '洗衣机')
+    .replace(/(?:热水气|热水起|热睡器)/g, '热水器')
+    .replace(/(?:水湖|水胡|水护)/g, '水壶')
+    .replace(/电(?:反|范|犯)(锅|煲)/g, '电饭$1')
+    .replace(/(?:油眼|有烟|油严)机/g, '油烟机')
+    .replace(/(?:家|佳|假|加)(?:湿|师|失|诗)器/g, '加湿器')
+    .replace(/(?:静|镜|劲|进)化器/g, '净化器')
+    .replace(/(?:少|烧|骚|扫)(?:地|第)机/g, '扫地机')
+    .replace(/(?:洗树|洗数|细数|喜树|洗属)区/g, '洗漱区')
+    .replace(/(?:主|竹|煮|助)卫/g, '主卫')
+    .replace(/(?:客|刻|克|课)卫/g, '客卫')
+    .replace(/(?:主|竹|煮)卧/g, '主卧')
+    .replace(/(?:南|男|难)卧/g, '南卧')
+    .replace(/(?:北|被|背|倍)卧/g, '北卧')
+    .replace(/(?:选|悬|旋|宣)关/g, '玄关')
+    .replace(/(?:可|克|刻)厅/g, '客厅')
+    .replace(/(?:参|残|蚕)厅/g, '餐厅')
+    .replace(/(?:除|出|初)房/g, '厨房')
+    .replace(/(?:同|通|痛|童)灯/g, '筒灯')
+    .replace(/(?:设|社|涉)灯/g, '射灯')
+    .replace(/灯(?:代|待|袋|戴)/g, '灯带')
+    .replace(/(?:掉|调|钓)灯/g, '吊灯')
+    .replace(/(?:横|衡|很)温暖/g, '恒温暖')
+    .replace(/(?:报|抱|暴|保)炒/g, '爆炒')
+    .replace(/(?:顿|盾|钝)煮/g, '炖煮')
 }
 
 function normalize(raw: string) {
-  return raw
+  const cleaned = raw
+    .normalize('NFKC')
     .trim()
+    .replace(/(?<=\p{Script=Han})[\s\u200b]+(?=\p{Script=Han})/gu, '')
     .replace(/[，。！？、,.!?；;：:“”"'`~～]/g, ' ')
     .replace(/^(?:请问?|帮我|麻烦|能不能|可以|小栖|栖光)+\s*/g, '')
     .replace(/\s+/g, ' ')
     .trim()
+  return normalizeSpokenNumbers(normalizeHomophones(cleaned))
+}
+
+const explicitTargetRe = /(门锁|智能锁|开门|开锁|解锁|报警|天气|日出|日落|室外温度|有人|无人|人在|天然气|燃气|煤气|温湿度|扫地|机器人|地宝|小科|浴霸|热水器|水壶|烧水|电饭锅|电饭煲|煮饭|煮粥|洗衣机|干衣机|油烟机|烟机|冰箱|空调|净化器|空气质量|风扇|加湿器|窗帘|晾衣架|音箱|小爱|电视|插座|墙壁开关|面板开关|开关|场景|全屋|全部|所有)/
+
+function expandWithContext(
+  text: string,
+  rooms: Map<string, string>,
+  prev?: VoiceContext
+): string {
+  if (!prev || !text || explicitTargetRe.test(text)) return text
+  if (/(取消|算了|不要|别)/.test(text)) return text
+
+  const roomsInText = findMatchingRooms(text, rooms)
+  const hasLightWord = /(灯|亮|暗|色温|暖光|冷白|自然光)/.test(text)
+
+  // Case 1: User mentioned a new room without repeating device/domain (e.g. "主卧也打开", "厨房呢")
+  if (roomsInText.length && !hasLightWord) {
+    const roomStr = roomsInText.map(r => r.label).join('')
+    const act = parseAction(text) ?? (/也|顺便|还有|再来|再/.test(text) ? prev.action : null)
+    const asking = /呢$|吗$|怎么样|状态/.test(text)
+    if (prev.domain === 'light') {
+      if (asking && !act) return `${roomStr}亮着灯吗`
+      if (act) return `${act === 'on' ? '打开' : '关闭'}${roomStr}灯`
+    } else if (prev.domain === 'presence') {
+      return `${roomStr}有人吗`
+    } else if (prev.domain === 'plug' && act) {
+      return `${act === 'on' ? '打开' : '关闭'}${roomStr}插座`
+    } else if (prev.domain === 'switch' && act) {
+      return `${act === 'on' ? '打开' : '关闭'}${roomStr}开关`
+    } else if (prev.domain === 'vacuum' && !asking) {
+      return `让${prev.subject || '小科'}打扫${roomStr}`
+    }
+    return text
+  }
+
+  // Case 2: User omitted both room and device (e.g. "调亮一点", "关掉", "调到55度", "换气", "吸力调到超强")
+  if (!roomsInText.length) {
+    if (prev.domain === 'light') {
+      const target = prev.subject || (prev.room ? `${prev.room.label}灯` : '')
+      if (target && (hasLightWord || parseAction(text) || /亮|暗|暖|冷|\d+\s*%/.test(text))) {
+        return text.includes('灯') ? `${target}${text}` : `${target} ${text}`
+      }
+    } else if (prev.domain === 'appliance' && prev.subject) {
+      if (parseAction(text) || /(调到|调成|设为|温度|水温|湿度|风速|度|%|暖风|换气|干燥|吹风|除臭|照明|小夜灯|单胆|双胆|抑菌|云智能|爆炒|炖煮|净化|暂停|开始|启动|精煮|快煮|煮粥|静音|睡眠|强力|自动|恒湿)/.test(text)) {
+        return `${prev.subject}${text}`
+      }
+    } else if (prev.domain === 'vacuum' && prev.subject) {
+      if (/(吸力|水量|暂停|停止|回充|充电|回家|静音|标准|强劲|超强|先扫后拖|边扫边拖|单拖|扫地|开始|继续)/.test(text)) {
+        return `${prev.subject}${text}`
+      }
+    } else if (prev.domain === 'plug' && prev.subject && parseAction(text)) {
+      return `${prev.subject}${text}`
+    } else if (prev.domain === 'switch' && prev.room && parseAction(text)) {
+      return `${prev.room.label}开关${text}`
+    }
+  }
+  return text
 }
 
 function shortRoomName(name: string) {
@@ -132,10 +260,12 @@ function findLampTargets(text: string, viewCards: readonly VoiceCard[], matchedR
 export async function runVoiceCommand(
   rawInput: string,
   viewCards: readonly VoiceCard[],
-  rooms: Map<string, string>
+  rooms: Map<string, string>,
+  prevContext?: VoiceContext
 ): Promise<VoiceReply> {
-  const text = normalize(rawInput)
-  if (!text) return {text: '请说出或输入一条指令，例如“打开客厅灯”或“哪些房间亮着灯”。', tone: 'info'}
+  const baseText = normalize(rawInput)
+  if (!baseText) return {text: '请说出一条指令，例如“打开客厅灯”或“哪些房间亮着灯”。', tone: 'info'}
+  const text = expandWithContext(baseText, rooms, prevContext)
 
   if (status.value !== '已连接') {
     return {text: `当前中枢状态为「${status.value}」，暂时无法查询实时状态或执行控制。`, tone: 'warn'}
@@ -157,6 +287,9 @@ export async function runVoiceCommand(
 
   const matchedRooms = findMatchingRooms(text, rooms)
   const action = parseAction(text)
+  let nextContext: VoiceContext | undefined
+
+  async function handle(): Promise<VoiceReply> {
 
   // 0. HA One-Tap Scenes (query or execute by exact/contains scene name)
   if (haScenes.value.length) {
@@ -193,6 +326,7 @@ export async function runVoiceCommand(
 
   // 2. Presence sensor queries
   if (/(有人|无人|人在)/.test(text)) {
+    nextContext = {domain: 'presence', room: matchedRooms[0]}
     const list = viewCards.filter(c => c.presence)
     if (!list.length) return {text: '当前未接入人在传感器。', tone: 'info'}
     const getLabel = (c: VoiceCard) => {
@@ -247,6 +381,7 @@ export async function runVoiceCommand(
     if (!vacuumCard) return {text: '未找到扫地机器人设备。', tone: 'warn'}
     const vItem = vacuumCard.items.find((i): i is VacuumItem => !!i.vacuum)
     if (!vItem) return {text: `「${vacuumCard.name}」暂不支持控制。`, tone: 'warn'}
+    nextContext = {domain: 'vacuum', subject: vacuumCard.name}
 
     // Query vacuum status
     if (isQuery(text) && !/(开始|启动|打扫|扫地|清扫|拖地|暂停|停止|回充|充电|回家|寻找|找|清空|集尘|吸力|水量|模式)/.test(text)) {
@@ -467,6 +602,12 @@ export async function runVoiceCommand(
     }
     device = device ?? candidates[0]
     if (!device) return {text: `未找到「${label}」设备。`, tone: 'warn'}
+    nextContext = {
+      domain: 'appliance',
+      subject: device.name.includes(label) ? device.name : `${device.name}${label}`,
+      room: matchedRooms[0] ?? {key: device.roomKey, label: shortRoomName(device.room)},
+      action: action ?? undefined
+    }
 
     // 4a. Bath Heater (AUPU climate presets + lamp + night light)
     if (device.isBathHeater) {
@@ -1070,6 +1211,7 @@ export async function runVoiceCommand(
   const namedPlug = plugCards.find(c => c.name.length >= 2 && text.includes(c.name))
   if (namedPlug || /插座/.test(text)) {
     if (!plugCards.length) return {text: '当前未接入智能插座。', tone: 'info'}
+    nextContext = {domain: 'plug', subject: namedPlug?.name, room: matchedRooms[0], action: action ?? undefined}
     if (isQuery(text) && !action) {
       const onList = plugCards.filter(c => c.active).map(c => `${shortRoomName(c.room)}·${c.name}`)
       const unknown = plugCards.filter(c => !c.plug?.toggle).length
@@ -1121,6 +1263,7 @@ export async function runVoiceCommand(
   const wallCards = viewCards.filter(c => c.rockers.length)
   if (/墙壁开关|面板开关|开关/.test(text) && !/灯/.test(text)) {
     if (!wallCards.length) return {text: '当前未接入墙壁开关。', tone: 'info'}
+    nextContext = {domain: 'switch', room: matchedRooms[0], action: action ?? undefined}
     if (isQuery(text) && !action) {
       const onKeys = wallCards.flatMap(c =>
         c.rockers.filter(k => k.toggle && k.value === 'on').map(k => `${shortRoomName(c.room)}·${k.rocker!.title || k.rocker!.label}`)
@@ -1163,6 +1306,12 @@ export async function runVoiceCommand(
   // 7. Lights query & control (power / brightness / color temp)
   const mentionsLight = /(灯|亮|暗|色温|暖光|冷白|自然光)/.test(text)
   if (mentionsLight) {
+    nextContext = {
+      domain: 'light',
+      room: matchedRooms[0],
+      subject: matchedRooms[0] ? `${matchedRooms[0].label}灯` : undefined,
+      action: action ?? undefined
+    }
     // 7a. Query lights status
     if (isQuery(text) && !action && !/(调亮|调暗|调到|调成|设为|色温|暖光|冷白|自然光)/.test(text)) {
       const lamps = viewCards.flatMap(c =>
@@ -1199,6 +1348,15 @@ export async function runVoiceCommand(
 
     const found = findLampTargets(text, viewCards, matchedRooms)
     const {lamps, label} = found
+    if (lamps.length) {
+      const only = lamps.length === 1 ? lamps[0]! : undefined
+      nextContext = {
+        domain: 'light',
+        room: matchedRooms[0] ?? (only ? {key: only.roomKey, label: only.room} : undefined),
+        subject: only ? only.name : (matchedRooms[0] ? `${matchedRooms[0].label}灯` : (label && label !== '全屋灯光' ? label : undefined)),
+        action: action ?? prevContext?.action
+      }
+    }
 
     // 7b. Brightness adjustment
     const wantsBright = /(亮度|调亮|调暗|最亮|最暗|亮一点|暗一点|调到\s*\d|调成\s*\d|设为\s*\d|\d{1,3}\s*%)/.test(text)
@@ -1299,4 +1457,8 @@ export async function runVoiceCommand(
       {label: '小科回去充电', command: '让小科回去充电'}
     ]
   }
+  }
+
+  const reply = await handle()
+  return nextContext && !reply.context ? {...reply, context: nextContext} : reply
 }

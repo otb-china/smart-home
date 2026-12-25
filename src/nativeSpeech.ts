@@ -5,6 +5,12 @@ export interface SuishoukaiSpeechBridge {
   isAvailable?: () => boolean
 }
 
+export interface SuishoukaiTTSBridge {
+  speak(text: string): void
+  stop(): void
+  isAvailable?: () => boolean
+}
+
 export type NativeSpeechEvent =
   | {type: 'start'}
   | {type: 'partial', text: string}
@@ -45,6 +51,7 @@ interface SpeechRecognitionLike {
 
 interface SpeechWindow extends Window {
   SuishoukaiSpeech?: SuishoukaiSpeechBridge
+  SuishoukaiTTS?: SuishoukaiTTSBridge
   __qiguangSpeechEvent?: (event: NativeSpeechEvent) => void
   SpeechRecognition?: new () => SpeechRecognitionLike
   webkitSpeechRecognition?: new () => SpeechRecognitionLike
@@ -76,6 +83,80 @@ export function hasNativeSpeech(): boolean {
 export function hasWebSpeech(): boolean {
   const w=getSpeechWindow()
   return !!(w.SpeechRecognition || w.webkitSpeechRecognition)
+}
+
+export function getNativeTTSBridge(): SuishoukaiTTSBridge | null {
+  const bridge=getSpeechWindow().SuishoukaiTTS
+  if (!bridge || typeof bridge.speak!=='function' || typeof bridge.stop!=='function') {
+    return null
+  }
+  if (typeof bridge.isAvailable==='function') {
+    try {
+      if (!bridge.isAvailable()) return null
+    } catch {
+      return null
+    }
+  }
+  return bridge
+}
+
+export function hasNativeTTS(): boolean {
+  return !!getNativeTTSBridge()
+}
+
+export function hasAnyTTS(): boolean {
+  return hasNativeTTS() || (typeof window!=='undefined' && 'speechSynthesis' in window)
+}
+
+export function formatSpokenText(raw: string): string {
+  return raw
+    .replace(/[「」『』【】]/g, '')
+    .replace(/\s*·\s*/g, '，')
+    .replace(/(-?\d+(?:\.\d+)?)\s*°C/gi, '$1度')
+    .replace(/(-?\d+(?:\.\d+)?)\s*℃/g, '$1度')
+    .replace(/(\d+(?:\.\d+)?)\s*%/g, '百分之$1')
+    .replace(/(\d+(?:\.\d+)?)\s*m²/gi, '$1平方米')
+    .replace(/PM\s*2\.?5/gi, 'PM二点五')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 200)
+}
+
+export function stopSpeaking(): void {
+  const native=getNativeTTSBridge()
+  if (native) {
+    try { native.stop() } catch { /* ignore */ }
+  }
+  if (typeof window!=='undefined' && 'speechSynthesis' in window) {
+    try { window.speechSynthesis.cancel() } catch { /* ignore */ }
+  }
+}
+
+export function speakText(raw: string): boolean {
+  const text=formatSpokenText(raw)
+  if (!text) return false
+  const native=getNativeTTSBridge()
+  if (native) {
+    try {
+      native.speak(text)
+      return true
+    } catch {
+      return false
+    }
+  }
+  if (typeof window!=='undefined' && 'speechSynthesis' in window) {
+    try {
+      window.speechSynthesis.cancel()
+      const utter=new SpeechSynthesisUtterance(text)
+      utter.lang='zh-CN'
+      utter.rate=1.08
+      window.speechSynthesis.speak(utter)
+      return true
+    } catch {
+      return false
+    }
+  }
+  return false
 }
 
 function startNativeSession(bridge: SuishoukaiSpeechBridge, callbacks: SpeechCallbacks, lang: string): SpeechSession {

@@ -18,9 +18,9 @@
   --amber-50: #fdf8eb;
 
   /* Calm Atmospheric Surfaces */
-  --bg-top: #d6e5e3;
-  --bg-mid: #e4ecec;
-  --bg-base: #ecf0f1;
+  --bg-top: #dce8e7;
+  --bg-mid: #e6efef;
+  --bg-base: #eef2f2;
   --surface: rgba(255, 255, 255, 0.82);
   --surface-solid: #ffffff;
   --surface-soft: rgba(240, 244, 245, 0.78);
@@ -74,6 +74,7 @@
 }
 
 html {
+  background-color: var(--bg-top);
   -webkit-tap-highlight-color: transparent;
   -webkit-text-size-adjust: 100%;
   scroll-padding-bottom: calc(108px + env(safe-area-inset-bottom));
@@ -87,9 +88,8 @@ body {
   font-size: 15px;
   line-height: 1.5;
   color: var(--ink-primary);
-  background:
-    radial-gradient(520px 280px at 88% -4%, rgba(255, 255, 255, 0.48), transparent 68%),
-    linear-gradient(180deg, var(--bg-top) 0%, var(--bg-mid) 220px, var(--bg-base) 540px);
+  background-color: var(--bg-top);
+  background-image: linear-gradient(180deg, var(--bg-top) 0%, var(--bg-top) 16px, var(--bg-mid) 220px, var(--bg-base) 540px);
   background-attachment: fixed;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;

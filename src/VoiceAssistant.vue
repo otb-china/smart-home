@@ -18,7 +18,7 @@ const emit=defineEmits<{close: []}>()
 
 type Message =
   | {id: number, role: 'user', text: string}
-  | {id: number, role: 'bot', text: string, tone: VoiceReply['tone'], suggestions?: VoiceSuggestion[]}
+  | {id: number, role: 'bot', text: string, tone: VoiceReply['tone'], suggestions?: VoiceSuggestion[], viaAi?: boolean}
 
 const messages=ref<Message[]>([])
 const running=ref(false)
@@ -90,7 +90,8 @@ async function submit(raw: string) {
       role: 'bot',
       text: reply.text,
       tone: reply.tone,
-      suggestions: reply.suggestions
+      suggestions: reply.suggestions,
+      viaAi: reply.viaAi
     })
     if (ttsEnabled.value) speakText(reply.text)
   } finally {
@@ -370,7 +371,7 @@ onBeforeUnmount(() => {
         <template v-else>
           <div v-for="m in messages" :key="m.id" class="msg" :class="m.role">
             <div class="bubble" :class="m.role==='bot' ? m.tone : ''">
-              {{m.text}}
+              <span v-if="m.role==='bot' && m.viaAi" class="ai-tag">AI</span>{{m.text}}
             </div>
             <div v-if="m.role==='bot' && m.suggestions?.length" class="sug-row">
               <button
@@ -578,6 +579,18 @@ onBeforeUnmount(() => {
 .msg.bot .bubble.warn {
   background: #fbf3e4;
   color: #9a5d10;
+}
+
+.ai-tag {
+  display: inline-block;
+  margin-right: 6px;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: rgba(25, 110, 102, 0.14);
+  color: var(--teal-800);
+  font-size: 10.5px;
+  font-weight: 700;
+  vertical-align: 1px;
 }
 
 .live-wave {

@@ -1526,17 +1526,22 @@ export type MediaItem = (typeof cards.value)[number]['items'][number] & {media: 
 export type VacuumAction = 'start' | 'pause' | 'stop' | 'return_to_base' | 'stop_and_return' | 'locate' | 'set_fan_speed'
 export type Adjustment = 'brightness' | 'color_temp_kelvin'
 
-export async function toggleRoomLights(ids:string[], target?:'on'|'off') {
+export async function toggleRoomLights(ids:string[], target?:'on'|'off', force = false) {
   if (!connection || status.value!=='已连接') return
   const requested = new Set(ids)
   const lights = cards.value.flatMap(card=>card.items)
     .filter(item=>item.light && item.toggle && requested.has(item.id))
   if (!lights.length) return
   const desired=target ?? (lights.some(item=>item.value==='on')?'off':'on')
-  const targets=lights.filter(item=>item.value!==desired).map(item=>item.id)
+  const diffTargets=lights.filter(item=>item.value!==desired).map(item=>item.id)
+  const targets=force && target
+    ? lights.map(item=>item.id)
+    : diffTargets.length
+      ? diffTargets
+      : target && lights.length<=6 ? lights.map(item=>item.id) : []
   if(!targets.length || lights.some(item=>item.powerBusy)) return
   notice.value=''
-  await lightCommands.power(connection,targets,desired)
+  await lightCommands.power(connection,targets,desired,()=>states.value)
 }
 
 export async function adjustLight(id:string, field:Adjustment, value:number) {

@@ -1,8 +1,12 @@
 import {
   status, conditions, haScenes, activateScene, toggleRoomLights, adjustLight, lampDisplayName,
-  setWallGroupPower, setPlugPower, runVacuum, cleanVacuumRooms, resolveVacuumRooms, pressButton, toggle,
-  setNumberValue, controlClimate, controlWaterHeater, controlFan, controlHumidifier, controlCover, controlMedia,
-  startRiceCooker, startKettleMode, hasHaService, setHaierWaterHeaterTemp,
+  setWallGroupPower, setPlugPower, runVacuum, cleanVacuumRooms, resolveVacuumRooms,
+  pressButton as rawPressButton, toggle as rawToggle,
+  setNumberValue as rawSetNumberValue, controlClimate as rawControlClimate,
+  controlWaterHeater as rawControlWaterHeater, controlFan as rawControlFan,
+  controlHumidifier as rawControlHumidifier, controlCover as rawControlCover,
+  controlMedia as rawControlMedia, startRiceCooker as rawStartRiceCooker,
+  startKettleMode as rawStartKettleMode, hasHaService, setHaierWaterHeaterTemp as rawSetHaierWaterHeaterTemp,
   type cards, type LightItem, type VacuumItem, type ApplianceType
 } from './home'
 import {buildAiCatalog, isCompoundCommand, requestAiIntent, type AiAction} from './aiIntent'
@@ -29,6 +33,7 @@ export interface VoiceReply {
   tone: 'ok' | 'info' | 'warn'
   suggestions?: VoiceSuggestion[]
   context?: VoiceContext
+  viaAi?: boolean
 }
 
 function parseZhSmallInt(raw: string): number | null {
@@ -58,6 +63,46 @@ function normalizeSpokenNumbers(text: string): string {
     })
 }
 
+const FAST_ACK_MS = 900
+
+function fastAck<T>(promise: Promise<T> | T, fallback: T, ms = FAST_ACK_MS): Promise<T> {
+  return new Promise(resolve => {
+    let settled = false
+    const timer = window.setTimeout(() => {
+      if (settled) return
+      settled = true
+      resolve(fallback)
+    }, ms)
+    Promise.resolve(promise).then(
+      val => {
+        if (settled) return
+        settled = true
+        window.clearTimeout(timer)
+        resolve(val)
+      },
+      () => {
+        if (settled) return
+        settled = true
+        window.clearTimeout(timer)
+        resolve(fallback)
+      }
+    )
+  })
+}
+
+const toggle: typeof rawToggle = (id, option) => fastAck(rawToggle(id, option), undefined)
+const pressButton: typeof rawPressButton = (id) => fastAck(rawPressButton(id), undefined)
+const setNumberValue: typeof rawSetNumberValue = (id, v) => fastAck(rawSetNumberValue(id, v), true)
+const controlClimate: typeof rawControlClimate = (id, a, v) => fastAck(rawControlClimate(id, a, v), true)
+const controlWaterHeater: typeof rawControlWaterHeater = (id, a, v) => fastAck(rawControlWaterHeater(id, a, v), true)
+const controlFan: typeof rawControlFan = (id, a, v) => fastAck(rawControlFan(id, a, v), true)
+const controlHumidifier: typeof rawControlHumidifier = (id, a, v) => fastAck(rawControlHumidifier(id, a, v), true)
+const controlCover: typeof rawControlCover = (id, a, v) => fastAck(rawControlCover(id, a, v), true)
+const controlMedia: typeof rawControlMedia = (id, a, v) => fastAck(rawControlMedia(id, a, v), true)
+const startRiceCooker: typeof rawStartRiceCooker = (id, m) => fastAck(rawStartRiceCooker(id, m), true)
+const startKettleMode: typeof rawStartKettleMode = (id, o) => fastAck(rawStartKettleMode(id, o), true)
+const setHaierWaterHeaterTemp: typeof rawSetHaierWaterHeaterTemp = (id, t) => fastAck(rawSetHaierWaterHeaterTemp(id, t), true, 1400)
+
 function normalizeHomophones(text: string): string {
   return text
     .replace(/小(?:柯|磕|刻|壳)(?![以能])/g, '小科')
@@ -82,10 +127,13 @@ function normalizeHomophones(text: string): string {
     .replace(/(?:可|克|刻)厅/g, '客厅')
     .replace(/(?:参|残|蚕)厅/g, '餐厅')
     .replace(/(?:除|出|初)房/g, '厨房')
+    .replace(/(?:灯|等)(?:带|代|待|袋|戴)/g, '灯带')
     .replace(/(?:同|通|痛|童)灯/g, '筒灯')
     .replace(/(?:设|社|涉)灯/g, '射灯')
-    .replace(/灯(?:代|待|袋|戴)/g, '灯带')
     .replace(/(?:掉|调|钓)灯/g, '吊灯')
+    .replace(/(?:定|订|钉)灯/g, '顶灯')
+    .replace(/(?:分|纷|粉)围灯/g, '氛围灯')
+    .replace(/(客厅|主卧|次卧|南卧|北卧|餐厅|厨房|玄关|主卫|客卫|卫生间|洗漱区)等(?=$|[\s和与及跟并再])/g, '$1灯')
     .replace(/(?:横|衡|很)温暖/g, '恒温暖')
     .replace(/(?:报|抱|暴|保)炒/g, '爆炒')
     .replace(/(?:顿|盾|钝)煮/g, '炖煮')
@@ -240,6 +288,16 @@ function findLampTargets(text: string, viewCards: readonly VoiceCard[], matchedR
       }
     }
     const byName = candidatesByName.filter(l => keptNames.has(l.name))
+    // If the user joined targets with 和/与/及/跟 but left an unrecognized chunk (e.g. an unknown ASR typo),
+    // flag it so the hybrid router can hand it to the LLM instead of only operating half the request.
+    if (/[和与及跟]/.test(text)) {
+      const leftover = remaining
+        .replace(/(打开|开启|点亮|全开|关闭|关掉|关上|熄灭|全关|停掉|调亮|调暗|调到|调成|设为|设置|亮度|色温|暖光|冷白|自然光|把|将|的|和|与|及|跟|一下|吧|了|都|全|\d+\s*%?|\s)/g, '')
+        .trim()
+      if (leftover.length >= 2) {
+        return {lamps: [] as typeof allLamps, label: '', partialMiss: true}
+      }
+    }
     const scoped = roomSet.size ? byName.filter(l => roomSet.has(l.roomKey)) : byName
     if (scoped.length) return {lamps: scoped, label: scoped.map(l => l.name).join('、')}
     return {lamps: byName, label: byName.map(l => l.name).join('、')}
@@ -323,7 +381,7 @@ async function runLocalVoiceCommand(
       ? [...haScenes.value].sort((a, b) => b.name.length - a.name.length).find(s => s.name.length >= 2 && text.includes(normalize(s.name)))
       : undefined)
     if (matchedScene && !isQuery(text)) {
-      const ok = await activateScene(matchedScene.id)
+      const ok = await fastAck(activateScene(matchedScene.id), true)
       return ok
         ? {text: `已执行「${matchedScene.name}」场景。`, tone: 'ok'}
         : {text: `「${matchedScene.name}」场景执行失败，请检查 HA 连接。`, tone: 'warn'}
@@ -410,24 +468,24 @@ async function runLocalVoiceCommand(
     if (/(清空垃圾桶|集尘|倒垃圾)/.test(text)) {
       const btn = vacuumCard.items.find(i => i.pressable)
       if (!btn) return {text: `${vacuumCard.name}暂未找到可用的清空垃圾桶按钮。`, tone: 'warn'}
-      await pressButton(btn.id)
+      await fastAck(pressButton(btn.id), undefined)
       return {text: `已向「${vacuumCard.name}」发送清空垃圾桶指令。`, tone: 'ok'}
     }
     if (/(回充|充电|回家|回去|结束并返回)/.test(text)) {
       if (vItem.value === 'docked') return {text: `${vacuumCard.name}已经在充电座上了。`, tone: 'info'}
-      await runVacuum(vItem.id, 'stop_and_return')
+      await fastAck(runVacuum(vItem.id, 'stop_and_return'), undefined, 1400)
       return {text: `已让「${vacuumCard.name}」返回充电座。`, tone: 'ok'}
     }
     if (/(寻找|找一下|在哪|叫一声|发声)/.test(text)) {
-      await runVacuum(vItem.id, 'locate')
+      await fastAck(runVacuum(vItem.id, 'locate'), undefined)
       return {text: `已向「${vacuumCard.name}」发送定位发声指令。`, tone: 'ok'}
     }
     if (/暂停/.test(text)) {
-      await runVacuum(vItem.id, 'pause')
+      await fastAck(runVacuum(vItem.id, 'pause'), undefined)
       return {text: `已向「${vacuumCard.name}」发送暂停清扫指令。`, tone: 'ok'}
     }
     if (/停止|结束/.test(text)) {
-      await runVacuum(vItem.id, 'stop')
+      await fastAck(runVacuum(vItem.id, 'stop'), undefined)
       return {text: `已向「${vacuumCard.name}」发送停止任务指令。`, tone: 'ok'}
     }
 
@@ -460,7 +518,7 @@ async function runLocalVoiceCommand(
           suggestions: modeItem.choices.map(c => ({label: c, command: `${vacuumCard.name}模式设为${c}`}))
         }
       }
-      await toggle(modeItem.id, targetMode)
+      await fastAck(toggle(modeItem.id, targetMode), undefined)
       return {text: `已向「${vacuumCard.name}」发送切换清洁模式指令。`, tone: 'ok'}
     }
 
@@ -472,14 +530,14 @@ async function runLocalVoiceCommand(
       if (waterItem.range && numMatch) {
         const val = Number(numMatch[1])
         if (val >= waterItem.range.min && val <= waterItem.range.max) {
-          await toggle(waterItem.id, String(val))
+          await fastAck(toggle(waterItem.id, String(val)), undefined)
           return {text: `已将「${vacuumCard.name}」水量调至 ${val}。`, tone: 'ok'}
         }
         return {text: `水量范围应在 ${waterItem.range.min}～${waterItem.range.max} 之间。`, tone: 'warn'}
       }
       const targetWater = waterItem.choices.find(c => text.toLowerCase().includes(c.toLowerCase()))
       if (targetWater) {
-        await toggle(waterItem.id, targetWater)
+        await fastAck(toggle(waterItem.id, targetWater), undefined)
         return {text: `已将「${vacuumCard.name}」水量设为 ${targetWater}。`, tone: 'ok'}
       }
       return {text: `请说明具体水量数值${waterItem.range ? `（${waterItem.range.min}～${waterItem.range.max}）` : ''}，例如“小科水量调到20”。`, tone: 'info'}
@@ -511,7 +569,7 @@ async function runLocalVoiceCommand(
           suggestions: vItem.vacuum.fanSpeeds.map(s => ({label: `吸力${speedLabel(s)}`, command: `${vacuumCard.name}吸力设为${speedLabel(s)}`}))
         }
       }
-      await runVacuum(vItem.id, 'set_fan_speed', targetSpeed)
+      await fastAck(runVacuum(vItem.id, 'set_fan_speed', targetSpeed), undefined)
       return {text: `已将「${vacuumCard.name}」吸力切换为「${speedLabel(targetSpeed)}」。`, tone: 'ok'}
     }
 
@@ -530,7 +588,7 @@ async function runLocalVoiceCommand(
         if (!vItem.vacuum.sendCommand) {
           return {text: `「${vacuumCard.name}」暂未标记选区清扫能力。`, tone: 'warn'}
         }
-        const ok = await cleanVacuumRooms(vItem.id, hitRooms.map(r => r.id), passes)
+        const ok = await fastAck(cleanVacuumRooms(vItem.id, hitRooms.map(r => r.id), passes), true, 1600)
         if (!ok) return {text: `未能向「${vacuumCard.name}」发送区域清扫指令，请检查设备连接。`, tone: 'warn'}
         return {text: `已让「${vacuumCard.name}」前往打扫${hitRooms.map(r => r.name).join('、')}（${passes} 遍）。`, tone: 'ok'}
       }
@@ -545,7 +603,7 @@ async function runLocalVoiceCommand(
         }
       }
 
-      await runVacuum(vItem.id, 'start')
+      await fastAck(runVacuum(vItem.id, 'start'), undefined, 1400)
       return {text: `已让「${vacuumCard.name}」开始全屋清扫。`, tone: 'ok'}
     }
 
@@ -1266,9 +1324,9 @@ async function runLocalVoiceCommand(
     }
     const valid = targets.filter(c => c.plug?.toggle)
     if (!valid.length) return {text: '目标插座当前状态不可用，无法操作。', tone: 'warn'}
-    await setPlugPower(valid.map(c => c.id), action)
+    await fastAck(setPlugPower(valid.map(c => c.id), action), undefined)
     const targetName = namedPlug ? namedPlug.name : matchedRooms.length ? matchedRooms.map(r => r.label).join('、') + '插座' : '全屋插座'
-    return {text: `已发送${action === 'on' ? '开启' : '关闭'}${targetName}（${valid.length} 台）指令。`, tone: 'ok'}
+    return {text: `已${action === 'on' ? '开启' : '关闭'}${targetName}${valid.length > 1 ? `（${valid.length} 台）` : ''}。`, tone: 'ok'}
   }
 
   // 6. Wall Switches query & control (wired keys only)
@@ -1310,9 +1368,9 @@ async function runLocalVoiceCommand(
         ]
       }
     }
-    await setWallGroupPower(targets.map(c => c.id), action)
+    await fastAck(setWallGroupPower(targets.map(c => c.id), action), undefined)
     const label = matchedRooms.length ? matchedRooms.map(r => r.label).join('、') + '开关' : '全屋开关'
-    return {text: `已发送${action === 'on' ? '开启' : '关闭'}${label}有线按键指令。`, tone: 'ok'}
+    return {text: `已${action === 'on' ? '开启' : '关闭'}${label}。`, tone: 'ok'}
   }
 
   // 7. Lights query & control (power / brightness / color temp)
@@ -1359,6 +1417,13 @@ async function runLocalVoiceCommand(
     }
 
     const found = findLampTargets(text, viewCards, matchedRooms)
+    if ('partialMiss' in found && found.partialMiss) {
+      return {
+        text: `暂未完全识别「${rawInput.trim()}」中的全部灯具。`,
+        tone: 'info',
+        unmatched: true
+      }
+    }
     const {lamps, label} = found
     if (lamps.length) {
       const only = lamps.length === 1 ? lamps[0]! : undefined
@@ -1395,7 +1460,7 @@ async function runLocalVoiceCommand(
       }
       const explicit = parsePercent(text)
       let done = 0
-      for (const l of onLamps) {
+      await fastAck(Promise.all(onLamps.map(l => {
         const cur = l.item.light.percent ?? 50
         const next = explicit ?? (
           /最亮/.test(text) ? 100
@@ -1403,11 +1468,11 @@ async function runLocalVoiceCommand(
               : /亮/.test(text) ? Math.min(100, cur + 20)
                 : Math.max(5, cur - 20)
         )
-        await adjustLight(l.item.id, 'brightness', next)
         done++
-      }
+        return adjustLight(l.item.id, 'brightness', next)
+      })), undefined)
       return {
-        text: explicit !== null ? `已将${label}（${done} 盏）亮度调至 ${explicit}%。` : `已调节${label}（${done} 盏）亮度。`,
+        text: explicit !== null ? `已将${label}${done > 1 ? `（${done} 盏）` : ''}亮度调至 ${explicit}%。` : `已调节${label}${done > 1 ? `（${done} 盏）` : ''}亮度。`,
         tone: 'ok'
       }
     }
@@ -1420,7 +1485,7 @@ async function runLocalVoiceCommand(
       }
       const tempLamps = lamps.filter(l => l.item.light.temperature && l.item.toggle && l.item.value === 'on')
       if (!tempLamps.length) return {text: `${label}未开启或不支持调节色温。`, tone: 'warn'}
-      for (const l of tempLamps) {
+      await fastAck(Promise.all(tempLamps.map(l => {
         const t = l.item.light.temperature!
         const cur = t.value ?? Math.round((t.min + t.max) / 2)
         const step = Math.round((t.max - t.min) * 0.25)
@@ -1429,8 +1494,8 @@ async function runLocalVoiceCommand(
             : /自然光|中性光/.test(text) ? Math.round((t.min + t.max) / 2)
               : /暖/.test(text) ? Math.max(t.min, cur - step)
                 : Math.min(t.max, cur + step)
-        await adjustLight(l.item.id, 'color_temp_kelvin', Math.round(next))
-      }
+        return adjustLight(l.item.id, 'color_temp_kelvin', Math.round(next))
+      })), undefined)
       return {text: `已调节${label}色温。`, tone: 'ok'}
     }
 
@@ -1450,12 +1515,17 @@ async function runLocalVoiceCommand(
       }
       const controllable = lamps.filter(l => l.item.toggle)
       if (!controllable.length) return {text: `${label}当前状态不可用。`, tone: 'warn'}
+      const isWholeHouse = label === '全屋灯光'
       const needChange = controllable.filter(l => l.item.value !== action)
-      if (!needChange.length) {
+      if (isWholeHouse && !needChange.length) {
         return {text: `${label}目前已经是${action === 'on' ? '开启' : '关闭'}状态。`, tone: 'info'}
       }
-      await toggleRoomLights(controllable.map(l => l.item.id), action)
-      return {text: `已${action === 'on' ? '开启' : '关闭'}${label}（${needChange.length} 盏）。`, tone: 'ok'}
+      // For specific lamp or room commands, always dispatch idempotent turn_on/turn_off
+      // so stale HA states (e.g. missed BT Mesh status reports) still control the real lamp.
+      const forceSend = !isWholeHouse
+      await fastAck(toggleRoomLights(controllable.map(l => l.item.id), action, forceSend), undefined)
+      const count = forceSend ? controllable.length : needChange.length
+      return {text: `已${action === 'on' ? '开启' : '关闭'}${label}${count > 1 ? `（${count} 盏）` : ''}。`, tone: 'ok'}
     }
   }
 
@@ -1530,6 +1600,7 @@ async function executeValidatedAiAction(
     if (!lamps.length) return {text: `未找到「${action.target || action.room || '目标'}」灯光。`, tone: 'warn'}
     const controllable = lamps.filter(l => l.item.toggle)
     if (!controllable.length) return {text: `${label}当前状态不可用。`, tone: 'warn'}
+    const isWholeHouse = !!action.all || label === '全屋灯光'
     const needChange = controllable.filter(l => l.item.value !== action.state)
     const ctx: VoiceContext = {
       domain: 'light',
@@ -1537,11 +1608,13 @@ async function executeValidatedAiAction(
       subject: lamps.length === 1 ? lamps[0]!.name : label,
       action: action.state
     }
-    if (!needChange.length) {
+    if (isWholeHouse && !needChange.length) {
       return {text: `${label}已经是${action.state === 'on' ? '开启' : '关闭'}状态。`, tone: 'info', context: ctx}
     }
-    await toggleRoomLights(controllable.map(l => l.item.id), action.state)
-    const suffix = needChange.length > 1 ? `（${needChange.length} 盏）` : ''
+    const forceSend = !isWholeHouse
+    await fastAck(toggleRoomLights(controllable.map(l => l.item.id), action.state, forceSend), undefined)
+    const count = forceSend ? controllable.length : needChange.length
+    const suffix = count > 1 ? `（${count} 盏）` : ''
     return {text: `已${action.state === 'on' ? '开启' : '关闭'}${label}${suffix}。`, tone: 'ok', context: ctx}
   }
 
@@ -1552,7 +1625,7 @@ async function executeValidatedAiAction(
     if (!dimmable.length) return {text: `${label}暂不支持调节亮度。`, tone: 'warn'}
     const onLamps = dimmable.filter(l => l.item.value === 'on')
     if (!onLamps.length) return {text: `${label}未开启，请先打开再调亮度。`, tone: 'warn'}
-    for (const l of onLamps) {
+    await fastAck(Promise.all(onLamps.map(l => {
       const cur = l.item.light.percent ?? 50
       const next = action.percent ?? (
         action.delta === 'max' ? 100
@@ -1560,8 +1633,8 @@ async function executeValidatedAiAction(
             : action.delta === 'up' ? Math.min(100, cur + 20)
               : Math.max(5, cur - 20)
       )
-      await adjustLight(l.item.id, 'brightness', next)
-    }
+      return adjustLight(l.item.id, 'brightness', next)
+    })), undefined)
     const ctx: VoiceContext = {
       domain: 'light',
       room: room ?? (lamps.length === 1 ? {key: lamps[0]!.roomKey, label: lamps[0]!.room} : undefined),
@@ -1579,7 +1652,7 @@ async function executeValidatedAiAction(
     if (!lamps.length) return {text: `未找到「${action.target || action.room || '目标'}」灯光。`, tone: 'warn'}
     const tempLamps = lamps.filter(l => l.item.light.temperature && l.item.toggle && l.item.value === 'on')
     if (!tempLamps.length) return {text: `${label}未开启或不支持调节色温。`, tone: 'warn'}
-    for (const l of tempLamps) {
+    await fastAck(Promise.all(tempLamps.map(l => {
       const t = l.item.light.temperature!
       const cur = t.value ?? Math.round((t.min + t.max) / 2)
       const step = Math.round((t.max - t.min) * 0.25)
@@ -1588,8 +1661,8 @@ async function executeValidatedAiAction(
           : action.mode === 'neutral' ? Math.round((t.min + t.max) / 2)
             : action.mode === 'warmer' ? Math.max(t.min, cur - step)
               : Math.min(t.max, cur + step)
-      await adjustLight(l.item.id, 'color_temp_kelvin', Math.round(next))
-    }
+      return adjustLight(l.item.id, 'color_temp_kelvin', Math.round(next))
+    })), undefined)
     const ctx: VoiceContext = {
       domain: 'light',
       room: room ?? (lamps.length === 1 ? {key: lamps[0]!.roomKey, label: lamps[0]!.room} : undefined),
@@ -1612,7 +1685,7 @@ async function executeValidatedAiAction(
   if (action.type === 'scene') {
     const target = haScenes.value.find(s => s.name === action.name || normalize(s.name) === normalize(action.name))
     if (!target) return {text: `未找到「${action.name}」场景。`, tone: 'warn'}
-    const ok = await activateScene(target.id)
+    const ok = await fastAck(activateScene(target.id), true)
     return ok ? {text: `已执行「${target.name}」场景。`, tone: 'ok'} : {text: `「${target.name}」场景执行失败。`, tone: 'warn'}
   }
 
@@ -1697,10 +1770,21 @@ function summarizeActionReplies(results: LocalVoiceReply[]): VoiceReply {
 }
 
 function splitSimpleCompoundClauses(text: string): string[] {
-  const parts = text
-    .split(/(?:并且|同时|顺便|顺手|顺带|然后|另外|还要|以及|并将|并(?=(?:打开|开启|关闭|关掉|关上|调|切|让|启动|停止|暂停))|再(?=(?:打开|开启|关闭|关掉|关上|把|帮|给|让|调|切))|[，,；;])+/)
-    .map(s => s.trim())
-    .filter(s => s.length >= 2)
+  const sepRe = /(?:并且|同时|顺便|顺手|顺带|然后|另外|还要|以及|并将|并(?=(?:打开|开启|关闭|关掉|关上|调|切|让|启动|停止|暂停))|再(?=(?:打开|开启|关闭|关掉|关上|把|帮|给|让|调|切))|[，,；;])+/
+  let parts = text.split(sepRe).map(s => s.trim()).filter(s => s.length >= 2)
+  if (parts.length < 2) {
+    // Split chained "把...把..." clauses first
+    const byBa = text.replace(/(?<=.)(?=把[\p{Script=Han}\d]{1,10}(?:打开|开启|关闭|关掉|关上|调|设))/gu, '\n')
+    const verbPrefix = '(?:打开|开启|点亮|全开|关闭|关掉|关上|熄灭|全关|停掉)(?!(?:一下|吧|了)(?:$|\\s))[\\p{Script=Han}\\d]{2,}|让小科'
+    const verbSplitRe = new RegExp(`(?<=.)(?=${verbPrefix})`, 'gu')
+    const afterLeRe = new RegExp(`(?<=了)(?=${verbPrefix})`, 'gu')
+    parts = byBa.split('\n').flatMap(seg => {
+      const s = seg.trim()
+      if (!s) return []
+      if (/^[把将]/.test(s)) return s.replace(afterLeRe, '\n').split('\n')
+      return s.replace(verbSplitRe, '\n').split('\n')
+    }).map(s => s.trim()).filter(s => s.length >= 2)
+  }
   return parts.length >= 2 && parts.length <= 4 ? parts : []
 }
 
@@ -1740,30 +1824,25 @@ export async function runVoiceCommand(
   const catalog = buildAiCatalog(viewCards, rooms)
   const actions = await requestAiIntent(baseText, catalog, prevContext)
   if (actions?.length) {
-    const results: LocalVoiceReply[] = []
-    for (const act of actions) {
-      results.push(await executeValidatedAiAction(act, viewCards, rooms))
-    }
-    return summarizeActionReplies(results)
+    // Run independent device actions in parallel so multi-light / multi-device commands fire together.
+    const sameLightAdjust = actions.some(a => a.type === 'light_power') &&
+      actions.some(a => a.type === 'light_brightness' || a.type === 'light_temp')
+    const results = sameLightAdjust
+      ? await actions.reduce<Promise<LocalVoiceReply[]>>(async (accP, act) => {
+          const acc = await accP
+          acc.push(await executeValidatedAiAction(act, viewCards, rooms))
+          return acc
+        }, Promise.resolve([]))
+      : await Promise.all(actions.map(act => executeValidatedAiAction(act, viewCards, rooms)))
+    return {...summarizeActionReplies(results), viaAi: true}
   }
 
   // 3. Graceful fallback when LLM API key is missing or request failed
   if (compound) {
     const clauses = splitSimpleCompoundClauses(baseText)
     if (clauses.length >= 2) {
-      const results: LocalVoiceReply[] = []
-      let ctx = prevContext
-      let allMatched = true
-      for (const clause of clauses) {
-        const r = await runLocalVoiceCommand(clause, viewCards, rooms, ctx)
-        if (r.unmatched) {
-          allMatched = false
-          break
-        }
-        if (r.context) ctx = r.context
-        results.push(r)
-      }
-      if (allMatched && results.length) return summarizeActionReplies(results)
+      const results = await Promise.all(clauses.map(clause => runLocalVoiceCommand(clause, viewCards, rooms, prevContext)))
+      if (results.every(r => !r.unmatched)) return summarizeActionReplies(results)
     }
     const {unmatched: _, ...fallback} = await runLocalVoiceCommand(rawInput, viewCards, rooms, prevContext)
     return fallback

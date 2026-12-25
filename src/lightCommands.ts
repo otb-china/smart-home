@@ -23,7 +23,7 @@ export function createLightCommands(fail:(message:string)=>void) {
     command.timer=window.setTimeout(()=>{
       clear(id)
       fail('灯光状态未确认，已恢复中枢回报值')
-    },8000)
+    },12000)
     pending.set(id,command)
   }
 
@@ -46,7 +46,7 @@ export function createLightCommands(fail:(message:string)=>void) {
     }
   }
 
-  async function power(c:Connection, ids:string[], target:'on'|'off') {
+  async function power(c:Connection, ids:string[], target:'on'|'off', states?:()=>HassEntities) {
     if(!ids.length || ids.some(id=>pending.get(id)?.power || pending.get(id)?.sending)) return
     const commands=new Map<string,Pending>()
     for(const id of ids) {
@@ -65,6 +65,7 @@ export function createLightCommands(fail:(message:string)=>void) {
     await Promise.all(Array.from(byDomain, async ([domain, groupIds]) => {
       try {
         await callService(c,domain,service,{}, {entity_id:groupIds})
+        if(states) reconcile(states())
       } catch {
         for(const id of groupIds) {
           if(pending.get(id)!==commands.get(id)) continue

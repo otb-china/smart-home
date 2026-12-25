@@ -1,0 +1,257 @@
+const DEFAULT_LLM_BASE_URL = 'https://open.bigmodel.cn/api/paas/v4';
+const DEFAULT_LLM_MODEL = 'glm-4.7-flash';
+const DEFAULT_ORIGIN = 'https://otb-china.github.io';
+const MAX_BODY_BYTES = 32 * 1024;
+const MAX_ACTIONS = 6;
+const FORBIDDEN_RE = /(门锁|智能锁|开门|开锁|解锁|反锁|报警|复位|恢复出厂|童锁|物理锁)/;
+
+const SYSTEM_PROMPT = `你是智能家居「栖光」的意图解析器。将用户的中文语音口语（含同音错字、省略、复合多动作句）严格解析为 JSON：{"actions":[...]}。
+规则：
+1. 仅输出合法 JSON 对象，不要输出任何额外解释或代码块。
+2. 房间名、灯具名、设备名、扫地机分区名、场景名必须严格取自输入 catalog，不得编造不存在的设备。
+3. 复合句拆成按顺序排列的多条 actions（最多 6 条）。例如“关闭客厅灯并打开客厅灯带”拆为两条 light_power，分别指定 target:"客厅灯" 与 target:"客厅灯带"；若指整个房间全部灯，仅填 room 不填 target。
+4. 禁止控制门锁、报警、童锁、复位，遇到此类请求返回 [{"type":"clarify","message":"出于安全考虑，暂不支持语音控制门锁或安防报警。"}]。
+5. 若句子只是查询状态而非控制，必须返回 query，绝不误生成控制动作；遇到否定词（如“别开/不要关”）不生成执行动作。
+6. 结合 prevContext 补全口语省略。无法理解或目标明显歧义时返回 clarify。
+
+允许的 action 格式：
+- light_power: {"type":"light_power","room"?:string,"target"?:string,"all"?:true,"state":"on"|"off"}
+- light_brightness: {"type":"light_brightness","room"?:string,"target"?:string,"all"?:true,"percent"?:1-100,"delta"?:"up"|"down"|"max"|"min"}
+- light_temp: {"type":"light_temp","room"?:string,"target"?:string,"all"?:true,"mode":"warm"|"cool"|"neutral"|"warmer"|"cooler"}
+- switch_power: {"type":"switch_power","room"?:string,"all"?:true,"state":"on"|"off"}
+- plug_power: {"type":"plug_power","room"?:string,"target"?:string,"all"?:true,"state":"on"|"off"}
+- vacuum: {"type":"vacuum","command":"start"|"clean_rooms"|"pause"|"stop"|"return"|"locate"|"set_fan_speed"|"set_mode"|"set_water","rooms"?:string[],"passes"?:1|2,"value"?:string}
+- appliance: {"type":"appliance","target":string,"command":"on"|"off"|"temp"|"humidity"|"speed"|"mode"|"preset"|"start"|"pause"|"stop"|"light_on"|"light_off"|"purify_on"|"purify_off"|"night_on"|"night_off"|"boil"|"heat"|"cook","value"?:string|number}
+- scene: {"type":"scene","name":string}
+- query: {"type":"query","topic":"lights"|"presence"|"weather"|"gas"|"climate"|"vacuum"|"plugs"|"switches"|"appliance","target"?:string,"room"?:string}
+- clarify: {"type":"clarify","message":string}`;
+
+function cleanStr(value, maxLen = 40) {
+  if (typeof value !== 'string') return undefined;
+  const s = value.trim().slice(0, maxLen);
+  return s || undefined;
+}
+
+function cleanNum(value, min, max) {
+  const n = typeof value === 'number' ? value : typeof value === 'string' && value.trim() ? Number(value) : NaN;
+  if (!Number.isFinite(n) || n < min || n > max) return undefined;
+  return Math.round(n);
+}
+
+function sanitizeAiActions(raw) {
+  if (!Array.isArray(raw)) return [];
+  const out = [];
+  const vacCmds = new Set(['start', 'clean_rooms', 'pause', 'stop', 'return', 'locate', 'set_fan_speed', 'set_mode', 'set_water']);
+  const appCmds = new Set([
+    'on', 'off', 'temp', 'humidity', 'speed', 'mode', 'preset',
+    'start', 'pause', 'stop', 'light_on', 'light_off',
+    'purify_on', 'purify_off', 'night_on', 'night_off', 'boil', 'heat', 'cook'
+  ]);
+  const topics = new Set(['lights', 'presence', 'weather', 'gas', 'climate', 'vacuum', 'plugs', 'switches', 'appliance']);
+
+  for (const entry of raw) {
+    if (out.length >= MAX_ACTIONS) break;
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+    const type = cleanStr(entry.type, 24);
+    if (!type) continue;
+
+    const target = cleanStr(entry.target, 40);
+    const room = cleanStr(entry.room, 24);
+    if ((target && FORBIDDEN_RE.test(target)) || (room && FORBIDDEN_RE.test(room))) {
+      return [{ type: 'clarify', message: '出于安全考虑，暂不支持通过语音控制门锁或安防报警。' }];
+    }
+
+    if (type === 'light_power') {
+      const state = entry.state === 'on' || entry.state === 'off' ? entry.state : null;
+      const all = entry.all === true ? true : undefined;
+      if (state && (room || target || all)) out.push({ type, room, target, all, state });
+    } else if (type === 'light_brightness') {
+      const percent = cleanNum(entry.percent, 1, 100);
+      const delta = ['up', 'down', 'max', 'min'].includes(entry.delta) ? entry.delta : undefined;
+      const all = entry.all === true ? true : undefined;
+      if ((percent !== undefined || delta) && (room || target || all)) out.push({ type, room, target, all, percent, delta });
+    } else if (type === 'light_temp') {
+      const mode = ['warm', 'cool', 'neutral', 'warmer', 'cooler'].includes(entry.mode) ? entry.mode : null;
+      const all = entry.all === true ? true : undefined;
+      if (mode && (room || target || all)) out.push({ type, room, target, all, mode });
+    } else if (type === 'switch_power') {
+      const state = entry.state === 'on' || entry.state === 'off' ? entry.state : null;
+      const all = entry.all === true ? true : undefined;
+      if (state && (room || all)) out.push({ type, room, all, state });
+    } else if (type === 'plug_power') {
+      const state = entry.state === 'on' || entry.state === 'off' ? entry.state : null;
+      const all = entry.all === true ? true : undefined;
+      if (state && (room || target || all)) out.push({ type, room, target, all, state });
+    } else if (type === 'vacuum') {
+      const command = cleanStr(entry.command, 20);
+      if (!command || !vacCmds.has(command)) continue;
+      const rooms = Array.isArray(entry.rooms)
+        ? entry.rooms.map(r => cleanStr(r, 20)).filter(Boolean).slice(0, 8)
+        : undefined;
+      const passes = entry.passes === 2 ? 2 : entry.passes === 1 ? 1 : undefined;
+      const value = cleanStr(entry.value, 24);
+      out.push({ type, command, rooms: rooms && rooms.length ? rooms : undefined, passes, value });
+    } else if (type === 'appliance') {
+      const command = cleanStr(entry.command, 24);
+      if (!target || !command || !appCmds.has(command)) continue;
+      let value;
+      if (typeof entry.value === 'number' && Number.isFinite(entry.value)) {
+        value = Math.round(entry.value);
+      } else {
+        const strVal = cleanStr(entry.value, 32);
+        if (strVal && FORBIDDEN_RE.test(strVal)) continue;
+        value = strVal;
+      }
+      out.push({ type, target, command, value });
+    } else if (type === 'scene') {
+      const name = cleanStr(entry.name, 40);
+      if (name && !FORBIDDEN_RE.test(name)) out.push({ type, name });
+    } else if (type === 'query') {
+      const topic = cleanStr(entry.topic, 20);
+      if (topic && topics.has(topic)) out.push({ type, topic, target, room });
+    } else if (type === 'clarify') {
+      const message = cleanStr(entry.message, 120);
+      if (message) out.push({ type, message });
+    }
+  }
+  return out;
+}
+
+function extractJsonObject(content) {
+  const trimmed = content.trim();
+  const match = trimmed.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
+  const fenced = match ? match[1] : trimmed;
+  try {
+    const parsed = JSON.parse(fenced);
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed;
+  } catch {
+    const start = fenced.indexOf('{');
+    const end = fenced.lastIndexOf('}');
+    if (start >= 0 && end > start) {
+      try {
+        const parsed = JSON.parse(fenced.slice(start, end + 1));
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed;
+      } catch {
+        return null;
+      }
+    }
+  }
+  return null;
+}
+
+function resolveAllowedOrigin(request, env) {
+  const origin = request.headers.get('Origin') || '';
+  if (!origin) return null;
+  const allowed = (env.ALLOWED_ORIGIN || DEFAULT_ORIGIN)
+    .split(',')
+    .map(s => s.trim())
+    .filter(Boolean);
+  return allowed.includes(origin) ? origin : null;
+}
+
+function makeHeaders(origin) {
+  return {
+    ...(origin ? { 'Access-Control-Allow-Origin': origin, Vary: 'Origin' } : {}),
+    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type',
+    'Access-Control-Max-Age': '86400',
+    'Cache-Control': 'no-store',
+    'Content-Type': 'application/json; charset=utf-8'
+  };
+}
+
+export default {
+  async fetch(request, env) {
+    const allowedOrigin = resolveAllowedOrigin(request, env);
+    const headers = makeHeaders(allowedOrigin);
+
+    if (request.method === 'OPTIONS') {
+      return new Response(null, { status: allowedOrigin ? 204 : 403, headers });
+    }
+
+    if (request.method === 'GET') {
+      return new Response(JSON.stringify({
+        ok: true,
+        service: 'qiguang-ai-intent',
+        configured: Boolean(env.LLM_API_KEY && env.LLM_API_KEY.trim()),
+        model: (env.LLM_MODEL && env.LLM_MODEL.trim()) || DEFAULT_LLM_MODEL
+      }), { status: 200, headers });
+    }
+
+    if (request.method !== 'POST') {
+      return new Response(JSON.stringify({ ok: false, fallback: true, reason: 'method_not_allowed' }), { status: 405, headers });
+    }
+
+    if (!allowedOrigin) {
+      return new Response(JSON.stringify({ ok: false, fallback: true, reason: 'forbidden_origin' }), { status: 403, headers });
+    }
+
+    const apiKey = (env.LLM_API_KEY || '').trim();
+    if (!apiKey) {
+      return new Response(JSON.stringify({ ok: false, fallback: true, reason: 'missing_api_key' }), { status: 200, headers });
+    }
+
+    try {
+      const raw = await request.text();
+      if (raw.length > MAX_BODY_BYTES) {
+        return new Response(JSON.stringify({ ok: false, fallback: true, reason: 'payload_too_large' }), { status: 413, headers });
+      }
+      const req = JSON.parse(raw);
+      const query = cleanStr(req && req.query, 200);
+      if (!query) {
+        return new Response(JSON.stringify({ ok: false, fallback: true, reason: 'empty_query' }), { status: 200, headers });
+      }
+      const model = (env.LLM_MODEL || DEFAULT_LLM_MODEL).trim();
+      if (FORBIDDEN_RE.test(query)) {
+        return new Response(JSON.stringify({
+          ok: true,
+          model,
+          actions: [{ type: 'clarify', message: '出于安全考虑，暂不支持通过语音控制门锁或安防报警。' }]
+        }), { status: 200, headers });
+      }
+
+      const baseUrl = (env.LLM_BASE_URL || DEFAULT_LLM_BASE_URL).trim().replace(/\/+$/, '');
+      const userPayload = {
+        query,
+        ...(req.prevContext ? { prevContext: req.prevContext } : {}),
+        catalog: req.catalog || {}
+      };
+
+      const upstream = await fetch(`${baseUrl}/chat/completions`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${apiKey}`
+        },
+        body: JSON.stringify({
+          model,
+          thinking: { type: 'disabled' },
+          temperature: 0.1,
+          response_format: { type: 'json_object' },
+          max_tokens: 256,
+          messages: [
+            { role: 'system', content: SYSTEM_PROMPT },
+            { role: 'user', content: JSON.stringify(userPayload) }
+          ]
+        }),
+        signal: AbortSignal.timeout(8000)
+      });
+
+      if (!upstream.ok) {
+        return new Response(JSON.stringify({ ok: false, fallback: true, reason: `upstream_http_${upstream.status}` }), { status: 200, headers });
+      }
+
+      const data = await upstream.json();
+      const content = data && data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
+      const parsed = typeof content === 'string' ? extractJsonObject(content) : null;
+      const actions = parsed ? sanitizeAiActions(parsed.actions) : [];
+      if (!actions.length) {
+        return new Response(JSON.stringify({ ok: false, fallback: true, reason: 'no_valid_actions' }), { status: 200, headers });
+      }
+
+      return new Response(JSON.stringify({ ok: true, actions, model }), { status: 200, headers });
+    } catch {
+      return new Response(JSON.stringify({ ok: false, fallback: true, reason: 'request_failed' }), { status: 200, headers });
+    }
+  }
+};

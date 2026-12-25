@@ -5,6 +5,7 @@ import {
   startRiceCooker, startKettleMode, hasHaService, setHaierWaterHeaterTemp,
   type cards, type LightItem, type VacuumItem, type ApplianceType
 } from './home'
+import {buildAiCatalog, isCompoundCommand, requestAiIntent, type AiAction} from './aiIntent'
 
 export type VoiceCard = (typeof cards.value)[number] & {
   roomKey: string
@@ -224,12 +225,21 @@ function findLampTargets(text: string, viewCards: readonly VoiceCard[], matchedR
     }
   }
 
-  // 1. Exact/substring match on specific lamp name (prefer longer names first)
+  // 1. Exact/substring match on specific lamp name (prefer longer names first; prevent "客厅灯带" from also matching "客厅灯")
   const roomSet = new Set(matchedRooms.map(r => r.key))
-  const byName = allLamps
+  const candidatesByName = allLamps
     .filter(l => l.name.length >= 2 && text.includes(l.name))
     .sort((a, b) => b.name.length - a.name.length)
-  if (byName.length) {
+  if (candidatesByName.length) {
+    let remaining = text
+    const keptNames = new Set<string>()
+    for (const name of Array.from(new Set(candidatesByName.map(l => l.name)))) {
+      if (remaining.includes(name)) {
+        keptNames.add(name)
+        remaining = remaining.split(name).join(' ')
+      }
+    }
+    const byName = candidatesByName.filter(l => keptNames.has(l.name))
     const scoped = roomSet.size ? byName.filter(l => roomSet.has(l.roomKey)) : byName
     if (scoped.length) return {lamps: scoped, label: scoped.map(l => l.name).join('、')}
     return {lamps: byName, label: byName.map(l => l.name).join('、')}
@@ -257,12 +267,14 @@ function findLampTargets(text: string, viewCards: readonly VoiceCard[], matchedR
   return {lamps: [] as typeof allLamps, label: '', allLamps}
 }
 
-export async function runVoiceCommand(
+type LocalVoiceReply = VoiceReply & {unmatched?: boolean}
+
+async function runLocalVoiceCommand(
   rawInput: string,
   viewCards: readonly VoiceCard[],
   rooms: Map<string, string>,
   prevContext?: VoiceContext
-): Promise<VoiceReply> {
+): Promise<LocalVoiceReply> {
   const baseText = normalize(rawInput)
   if (!baseText) return {text: '请说出一条指令，例如“打开客厅灯”或“哪些房间亮着灯”。', tone: 'info'}
   const text = expandWithContext(baseText, rooms, prevContext)
@@ -289,7 +301,7 @@ export async function runVoiceCommand(
   const action = parseAction(text)
   let nextContext: VoiceContext | undefined
 
-  async function handle(): Promise<VoiceReply> {
+  async function handle(): Promise<LocalVoiceReply> {
 
   // 0. HA One-Tap Scenes (query or execute by exact/contains scene name)
   if (haScenes.value.length) {
@@ -1450,6 +1462,7 @@ export async function runVoiceCommand(
   return {
     text: `暂未识别「${rawInput.trim()}」，你可以这样说：`,
     tone: 'info',
+    unmatched: true,
     suggestions: [
       {label: '哪些房间亮着灯？', command: '哪些房间亮着灯'},
       {label: '现在哪有人？', command: '现在哪有人'},
@@ -1461,4 +1474,301 @@ export async function runVoiceCommand(
 
   const reply = await handle()
   return nextContext && !reply.context ? {...reply, context: nextContext} : reply
+}
+
+function resolveAiLightTargets(
+  action: Extract<AiAction, {type: 'light_power' | 'light_brightness' | 'light_temp'}>,
+  viewCards: readonly VoiceCard[],
+  rooms: Map<string, string>
+) {
+  const allLamps: {item: LightItem, name: string, room: string, roomKey: string}[] = []
+  for (const card of viewCards) {
+    if (!card.hasLamp) continue
+    for (const item of card.items.filter((i): i is LightItem => !!i.light)) {
+      allLamps.push({
+        item,
+        name: lampDisplayName(card, item),
+        room: shortRoomName(card.room),
+        roomKey: card.roomKey
+      })
+    }
+  }
+  const matchedRooms = action.room ? findMatchingRooms(action.room, rooms) : []
+  const roomSet = new Set(matchedRooms.map(r => r.key))
+  const pool = roomSet.size ? allLamps.filter(l => roomSet.has(l.roomKey)) : allLamps
+
+  if (action.target) {
+    const t = normalize(action.target)
+    const exactInRoom = pool.filter(l => l.name === t || l.name === action.target || (action.room && l.name === `${action.room}${t}`))
+    if (exactInRoom.length) return {lamps: exactInRoom, label: exactInRoom.map(l => l.name).join('、'), room: matchedRooms[0]}
+    const exactAny = allLamps.filter(l => l.name === t || l.name === action.target)
+    if (exactAny.length) return {lamps: exactAny, label: exactAny.map(l => l.name).join('、'), room: matchedRooms[0]}
+    const fuzzy = findLampTargets(action.room ? `${action.room}${t}` : t, viewCards, matchedRooms)
+    if (fuzzy.lamps.length) return {lamps: fuzzy.lamps, label: fuzzy.label, room: matchedRooms[0]}
+  }
+
+  if (roomSet.size) {
+    return {lamps: pool, label: `${matchedRooms.map(r => r.label).join('、')}灯光`, room: matchedRooms[0]}
+  }
+  if (action.all) {
+    return {lamps: allLamps, label: '全屋灯光', room: undefined}
+  }
+  return {lamps: [] as typeof allLamps, label: '', room: undefined}
+}
+
+async function executeValidatedAiAction(
+  action: AiAction,
+  viewCards: readonly VoiceCard[],
+  rooms: Map<string, string>
+): Promise<LocalVoiceReply> {
+  if (action.type === 'clarify') {
+    return {text: action.message, tone: 'info'}
+  }
+
+  if (action.type === 'light_power') {
+    const {lamps, label, room} = resolveAiLightTargets(action, viewCards, rooms)
+    if (!lamps.length) return {text: `未找到「${action.target || action.room || '目标'}」灯光。`, tone: 'warn'}
+    const controllable = lamps.filter(l => l.item.toggle)
+    if (!controllable.length) return {text: `${label}当前状态不可用。`, tone: 'warn'}
+    const needChange = controllable.filter(l => l.item.value !== action.state)
+    const ctx: VoiceContext = {
+      domain: 'light',
+      room: room ?? (lamps.length === 1 ? {key: lamps[0]!.roomKey, label: lamps[0]!.room} : undefined),
+      subject: lamps.length === 1 ? lamps[0]!.name : label,
+      action: action.state
+    }
+    if (!needChange.length) {
+      return {text: `${label}已经是${action.state === 'on' ? '开启' : '关闭'}状态。`, tone: 'info', context: ctx}
+    }
+    await toggleRoomLights(controllable.map(l => l.item.id), action.state)
+    const suffix = needChange.length > 1 ? `（${needChange.length} 盏）` : ''
+    return {text: `已${action.state === 'on' ? '开启' : '关闭'}${label}${suffix}。`, tone: 'ok', context: ctx}
+  }
+
+  if (action.type === 'light_brightness') {
+    const {lamps, label, room} = resolveAiLightTargets(action, viewCards, rooms)
+    if (!lamps.length) return {text: `未找到「${action.target || action.room || '目标'}」灯光。`, tone: 'warn'}
+    const dimmable = lamps.filter(l => l.item.light.dimmable && l.item.toggle)
+    if (!dimmable.length) return {text: `${label}暂不支持调节亮度。`, tone: 'warn'}
+    const onLamps = dimmable.filter(l => l.item.value === 'on')
+    if (!onLamps.length) return {text: `${label}未开启，请先打开再调亮度。`, tone: 'warn'}
+    for (const l of onLamps) {
+      const cur = l.item.light.percent ?? 50
+      const next = action.percent ?? (
+        action.delta === 'max' ? 100
+          : action.delta === 'min' ? 10
+            : action.delta === 'up' ? Math.min(100, cur + 20)
+              : Math.max(5, cur - 20)
+      )
+      await adjustLight(l.item.id, 'brightness', next)
+    }
+    const ctx: VoiceContext = {
+      domain: 'light',
+      room: room ?? (lamps.length === 1 ? {key: lamps[0]!.roomKey, label: lamps[0]!.room} : undefined),
+      subject: lamps.length === 1 ? lamps[0]!.name : label
+    }
+    return {
+      text: action.percent !== undefined ? `已将${label}亮度调至 ${action.percent}%。` : `已调节${label}亮度。`,
+      tone: 'ok',
+      context: ctx
+    }
+  }
+
+  if (action.type === 'light_temp') {
+    const {lamps, label, room} = resolveAiLightTargets(action, viewCards, rooms)
+    if (!lamps.length) return {text: `未找到「${action.target || action.room || '目标'}」灯光。`, tone: 'warn'}
+    const tempLamps = lamps.filter(l => l.item.light.temperature && l.item.toggle && l.item.value === 'on')
+    if (!tempLamps.length) return {text: `${label}未开启或不支持调节色温。`, tone: 'warn'}
+    for (const l of tempLamps) {
+      const t = l.item.light.temperature!
+      const cur = t.value ?? Math.round((t.min + t.max) / 2)
+      const step = Math.round((t.max - t.min) * 0.25)
+      const next = action.mode === 'warm' ? t.min
+        : action.mode === 'cool' ? t.max
+          : action.mode === 'neutral' ? Math.round((t.min + t.max) / 2)
+            : action.mode === 'warmer' ? Math.max(t.min, cur - step)
+              : Math.min(t.max, cur + step)
+      await adjustLight(l.item.id, 'color_temp_kelvin', Math.round(next))
+    }
+    const ctx: VoiceContext = {
+      domain: 'light',
+      room: room ?? (lamps.length === 1 ? {key: lamps[0]!.roomKey, label: lamps[0]!.room} : undefined),
+      subject: lamps.length === 1 ? lamps[0]!.name : label
+    }
+    return {text: `已调节${label}色温。`, tone: 'ok', context: ctx}
+  }
+
+  if (action.type === 'switch_power') {
+    const verb = action.state === 'on' ? '打开' : '关闭'
+    return runLocalVoiceCommand(`${verb}${action.all ? '全屋' : (action.room || '')}开关`, viewCards, rooms)
+  }
+
+  if (action.type === 'plug_power') {
+    const verb = action.state === 'on' ? '打开' : '关闭'
+    const scope = action.target || (action.all ? '全屋插座' : `${action.room || ''}插座`)
+    return runLocalVoiceCommand(`${verb}${scope}`, viewCards, rooms)
+  }
+
+  if (action.type === 'scene') {
+    const target = haScenes.value.find(s => s.name === action.name || normalize(s.name) === normalize(action.name))
+    if (!target) return {text: `未找到「${action.name}」场景。`, tone: 'warn'}
+    const ok = await activateScene(target.id)
+    return ok ? {text: `已执行「${target.name}」场景。`, tone: 'ok'} : {text: `「${target.name}」场景执行失败。`, tone: 'warn'}
+  }
+
+  if (action.type === 'vacuum') {
+    const vacName = viewCards.find(c => c.isVacuum)?.name || '小科'
+    const map: Record<typeof action.command, string> = {
+      start: `让${vacName}开始扫地`,
+      clean_rooms: action.rooms?.length
+        ? `让${vacName}打扫${action.rooms.join('和')}${action.passes === 2 ? '2遍' : ''}`
+        : `让${vacName}开始扫地`,
+      pause: `暂停${vacName}`,
+      stop: `停止${vacName}`,
+      return: `让${vacName}回去充电`,
+      locate: `寻找${vacName}`,
+      set_fan_speed: `${vacName}吸力设为${action.value || '标准'}`,
+      set_mode: `${vacName}模式设为${action.value || ''}`,
+      set_water: `${vacName}水量调到${action.value || ''}`
+    }
+    return runLocalVoiceCommand(map[action.command], viewCards, rooms)
+  }
+
+  if (action.type === 'appliance') {
+    const t = action.target
+    const v = action.value !== undefined ? String(action.value) : ''
+    let cmd = t
+    switch (action.command) {
+      case 'on': cmd = `打开${t}`; break
+      case 'off': cmd = `关闭${t}`; break
+      case 'temp': cmd = `${t}调到${v}度`; break
+      case 'humidity': cmd = `${t}湿度调到${v}%`; break
+      case 'speed': cmd = `${t}风速调到${v}%`; break
+      case 'mode':
+      case 'preset': cmd = `${t}${v}`; break
+      case 'start': cmd = `开始${t}`; break
+      case 'pause': cmd = `暂停${t}`; break
+      case 'stop': cmd = `停止${t}`; break
+      case 'light_on': cmd = `打开${t}照明`; break
+      case 'light_off': cmd = `关闭${t}照明`; break
+      case 'purify_on': cmd = `开启${t}净化`; break
+      case 'purify_off': cmd = `关闭${t}净化`; break
+      case 'night_on': cmd = `打开${t}小夜灯`; break
+      case 'night_off': cmd = `关闭${t}小夜灯`; break
+      case 'boil': cmd = `${t}烧开水`; break
+      case 'heat': cmd = `${t}加热到${v || '70'}度`; break
+      case 'cook': cmd = `${t}${v || '精煮饭'}`; break
+    }
+    return runLocalVoiceCommand(cmd, viewCards, rooms)
+  }
+
+  // query
+  const r = action.room || ''
+  const queryMap: Record<typeof action.topic, string> = {
+    lights: r ? `${r}亮着灯吗` : '哪些房间亮着灯',
+    presence: r ? `${r}有人吗` : '现在哪有人',
+    weather: '天气怎么样',
+    gas: '厨房天然气正常吗',
+    climate: '家里温湿度多少',
+    vacuum: '小科现在什么状态',
+    plugs: '哪些插座开着',
+    switches: '哪些开关开着',
+    appliance: `${action.target || r}状态怎么样`
+  }
+  return runLocalVoiceCommand(queryMap[action.topic], viewCards, rooms)
+}
+
+function summarizeActionReplies(results: LocalVoiceReply[]): VoiceReply {
+  if (results.length === 1) {
+    const {unmatched: _, ...single} = results[0]!
+    return single
+  }
+  const hasWarn = results.some(r => r.tone === 'warn')
+  const hasOk = results.some(r => r.tone === 'ok')
+  const parts = results.map(r => r.text.replace(/[。！!]+$/, '').trim()).filter(Boolean)
+  const lastCtx = [...results].reverse().find(r => r.context)?.context
+  const suggestions = results.flatMap(r => r.suggestions ?? []).slice(0, 4)
+  return {
+    text: parts.join('，') + '。',
+    tone: hasWarn ? 'warn' : hasOk ? 'ok' : 'info',
+    ...(lastCtx ? {context: lastCtx} : {}),
+    ...(suggestions.length ? {suggestions} : {})
+  }
+}
+
+function splitSimpleCompoundClauses(text: string): string[] {
+  const parts = text
+    .split(/(?:并且|同时|顺便|顺手|顺带|然后|另外|还要|以及|并将|并(?=(?:打开|开启|关闭|关掉|关上|调|切|让|启动|停止|暂停))|再(?=(?:打开|开启|关闭|关掉|关上|把|帮|给|让|调|切))|[，,；;])+/)
+    .map(s => s.trim())
+    .filter(s => s.length >= 2)
+  return parts.length >= 2 && parts.length <= 4 ? parts : []
+}
+
+export async function runVoiceCommand(
+  rawInput: string,
+  viewCards: readonly VoiceCard[],
+  rooms: Map<string, string>,
+  prevContext?: VoiceContext
+): Promise<VoiceReply> {
+  const baseText = normalize(rawInput)
+  if (!baseText) return {text: '请说出一条指令，例如“打开客厅灯”或“哪些房间亮着灯”。', tone: 'info'}
+
+  if (status.value !== '已连接') {
+    return {text: `当前中枢状态为「${status.value}」，暂时无法查询实时状态或执行控制。`, tone: 'warn'}
+  }
+
+  // Hard security guard before any LLM call
+  if (/(门锁|智能锁|开门|开锁|解锁|反锁|报警)/.test(baseText)) {
+    const {unmatched: _, ...reply} = await runLocalVoiceCommand(rawInput, viewCards, rooms, prevContext)
+    return reply
+  }
+
+  const compound = isCompoundCommand(baseText)
+
+  // 1. Simple single-action command: local rules first (0ms instant execution)
+  let localMiss: LocalVoiceReply | undefined
+  if (!compound) {
+    const localReply = await runLocalVoiceCommand(rawInput, viewCards, rooms, prevContext)
+    if (!localReply.unmatched) {
+      const {unmatched: _, ...reply} = localReply
+      return reply
+    }
+    localMiss = localReply
+  }
+
+  // 2. Compound sentence or local-rule miss: call GLM-4.7-Flash intent backend
+  const catalog = buildAiCatalog(viewCards, rooms)
+  const actions = await requestAiIntent(baseText, catalog, prevContext)
+  if (actions?.length) {
+    const results: LocalVoiceReply[] = []
+    for (const act of actions) {
+      results.push(await executeValidatedAiAction(act, viewCards, rooms))
+    }
+    return summarizeActionReplies(results)
+  }
+
+  // 3. Graceful fallback when LLM API key is missing or request failed
+  if (compound) {
+    const clauses = splitSimpleCompoundClauses(baseText)
+    if (clauses.length >= 2) {
+      const results: LocalVoiceReply[] = []
+      let ctx = prevContext
+      let allMatched = true
+      for (const clause of clauses) {
+        const r = await runLocalVoiceCommand(clause, viewCards, rooms, ctx)
+        if (r.unmatched) {
+          allMatched = false
+          break
+        }
+        if (r.context) ctx = r.context
+        results.push(r)
+      }
+      if (allMatched && results.length) return summarizeActionReplies(results)
+    }
+    const {unmatched: _, ...fallback} = await runLocalVoiceCommand(rawInput, viewCards, rooms, prevContext)
+    return fallback
+  }
+
+  const {unmatched: _, ...reply} = localMiss ?? await runLocalVoiceCommand(rawInput, viewCards, rooms, prevContext)
+  return reply
 }

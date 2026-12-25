@@ -714,12 +714,10 @@ const sheetTitle = computed(() => {
 <style scoped>
 .env-card {
   margin-bottom: 10px;
-  padding: 14px 14px 12px;
-  border-radius: 22px;
-  background: rgba(255, 255, 255, 0.56);
-  backdrop-filter: blur(26px) saturate(185%);
-  -webkit-backdrop-filter: blur(26px) saturate(185%);
-  box-shadow: var(--card-ring), 0 8px 24px rgba(15, 45, 58, 0.06);
+  padding: 15px 15px 13px;
+  border-radius: 20px;
+  background: #ffffff;
+  box-shadow: var(--card-ring), var(--shadow-sm);
   transition: opacity 180ms ease;
 }
 
@@ -743,7 +741,7 @@ const sheetTitle = computed(() => {
 .w-main {
   display: inline-flex;
   align-items: center;
-  gap: 9px;
+  gap: 10px;
   min-width: 0;
 }
 
@@ -752,10 +750,9 @@ const sheetTitle = computed(() => {
   place-items: center;
   width: 36px;
   height: 36px;
-  border-radius: 12px;
-  background: linear-gradient(145deg, #56b4ff 0%, #2d8cf0 100%);
-  color: #ffffff;
-  box-shadow: 0 4px 12px rgba(45, 140, 240, 0.26);
+  border-radius: 11px;
+  background: #f2f6f5;
+  color: var(--teal-700);
   flex: none;
 }
 
@@ -763,7 +760,7 @@ const sheetTitle = computed(() => {
   font-size: 27px;
   font-weight: 600;
   line-height: 1;
-  letter-spacing: -0.03em;
+  letter-spacing: -0.035em;
   color: var(--ink-primary);
   font-variant-numeric: tabular-nums;
 }
@@ -782,7 +779,7 @@ const sheetTitle = computed(() => {
 }
 
 .w-ico {
-  color: #ffffff;
+  color: var(--teal-700);
   flex: none;
 }
 
@@ -790,7 +787,7 @@ const sheetTitle = computed(() => {
   font-size: 11px;
   font-weight: 500;
   line-height: 1.2;
-  color: var(--ink-secondary);
+  color: var(--ink-muted);
 }
 
 .w-sun {
@@ -801,7 +798,7 @@ const sheetTitle = computed(() => {
   font-size: 11.5px;
   font-weight: 500;
   line-height: 1.2;
-  color: var(--ink-secondary);
+  color: var(--ink-muted);
   font-variant-numeric: tabular-nums;
   flex: none;
 }
@@ -814,24 +811,23 @@ const sheetTitle = computed(() => {
 }
 
 .w-sun-item.rise svg {
-  color: #ff9500;
+  color: #c98624;
 }
 
 .w-sun-item.set svg {
-  color: #e06c43;
+  color: #9e8a7d;
 }
 
 .env-metrics {
   display: flex;
   align-items: center;
-  padding: 9px 4px;
-  border-radius: 15px;
-  background: rgba(255, 255, 255, 0.56);
-  box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.78);
+  padding: 10px 4px;
+  border-radius: 14px;
+  background: #f5f7f7;
 }
 
 .env-metrics.with-top {
-  margin-top: 12px;
+  margin-top: 13px;
 }
 
 .metric-cell {
@@ -851,7 +847,7 @@ const sheetTitle = computed(() => {
 }
 
 .metric-cell:active {
-  background: rgba(20, 56, 60, 0.05);
+  background: rgba(18, 42, 46, 0.04);
 }
 
 .metric-cell + .metric-cell::before {
@@ -861,13 +857,13 @@ const sheetTitle = computed(() => {
   top: 50%;
   transform: translateY(-50%);
   width: 1px;
-  height: 20px;
-  background: rgba(18, 52, 66, 0.09);
+  height: 18px;
+  background: rgba(18, 42, 46, 0.075);
 }
 
 .m-val {
-  font-size: 16px;
-  font-weight: 700;
+  font-size: 15.5px;
+  font-weight: 600;
   line-height: 1.2;
   letter-spacing: -0.015em;
   color: var(--ink-primary);
@@ -878,19 +874,19 @@ const sheetTitle = computed(() => {
   font-size: 11px;
   font-weight: 500;
   line-height: 1.2;
-  color: var(--ink-secondary);
+  color: var(--ink-muted);
 }
 
 .m-val.good {
-  color: #169866;
+  color: var(--teal-700);
 }
 
 .m-val.warn {
-  color: #d97706;
+  color: var(--amber-600);
 }
 
 .m-val.bad {
-  color: #dc3b35;
+  color: var(--danger-text);
 }
 
 .env-tags {
@@ -915,14 +911,13 @@ const sheetTitle = computed(() => {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  height: 28px;
+  height: 27px;
   padding: 0 11px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.72);
-  box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.85), 0 2px 6px rgba(15, 45, 58, 0.045);
-  color: var(--ink-primary);
+  background: #f3f6f6;
+  color: var(--ink-secondary);
   font-size: 11.5px;
-  font-weight: 600;
+  font-weight: 500;
   white-space: nowrap;
   transition: transform 130ms var(--ease-out);
 }
@@ -936,32 +931,32 @@ const sheetTitle = computed(() => {
 }
 
 .env-tag.warn {
-  background: rgba(255, 248, 234, 0.86);
-  color: #b5650c;
+  background: #fcf4e6;
+  color: #9e6214;
 }
 
 .env-tag.warn .tag-ico {
-  color: #ff9500;
+  color: var(--amber-500);
 }
 
 .env-tag.live,
 .env-tag.done {
-  background: rgba(255, 255, 255, 0.82);
-  color: #146e63;
+  background: #eef5f4;
+  color: var(--teal-700);
 }
 
 .env-tag.live .tag-ico,
 .env-tag.done .tag-ico {
-  color: #1f9b87;
+  color: var(--teal-600);
 }
 
 .env-tag.warm {
-  background: rgba(255, 245, 234, 0.88);
-  color: #b85c14;
+  background: #fcf3e6;
+  color: #a35d16;
 }
 
 .env-tag.warm .tag-ico {
-  color: #ff7a1a;
+  color: var(--amber-500);
 }
 
 /* Breakdown Bottom Sheet */
@@ -1067,7 +1062,7 @@ const sheetTitle = computed(() => {
 }
 
 .row-val.ok {
-  color: #2e67a8;
+  color: var(--teal-600);
 }
 
 .row-val.warn {

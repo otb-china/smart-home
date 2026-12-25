@@ -176,28 +176,26 @@ function input(event:Event,field:Adjustment,commit=false) {
 .lamp {
   position: relative;
   min-width: 0;
-  border-radius: 22px;
-  background: rgba(255, 255, 255, 0.56);
-  backdrop-filter: blur(24px) saturate(180%);
-  -webkit-backdrop-filter: blur(24px) saturate(180%);
-  box-shadow: var(--card-ring), 0 6px 20px rgba(15, 45, 58, 0.055);
+  border-radius: 20px;
+  background: #ffffff;
+  box-shadow: var(--card-ring), var(--shadow-sm);
   color: var(--ink-primary);
   user-select: none;
   -webkit-user-select: none;
   -webkit-touch-callout: none;
   touch-action: pan-y;
   cursor: pointer;
-  transition: background-color 220ms ease, box-shadow 220ms ease;
+  transition: background-color 200ms ease, box-shadow 200ms ease;
 }
 
 .lamp.on,
 .lamp.elevated.on {
-  background: rgba(255, 255, 255, 0.95);
-  box-shadow: inset 0 1px 0 #ffffff, 0 10px 28px rgba(15, 45, 58, 0.095), 0 2px 6px rgba(255, 159, 10, 0.08);
+  background: #ffffff;
+  box-shadow: 0 0 0 1px rgba(223, 142, 34, 0.26), 0 6px 20px rgba(223, 142, 34, 0.085);
 }
 
 .lamp.editing {
-  background: rgba(255, 255, 255, 0.84);
+  background: #ffffff;
 }
 
 .lamp.editing.selected {
@@ -272,7 +270,7 @@ small {
 }
 
 small.lit {
-  color: #d97706;
+  color: var(--amber-600);
   font-weight: 500;
 }
 
@@ -313,8 +311,7 @@ small.lit {
   top: 15px;
   right: 15px;
   border-radius: 50%;
-  background: rgba(255, 255, 255, 0.72);
-  box-shadow: inset 0 0 0 0.5px rgba(18, 52, 66, 0.08), 0 2px 6px rgba(15, 45, 58, 0.05);
+  background: #f1f4f4;
   color: var(--ink-primary);
   transition: transform 140ms var(--ease-out), background 180ms ease, color 180ms ease, box-shadow 180ms ease;
 }
@@ -324,9 +321,9 @@ small.lit {
 }
 
 .on .power {
-  background: linear-gradient(145deg, #ffb320, #ff9500);
+  background: linear-gradient(145deg, #eba63e, #df8e22);
   color: #ffffff;
-  box-shadow: 0 4px 12px rgba(255, 149, 0, 0.34);
+  box-shadow: 0 4px 12px rgba(223, 142, 34, 0.28);
 }
 
 .switching .power {

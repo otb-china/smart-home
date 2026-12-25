@@ -2278,15 +2278,13 @@ function choose(event:Event,id:string,current:string) {
   backdrop-filter: blur(8px);
 }
 
-/* My Home Card — Apple Home Frosted Glass Card */
+/* My Home Card — Qīguāng Dawn White Gallery Card */
 .house-hero {
-  margin: 6px 0 12px;
-  padding: 15px 14px 12px;
-  border-radius: 22px;
-  background: rgba(255, 255, 255, 0.64);
-  backdrop-filter: blur(26px) saturate(185%);
-  -webkit-backdrop-filter: blur(26px) saturate(185%);
-  box-shadow: var(--card-ring), 0 8px 24px rgba(15, 45, 58, 0.065);
+  margin: 6px 0 10px;
+  padding: 16px 15px 13px;
+  border-radius: 20px;
+  background: #ffffff;
+  box-shadow: var(--card-ring), var(--shadow-sm);
   color: var(--ink-primary);
 }
 
@@ -2303,9 +2301,9 @@ function choose(event:Event,id:string,current:string) {
   width: 42px;
   height: 42px;
   border-radius: 13px;
-  background: linear-gradient(145deg, #27b398 0%, #147a73 100%);
+  background: linear-gradient(145deg, #1a6460 0%, #134848 100%);
   color: #ffffff;
-  box-shadow: 0 5px 14px rgba(20, 122, 115, 0.28);
+  box-shadow: 0 4px 12px rgba(19, 72, 72, 0.2);
   flex: none;
 }
 
@@ -2316,7 +2314,7 @@ function choose(event:Event,id:string,current:string) {
 
 .house-copy h1 {
   margin: 0;
-  font-size: 18.5px;
+  font-size: 18px;
   font-weight: 700;
   letter-spacing: -0.02em;
   line-height: 1.25;
@@ -2331,7 +2329,7 @@ function choose(event:Event,id:string,current:string) {
   margin: 3px 0 0;
   font-size: 12px;
   font-weight: 500;
-  color: var(--ink-secondary);
+  color: var(--ink-muted);
   font-variant-numeric: tabular-nums;
 }
 
@@ -2343,13 +2341,12 @@ function choose(event:Event,id:string,current:string) {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  height: 29px;
+  height: 28px;
   padding: 0 11px;
   border-radius: var(--radius-pill);
-  background: rgba(255, 255, 255, 0.78);
-  box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.9), 0 2px 6px rgba(15, 45, 58, 0.05);
-  color: #007aff;
-  font-size: 12px;
+  background: #f2f6f5;
+  color: var(--teal-700);
+  font-size: 11.5px;
   font-weight: 600;
   white-space: nowrap;
   flex: none;
@@ -2357,18 +2354,17 @@ function choose(event:Event,id:string,current:string) {
 }
 
 .hero-ha-link:hover {
-  background: #ffffff;
+  background: var(--teal-100);
   text-decoration: none;
 }
 
 .house-brand-strip {
   display: flex;
   align-items: center;
-  margin-top: 13px;
-  padding: 9px 4px;
-  border-radius: 15px;
-  background: rgba(255, 255, 255, 0.58);
-  box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.8);
+  margin-top: 14px;
+  padding: 10px 4px;
+  border-radius: 14px;
+  background: #f5f7f7;
 }
 
 .brand-metric {
@@ -2389,13 +2385,13 @@ function choose(event:Event,id:string,current:string) {
   top: 50%;
   transform: translateY(-50%);
   width: 1px;
-  height: 20px;
-  background: rgba(18, 52, 66, 0.09);
+  height: 18px;
+  background: rgba(18, 42, 46, 0.075);
 }
 
 .brand-metric b {
   font-size: 17px;
-  font-weight: 700;
+  font-weight: 600;
   line-height: 1.2;
   letter-spacing: -0.015em;
   color: var(--ink-primary);
@@ -2406,7 +2402,7 @@ function choose(event:Event,id:string,current:string) {
   font-size: 11px;
   font-weight: 500;
   line-height: 1.2;
-  color: var(--ink-secondary);
+  color: var(--ink-muted);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2416,16 +2412,14 @@ function choose(event:Event,id:string,current:string) {
 .house-status {
   margin: 12px 2px 0;
   font-size: 12.5px;
-  color: var(--ink-secondary);
+  color: var(--ink-muted);
 }
 
-/* Settings & Profile — Apple iOS Settings Grouped Glass */
+/* Settings & Profile — Restrained Architectural Gallery Card */
 .settings-card {
-  border-radius: 22px;
-  background: rgba(255, 255, 255, 0.76);
-  backdrop-filter: blur(24px) saturate(180%);
-  -webkit-backdrop-filter: blur(24px) saturate(180%);
-  box-shadow: var(--card-ring), 0 8px 24px rgba(15, 45, 58, 0.06);
+  border-radius: 20px;
+  background: #ffffff;
+  box-shadow: var(--card-ring), var(--shadow-sm);
   overflow: hidden;
 }
 
@@ -2433,12 +2427,12 @@ function choose(event:Event,id:string,current:string) {
   position: relative;
   display: flex;
   align-items: center;
-  gap: 13px;
+  gap: 12px;
   width: 100%;
   padding: 13px 16px;
   text-align: left;
   color: var(--ink-primary);
-  font-size: 15px;
+  font-size: 14.5px;
   font-weight: 500;
   transition: background-color 140ms ease;
 }
@@ -2448,18 +2442,18 @@ function choose(event:Event,id:string,current:string) {
   content: '';
   position: absolute;
   top: 0;
-  left: 59px;
+  left: 60px;
   right: 16px;
   height: 1px;
-  background: rgba(18, 52, 66, 0.08);
+  background: rgba(18, 42, 46, 0.06);
 }
 
 button.setting-row:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.45);
+  background: #f8fafa;
 }
 
 button.setting-row:active:not(:disabled) {
-  background: rgba(255, 255, 255, 0.72);
+  background: #f1f5f5;
 }
 
 .setting-toggle.disabled {
@@ -2470,41 +2464,32 @@ button.setting-row:active:not(:disabled) {
   cursor: default;
 }
 
-/* Apple iOS signature glossy squircle icon badges */
+/* Qīguāng restrained monochrome-celadon icon tiles */
 .setting-icon {
   display: grid;
   place-items: center;
-  width: 30px;
-  height: 30px;
-  border-radius: 8.5px;
-  background: linear-gradient(145deg, #26b89e 0%, #158f7d 100%);
-  color: #ffffff;
-  box-shadow: 0 3px 8px rgba(21, 143, 125, 0.24);
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  background: #f2f5f5;
+  color: var(--ink-primary);
   flex: none;
 }
 
-.setting-icon.tone-teal {
-  background: linear-gradient(145deg, #2cc3a6 0%, #168f7c 100%);
-  color: #ffffff;
-  box-shadow: 0 3px 8px rgba(22, 143, 124, 0.26);
-}
-
+.setting-icon.tone-teal,
 .setting-icon.tone-sky {
-  background: linear-gradient(145deg, #3da2ff 0%, #007aff 100%);
-  color: #ffffff;
-  box-shadow: 0 3px 8px rgba(0, 122, 255, 0.26);
+  background: #f2f5f5;
+  color: var(--ink-primary);
 }
 
 .setting-icon.tone-orb {
-  background: linear-gradient(135deg, #2dd4bf 0%, #3b82f6 52%, #a855f7 100%);
-  color: #ffffff;
-  box-shadow: 0 3px 10px rgba(91, 130, 246, 0.3);
+  background: #ecf4f2;
+  color: var(--teal-700);
 }
 
 .setting-icon.tone-amber {
-  background: linear-gradient(145deg, #ffb320 0%, #ff8800 100%);
-  color: #ffffff;
-  box-shadow: 0 3px 8px rgba(255, 136, 0, 0.26);
+  background: #fcf4e6;
+  color: var(--amber-600);
 }
 
 .spinning {
@@ -2635,7 +2620,7 @@ button.setting-row:active:not(:disabled) {
 }
 
 .switch-input:checked {
-  background: linear-gradient(135deg, #28be9f, #189682);
+  background: var(--teal-700);
 }
 
 .switch-input:checked::after {
@@ -2648,17 +2633,15 @@ button.setting-row:active:not(:disabled) {
   justify-content: center;
   gap: 7px;
   width: 100%;
-  height: 48px;
-  margin-top: 12px;
+  height: 46px;
+  margin-top: 10px;
   padding: 0 18px;
-  border-radius: 22px;
-  background: rgba(255, 255, 255, 0.72);
-  backdrop-filter: blur(22px) saturate(180%);
-  -webkit-backdrop-filter: blur(22px) saturate(180%);
-  box-shadow: var(--card-ring), 0 6px 18px rgba(15, 45, 58, 0.05);
-  color: #ff3b30;
-  font-size: 14.5px;
-  font-weight: 600;
+  border-radius: 20px;
+  background: #ffffff;
+  box-shadow: var(--card-ring), var(--shadow-sm);
+  color: var(--danger-text);
+  font-size: 14px;
+  font-weight: 500;
   transition: background-color 140ms ease, transform 100ms ease;
 }
 
@@ -2763,16 +2746,16 @@ button.setting-row:active:not(:disabled) {
 }
 
 .rooms-sticky.stuck {
-  background: rgba(207, 226, 232, 0.78);
-  backdrop-filter: blur(24px) saturate(175%);
-  -webkit-backdrop-filter: blur(24px) saturate(175%);
-  box-shadow: 0 1px 0 rgba(18, 52, 66, 0.07), 0 6px 18px rgba(14, 42, 54, 0.055);
+  background: rgba(237, 242, 242, 0.88);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  box-shadow: 0 1px 0 rgba(18, 42, 46, 0.06);
 }
 
 .rooms-sticky.stuck::before {
-  background: rgba(207, 226, 232, 0.78);
-  backdrop-filter: blur(24px) saturate(175%);
-  -webkit-backdrop-filter: blur(24px) saturate(175%);
+  background: rgba(237, 242, 242, 0.88);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
 }
 
 @media (min-width: 964px) {
@@ -2803,16 +2786,16 @@ button.setting-row:active:not(:disabled) {
   border-radius: 999px;
   font-size: 14px;
   font-weight: 500;
-  color: rgba(24, 52, 62, 0.64);
+  color: var(--ink-secondary);
   white-space: nowrap;
   transition: background-color 180ms ease, color 180ms ease, box-shadow 180ms ease;
 }
 
 .room-tab.selected {
-  background: rgba(255, 255, 255, 0.88);
+  background: #ffffff;
   color: var(--ink-primary);
   font-weight: 600;
-  box-shadow: inset 0 1px 0 #ffffff, 0 2px 10px rgba(15, 45, 58, 0.075);
+  box-shadow: 0 0 0 1px rgba(18, 42, 46, 0.05), 0 2px 8px rgba(18, 42, 46, 0.045);
 }
 
 .room-tab:active:not(:disabled) {
@@ -3041,14 +3024,12 @@ button.setting-row:active:not(:disabled) {
   align-items: center;
   padding: 4px var(--pad-x);
   border-radius: var(--radius-pill);
-  background: rgba(255, 255, 255, 0.76);
-  backdrop-filter: blur(28px) saturate(195%);
-  -webkit-backdrop-filter: blur(28px) saturate(195%);
+  background: rgba(255, 255, 255, 0.94);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.96),
-    inset 0 0 0 0.75px rgba(255, 255, 255, 0.65),
-    0 12px 34px rgba(14, 42, 54, 0.14),
-    0 2px 6px rgba(14, 42, 54, 0.05);
+    0 0 0 1px rgba(18, 42, 46, 0.06),
+    0 10px 30px rgba(18, 42, 46, 0.09);
 }
 
 .tabbar.no-orb {
@@ -3065,8 +3046,7 @@ button.setting-row:active:not(:disabled) {
   left: var(--pad-x);
   width: var(--side-w);
   border-radius: var(--radius-pill);
-  background: rgba(22, 89, 89, 0.09);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.72);
+  background: #f0f4f4;
   transition: transform 280ms cubic-bezier(0.32, 0.72, 0, 1);
   pointer-events: none;
 }

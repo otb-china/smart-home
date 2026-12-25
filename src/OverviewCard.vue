@@ -168,11 +168,9 @@ onBeforeUnmount(cancelOverviewHold)
   width: 100%;
   height: 100%;
   min-width: 0;
-  border-radius: 22px;
-  background: rgba(255, 255, 255, 0.56);
-  backdrop-filter: blur(24px) saturate(180%);
-  -webkit-backdrop-filter: blur(24px) saturate(180%);
-  box-shadow: var(--card-ring), 0 6px 20px rgba(15, 45, 58, 0.055);
+  border-radius: 20px;
+  background: #ffffff;
+  box-shadow: var(--card-ring), var(--shadow-sm);
   color: var(--ink-primary);
   font-size: 15px;
   user-select: none;
@@ -180,20 +178,19 @@ onBeforeUnmount(cancelOverviewHold)
   -webkit-touch-callout: none;
   touch-action: manipulation;
   cursor: pointer;
-  transition: box-shadow 220ms ease, background 220ms ease;
+  transition: box-shadow 200ms ease, background 200ms ease;
 }
 
-/* Apple Home signature: active cards bloom into crisp luminous pure white */
 .overview.lit-any:not(.presence):not(.plugs):not(.switches) {
-  background: rgba(255, 255, 255, 0.94);
-  box-shadow: inset 0 1px 0 #ffffff, 0 10px 28px rgba(15, 45, 58, 0.095), 0 2px 6px rgba(255, 159, 10, 0.08);
+  background: #ffffff;
+  box-shadow: 0 0 0 1px rgba(223, 142, 34, 0.22), 0 6px 20px rgba(223, 142, 34, 0.075);
 }
 
 .overview.presence.lit-any,
 .overview.plugs.lit-any,
 .overview.switches.lit-any {
-  background: rgba(255, 255, 255, 0.94);
-  box-shadow: inset 0 1px 0 #ffffff, 0 10px 28px rgba(15, 45, 58, 0.095), 0 2px 6px rgba(25, 134, 120, 0.08);
+  background: #ffffff;
+  box-shadow: 0 0 0 1px rgba(25, 94, 90, 0.16), 0 6px 20px rgba(18, 56, 54, 0.055);
 }
 
 .overview.editing.selected {
@@ -489,14 +486,14 @@ small.lit {
 }
 
 .bulb.lit {
-  background: linear-gradient(145deg, #ffb320, #ff9500);
+  background: linear-gradient(145deg, #eba63e, #df8e22);
   color: #ffffff;
-  box-shadow: 0 4px 14px rgba(255, 149, 0, 0.34);
+  box-shadow: 0 4px 12px rgba(223, 142, 34, 0.28);
 }
 
 .mini-bulb.lit {
-  background: #ffecd0;
-  color: #d97706;
+  background: #faedd6;
+  color: var(--amber-600);
   box-shadow: none;
 }
 

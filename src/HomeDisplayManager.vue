@@ -130,11 +130,9 @@ const hiddenCount=computed(()=>props.aggregates.filter(a=>!a.visible).length)
 }
 
 .list-card {
-  border-radius: 22px;
-  background: rgba(255, 255, 255, 0.76);
-  backdrop-filter: blur(24px) saturate(180%);
-  -webkit-backdrop-filter: blur(24px) saturate(180%);
-  box-shadow: var(--card-ring), 0 8px 24px rgba(15, 45, 58, 0.06);
+  border-radius: 20px;
+  background: #ffffff;
+  box-shadow: var(--card-ring), var(--shadow-sm);
   overflow: hidden;
 }
 
@@ -284,7 +282,7 @@ const hiddenCount=computed(()=>props.aggregates.filter(a=>!a.visible).length)
 }
 
 .switch-input:checked {
-  background: linear-gradient(135deg, #28be9f, #189682);
+  background: var(--teal-700);
 }
 
 .switch-input:checked::after {

@@ -465,23 +465,21 @@ function splitChip(text:string){
 .dcard {
   position: relative;
   min-width: 0;
-  border-radius: 22px;
-  background: rgba(255, 255, 255, 0.56);
-  backdrop-filter: blur(24px) saturate(180%);
-  -webkit-backdrop-filter: blur(24px) saturate(180%);
-  box-shadow: var(--card-ring), 0 6px 20px rgba(15, 45, 58, 0.055);
+  border-radius: 20px;
+  background: #ffffff;
+  box-shadow: var(--card-ring), var(--shadow-sm);
   color: var(--ink-primary);
   user-select: none;
   -webkit-user-select: none;
   -webkit-touch-callout: none;
   touch-action: pan-y;
   cursor: pointer;
-  transition: box-shadow 220ms ease, background-color 220ms ease;
+  transition: box-shadow 200ms ease, background-color 200ms ease;
 }
 
 .dcard.active {
-  background: rgba(255, 255, 255, 0.94);
-  box-shadow: inset 0 1px 0 #ffffff, 0 10px 28px rgba(15, 45, 58, 0.095), 0 2px 6px rgba(25, 134, 120, 0.08);
+  background: #ffffff;
+  box-shadow: 0 0 0 1px rgba(25, 94, 90, 0.18), 0 6px 20px rgba(18, 56, 54, 0.055);
 }
 
 .dcard.editing.selected {
@@ -742,16 +740,14 @@ function splitChip(text:string){
   display: flex;
   align-items: center;
   padding: 6px 4px;
-  border-radius: 13px;
-  background: rgba(255, 255, 255, 0.36);
-  box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.55);
+  border-radius: 12px;
+  background: #f5f7f7;
   overflow-x: auto;
   scrollbar-width: none;
 }
 
 .dcard.active .chips {
-  background: #f2f6f7;
-  box-shadow: none;
+  background: #f2f6f6;
 }
 
 .chips::-webkit-scrollbar {

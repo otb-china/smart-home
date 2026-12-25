@@ -108,12 +108,10 @@ onBeforeUnmount(()=>window.clearTimeout(hintTimer))
   font-size: 12px;
   font-weight: 500;
   line-height: 1;
-  padding: 5px 6px 5px 9px;
+  padding: 5px 6px 5px 10px;
   border-radius: var(--radius-pill);
-  background: rgba(255, 255, 255, 0.62);
-  backdrop-filter: blur(20px) saturate(180%);
-  -webkit-backdrop-filter: blur(20px) saturate(180%);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9), inset 0 0 0 0.5px rgba(255, 255, 255, 0.6), 0 3px 10px rgba(15, 45, 58, 0.05);
+  background: rgba(255, 255, 255, 0.86);
+  box-shadow: 0 0 0 1px rgba(18, 42, 46, 0.055), 0 1px 4px rgba(18, 42, 46, 0.03);
   color: var(--ink-secondary);
   white-space: nowrap;
 }
@@ -143,20 +141,14 @@ onBeforeUnmount(()=>window.clearTimeout(hintTimer))
   background: currentColor;
 }
 
-.online {
-  color: var(--ok-text);
-  background: rgba(255, 255, 255, 0.64);
-}
-.online .dot {
-  box-shadow: 0 0 0 2px rgba(21, 118, 98, 0.14);
-}
-
+.online,
 .gateway {
-  color: var(--local-text);
-  background: rgba(255, 255, 255, 0.66);
+  color: var(--teal-700);
+  background: rgba(255, 255, 255, 0.88);
 }
+.online .dot,
 .gateway .dot {
-  box-shadow: 0 0 0 2px rgba(46, 103, 168, 0.14);
+  box-shadow: 0 0 0 2px rgba(25, 94, 90, 0.14);
 }
 
 .warn {

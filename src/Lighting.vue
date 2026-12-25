@@ -621,9 +621,9 @@ small.lit {
 .anchor {
   position: sticky;
   margin: 0 -12px;
-  background: rgba(207, 226, 232, 0.78);
-  backdrop-filter: blur(24px) saturate(175%);
-  -webkit-backdrop-filter: blur(24px) saturate(175%);
+  background: rgba(237, 242, 242, 0.88);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
 }
 
 .top {
@@ -635,7 +635,7 @@ small.lit {
 }
 
 .editing .top {
-  background: rgba(226, 239, 242, 0.88);
+  background: #edf2f2;
 }
 
 .top-title {
@@ -688,10 +688,10 @@ small.lit {
   padding: 0 14px;
   border-radius: 999px;
   font-size: 13px;
-  font-weight: 600;
-  background: rgba(255, 255, 255, 0.7);
+  font-weight: 500;
+  background: #ffffff;
   color: var(--ink-primary);
-  box-shadow: var(--card-ring), 0 2px 8px rgba(15, 45, 58, 0.045);
+  box-shadow: var(--card-ring), 0 1px 4px rgba(18, 42, 46, 0.03);
 }
 
 .batch-btn.select-btn {
@@ -721,9 +721,9 @@ small.lit {
   align-items: center;
   justify-content: center;
   padding: 10px 12px 15px;
-  border-radius: 15px;
-  background: rgba(255, 255, 255, 0.62);
-  box-shadow: var(--card-ring), 0 3px 10px rgba(15, 45, 58, 0.045);
+  border-radius: 14px;
+  background: #ffffff;
+  box-shadow: var(--card-ring), 0 1px 4px rgba(18, 42, 46, 0.03);
   font-size: 14px;
   font-weight: 500;
   color: var(--ink-primary);
@@ -731,9 +731,9 @@ small.lit {
 }
 
 .anchor-pill.bright {
-  background: rgba(255, 255, 255, 0.94);
+  background: #ffffff;
   font-weight: 600;
-  box-shadow: inset 0 1px 0 #ffffff, 0 4px 12px rgba(15, 45, 58, 0.075);
+  box-shadow: 0 0 0 1px rgba(223, 142, 34, 0.24), 0 3px 10px rgba(223, 142, 34, 0.07);
 }
 
 .anchor-pill::after {
@@ -743,12 +743,12 @@ small.lit {
   width: 12px;
   height: 3px;
   border-radius: 3px;
-  background: rgba(18, 52, 66, 0.14);
+  background: rgba(18, 42, 46, 0.12);
   transition: background-color 180ms ease;
 }
 
 .anchor-pill.bright::after {
-  background: #ff9500;
+  background: var(--amber-500);
 }
 
 .anchor + .zone::before {

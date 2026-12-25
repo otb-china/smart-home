@@ -1,64 +1,59 @@
 :root {
-  /* Brand Teal — 栖光温润青黛 */
-  --teal-950: #0c2c30;
-  --teal-900: #124347;
-  --teal-800: #165959;
-  --teal-700: #196e66;
-  --teal-600: #1f8578;
-  --teal-500: #299b8b;
-  --teal-100: #e2f2ee;
-  --teal-50: #f0f9f7;
+  /* Brand Celadon — 栖光沉静黛青 */
+  --teal-950: #0e2c2d;
+  --teal-900: #123c3d;
+  --teal-800: #154c4b;
+  --teal-700: #195e5a;
+  --teal-600: #1f736b;
+  --teal-500: #298b80;
+  --teal-100: #e7f2f0;
+  --teal-50: #f2f8f6;
 
-  /* Warm Light Amber — 柔和暖蜜光（去荧光刺眼） */
-  --amber-600: #c77c16;
-  --amber-500: #e59d28;
-  --amber-400: #f0b84b;
-  --amber-200: #f9e0a6;
-  --amber-100: #fbf1d8;
-  --amber-50: #fdf8eb;
+  /* Warm Amber Light — 檐下温润暖光 */
+  --amber-600: #b86f14;
+  --amber-500: #df8e22;
+  --amber-400: #eda845;
+  --amber-200: #f8dfa7;
+  --amber-100: #fcf2df;
+  --amber-50: #fdf8ee;
 
-  /* Calm Atmospheric Surfaces — Apple Home Sunlit Coastal Glass */
-  --bg-top: #cfe2e8;
-  --bg-mid: #ddeaf0;
-  --bg-base: #e4eef2;
-  --apple-wallpaper:
-    radial-gradient(520px 380px at 94% 190px, rgba(255, 206, 146, 0.44), transparent 68%),
-    radial-gradient(560px 420px at 6% 360px, rgba(124, 198, 226, 0.42), transparent 70%),
-    radial-gradient(540px 400px at 88% 720px, rgba(120, 212, 196, 0.38), transparent 70%),
-    radial-gradient(480px 360px at 14% 88%, rgba(168, 196, 242, 0.34), transparent 70%),
-    linear-gradient(180deg, #cfe2e8 0%, #dae8ef 36%, #e3edf3 70%, #dcebe9 100%);
-  --surface: rgba(255, 255, 255, 0.58);
+  /* Architectural Gallery Surfaces — 晨白微光（零杂色、零脏晕） */
+  --bg-top: #edf2f2;
+  --bg-mid: #f3f5f5;
+  --bg-base: #f5f6f6;
+  --apple-wallpaper: linear-gradient(180deg, #edf2f2 0%, #f3f5f5 180px, #f5f6f6 100%);
+  --surface: #ffffff;
   --surface-solid: #ffffff;
-  --surface-soft: rgba(242, 247, 249, 0.74);
-  --surface-glass: rgba(255, 255, 255, 0.52);
-  --surface-glass-strong: rgba(255, 255, 255, 0.86);
-  --card-ring: inset 0 1px 0 rgba(255, 255, 255, 0.92), inset 0 0 0 0.5px rgba(255, 255, 255, 0.65);
-  --border-subtle: rgba(18, 52, 66, 0.07);
-  --border-default: rgba(18, 52, 66, 0.13);
-  --border-amber: rgba(255, 159, 10, 0.28);
+  --surface-soft: #f4f6f6;
+  --surface-glass: rgba(255, 255, 255, 0.78);
+  --surface-glass-strong: rgba(255, 255, 255, 0.94);
+  --card-ring: 0 0 0 1px rgba(18, 42, 46, 0.048);
+  --border-subtle: rgba(18, 42, 46, 0.06);
+  --border-default: rgba(18, 42, 46, 0.11);
+  --border-amber: rgba(223, 142, 34, 0.26);
 
-  /* Eye-friendly Typography */
-  --ink-primary: #1d3236;
-  --ink-secondary: #536b70;
-  --ink-muted: #7f9498;
+  /* Crisp Charcoal Typography */
+  --ink-primary: #182628;
+  --ink-secondary: #56676a;
+  --ink-muted: #8a999c;
 
-  /* Muted Semantic Status */
-  --ok-text: #157662;
-  --ok-bg: #e3f3ef;
-  --local-text: #2e67a8;
-  --local-bg: #e8f0f9;
-  --warn-text: #a56516;
-  --warn-bg: #fbf2e1;
-  --danger-text: #b8443e;
-  --danger-bg: #faeceb;
+  /* Restrained Semantic Status */
+  --ok-text: #195e5a;
+  --ok-bg: #ebf4f2;
+  --local-text: #195e5a;
+  --local-bg: #ebf4f2;
+  --warn-text: #a66414;
+  --warn-bg: #fcf4e6;
+  --danger-text: #b44640;
+  --danger-bg: #faeeed;
 
-  /* Soft Elevation */
-  --shadow-xs: 0 1px 2px rgba(18, 45, 49, 0.04);
-  --shadow-sm: 0 4px 16px rgba(18, 45, 49, 0.045), 0 1px 2px rgba(18, 45, 49, 0.025);
-  --shadow-md: 0 10px 28px rgba(18, 45, 49, 0.075), 0 2px 6px rgba(18, 45, 49, 0.03);
-  --shadow-lg: 0 16px 40px rgba(12, 42, 46, 0.12);
-  --shadow-amber: 0 4px 14px rgba(229, 157, 40, 0.22);
-  --shadow-teal: 0 4px 14px rgba(25, 110, 102, 0.18);
+  /* Architectural Micro-Elevation */
+  --shadow-xs: 0 1px 2px rgba(18, 42, 46, 0.03);
+  --shadow-sm: 0 2px 10px rgba(18, 42, 46, 0.032), 0 1px 2px rgba(18, 42, 46, 0.02);
+  --shadow-md: 0 8px 24px rgba(18, 42, 46, 0.06), 0 2px 6px rgba(18, 42, 46, 0.025);
+  --shadow-lg: 0 14px 36px rgba(14, 38, 42, 0.1);
+  --shadow-amber: 0 4px 14px rgba(223, 142, 34, 0.24);
+  --shadow-teal: 0 4px 12px rgba(25, 94, 90, 0.18);
 
   /* Radii */
   --radius-sm: 12px;
@@ -112,7 +107,7 @@ body {
   line-height: 1.5;
   color: var(--ink-primary);
   background-color: var(--bg-top);
-  /* Apple Home atmospheric mesh wallpaper: coastal blue-celadon mist + sunlit peach bloom + twilight lavender depth */
+  /* 晨白微光画布 */
   background-image: var(--apple-wallpaper);
   background-attachment: fixed;
   -webkit-font-smoothing: antialiased;

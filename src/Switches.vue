@@ -268,9 +268,9 @@ function power(id:string){
 .anchor {
   position: sticky;
   margin: 0 -12px;
-  background: rgba(207, 226, 232, 0.78);
-  backdrop-filter: blur(24px) saturate(175%);
-  -webkit-backdrop-filter: blur(24px) saturate(175%);
+  background: rgba(237, 242, 242, 0.88);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
 }
 
 .top {
@@ -386,9 +386,9 @@ small.warn {
   align-items: center;
   justify-content: center;
   padding: 10px 12px 15px;
-  border-radius: 15px;
-  background: rgba(255, 255, 255, 0.62);
-  box-shadow: var(--card-ring), 0 3px 10px rgba(15, 45, 58, 0.045);
+  border-radius: 14px;
+  background: #ffffff;
+  box-shadow: var(--card-ring), 0 1px 4px rgba(18, 42, 46, 0.03);
   font-size: 14px;
   font-weight: 500;
   color: var(--ink-primary);
@@ -396,9 +396,9 @@ small.warn {
 }
 
 .anchor-pill.bright {
-  background: rgba(255, 255, 255, 0.94);
+  background: #ffffff;
   font-weight: 600;
-  box-shadow: inset 0 1px 0 #ffffff, 0 4px 12px rgba(15, 45, 58, 0.075);
+  box-shadow: 0 0 0 1px rgba(25, 94, 90, 0.18), 0 3px 10px rgba(25, 94, 90, 0.06);
 }
 
 .anchor-pill::after {
@@ -453,18 +453,16 @@ small.warn {
 }
 
 .switch-card {
-  background: rgba(255, 255, 255, 0.56);
-  backdrop-filter: blur(24px) saturate(180%);
-  -webkit-backdrop-filter: blur(24px) saturate(180%);
-  border-radius: 22px;
+  background: #ffffff;
+  border-radius: 20px;
   padding: 14px;
-  box-shadow: var(--card-ring), 0 6px 20px rgba(15, 45, 58, 0.055);
-  transition: background-color 220ms ease, box-shadow 220ms ease;
+  box-shadow: var(--card-ring), var(--shadow-sm);
+  transition: background-color 200ms ease, box-shadow 200ms ease;
 }
 
 .switch-card.lit {
-  background: rgba(255, 255, 255, 0.94);
-  box-shadow: inset 0 1px 0 #ffffff, 0 10px 28px rgba(15, 45, 58, 0.095), 0 2px 6px rgba(25, 134, 120, 0.08);
+  background: #ffffff;
+  box-shadow: 0 0 0 1px rgba(25, 94, 90, 0.18), 0 6px 20px rgba(18, 56, 54, 0.055);
 }
 
 .switch-head {
@@ -539,15 +537,13 @@ small.warn {
   gap: 4px;
   padding: 11px 6px;
   border-radius: 14px;
-  background: rgba(255, 255, 255, 0.58);
-  box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.72);
+  background: #f4f6f6;
   color: var(--ink-primary);
   transition: transform 140ms var(--ease-out), background 180ms ease, color 180ms ease, box-shadow 180ms ease;
 }
 
 .switch-card.lit .key-btn:not(.on):not(.wireless) {
-  background: #eff4f4;
-  box-shadow: none;
+  background: #f4f6f6;
 }
 
 .key-btn:active:not(:disabled) {
@@ -605,12 +601,10 @@ small.warn {
 
 /* Read-only Wireless Switches Card */
 .wireless-card {
-  background: rgba(255, 255, 255, 0.58);
-  backdrop-filter: blur(24px) saturate(180%);
-  -webkit-backdrop-filter: blur(24px) saturate(180%);
-  border-radius: 22px;
+  background: #ffffff;
+  border-radius: 20px;
   padding: 4px 14px;
-  box-shadow: var(--card-ring), 0 6px 20px rgba(15, 45, 58, 0.055);
+  box-shadow: var(--card-ring), var(--shadow-sm);
 }
 
 .wireless-row {

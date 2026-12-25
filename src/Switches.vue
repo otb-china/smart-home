@@ -462,7 +462,7 @@ small.warn {
 
 .switch-card.lit {
   background: #ffffff;
-  box-shadow: 0 0 0 1px rgba(25, 94, 90, 0.18), 0 6px 20px rgba(18, 56, 54, 0.055);
+  box-shadow: inset 0 0 0 1px rgba(25, 94, 90, 0.08), var(--shadow-sm);
 }
 
 .switch-head {

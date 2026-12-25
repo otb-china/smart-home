@@ -2687,6 +2687,8 @@ button.setting-row:active:not(:disabled) {
 /* Home Swipe Area & Directional Transition */
 .home-view {
   min-height: calc(100dvh - 170px);
+  margin: 0 -12px;
+  padding: 0 12px 18px;
   overflow-x: clip;
 }
 
@@ -2795,7 +2797,7 @@ button.setting-row:active:not(:disabled) {
   background: #ffffff;
   color: var(--ink-primary);
   font-weight: 600;
-  box-shadow: 0 0 0 1px rgba(18, 42, 46, 0.05), 0 2px 8px rgba(18, 42, 46, 0.045);
+  box-shadow: inset 0 0 0 1px rgba(18, 42, 46, 0.045), 0 2px 8px rgba(18, 42, 46, 0.045);
 }
 
 .room-tab:active:not(:disabled) {
@@ -3017,7 +3019,8 @@ button.setting-row:active:not(:disabled) {
 .tabbar {
   --side-w: 84px;
   --orb-slot: 56px;
-  --pad-x: 6px;
+  --pill-w: 14px;
+  --pad-x: 8px;
   position: relative;
   display: grid;
   grid-template-columns: var(--side-w) var(--orb-slot) var(--side-w);
@@ -3033,20 +3036,20 @@ button.setting-row:active:not(:disabled) {
 }
 
 .tabbar.no-orb {
-  --side-w: 76px;
+  --side-w: 72px;
   --orb-slot: 0px;
-  --pad-x: 6px;
+  --pad-x: 10px;
   grid-template-columns: var(--side-w) var(--side-w);
 }
 
 .tab-slider {
   position: absolute;
-  top: 4px;
-  bottom: 4px;
-  left: var(--pad-x);
-  width: var(--side-w);
+  bottom: 5px;
+  left: calc(var(--pad-x) + (var(--side-w) - var(--pill-w)) / 2);
+  width: var(--pill-w);
+  height: 2.5px;
   border-radius: var(--radius-pill);
-  background: #f0f4f4;
+  background: var(--teal-700);
   transition: transform 280ms cubic-bezier(0.32, 0.72, 0, 1);
   pointer-events: none;
 }
@@ -3092,13 +3095,14 @@ button.setting-row:active:not(:disabled) {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 2.5px;
+  gap: 3px;
   height: 48px;
+  padding-bottom: 4px;
   border-radius: var(--radius-pill);
   font-size: 11px;
   font-weight: 500;
   line-height: 1;
-  color: #7c9398;
+  color: var(--ink-muted);
 }
 
 .tab-glyph {

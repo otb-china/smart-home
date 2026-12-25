@@ -183,14 +183,14 @@ onBeforeUnmount(cancelOverviewHold)
 
 .overview.lit-any:not(.presence):not(.plugs):not(.switches) {
   background: #ffffff;
-  box-shadow: 0 0 0 1px rgba(223, 142, 34, 0.22), 0 6px 20px rgba(223, 142, 34, 0.075);
+  box-shadow: inset 0 0 0 1px rgba(223, 142, 34, 0.16), 0 3px 10px rgba(223, 142, 34, 0.06), 0 1px 2px rgba(18, 42, 46, 0.02);
 }
 
 .overview.presence.lit-any,
 .overview.plugs.lit-any,
 .overview.switches.lit-any {
   background: #ffffff;
-  box-shadow: 0 0 0 1px rgba(25, 94, 90, 0.16), 0 6px 20px rgba(18, 56, 54, 0.055);
+  box-shadow: inset 0 0 0 1px rgba(25, 94, 90, 0.08), var(--shadow-sm);
 }
 
 .overview.editing.selected {

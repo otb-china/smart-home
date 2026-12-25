@@ -191,7 +191,7 @@ function input(event:Event,field:Adjustment,commit=false) {
 .lamp.on,
 .lamp.elevated.on {
   background: #ffffff;
-  box-shadow: 0 0 0 1px rgba(223, 142, 34, 0.26), 0 6px 20px rgba(223, 142, 34, 0.085);
+  box-shadow: inset 0 0 0 1px rgba(223, 142, 34, 0.18), 0 3px 10px rgba(223, 142, 34, 0.065), 0 1px 2px rgba(18, 42, 46, 0.02);
 }
 
 .lamp.editing {

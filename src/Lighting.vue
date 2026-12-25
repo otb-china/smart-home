@@ -733,7 +733,7 @@ small.lit {
 .anchor-pill.bright {
   background: #ffffff;
   font-weight: 600;
-  box-shadow: 0 0 0 1px rgba(223, 142, 34, 0.24), 0 3px 10px rgba(223, 142, 34, 0.07);
+  box-shadow: inset 0 0 0 1px rgba(223, 142, 34, 0.18), 0 2px 8px rgba(223, 142, 34, 0.06);
 }
 
 .anchor-pill::after {

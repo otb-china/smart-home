@@ -567,20 +567,22 @@ function chooseOption(event: Event, id: string, current: string) {
 <template>
   <div class="sheet-mask device-sheet-mask" @click.self="emit('close')">
     <div v-sheet-dismiss="() => emit('close')" class="sheet-box vacuum-sheet" role="dialog" aria-modal="true" :aria-label="card.name">
-      <div class="sheet-grabber" aria-hidden="true"></div>
+      <div class="sheet-sticky-top">
+        <div class="sheet-grabber" aria-hidden="true"></div>
 
-      <!-- Header -->
-      <div class="v-head">
-        <span class="v-icon">
-          <DeviceGlyph kind="vacuum" :active="card.active"/>
-        </span>
-        <div class="v-meta">
-          <h3>{{card.name}}</h3>
-          <small>{{card.room}} · {{card.brand}}<template v-if="activeMap"> · {{activeMap.display}}</template></small>
+        <!-- Header -->
+        <div class="v-head">
+          <span class="v-icon">
+            <DeviceGlyph kind="vacuum" :active="card.active"/>
+          </span>
+          <div class="v-meta">
+            <h3>{{card.name}}</h3>
+            <small>{{card.room}} · {{card.brand}}<template v-if="activeMap"> · {{activeMap.display}}</template></small>
+          </div>
+          <button class="sheet-close" aria-label="关闭扫地机器人面板" @click="emit('close')">
+            <X :size="18"/>
+          </button>
         </div>
-        <button class="sheet-close" aria-label="关闭扫地机器人面板" @click="emit('close')">
-          <X :size="18"/>
-        </button>
       </div>
 
       <!-- Compact Live Status Bar -->
@@ -1193,7 +1195,7 @@ function chooseOption(event: Event, id: string, current: string) {
   gap: 11px;
   background: #ffffff;
   border-radius: 24px 24px 0 0;
-  padding: 10px 16px calc(22px + env(safe-area-inset-bottom));
+  padding: 0 16px calc(22px + env(safe-area-inset-bottom));
   overflow-y: auto;
   overscroll-behavior: contain;
   animation: sheet-rise 220ms var(--ease-out);
@@ -1204,7 +1206,7 @@ function chooseOption(event: Event, id: string, current: string) {
   height: 4px;
   border-radius: 4px;
   background: #e2e4e7;
-  margin: 0 auto 2px;
+  margin: 0 auto 10px;
   flex: none;
 }
 

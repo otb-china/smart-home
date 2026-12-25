@@ -402,10 +402,12 @@ onBeforeUnmount(()=>{cancelDrag();window.removeEventListener('keydown',escape)})
     <!-- Modal Sheet -->
     <div v-if="sheet" class="mask" :class="{full:sheet==='move'}" @click.self="sheet=''">
       <div v-sheet-dismiss="sheet==='move' ? false : () => { sheet = '' }" class="sheet" role="dialog" aria-modal="true">
-        <div v-if="sheet!=='move'" class="sheet-grabber" aria-hidden="true"></div>
-        <div class="row sheet-head">
-          <button class="sheet-back" aria-label="返回灯光" @click="sheet=''"><ArrowLeft :size="20" :stroke-width="1.8"/></button>
-          <b>{{sheet==='detail'?detail?.name:sheet==='move'?'移动设备':sheet==='size'?'切换大小':sheet==='control'?'手动控制':'更多'}}</b>
+        <div class="sheet-sticky-top">
+          <div v-if="sheet!=='move'" class="sheet-grabber" aria-hidden="true"></div>
+          <div class="row sheet-head">
+            <button class="sheet-back" aria-label="返回灯光" @click="sheet=''"><ArrowLeft :size="20" :stroke-width="1.8"/></button>
+            <b>{{sheet==='detail'?detail?.name:sheet==='move'?'移动设备':sheet==='size'?'切换大小':sheet==='control'?'手动控制':'更多'}}</b>
+          </div>
         </div>
 
         <template v-if="sheet==='move'">
@@ -843,10 +845,11 @@ small.lit {
 
 .sheet {
   width: min(100%, 600px);
-  max-height: 85dvh;
+  max-height: 88dvh;
   background: #ffffff;
-  padding: 10px 20px calc(22px + env(safe-area-inset-bottom));
-  overflow: auto;
+  padding: 0 16px calc(22px + env(safe-area-inset-bottom));
+  overflow-y: auto;
+  overscroll-behavior: contain;
   border-radius: 24px 24px 0 0;
   animation: slide-up 220ms var(--ease-out);
 }
@@ -856,11 +859,10 @@ small.lit {
   height: 4px;
   border-radius: 4px;
   background: #e2e4e7;
-  margin: 0 auto 12px;
+  margin: 0 auto 10px;
 }
 
 .sheet-head {
-  margin-bottom: 14px;
   gap: 12px;
 }
 
@@ -931,8 +933,12 @@ small.lit {
   max-height: 100%;
   min-height: 100%;
   border-radius: 0;
-  padding-top: calc(14px + var(--safe));
+  padding-top: 0;
   animation: none;
+}
+
+.full .sheet .sheet-sticky-top {
+  padding-top: calc(14px + var(--safe));
 }
 
 .new-room-form {

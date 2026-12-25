@@ -1520,10 +1520,12 @@ function choose(event:Event,id:string,current:string) {
     <!-- Card Size Picker Sheet (triggered by tapping card corner handle) -->
     <div v-if="cardSizeSheet && cardEditing" class="sheet-mask" @click.self="cardSizeSheet=false">
       <div v-sheet-dismiss="() => { cardSizeSheet = false }" class="sheet-box" role="dialog" aria-modal="true" aria-label="切换卡片大小">
-        <div class="sheet-grabber" aria-hidden="true"></div>
-        <div class="sheet-head">
-          <b>切换大小<template v-if="resizeTargets.length>1">（已选 {{resizeTargets.length}}）</template></b>
-          <button class="sheet-close" aria-label="关闭" @click="cardSizeSheet=false"><X :size="18"/></button>
+        <div class="sheet-sticky-top">
+          <div class="sheet-grabber" aria-hidden="true"></div>
+          <div class="sheet-head">
+            <b>切换大小<template v-if="resizeTargets.length>1">（已选 {{resizeTargets.length}}）</template></b>
+            <button class="sheet-close" aria-label="关闭" @click="cardSizeSheet=false"><X :size="18"/></button>
+          </div>
         </div>
         <div class="size-options">
           <button class="size-option" @click="applyCardSize('wide')">
@@ -1548,13 +1550,15 @@ function choose(event:Event,id:string,current:string) {
 
     <div v-if="inPresence && !detailCard" class="sheet-mask device-sheet-mask" @click.self="inPresence=false">
       <section v-sheet-dismiss="() => { inPresence = false }" class="sheet-box" role="dialog" aria-modal="true" aria-label="人在传感器">
-        <div class="sheet-grabber" aria-hidden="true"></div>
-        <div class="sheet-head">
-          <div class="sheet-title-group">
-            <b>人在传感器</b>
-            <small>{{presenceSummary}} · 共 {{sensors.length}} 台</small>
+        <div class="sheet-sticky-top">
+          <div class="sheet-grabber" aria-hidden="true"></div>
+          <div class="sheet-head">
+            <div class="sheet-title-group">
+              <b>人在传感器</b>
+              <small>{{presenceSummary}} · 共 {{sensors.length}} 台</small>
+            </div>
+            <button class="sheet-close" aria-label="关闭人在传感器" @click="inPresence=false"><X :size="18"/></button>
           </div>
-          <button class="sheet-close" aria-label="关闭人在传感器" @click="inPresence=false"><X :size="18"/></button>
         </div>
         <div class="sensor-list">
           <button
@@ -1578,13 +1582,15 @@ function choose(event:Event,id:string,current:string) {
 
     <div v-if="inPlugs && !detailCard" class="sheet-mask device-sheet-mask" @click.self="inPlugs=false">
       <section v-sheet-dismiss="() => { inPlugs = false }" class="sheet-box" role="dialog" aria-modal="true" aria-label="智能插座">
-        <div class="sheet-grabber" aria-hidden="true"></div>
-        <div class="sheet-head">
-          <div class="sheet-title-group">
-            <b>智能插座</b>
-            <small>{{allPlugs.summary}} · 共 {{plugs.length}} 台</small>
+        <div class="sheet-sticky-top">
+          <div class="sheet-grabber" aria-hidden="true"></div>
+          <div class="sheet-head">
+            <div class="sheet-title-group">
+              <b>智能插座</b>
+              <small>{{allPlugs.summary}} · 共 {{plugs.length}} 台</small>
+            </div>
+            <button class="sheet-close" aria-label="关闭插座列表" @click="inPlugs=false"><X :size="18"/></button>
           </div>
-          <button class="sheet-close" aria-label="关闭插座列表" @click="inPlugs=false"><X :size="18"/></button>
         </div>
         <div class="plug-groups">
           <section v-for="g in plugRooms" :key="g.id" class="plug-group" :ref="el=>setPlugSection(g.id,el)">
@@ -1627,17 +1633,19 @@ function choose(event:Event,id:string,current:string) {
     <AppliancePanel v-else-if="detailCard?.isAppliance && !inLights" :card="detailCard" @close="closeDetail"/>
     <div v-else-if="detailCard && !inLights" class="sheet-mask device-sheet-mask" @click.self="backFromDetail">
       <div v-sheet-dismiss="backFromDetail" class="sheet-box detail-sheet" role="dialog" aria-modal="true" :aria-label="detailCard.name">
-        <div class="sheet-grabber" aria-hidden="true"></div>
-        <div class="detail-head">
-          <span class="detail-icon" :class="{active:detailCard.active && !!detailLamp, glyph:!detailLamp}">
-            <DeviceGlyph v-if="!detailLamp" :kind="detailCard.glyph" :active="detailCard.active"/>
-            <component v-else :is="detailCard.icon" :size="20" :stroke-width="1.9"/>
-          </span>
-          <div class="detail-meta">
-            <h3>{{detailCard.name}}</h3>
-            <small>{{detailCard.room}} · {{detailCard.brand}} · {{detailCard.items.length}} 项</small>
+        <div class="sheet-sticky-top">
+          <div class="sheet-grabber" aria-hidden="true"></div>
+          <div class="detail-head">
+            <span class="detail-icon" :class="{active:detailCard.active && !!detailLamp, glyph:!detailLamp}">
+              <DeviceGlyph v-if="!detailLamp" :kind="detailCard.glyph" :active="detailCard.active"/>
+              <component v-else :is="detailCard.icon" :size="20" :stroke-width="1.9"/>
+            </span>
+            <div class="detail-meta">
+              <h3>{{detailCard.name}}</h3>
+              <small>{{detailCard.room}} · {{detailCard.brand}} · {{detailCard.items.length}} 项</small>
+            </div>
+            <button class="sheet-close" aria-label="关闭设备详情" @click="backFromDetail"><X :size="18"/></button>
           </div>
-          <button class="sheet-close" aria-label="关闭设备详情" @click="backFromDetail"><X :size="18"/></button>
         </div>
 
         <!-- Lamp quick controls when opened from a LightCard -->
@@ -2868,12 +2876,13 @@ button.setting-row:hover:not(:disabled),
 
 .sheet-box {
   width: min(100%, 600px);
-  max-height: 82dvh;
+  max-height: 88dvh;
   display: flex;
   flex-direction: column;
+  gap: 8px;
   background: #ffffff;
   border-radius: 24px 24px 0 0;
-  padding: 10px 18px calc(20px + env(safe-area-inset-bottom));
+  padding: 0 16px calc(22px + env(safe-area-inset-bottom));
   overflow-y: auto;
   overscroll-behavior: contain;
   animation: sheet-rise 220ms var(--ease-out);
@@ -3101,7 +3110,7 @@ button.setting-row:hover:not(:disabled),
   height: 4px;
   border-radius: 4px;
   background: #e2e4e7;
-  margin: 0 auto 12px;
+  margin: 0 auto 10px;
   flex: none;
 }
 
@@ -3110,7 +3119,6 @@ button.setting-row:hover:not(:disabled),
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  margin-bottom: 14px;
 }
 
 .sheet-head b {
@@ -3164,7 +3172,6 @@ button.setting-row:hover:not(:disabled),
   display: flex;
   align-items: center;
   gap: 12px;
-  margin-bottom: 14px;
 }
 
 .detail-icon {

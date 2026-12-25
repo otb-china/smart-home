@@ -396,12 +396,14 @@ const sheetTitle = computed(() => {
   <Teleport to="body">
     <div v-if="activeSheet" class="env-mask" @click.self="activeSheet = null">
       <section v-sheet-dismiss="() => { activeSheet = null }" class="env-sheet" role="dialog" aria-modal="true" :aria-label="sheetTitle">
-        <div class="sheet-grabber" aria-hidden="true"></div>
-        <div class="sheet-head">
-          <b>{{sheetTitle}}</b>
-          <button type="button" class="sheet-close" aria-label="关闭" @click="activeSheet = null">
-            <X :size="18"/>
-          </button>
+        <div class="sheet-sticky-top">
+          <div class="sheet-grabber" aria-hidden="true"></div>
+          <div class="sheet-head">
+            <b>{{sheetTitle}}</b>
+            <button type="button" class="sheet-close" aria-label="关闭" @click="activeSheet = null">
+              <X :size="18"/>
+            </button>
+          </div>
         </div>
 
         <div class="env-list">
@@ -592,14 +594,16 @@ const sheetTitle = computed(() => {
 }
 
 .env-sheet {
-  width: min(100%, 540px);
-  max-height: 70dvh;
+  width: min(100%, 600px);
+  max-height: 76dvh;
   display: flex;
   flex-direction: column;
+  gap: 8px;
   background: #ffffff;
   border-radius: 24px 24px 0 0;
-  padding: 10px 16px calc(22px + env(safe-area-inset-bottom));
+  padding: 0 16px calc(22px + env(safe-area-inset-bottom));
   overflow-y: auto;
+  overscroll-behavior: contain;
   animation: env-rise 220ms var(--ease-out);
 }
 
@@ -616,7 +620,6 @@ const sheetTitle = computed(() => {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 12px;
 }
 
 .sheet-head b {
@@ -628,10 +631,10 @@ const sheetTitle = computed(() => {
 .sheet-close {
   display: grid;
   place-items: center;
-  width: 30px;
-  height: 30px;
+  width: 32px;
+  height: 32px;
   border-radius: 50%;
-  background: #f2f4f5;
+  background: #f2f3f5;
   color: var(--ink-secondary);
 }
 

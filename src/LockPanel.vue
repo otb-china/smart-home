@@ -152,20 +152,22 @@ const filteredItems = computed(() => {
 <template>
   <div class="sheet-mask device-sheet-mask" @click.self="emit('close')">
     <div v-sheet-dismiss="() => emit('close')" class="sheet-box lock-sheet" role="dialog" aria-modal="true" :aria-label="card.name">
-      <div class="sheet-grabber" aria-hidden="true"></div>
+      <div class="sheet-sticky-top">
+        <div class="sheet-grabber" aria-hidden="true"></div>
 
-      <!-- Header -->
-      <div class="l-head">
-        <span class="l-icon">
-          <DeviceGlyph kind="lock" :active="heroStatus.tone === 'safe'"/>
-        </span>
-        <div class="l-meta">
-          <h3>{{card.name}}</h3>
-          <small>{{card.room}} · {{card.brand}} · 只读</small>
+        <!-- Header -->
+        <div class="l-head">
+          <span class="l-icon">
+            <DeviceGlyph kind="lock" :active="heroStatus.tone === 'safe'"/>
+          </span>
+          <div class="l-meta">
+            <h3>{{card.name}}</h3>
+            <small>{{card.room}} · {{card.brand}} · 只读</small>
+          </div>
+          <button class="sheet-close" aria-label="关闭门锁面板" @click="emit('close')">
+            <X :size="18"/>
+          </button>
         </div>
-        <button class="sheet-close" aria-label="关闭门锁面板" @click="emit('close')">
-          <X :size="18"/>
-        </button>
       </div>
 
       <!-- Hero Status + Dual Battery Overview -->
@@ -240,13 +242,13 @@ const filteredItems = computed(() => {
 
 .lock-sheet {
   width: min(100%, 600px);
-  max-height: 86dvh;
+  max-height: 88dvh;
   display: flex;
   flex-direction: column;
   gap: 11px;
   background: #ffffff;
   border-radius: 24px 24px 0 0;
-  padding: 10px 16px calc(22px + env(safe-area-inset-bottom));
+  padding: 0 16px calc(22px + env(safe-area-inset-bottom));
   overflow-y: auto;
   overscroll-behavior: contain;
   animation: sheet-rise 220ms var(--ease-out);
@@ -257,7 +259,7 @@ const filteredItems = computed(() => {
   height: 4px;
   border-radius: 4px;
   background: #e2e4e7;
-  margin: 0 auto 2px;
+  margin: 0 auto 10px;
   flex: none;
 }
 

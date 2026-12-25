@@ -729,7 +729,7 @@ const filteredItems = computed(() => {
 <template>
   <div class="sheet-mask device-sheet-mask" @click.self="emit('close')">
     <div v-sheet-dismiss="() => emit('close')" class="sheet-box appliance-sheet" role="dialog" aria-modal="true" :aria-label="card.name">
-      <div class="a-sticky-top">
+      <div class="sheet-sticky-top">
         <div class="sheet-grabber" aria-hidden="true"></div>
 
         <!-- Header -->
@@ -1650,18 +1650,6 @@ const filteredItems = computed(() => {
   overflow-y: auto;
   overscroll-behavior: contain;
   animation: sheet-rise 220ms var(--ease-out);
-}
-
-.a-sticky-top {
-  position: sticky;
-  top: 0;
-  z-index: 6;
-  margin: 0 -16px;
-  padding: 10px 16px 10px;
-  background: rgba(255, 255, 255, 0.96);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  flex: none;
 }
 
 .sheet-grabber {

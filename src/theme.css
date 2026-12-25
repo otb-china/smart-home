@@ -227,6 +227,19 @@ a:hover {
   inset: -12px -44px;
 }
 
+.sheet-sticky-top {
+  position: sticky;
+  top: 0;
+  z-index: 6;
+  margin: 0 -16px;
+  padding: 10px 16px 10px;
+  background: rgba(255, 255, 255, 0.96);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  flex: none;
+  touch-action: none;
+}
+
 .sheet-head,
 .v-head,
 .l-head,

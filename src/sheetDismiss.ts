@@ -12,7 +12,7 @@ function isBlockedTarget(target: EventTarget | null): boolean {
 function isHeaderZone(sheet: HTMLElement, target: EventTarget | null, clientY: number): boolean {
   const rect = sheet.getBoundingClientRect()
   if (clientY - rect.top <= 56) return true
-  if (target instanceof Element && target.closest('.sheet-grabber,.sheet-head,.v-head,.l-head,.a-head,.detail-head')) {
+  if (target instanceof Element && target.closest('.sheet-sticky-top,.sheet-grabber,.sheet-head,.v-head,.l-head,.a-head,.detail-head')) {
     return true
   }
   return false

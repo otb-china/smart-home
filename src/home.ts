@@ -1,4 +1,4 @@
-import {createRoute} from './haRoute'
+import {createRoute,probeConnection} from './haRoute'
 import {clearPreferences,connectPreferences,refreshPreferences,extras,savedVacuumMaps,savePreference} from './preferences'
 export {extras,savedVacuumMaps,saveVacuumMap,type VacuumRoomMeta} from './preferences'
 import {home, hubAddress, selectHub} from './hub'
@@ -656,24 +656,75 @@ export const syncing = ref(false)
 export const lastSynced = ref(0)
 const SYNC_COOLDOWN = 5 * 60 * 1000
 let pendingSync: number | undefined
+let syncRetryTimer: number | undefined
+let syncRetryCount = 0
 let syncVersion = 0
+let activeSync: { c: Connection; socket: unknown; version: number; promise: Promise<boolean> } | undefined
+let statesReceived = false
+let statesWaiters: Array<() => void> = []
+
+function withTimeout<T>(promise: Promise<T>, ms: number, label = 'timeout'): Promise<T> {
+  let timer: number | undefined
+  return Promise.race([
+    promise,
+    new Promise<never>((_, reject) => {
+      timer = window.setTimeout(() => reject(new Error(label)), ms)
+    })
+  ]).finally(() => window.clearTimeout(timer))
+}
+
+function resetStatesArrival() {
+  statesReceived = false
+}
+
+function markStatesArrived() {
+  if (statesReceived) return
+  statesReceived = true
+  const waiters = statesWaiters
+  statesWaiters = []
+  for (const resolve of waiters) resolve()
+}
+
+function waitForInitialStates(c: Connection, maxWaitMs = 5000): Promise<void> {
+  if (statesReceived || connection !== c || !c.connected) return Promise.resolve()
+  return new Promise(resolve => {
+    let done = false
+    const finish = () => {
+      if (done) return
+      done = true
+      window.clearTimeout(timer)
+      const idx = statesWaiters.indexOf(finish)
+      if (idx !== -1) statesWaiters.splice(idx, 1)
+      resolve()
+    }
+    const timer = window.setTimeout(finish, maxWaitMs)
+    statesWaiters.push(finish)
+  })
+}
 
 function cancelSync() {
   window.clearTimeout(pendingSync)
   pendingSync = undefined
+  window.clearTimeout(syncRetryTimer)
+  syncRetryTimer = undefined
   syncVersion++
+  activeSync = undefined
 }
 
 // One device can register dozens of entities in quick succession.
-function scheduleSync(c: Connection) {
+function scheduleSync(c: Connection, force = false) {
   if (connection !== c || status.value !== '已连接' || pendingSync !== undefined) return
-  pendingSync = window.setTimeout(() => void sync(), 500)
+  if (!force && activeSync?.c === c && activeSync.socket === c.socket) return
+  pendingSync = window.setTimeout(() => {
+    pendingSync = undefined
+    void sync({force})
+  }, 500)
 }
 
 function watchRegistries(c: Connection) {
   // The websocket client restores subscriptions on reconnect.
   for (const registry of ['device', 'entity', 'area']) {
-    void c.subscribeEvents(() => scheduleSync(c), registry + '_registry_updated').catch(() => {
+    void c.subscribeEvents(() => scheduleSync(c, true), registry + '_registry_updated').catch(() => {
       if (connection === c) subscriptionWarning.value = '部分设备变更无法实时接收，可点击右上角手动同步。'
     })
   }
@@ -683,23 +734,33 @@ export function syncOnReturn() {
   if (document.visibilityState !== 'visible' || !connection || status.value !== '已连接') return
   const stale = !registryLoaded.value || !!syncError.value || Date.now() - lastSynced.value >= SYNC_COOLDOWN
   if (!stale) return
+  if (activeSync?.c === connection && activeSync.socket === connection.socket) return
   scheduleSync(connection)
-  refreshPreferences(connection)
+  void refreshPreferences(connection)
 }
 document.addEventListener('visibilitychange', syncOnReturn)
 
-export async function manualSync() {
+export async function manualSync(): Promise<boolean> {
   const c = connection
-  if (!c || status.value !== '已连接' || syncing.value) return
+  if (!c || status.value !== '已连接' || syncing.value) return false
   syncing.value = true
+  syncError.value = ''
   const start = performance.now()
   try {
-    refreshPreferences(c)
-    const tasks: Promise<unknown>[] = [sync()]
-    if (states.value['sensor.qiguang_miot_link']) {
-      tasks.push(callService(c, 'homeassistant', 'update_entity', {}, {entity_id: 'sensor.qiguang_miot_link'}).catch(() => {}))
+    // Check socket liveness first so a zombie mobile tunnel reconnects immediately instead of hanging.
+    const alive = await probeConnection(c, 4000)
+    if (connection !== c) return false
+    if (!alive) {
+      if (!c.closeRequested) c.reconnect(true)
+      return false
     }
-    await Promise.all(tasks)
+    // Trigger link sensor refresh asynchronously without blocking the UI spinner on the 12s HA command.
+    if (states.value['sensor.qiguang_miot_link']) {
+      void callService(c, 'homeassistant', 'update_entity', {}, {entity_id: 'sensor.qiguang_miot_link'}).catch(() => {})
+    }
+    await refreshPreferences(c).catch(() => {})
+    if (connection !== c || !c.connected) return false
+    return await sync({force: true})
   } finally {
     const wait = Math.max(0, 350 - (performance.now() - start))
     if (wait) await new Promise(resolve => window.setTimeout(resolve, wait))
@@ -707,23 +768,61 @@ export async function manualSync() {
   }
 }
 
-async function sync() {
+async function sync(options?: { force?: boolean }): Promise<boolean> {
   const c = connection
-  if (!c || status.value !== '已连接') return
+  if (!c || status.value !== '已连接') return false
+  if (!options?.force && activeSync && activeSync.c === c && activeSync.socket === c.socket) {
+    return activeSync.promise
+  }
   cancelSync()
   const version = syncVersion
-  try {
-    const list = <T>(type:string) => c.sendMessagePromise<T[]>({type:'config/'+type+'_registry/list'})
-    const result = await Promise.all([list<Device>('device'),list<Entity>('entity'),list<Area>('area')])
-    if (version !== syncVersion) return
-    ;[devices.value,entities.value,areas.value] = result
-    registryLoaded.value = true
-    lastSynced.value = Date.now()
-    syncError.value = ''
-    void refreshAllVacuumSegments(c)
-  } catch {
-    if (version === syncVersion) syncError.value = '读取设备列表失败，请检查权限，可点击右上角手动重试。'
-  }
+  const socket = c.socket
+  const task = (async (): Promise<boolean> => {
+    try {
+      const list = <T>(type: string, ms: number) =>
+        withTimeout(c.sendMessagePromise<T[]>({type: 'config/' + type + '_registry/list'}), ms, type + '_timeout')
+      // Fetch compact device & area registries before the large entity registry to avoid huge coalesced frames.
+      const [nextDevices, nextAreas] = await Promise.all([list<Device>('device', 12000), list<Area>('area', 12000)])
+      if (version !== syncVersion || connection !== c) return false
+      const nextEntities = await list<Entity>('entity', 22000)
+      if (version !== syncVersion || connection !== c) return false
+      devices.value = nextDevices
+      entities.value = nextEntities
+      areas.value = nextAreas
+      registryLoaded.value = true
+      lastSynced.value = Date.now()
+      syncError.value = ''
+      syncRetryCount = 0
+      void refreshAllVacuumSegments(c)
+      return true
+    } catch (err) {
+      if (version !== syncVersion || connection !== c) return false
+      if (!c.connected) return false
+      if (err instanceof Error && err.message.endsWith('_timeout')) {
+        const alive = await probeConnection(c, 3500)
+        if (connection === c && !alive && !c.closeRequested) {
+          c.reconnect(true)
+          return false
+        }
+      }
+      if (!registryLoaded.value && syncRetryCount < 3) {
+        const delays = [2500, 6000, 12000]
+        const delay = delays[syncRetryCount++] ?? 12000
+        if (syncRetryCount >= 2) syncError.value = '设备列表同步较慢，正在自动重试…'
+        syncRetryTimer = window.setTimeout(() => {
+          syncRetryTimer = undefined
+          if (connection === c && c.connected) void sync()
+        }, delay)
+      } else {
+        syncError.value = '读取设备列表超时或失败，请点击重试或检查网络。'
+      }
+      return false
+    } finally {
+      if (activeSync?.version === version) activeSync = undefined
+    }
+  })()
+  activeSync = {c, socket, version, promise: task}
+  return task
 }
 const hassUrl = home.replace(/\/$/, '')
 const authKey = (address:string) => `smart-home:ha:v1:${location.pathname}:${address}`
@@ -762,6 +861,9 @@ function clearSession(remove = true) {
   stopRoute=undefined
   clearPreferences()
   cancelSync()
+  markStatesArrived()
+  resetStatesArrival()
+  syncRetryCount = 0
   syncError.value = ''
   subscriptionWarning.value = ''
   if (remove) write(key, null, remember.value)
@@ -833,10 +935,13 @@ export async function login(input = home) {
     const c = await createConnection({auth: current,createSocket:route.open})
     if (current !== auth) return c.close()
     connection = c
-    stopRoute=route.watchRoute(c,()=>!busy.value && !lightCommands.pending.size)
+    resetStatesArrival()
+    syncRetryCount = 0
+    stopRoute=route.watchRoute(c,()=>!busy.value && !lightCommands.pending.size && !activeSync)
     c.addEventListener('disconnected',()=>{
       if (connection !== c) return
       cancelSync()
+      resetStatesArrival()
       status.value='重连中'
       lightCommands.reset()
       states.value={}
@@ -844,18 +949,33 @@ export async function login(input = home) {
     c.addEventListener('ready',()=>{
       if (connection !== c) return
       status.value='已连接'
-      refreshPreferences(c)
-      void sync()
+      void (async () => {
+        await refreshPreferences(c).catch(() => {})
+        if (connection !== c || !c.connected) return
+        // Let HA's auto-resubscribed entity states finish arriving before pulling the large entity registry.
+        await waitForInitialStates(c, 5000)
+        if (connection !== c || !c.connected) return
+        if (!registryLoaded.value || !!syncError.value || Date.now() - lastSynced.value >= 60_000) {
+          await sync()
+        }
+      })()
     })
     c.addEventListener('reconnect-error',()=>{if (connection === c) expired()})
+    status.value='已连接'
+    // Stagger heavy startup traffic over remote tunnels:
+    // 1. Resolve lightweight auth/current_user first so account & cached layouts load right away.
+    await connectPreferences(c).catch(() => {})
+    if (connection !== c) return
+    // 2. Subscribe to entity states and wait for its initial snapshot before pulling entity_registry/list.
     subscribeEntities(c, data=>{
       if (connection !== c) return
       states.value={...data}
       lightCommands.reconcile(data)
+      markStatesArrived()
     })
-    status.value='已连接'
-    void connectPreferences(c)
     watchRegistries(c)
+    await waitForInitialStates(c, 5000)
+    if (connection !== c) return
     await sync()
   } catch (error) {
     if (current !== auth) return

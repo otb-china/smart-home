@@ -55,10 +55,8 @@ async function triggerSync() {
   if(!online.value || busy.value) return
   window.clearTimeout(hintTimer)
   syncedHint.value=false
-  const tasks:Promise<unknown>[]=[manualSync()]
-  if(probe.value) tasks.push(refreshLink())
-  await Promise.all(tasks)
-  if(online.value) {
+  const [ok]=await Promise.all([manualSync(), ...(probe.value ? [refreshLink()] : [])])
+  if(online.value && ok) {
     syncedHint.value=true
     hintTimer=window.setTimeout(()=>{syncedHint.value=false},1400)
   }

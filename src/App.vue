@@ -29,7 +29,7 @@ import {
   CookingPot, Coffee, AirVent, Blinds, Speaker
 } from 'lucide-vue-next'
 import {securePage,hubAddress} from './hub'
-import {home,cards,conditions,login,platforms,extras,showPlatform,logout,remember,hasSession,storageWarning,status,registryLoaded,syncOnReturn,syncError,subscriptionWarning,setPlugPower,toggle,adjustLight,notice,busy,type LightItem} from './home'
+import {home,cards,conditions,login,platforms,extras,showPlatform,logout,remember,hasSession,storageWarning,status,registryLoaded,syncOnReturn,syncError,subscriptionWarning,syncing,manualSync,setPlugPower,toggle,adjustLight,notice,busy,type LightItem} from './home'
 
 const editing=ref(false)
 const address=ref(home)
@@ -841,11 +841,19 @@ function choose(event:Event,id:string,current:string) {
         </section>
 
         <div class="settings-card">
-          <div class="setting-row" role="status">
-            <span class="setting-icon"><RefreshCw :size="18" :class="{spinning:online && syncLabel==='同步中'}"/></span>
+          <button
+            type="button"
+            class="setting-row"
+            role="status"
+            :disabled="!online || syncing"
+            :aria-label="online ? '个性化同步：'+syncLabel+'，点击立即同步' : '个性化同步：等待连接'"
+            @click="manualSync()"
+          >
+            <span class="setting-icon"><RefreshCw :size="18" :class="{spinning:online && (syncLabel==='同步中' || syncing)}"/></span>
             <div class="setting-copy">
               <span class="setting-title">个性化同步</span>
               <small v-if="accountName" class="setting-sub">{{accountName}}</small>
+              <small v-else-if="online && syncLabel==='等待重试'" class="setting-sub">点击立即重新同步</small>
             </div>
             <span
               class="sync-pill"
@@ -858,7 +866,7 @@ function choose(event:Event,id:string,current:string) {
               <i class="sync-dot" aria-hidden="true"/>
               {{online ? syncLabel : '等待连接'}}
             </span>
-          </div>
+          </button>
           <button class="setting-row" :disabled="!online || !accountName" :aria-expanded="brandsOpen" @click="brandsOpen=!brandsOpen">
             <span class="setting-icon"><Layers :size="19"/></span>
             <span class="setting-title">品牌管理</span>
@@ -947,7 +955,28 @@ function choose(event:Event,id:string,current:string) {
           </div>
         </article>
 
-        <article v-if="online && registryLoaded && !homeEntries.length && !syncError" class="empty-state">
+        <article v-if="online && !registryLoaded && !syncError" class="empty-state">
+          <span class="empty-badge"><RefreshCw :size="26" class="spinning"/></span>
+          <h3>正在同步家庭设备…</h3>
+          <p>正在拉取设备清单，请稍候片刻。</p>
+        </article>
+
+        <article v-else-if="online && !registryLoaded && syncError" class="empty-state">
+          <span class="empty-badge warn"><AlertTriangle :size="26"/></span>
+          <h3>设备同步失败</h3>
+          <p>{{syncError}}</p>
+          <button class="btn-primary" :disabled="syncing" @click="manualSync()">
+            <RefreshCw :size="15" :class="{spinning:syncing}"/>{{syncing ? '正在重试…' : '立即重试'}}
+          </button>
+        </article>
+
+        <article v-else-if="status==='重连中' && !registryLoaded" class="empty-state">
+          <span class="empty-badge"><RefreshCw :size="26" class="spinning"/></span>
+          <h3>正在重新连接中枢…</h3>
+          <p>网络波动后会自动恢复连接并同步设备。</p>
+        </article>
+
+        <article v-else-if="online && registryLoaded && !homeEntries.length && !syncError" class="empty-state">
           <template v-if="!room && viewCards.length">
             <span class="empty-badge"><EyeOff :size="28"/></span>
             <h3>{{cardEditing ? '已移出所有首页卡片' : '首页卡片已全部隐藏'}}</h3>
@@ -1780,7 +1809,7 @@ button.setting-row:hover:not(:disabled) {
   flex: none;
 }
 
-.setting-icon .spinning {
+.spinning {
   animation: sync-spin 1.1s linear infinite;
 }
 
@@ -2195,6 +2224,11 @@ button.setting-row:hover:not(:disabled) {
   background: var(--teal-100);
   color: var(--teal-700);
   margin-bottom: 12px;
+}
+
+.empty-badge.warn {
+  background: var(--amber-50);
+  color: var(--warn-text);
 }
 
 .empty-state h3 {

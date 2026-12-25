@@ -76,8 +76,19 @@ type Session={c:Connection,cache:string,dirty:Set<Section>,migrate:Set<Section>,
   ready:Set<Section>,writing:Set<Section>,failed:Set<Section>,version:Record<Section,number>}
 let session:Session|undefined
 let current:Connection|undefined
-let loading=false
+let authAttempts=0
+let sectionRetries=0
 let retry:number|undefined
+let fallbackTimer:number|undefined
+let inFlight:{c:Connection,socket:unknown,promise:Promise<boolean>}|undefined
+
+function withTimeout<T>(promise:Promise<T>,ms:number):Promise<T>{
+  let timer:number|undefined
+  return Promise.race([
+    promise,
+    new Promise<never>((_,reject)=>{timer=window.setTimeout(()=>reject(new Error('pref_timeout')),ms)})
+  ]).finally(()=>window.clearTimeout(timer))
+}
 
 function cache(s:Session,k:Section){
   try{
@@ -86,12 +97,28 @@ function cache(s:Session,k:Section){
 }
 function report(s:Session){
   if(session!==s) return
-  syncLabel.value=s.failed.size?'等待重试':s.ready.size<sections.length || s.dirty.size?'同步中':'已同步'
-  syncWarning.value=s.failed.size?'个性化设置同步失败，将自动重试。':''
-  if(s.failed.size && retry===undefined) retry=window.setTimeout(()=>{
+  if(!s.failed.size){
+    sectionRetries=0
+    window.clearTimeout(retry)
     retry=undefined
-    refreshPreferences(s.c)
-  },30000)
+    syncLabel.value=s.ready.size<sections.length || s.dirty.size?'同步中':'已同步'
+    syncWarning.value=''
+    return
+  }
+  if(!s.c.connected){
+    syncLabel.value='同步中'
+    return
+  }
+  syncLabel.value='等待重试'
+  syncWarning.value='个性化设置同步失败，将自动重试。'
+  if(retry===undefined){
+    const delays=[6000,12000,20000,30000]
+    const delay=delays[Math.min(sectionRetries++,delays.length-1)]!
+    retry=window.setTimeout(()=>{
+      retry=undefined
+      void refreshPreferences(s.c)
+    },delay)
+  }
 }
 async function flush(s:Session,k:Section){
   if(session!==s || !s.ready.has(k) || s.writing.has(k) || !s.dirty.has(k)) return
@@ -99,7 +126,10 @@ async function flush(s:Session,k:Section){
   try{
     while(session===s && s.dirty.has(k)){
       const snapshot=JSON.stringify(values.value[k])
-      await s.c.sendMessagePromise({type:'frontend/set_user_data',key:remoteKey(k),value:JSON.parse(snapshot)})
+      await withTimeout(
+        s.c.sendMessagePromise({type:'frontend/set_user_data',key:remoteKey(k),value:JSON.parse(snapshot)}),
+        12000
+      )
       if(session!==s) return
       s.failed.delete(k)
       if(snapshot===JSON.stringify(values.value[k])){
@@ -155,72 +185,122 @@ function receive(s:Session,k:Section,data:unknown){
 async function pull(s:Session,k:Section){
   const version=s.version[k]
   try{
-    const result=await s.c.sendMessagePromise<{value:unknown}>({type:'frontend/get_user_data',key:remoteKey(k)})
+    const result=await withTimeout(
+      s.c.sendMessagePromise<{value:unknown}>({type:'frontend/get_user_data',key:remoteKey(k)}),
+      12000
+    )
     if(version===s.version[k] || !s.ready.has(k)) receive(s,k,result.value)
   }catch{if(version===s.version[k]){s.failed.add(k);report(s)}}
 }
 
-export function refreshPreferences(c:Connection){
-  if(c!==current) return
-  if(!session){void connectPreferences(c);return}
-  for(const k of sections) void pull(session,k)
+export async function refreshPreferences(c:Connection):Promise<boolean>{
+  if(c!==current) return false
+  window.clearTimeout(retry)
+  retry=undefined
+  if(!session) return connectPreferences(c)
+  const s=session
+  if(s.failed.size) syncWarning.value=''
+  await Promise.all(sections.map(k=>pull(s,k)))
+  return session===s && !s.failed.size
 }
 export function clearPreferences(){
   current=session=undefined
-  loading=false
+  authAttempts=0
+  sectionRetries=0
+  inFlight=undefined
   window.clearTimeout(retry)
   retry=undefined
+  window.clearTimeout(fallbackTimer)
+  fallbackTimer=undefined
   values.value=defaults()
   accountName.value=syncWarning.value=''
   cacheFailed.value=false
   syncLabel.value='等待连接'
 }
 
-export async function connectPreferences(c:Connection){
-  if(loading || session) return
+export function connectPreferences(c:Connection):Promise<boolean>{
+  if(session?.c===c) return Promise.resolve(true)
+  if(inFlight && inFlight.c===c && inFlight.socket===c.socket) return inFlight.promise
   current=c
-  loading=true
+  window.clearTimeout(retry)
+  retry=undefined
   syncLabel.value='同步中'
-  try{
-    const user=await getUser(c)
-    if(current!==c) return
-    if(!user.id) throw new Error()
-    window.clearTimeout(retry)
-    retry=undefined
-    accountName.value=user.name || 'HA 用户'
-    const s:Session={c,cache:'smart-home:account:v1:'+home+':'+user.id+':',
-      dirty:new Set(),migrate:new Set(),writing:new Set(),ready:new Set(),failed:new Set(),
-      version:{cards:0,lamps:0,rooms:0,platforms:0,vacuum:0}}
-    session=s
-    let migrate=false
+  syncWarning.value=''
+  const socket=c.socket
+  const entry:{c:Connection,socket:unknown,promise:Promise<boolean>}={c,socket,promise:Promise.resolve(false)}
+  entry.promise=(async()=>{
     try{
-      if(!localStorage.getItem(ownerKey)) localStorage.setItem(ownerKey,user.id)
-      migrate=localStorage.getItem(ownerKey)===user.id
-    }catch{cacheFailed.value=true}
-    for(const k of sections){
-      const cached=read(s.cache+k)
-      if(valid(k,cached?.value)){
-        Object.assign(values.value,{[k]:cached.value})
-        if(cached.pending===true) s.dirty.add(k)
-      }else if(migrate && !cached){
-        const old=oldValue(k)
-        if(valid(k,old)){
-          Object.assign(values.value,{[k]:old})
-          s.migrate.add(k)
+      const user=await withTimeout(getUser(c),10000)
+      if(current!==c) return false
+      if(!user?.id) throw new Error('missing_user_id')
+      authAttempts=0
+      window.clearTimeout(retry)
+      retry=undefined
+      syncWarning.value=''
+      accountName.value=user.name || 'HA 用户'
+      const s:Session={c,cache:'smart-home:account:v1:'+home+':'+user.id+':',
+        dirty:new Set(),migrate:new Set(),writing:new Set(),ready:new Set(),failed:new Set(),
+        version:{cards:0,lamps:0,rooms:0,platforms:0,vacuum:0}}
+      session=s
+      let migrate=false
+      try{
+        if(!localStorage.getItem(ownerKey)) localStorage.setItem(ownerKey,user.id)
+        migrate=localStorage.getItem(ownerKey)===user.id
+      }catch{cacheFailed.value=true}
+      for(const k of sections){
+        const cached=read(s.cache+k)
+        if(valid(k,cached?.value)){
+          Object.assign(values.value,{[k]:cached.value})
+          if(cached.pending===true) s.dirty.add(k)
+        }else if(migrate && !cached){
+          const old=oldValue(k)
+          if(valid(k,old)){
+            Object.assign(values.value,{[k]:old})
+            s.migrate.add(k)
+          }
         }
+        // HA sends an initial value on subscription. Older versions can still use get/set.
+        void c.subscribeMessage<{value:unknown}>(msg=>receive(s,k,msg.value),
+          {type:'frontend/subscribe_user_data',key:remoteKey(k)}).catch(()=>{
+            if(session===s) void pull(s,k)
+          })
       }
-      // HA sends an initial value on subscription. Older versions can still use get/set.
-      void c.subscribeMessage<{value:unknown}>(msg=>receive(s,k,msg.value),
-        {type:'frontend/subscribe_user_data',key:remoteKey(k)}).catch(()=>{
-          if(session===s) void pull(s,k)
-        })
+      // Safety net: if any initial subscription stalls on a remote tunnel, fall back to direct pull.
+      window.clearTimeout(fallbackTimer)
+      fallbackTimer=window.setTimeout(()=>{
+        fallbackTimer=undefined
+        if(session!==s || !c.connected) return
+        for(const k of sections){
+          if(!s.ready.has(k) && !s.failed.has(k)) void pull(s,k)
+        }
+      },8000)
+      return true
+    }catch{
+      if(current!==c) return false
+      authAttempts++
+      if(!c.connected){
+        // Socket is reconnecting; `ready` will trigger refreshPreferences immediately.
+        syncLabel.value='同步中'
+        retry=window.setTimeout(()=>{retry=undefined;void refreshPreferences(c)},6000)
+        return false
+      }
+      const delays=[2500,6000,12000,20000,30000]
+      const delay=delays[Math.min(authAttempts-1,delays.length-1)]!
+      if(authAttempts===1){
+        syncLabel.value='同步中'
+        syncWarning.value=''
+      }else{
+        syncLabel.value='等待重试'
+        syncWarning.value='暂未获取到账号信息，将自动重试，也可点击右上角手动同步。'
+      }
+      retry=window.setTimeout(()=>{retry=undefined;void refreshPreferences(c)},delay)
+      return false
+    }finally{
+      if(inFlight===entry) inFlight=undefined
     }
-  }catch{
-    if(current!==c) return
-    syncLabel.value='等待重试'
-    syncWarning.value='无法识别当前账号，暂时无法保存个性化设置。'
-    retry=window.setTimeout(()=>{retry=undefined;refreshPreferences(c)},30000)
-  }finally{if(current===c) loading=false}
+  })()
+  inFlight=entry
+  return entry.promise
 }
 
 // Edits stay private until the user taps Done. Cancel reveals the latest synced layout.

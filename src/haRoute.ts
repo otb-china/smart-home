@@ -29,6 +29,22 @@ async function localSocket(options:ConnectionOptions){
   finally{window.clearTimeout(timer)}
 }
 
+export async function probeConnection(c:Connection,timeoutMs=4500):Promise<boolean>{
+  if(!c.connected || c.closeRequested) return false
+  let timer:number|undefined
+  try{
+    await Promise.race([
+      c.ping(),
+      new Promise<never>((_,reject)=>{timer=window.setTimeout(()=>reject(new Error('ping_timeout')),timeoutMs)})
+    ])
+    return true
+  }catch{
+    return false
+  }finally{
+    window.clearTimeout(timer)
+  }
+}
+
 export function createRoute(){
   let spare:HaWebSocket|undefined
   let probing=false
@@ -42,24 +58,27 @@ export function createRoute(){
     return local || createSocket(options)
   }
   function watchRoute(c:Connection,idle:()=>boolean){
-    function update(){usingLan.value=!!lan && c.socket?.url===lan.replace(/^https:/,'wss:')+'/api/websocket'}
+    let readyAt=Date.now()
+    function update(){
+      readyAt=Date.now()
+      usingLan.value=!!lan && c.socket?.url===lan.replace(/^https:/,'wss:')+'/api/websocket'
+    }
     update()
     c.addEventListener('ready',update)
-    if(!lan) return ()=>{usingLan.value=false}
-    async function check(){
+    async function check(periodic=false){
       if(document.hidden || probing || !c.connected || c.closeRequested) return
+      // Avoid racing right after initial connect/reconnect while large startup payloads arrive.
+      if(periodic && !idle() && Date.now()-readyAt<20000) return
       probing=true
       const previous=c.socket
       try{
-        // A network change can leave an apparently open but unreachable socket.
-        let timeout:number|undefined
-        try{
-          await Promise.race([c.ping(),new Promise((_,reject)=>{timeout=window.setTimeout(reject,4500)})])
-        }catch{
+        // Mobile network switches or Cloudflare Tunnel idle drops can leave an apparently open zombie socket.
+        const alive=await probeConnection(c,periodic && !idle() ? 8000 : 5000)
+        if(!alive){
           if(c.socket===previous && !c.closeRequested) c.reconnect(true)
           return
-        }finally{window.clearTimeout(timeout)}
-        if(usingLan.value || !idle() || Date.now()-lastAttempt<15000 || c.closeRequested) return
+        }
+        if(!lan || usingLan.value || !idle() || Date.now()-lastAttempt<15000 || c.closeRequested) return
         lastAttempt=Date.now()
         const next=await localSocket(c.options)
         if(!next) return
@@ -68,15 +87,18 @@ export function createRoute(){
         c.reconnect(true)
       }finally{probing=false}
     }
-    const timer=window.setInterval(check,30000)
-    window.addEventListener('online',check)
-    document.addEventListener('visibilitychange',check)
+    const onResume=()=>void check(false)
+    const onTick=()=>void check(true)
+    const timer=window.setInterval(onTick,25000)
+    window.addEventListener('online',onResume)
+    document.addEventListener('visibilitychange',onResume)
     return ()=>{
+      c.removeEventListener('ready',update)
       usingLan.value=false
       spare?.close()
       window.clearInterval(timer)
-      window.removeEventListener('online',check)
-      document.removeEventListener('visibilitychange',check)
+      window.removeEventListener('online',onResume)
+      document.removeEventListener('visibilitychange',onResume)
     }
   }
   return {open,watchRoute}

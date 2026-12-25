@@ -77,7 +77,7 @@ html {
   background-color: var(--bg-top);
   -webkit-tap-highlight-color: transparent;
   -webkit-text-size-adjust: 100%;
-  scroll-padding-bottom: calc(108px + env(safe-area-inset-bottom));
+  scroll-padding-bottom: calc(122px + env(safe-area-inset-bottom));
   scrollbar-width: none;
 }
 

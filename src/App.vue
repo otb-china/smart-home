@@ -1440,7 +1440,7 @@ function choose(event:Event,id:string,current:string) {
 .shell {
   margin: 0 auto;
   max-width: 940px;
-  padding: calc(12px + env(safe-area-inset-top)) 12px calc(94px + env(safe-area-inset-bottom));
+  padding: calc(12px + env(safe-area-inset-top)) 12px calc(108px + env(safe-area-inset-bottom));
 }
 
 .shell.card-editing {
@@ -2335,7 +2335,7 @@ button.setting-row:hover:not(:disabled) {
 .bottom-dock {
   position: fixed;
   z-index: 5;
-  bottom: calc(14px + env(safe-area-inset-bottom));
+  bottom: calc(28px + env(safe-area-inset-bottom));
   left: 50%;
   transform: translateX(-50%);
   display: flex;

@@ -1,13 +1,13 @@
 <script setup lang="ts">
 import {computed,onBeforeUnmount,type Component} from 'vue'
-import {Check,ChevronsUpDown,ChevronRight,Power} from 'lucide-vue-next'
+import {Check,ChevronsUpDown,ChevronRight,Power,Lightbulb,Fan,Sun} from 'lucide-vue-next'
 import DeviceGlyph from './DeviceGlyph.vue'
 import type {DeviceGlyphKind} from './deviceGlyph'
 import {
   busy, status, statesLoaded, toggle, setPlugPower,
   controlClimate, controlWaterHeater, controlFan, controlHumidifier, controlMedia,
   type Rocker, type ApplianceType, type ClimateItem, type WaterHeaterItem,
-  type FanItem, type HumidifierItem, type MediaItem
+  type FanItem, type HumidifierItem, type MediaItem, type LightItem
 } from './home'
 import type {Size} from './cardLayout'
 
@@ -18,6 +18,8 @@ export interface DeviceCardData {
   brand:string
   isPlug?:boolean
   isLock?:boolean
+  isGateway?:boolean
+  isBathHeater?:boolean
   isVacuum?:boolean
   isWirelessSwitch?:boolean
   isAppliance?:boolean
@@ -39,6 +41,7 @@ export interface DeviceCardData {
     priority?:number
     choices:string[]
     powerBusy:boolean
+    light?:LightItem['light'] | null
     climate?:ClimateItem['climate'] | null
     waterHeater?:WaterHeaterItem['waterHeater'] | null
     fan?:FanItem['fan'] | null
@@ -77,7 +80,7 @@ function start(event:PointerEvent){
     emit('drag',event,!!(event.target as Element).closest('.handle'),el)
     return
   }
-  if((event.target as Element).closest('.card-power-btn')) return
+  if((event.target as Element).closest('.card-power-btn,.bh-quick-keys')) return
   el.setPointerCapture(event.pointerId)
   cancelHold()
   hold=window.setTimeout(()=>{
@@ -136,9 +139,62 @@ interface QuickPower {
   run:()=>void
 }
 
+const bathActions=computed(()=>{
+  if(!props.card.isBathHeater) return []
+  const cli=props.card.items.find(i=>!!i.climate)
+  const mainLight=props.card.items.find(i=>!!i.light) ??
+    props.card.items.find(i=>(i.id.startsWith('light.') || i.id.startsWith('switch.')) && i.toggle && /(^灯$|照明|主灯)/.test(i.name))
+  const list:{key:string,icon:'light'|'vent'|'heat',label:string,on:boolean,disabled:boolean,run:()=>void}[]=[]
+
+  if(mainLight){
+    const on=mainLight.value==='on'
+    list.push({
+      key:'light',
+      icon:'light',
+      label:(on?'关闭':'开启')+props.card.name+'灯光',
+      on,
+      disabled:!mainLight.toggle || mainLight.powerBusy,
+      run:()=>{ void toggle(mainLight.id) }
+    })
+  }
+
+  if(cli?.climate){
+    const c=cli.climate
+    const turnOff=()=>{
+      if(c.hvacModes.includes('off')) void controlClimate(cli.id,'hvac_mode','off')
+      else if(c.canTurnOff) void controlClimate(cli.id,'turn_off')
+    }
+    const ventMode=c.hvacModes.includes('fan_only') ? 'fan_only' : c.hvacModes.includes('dry') ? 'dry' : ''
+    if(ventMode){
+      const on=c.hvacMode===ventMode
+      list.push({
+        key:'vent',
+        icon:'vent',
+        label:(on?'关闭':'开启')+props.card.name+(ventMode==='fan_only'?'换气':'干燥'),
+        on,
+        disabled:cli.value==='unavailable',
+        run:()=>{ if(on) turnOff(); else void controlClimate(cli.id,'hvac_mode',ventMode) }
+      })
+    }
+    const heatMode=c.hvacModes.includes('heat') ? 'heat' : c.hvacModes.includes('auto') ? 'auto' : c.hvacModes.includes('heat_cool') ? 'heat_cool' : ''
+    if(heatMode){
+      const on=c.hvacMode===heatMode
+      list.push({
+        key:'heat',
+        icon:'heat',
+        label:(on?'关闭':'开启')+props.card.name+'暖风',
+        on,
+        disabled:cli.value==='unavailable',
+        run:()=>{ if(on) turnOff(); else void controlClimate(cli.id,'hvac_mode',heatMode) }
+      })
+    }
+  }
+  return list
+})
+
 const cardPower=computed<QuickPower | null>(()=>{
   const c=props.card
-  if(c.isLock || c.rockers.length || c.isWirelessSwitch || c.presence || c.isVacuum) return null
+  if(c.isLock || c.isGateway || c.isBathHeater || c.rockers.length || c.isWirelessSwitch || c.presence || c.isVacuum) return null
   if(c.applianceType==='fridge' || c.applianceType==='cover') return null
 
   if(c.isPlug && c.plug){
@@ -278,6 +334,31 @@ function splitChip(text:string){
         </button>
       </div>
     </template>
+    <template v-else-if="card.isBathHeater">
+      <span class="glyph-box bathheater" :class="{active:card.active}" aria-hidden="true">
+        <DeviceGlyph kind="bathheater" :active="card.active"/>
+      </span>
+      <div class="title-block switch-title">
+        <b>{{card.name}}</b>
+        <small>{{card.room}}<template v-if="shortSummary && shortSummary!==card.brand"> · {{shortSummary}}</template></small>
+      </div>
+      <div v-if="size!=='mini' && bathActions.length" class="keys bh-quick-keys" :class="{locked:editing}" @pointerdown.stop @click.stop @keydown.stop>
+        <button
+          v-for="act in bathActions"
+          :key="act.key"
+          type="button"
+          :class="[act.icon, {on:act.on}]"
+          :aria-pressed="act.on"
+          :aria-label="act.label"
+          :disabled="editing || act.disabled || !!busy || status!=='已连接'"
+          @click.stop="act.run()"
+        >
+          <Lightbulb v-if="act.icon==='light'" :size="size==='square'?16:18" :fill="act.on?'currentColor':'none'" :stroke-width="2"/>
+          <Fan v-else-if="act.icon==='vent'" :size="size==='square'?16:18" :stroke-width="2"/>
+          <Sun v-else :size="size==='square'?16:18" :stroke-width="2"/>
+        </button>
+      </div>
+    </template>
     <template v-else>
     <span class="glyph-box" :class="[card.glyph, {active:isCardOn}]" aria-hidden="true">
       <DeviceGlyph :kind="card.glyph" :active="isCardOn"/>
@@ -313,16 +394,16 @@ function splitChip(text:string){
     >
       <Power :size="size==='mini'?15:18" :stroke-width="2.1"/>
     </button>
-    <template v-else-if="!card.rockers.length && size==='square'">
+    <template v-else-if="!card.rockers.length && !card.isBathHeater && size==='square'">
       <span v-if="squareBadge" class="status-badge" :class="{on:squareBadge.on}">{{squareBadge.text}}</span>
     </template>
-    <span v-else-if="!card.rockers.length && size==='wide' && card.active" class="active-dot" aria-hidden="true"></span>
-    <span v-else-if="!card.rockers.length && size==='wide'" class="wide-chevron" aria-hidden="true">
+    <span v-else-if="!card.rockers.length && !card.isBathHeater && size==='wide' && card.active" class="active-dot" aria-hidden="true"></span>
+    <span v-else-if="!card.rockers.length && !card.isBathHeater && size==='wide'" class="wide-chevron" aria-hidden="true">
       <ChevronRight :size="16" :stroke-width="2"/>
     </span>
 
     <!-- Wide card bottom bar -->
-    <div v-if="!card.rockers.length && size==='wide'" class="wide-foot">
+    <div v-if="!card.rockers.length && !card.isBathHeater && size==='wide'" class="wide-foot">
       <div v-if="card.highlights.length" class="chips">
         <span v-for="(hl, idx) in card.highlights" :key="hl" class="chip" :class="{primary: isCardOn && idx===0}">
           <template v-if="splitChip(hl).label">
@@ -829,6 +910,24 @@ function splitChip(text:string){
   background: #3b82f6;
   color: #ffffff;
   box-shadow: 0 3px 10px rgba(59, 130, 246, 0.24);
+}
+
+.bh-quick-keys button.light.on {
+  background: linear-gradient(135deg, #e59d28, #f0b84b);
+  color: #ffffff;
+  box-shadow: 0 3px 10px rgba(229, 157, 40, 0.26);
+}
+
+.bh-quick-keys button.vent.on {
+  background: linear-gradient(135deg, #178e79, #22ae95);
+  color: #ffffff;
+  box-shadow: 0 3px 10px rgba(23, 142, 121, 0.24);
+}
+
+.bh-quick-keys button.heat.on {
+  background: linear-gradient(135deg, #ea8439, #f4a154);
+  color: #ffffff;
+  box-shadow: 0 3px 10px rgba(234, 132, 57, 0.26);
 }
 
 .keys button.wireless {

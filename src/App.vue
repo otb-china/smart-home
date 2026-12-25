@@ -15,6 +15,12 @@ import Switches, {type WirelessSwitch} from './Switches.vue'
 import WallSwitch from './WallSwitch.vue'
 import VacuumPanel from './VacuumPanel.vue'
 import LockPanel from './LockPanel.vue'
+import PresencePanel from './PresencePanel.vue'
+import GatewayPanel from './GatewayPanel.vue'
+import PlugPanel from './PlugPanel.vue'
+import ThermometerPanel from './ThermometerPanel.vue'
+import WirelessSwitchPanel from './WirelessSwitchPanel.vue'
+import BathHeaterPanel from './BathHeaterPanel.vue'
 import AppliancePanel from './AppliancePanel.vue'
 import VoiceAssistant from './VoiceAssistant.vue'
 import SiriOrb from './SiriOrb.vue'
@@ -247,6 +253,41 @@ const rawCards=computed(()=>cards.value.map(card=>{
       : []
     return {...card,icon:Lock,glyph,highlights}
   }
+  if(card.isBathHeater){
+    if(syncingStates.value) return {...card,icon:Flame,glyph,highlights:['同步中…']}
+    const cli=card.items.find(i=>!!i.climate && !['unknown','unavailable'].includes(i.value))
+    const lamp=card.items.find(i=>!!i.light && !['unknown','unavailable'].includes(i.value))
+    const night=card.items.find(i=>i.toggle && /小夜灯|夜灯/.test(i.name) && i.value==='on')
+    const modeMap:Record<string,string>={heat:'暖风',dry:'干燥',fan_only:'换气',auto:'恒温暖',heat_cool:'恒温暖',cool:'吹风'}
+    const parts:string[]=[]
+    if(online.value){
+      if(cli?.climate && cli.climate.hvacMode!=='off') parts.push(modeMap[cli.climate.hvacMode] ?? cli.display)
+      if(lamp?.value==='on') parts.push('照明开')
+      else if(night) parts.push('夜灯开')
+      if(!parts.length) parts.push('已关闭')
+    }
+    return {...card,icon:Flame,glyph,highlights:parts}
+  }
+  if(card.isThermometer){
+    if(syncingStates.value) return {...card,icon:Thermometer,glyph,highlights:['同步中…']}
+    const validItem=(match:(i:(typeof card.items)[number])=>boolean)=>
+      card.items.find(i=>match(i) && !['unknown','unavailable'].includes(i.value))
+    const t=validItem(i=>i.id.startsWith('sensor.') && (i.deviceClass==='temperature' || ((i.unit==='°C' || i.unit==='℃') && /温度/.test(i.name))))
+    const h=validItem(i=>i.id.startsWith('sensor.') && (i.deviceClass==='humidity' || (i.unit==='%' && /湿度/.test(i.name))))
+    const highlights=online.value
+      ? (t && h ? [`${t.display} · ${h.display}`] : [t?.display, h?.display].filter((v):v is string=>Boolean(v)))
+      : []
+    return {...card,icon:Thermometer,glyph,highlights}
+  }
+  if(card.isGateway){
+    if(syncingStates.value) return {...card,icon:Router,glyph,highlights:['同步中…']}
+    const anyAvail=card.items.some(i=>i.value!=='unavailable')
+    const ind=card.items.find(i=>(i.id.startsWith('switch.') || i.id.startsWith('light.')) && /(指示灯|状态灯|夜灯|灯光|indicator|led)/i.test(i.name+' '+i.id) && !['unknown','unavailable'].includes(i.value))
+    const highlights=online.value
+      ? [anyAvail ? '在线' : '离线', ind ? '指示灯 '+ind.display : ''].filter(Boolean)
+      : []
+    return {...card,icon:Router,glyph,highlights}
+  }
   if(card.brandKey==='ecovacs'){
     if(syncingStates.value) return {...card,icon:Bot,glyph,highlights:['同步状态中…']}
     const vacuum=card.items.find(i=>i.id.startsWith('vacuum.'))
@@ -329,7 +370,9 @@ const rawCards=computed(()=>cards.value.map(card=>{
         hl.push(cv.display)
         if(cv.cover.position!==null) hl.push(cv.cover.position+'%')
       } else if(mp?.media){
-        hl.push(mp.display)
+        const speakerStandby=!!validItem(i=>/(是否为音箱模式|音箱模式$)/.test(i.name) && i.value==='on')
+        const sleepStandby=!!validItem(i=>/睡眠模式/.test(i.name) && i.value==='on')
+        hl.push(speakerStandby ? '音箱待机' : sleepStandby ? '睡眠待机' : mp.display)
         if(mp.media.volume!==null) hl.push('音量 '+mp.media.volume+'%')
       } else if(card.applianceType==='kettle'){
         const temp=validItem(i=>!i.id.startsWith('event.') && /(当前温度|当前水温|实时温度|水温)/.test(i.name))
@@ -556,7 +599,7 @@ const homeEntries=computed<GridEntry[]>(()=>{
   if(showPlugs.value) push({kind:'plugs',id:PLUGS_CARD_ID})
   for(const card of shown.value){
     if(!room.value && hiddenHomeIds.value.has(card.id)) continue
-    if(card.isLamp){
+    if(card.isLamp && !card.isBathHeater){
       const lightItems=card.items.filter((i):i is LightItem=>!!i.light)
       for(const item of lightItems){
         push({kind:'lamp',id:item.id,name:lightItems.length===1?card.name:item.name,item,card})
@@ -568,7 +611,7 @@ const homeEntries=computed<GridEntry[]>(()=>{
   // Include room devices/lamps explicitly pinned to the home dashboard
   if(!room.value && pinnedHomeIds.value.size){
     for(const card of viewCards.value){
-      if(card.isLamp){
+      if(card.isLamp && !card.isBathHeater){
         const lightItems=card.items.filter((i):i is LightItem=>!!i.light)
         for(const item of lightItems){
           if(pinnedHomeIds.value.has(item.id) && !hiddenHomeIds.value.has(item.id)){
@@ -600,7 +643,7 @@ function cardSizeOf(entry:GridEntry):Size{
   if(entry.kind!=='device' && entry.kind!=='lamp') return 'wide'
   if(entry.kind==='lamp') return entry.item.light.dimmable || entry.item.light.temperature ? 'wide' : 'square'
   if(entry.card.isWirelessSwitch) return 'square'
-  return entry.card.rockers.length || entry.card.highlights.length>0 ? 'wide' : 'square'
+  return entry.card.rockers.length || entry.card.isBathHeater || entry.card.highlights.length>0 ? 'wide' : 'square'
 }
 
 const cardEditing=ref(false)
@@ -608,7 +651,6 @@ const cardSelected=ref(new Set<string>())
 const cardSizeSheet=ref(false)
 const resizeTargets=ref<string[]>([])
 const liveDragOrder=ref<string[]|null>(null)
-const wallProperties=ref(false)
 const detailCardId=ref('')
 const detailLampId=ref('')
 const detailCard=computed(()=>viewCards.value.find(c=>c.id===detailCardId.value))
@@ -640,16 +682,13 @@ function commitLampDetail(event:Event,field:'brightness'|'color_temp_kelvin'){
   if(detailLamp.value) void adjustLight(detailLamp.value.id,field,(event.target as HTMLInputElement).valueAsNumber)
 }
 function openDeviceDetail(cardId:string,lampId=''){
-  wallProperties.value=false
   detailCardId.value=cardId
   detailLampId.value=lampId
 }
 function backFromDetail(){
-  if(wallProperties.value) wallProperties.value=false
-  else closeDetail()
+  closeDetail()
 }
 function closeDetail(){
-  wallProperties.value=false
   detailCardId.value=''
   detailLampId.value=''
 }
@@ -1630,10 +1669,16 @@ function choose(event:Event,id:string,current:string) {
     </div>
 
     <!-- Device Detail Drawer -->
-    <WallSwitch v-if="detailCard?.rockers.length && !inLights && !wallProperties" :card="detailCard"
-      @back="closeDetail" @properties="wallProperties=true"/>
+    <WallSwitch v-if="detailCard?.rockers.length && !inLights" :card="detailCard"
+      @back="closeDetail"/>
     <VacuumPanel v-else-if="detailCard?.isVacuum && !inLights" :card="detailCard" @close="closeDetail"/>
     <LockPanel v-else-if="detailCard?.isLock && !inLights" :card="detailCard" @close="closeDetail"/>
+    <PresencePanel v-else-if="detailCard?.presence && !inLights" :card="detailCard" @close="closeDetail"/>
+    <GatewayPanel v-else-if="detailCard?.isGateway && !inLights" :card="detailCard" @close="closeDetail"/>
+    <PlugPanel v-else-if="detailCard?.isPlug && !inLights" :card="detailCard" @close="closeDetail"/>
+    <ThermometerPanel v-else-if="detailCard?.isThermometer && !inLights" :card="detailCard" @close="closeDetail"/>
+    <WirelessSwitchPanel v-else-if="detailCard?.isWirelessSwitch && !inLights" :card="detailCard" @close="closeDetail"/>
+    <BathHeaterPanel v-else-if="detailCard?.isBathHeater && !inLights && !detailLamp" :card="detailCard" @close="closeDetail"/>
     <AppliancePanel v-else-if="detailCard?.isAppliance && !inLights" :card="detailCard" @close="closeDetail"/>
     <div v-else-if="detailCard && !inLights" class="sheet-mask device-sheet-mask" @click.self="backFromDetail">
       <div v-sheet-dismiss="backFromDetail" class="sheet-box detail-sheet" role="dialog" aria-modal="true" :aria-label="detailCard.name">

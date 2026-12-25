@@ -4,10 +4,10 @@ export {extras,savedVacuumMaps,saveVacuumMap,type VacuumRoomMeta} from './prefer
 import {home, hubAddress, selectHub} from './hub'
 import {createLightCommands} from './lightCommands'
 import { computed, ref, shallowRef } from 'vue'
-import { Auth, ERR_INVALID_AUTH, genClientId, getAuth, createConnection, subscribeEntities, callService, type AuthData, type Connection, type HassEntities } from 'home-assistant-js-websocket'
+import { Auth, ERR_INVALID_AUTH, genClientId, getAuth, createConnection, subscribeEntities, callService, type AuthData, type Connection, type HassEntities, type HassEntity } from 'home-assistant-js-websocket'
 
 interface Device { entry_type?:string; manufacturer?:string; id:string; name:string; name_by_user?:string; area_id?:string; model?:string }
-interface Entity { original_name?:string; entity_id:string; platform:string; device_id:string; area_id?:string; disabled_by?:string }
+interface Entity { name?:string; original_name?:string; entity_id:string; platform:string; device_id:string; area_id?:string; disabled_by?:string }
 interface Area { area_id:string; name:string }
 const brands:Record<string,string> = { xiaomi_home:'米家', haier:'海尔智家', ecovacs:'科沃斯' }
 const services = new Set(['sun','backup','google_translate','met','hassio','radio_browser','shopping_list'])
@@ -278,6 +278,7 @@ function applianceRange(domain: string, attrs: Record<string, unknown>) {
 function climateSettings(stateVal: string, attrs: Record<string, unknown>) {
   const features = typeof attrs.supported_features === 'number' ? attrs.supported_features : 0
   const hvacModes = Array.isArray(attrs.hvac_modes) ? attrs.hvac_modes.filter((v): v is string => typeof v === 'string') : []
+  const presetModes = Array.isArray(attrs.preset_modes) ? attrs.preset_modes.filter((v): v is string => typeof v === 'string') : []
   const fanModes = Array.isArray(attrs.fan_modes) ? attrs.fan_modes.filter((v): v is string => typeof v === 'string') : []
   const swingModes = Array.isArray(attrs.swing_modes) ? attrs.swing_modes.filter((v): v is string => typeof v === 'string') : []
   const currentTemp = typeof attrs.current_temperature === 'number' ? attrs.current_temperature : null
@@ -288,6 +289,8 @@ function climateSettings(stateVal: string, attrs: Record<string, unknown>) {
   return {
     hvacMode: stateVal,
     hvacModes,
+    presetMode: typeof attrs.preset_mode === 'string' ? attrs.preset_mode : null,
+    presetModes: ((features & 16) || presetModes.length) ? presetModes : [],
     currentTemp,
     targetTemp,
     minTemp,
@@ -464,7 +467,13 @@ export const cards = computed(() => devices.value.flatMap(device => {
     /人在传感器/.test(deviceLabel) ||
     entries.some(e=>e.entity_id.startsWith('binary_sensor.') && (e.original_name || '').endsWith('有人无人状态'))
   )
-  const applianceType = !isPlug && !wall && !isLockCandidate && !isPresenceCandidate && first.platform!=='ecovacs' && kind!=='light'
+  const isGateway=first.platform==='xiaomi_home' && !isPlug && !wall && !isLockCandidate && !isPresenceCandidate && (
+    kind==='gateway' || /网关|中枢/.test(deviceLabel)
+  )
+  const isBathHeater=!isPlug && !wall && !isLockCandidate && !isPresenceCandidate && !isGateway && first.platform!=='ecovacs' && (
+    kind==='bhf_light' || kind==='bathheater' || /浴霸/.test(deviceLabel)
+  )
+  const applianceType = !isPlug && !wall && !isLockCandidate && !isPresenceCandidate && !isGateway && first.platform!=='ecovacs' && kind!=='light'
     ? detectApplianceType(first.platform, kind, deviceLabel, entries)
     : null
   const controls: Record<string,string[]> = {
@@ -488,6 +497,11 @@ export const cards = computed(() => devices.value.flatMap(device => {
     const ecovacs = e.platform==='ecovacs'
     const ecovacsSwitch = ecovacs && domain==='switch' && /(Auto-empty|自动清空|自动集尘)$/i.test(displayName)
     const ecovacsButton = ecovacs && domain==='button' && /(清空垃圾桶|集尘)$/.test(displayName)
+    const gatewayIndicator = isGateway && !UNSAFE_CONTROL.test(displayName) && !UNSAFE_CONTROL.test(field) &&
+      (domain==='switch' || domain==='light') &&
+      /(指示灯|状态灯|夜灯|灯光|indicator|led)/i.test(displayName || field || e.entity_id)
+    const gatewayIndicatorSelect = isGateway && !UNSAFE_CONTROL.test(displayName) && !UNSAFE_CONTROL.test(field) &&
+      domain==='select' && /(指示灯|状态灯|夜灯|灯光|indicator|led)/i.test(displayName || field || e.entity_id)
     const appRange = safeApplianceEntity && state && value!=='unavailable' ? applianceRange(domain, state.attributes) : null
     const ecoRange = ecovacs && state && value!=='unavailable' ? ecovacsRange(domain,displayName,state.attributes) : null
     const numRange = ecoRange
@@ -500,6 +514,10 @@ export const cards = computed(() => devices.value.flatMap(device => {
           ? hoodChoices(domain,field,state.attributes)
           : ecovacs
             ? ecovacsChoices(domain,displayName,state.attributes)
+            : gatewayIndicatorSelect
+              ? (Array.isArray(state.attributes.options)
+                  ? state.attributes.options.filter((v):v is string=>typeof v==='string')
+                  : [])
             : safeApplianceEntity
               ? (domain==='select' && Array.isArray(state.attributes.options)
                   ? state.attributes.options.filter((v):v is string=>typeof v==='string')
@@ -572,7 +590,7 @@ export const cards = computed(() => devices.value.flatMap(device => {
         : domain === 'lock' && ['locked','unlocked','locking','unlocking','jammed'].includes(value)
           ? ({locked:'已上锁',unlocked:'未上锁',locking:'上锁中',unlocking:'开锁中',jammed:'锁体卡阻'}[value] ?? value)
           : label[value] ?? formatNumberDisplay(value, unit),
-      toggle: (wall ? !!wired : hoodSwitch || applianceSwitch || applianceLight || ecovacsSwitch || (e.platform==='xiaomi_home' && !!allowed?.includes(domain))) && ['on','off'].includes(value)
+      toggle: (wall ? !!wired : hoodSwitch || applianceSwitch || applianceLight || ecovacsSwitch || gatewayIndicator || (e.platform==='xiaomi_home' && !!allowed?.includes(domain))) && ['on','off'].includes(value)
     }
   })
   items.sort((a,b)=>b.priority-a.priority || Number(b.toggle)-Number(a.toggle))
@@ -602,6 +620,12 @@ export const cards = computed(() => devices.value.flatMap(device => {
     [device.name,device.name_by_user].some(name=>name?.includes('无线开关'))
   )
   const isAppliance = !!applianceType && !isPlug && !isLamp && !isPresence && !rockers.length && !isLock && !isWirelessSwitch && !vacuumItem
+  const isThermometer = !isPlug && !isLamp && !isPresence && !rockers.length && !isLock && !isWirelessSwitch && !vacuumItem && !isGateway && !isAppliance && (
+    kind==='sensor_ht' ||
+    /温湿度|温度计|湿度计/.test(deviceLabel) ||
+    (items.some(i=>i.id.startsWith('sensor.') && (i.deviceClass==='temperature' || /温度/.test(i.name))) &&
+      items.some(i=>i.id.startsWith('sensor.') && (i.deviceClass==='humidity' || /湿度/.test(i.name))))
+  )
   const hasPrimaryApplianceDomain = items.some(i => !!(i.climate || i.waterHeater || i.fan || i.humidifier || i.cover || i.media))
   const applianceActive = isAppliance && status.value==='已连接' && (
     hasPrimaryApplianceDomain
@@ -618,7 +642,12 @@ export const cards = computed(() => devices.value.flatMap(device => {
           items.some(i => !i.id.startsWith('event.') && /(运行状态|工作状态|烹饪状态|加热状态|洗涤状态|烘干状态)/.test(i.name) && /(运行|洗涤|漂洗|脱水|烘干|干燥|加热|烧水|沸腾|保温|烹饪|煮饭|工作|预约)/.test(i.display))
         )
   )
-  return [{isPlug,plug,presence,isWirelessSwitch,isVacuum:!!vacuumItem,isLock,isAppliance,applianceType,model:device.model || '',disabledEntities,id:device.id, name:deviceLabel,
+  const bathHeaterActive = isBathHeater && status.value==='已连接' && (
+    items.some(i => i.climate && !['off','unavailable','unknown'].includes(i.value)) ||
+    items.some(i => i.light && i.value==='on') ||
+    items.some(i => i.toggle && /小夜灯|夜灯/.test(i.name) && i.value==='on')
+  )
+  return [{isPlug,plug,presence,isWirelessSwitch,isVacuum:!!vacuumItem,isLock,isGateway,isThermometer,isBathHeater,isAppliance,applianceType,model:device.model || '',disabledEntities,id:device.id, name:deviceLabel,
     rockers,
     isLamp,
     areaId:device.area_id || first.area_id,
@@ -626,9 +655,13 @@ export const cards = computed(() => devices.value.flatMap(device => {
     brandKey:first.platform, brand:platformNames.value.get(first.platform) || first.platform, items,
     active:vacuumItem
       ? status.value==='已连接' && ['cleaning','returning'].includes(vacuumItem.value)
-      : isAppliance
-        ? applianceActive
-        : isPlug ? status.value==='已连接' && plug?.value==='on' : items.some(i=>i.toggle && i.value==='on')}]
+      : isBathHeater
+        ? bathHeaterActive
+        : isGateway
+          ? status.value==='已连接' && items.some(i=>!['unknown','unavailable'].includes(i.value))
+          : isAppliance
+            ? applianceActive
+            : isPlug ? status.value==='已连接' && plug?.value==='on' : items.some(i=>i.toggle && i.value==='on')}]
 }))
 export const syncError = ref('')
 export const subscriptionWarning = ref('')
@@ -820,29 +853,178 @@ export const hasSession = ref(false)
 export const storageWarning = ref('')
 let auth: Auth | undefined
 
-function readCachedAccess(): {access_token: string, expires: number, expires_in: number, clientId: string} | null {
-  try {
-    const raw = sessionStorage.getItem(accessCacheKey)
-    if (!raw) return null
-    const parsed = JSON.parse(raw) as {access_token?: unknown, expires?: unknown, expires_in?: unknown, clientId?: unknown}
-    if (
-      typeof parsed?.access_token === 'string' && parsed.access_token &&
-      typeof parsed.expires === 'number' && parsed.expires > Date.now() + 30_000 &&
-      typeof parsed.expires_in === 'number'
-    ) {
-      return {
-        access_token: parsed.access_token,
-        expires: parsed.expires,
-        expires_in: parsed.expires_in,
-        clientId: typeof parsed.clientId === 'string' && parsed.clientId ? parsed.clientId : genClientId()
+function readCachedAccess(persistent = false): {access_token: string, expires: number, expires_in: number, clientId: string} | null {
+  const stores = persistent ? [localStorage, sessionStorage] : [sessionStorage]
+  for (const store of stores) {
+    try {
+      const raw = store.getItem(accessCacheKey)
+      if (!raw) continue
+      const parsed = JSON.parse(raw) as {access_token?: unknown, expires?: unknown, expires_in?: unknown, clientId?: unknown}
+      if (
+        typeof parsed?.access_token === 'string' && parsed.access_token &&
+        typeof parsed.expires === 'number' && parsed.expires > Date.now() + 30_000 &&
+        typeof parsed.expires_in === 'number'
+      ) {
+        return {
+          access_token: parsed.access_token,
+          expires: parsed.expires,
+          expires_in: parsed.expires_in,
+          clientId: typeof parsed.clientId === 'string' && parsed.clientId ? parsed.clientId : genClientId()
+        }
       }
-    }
-  } catch {}
+    } catch {}
+  }
   return null
 }
 
 function clearCachedAccess() {
   try { sessionStorage.removeItem(accessCacheKey) } catch {}
+  try { localStorage.removeItem(accessCacheKey) } catch {}
+}
+
+interface CompressedState {
+  s: string
+  a?: Record<string, unknown>
+  c?: unknown
+  lc?: number
+  lu?: number
+}
+interface CompressedDiff {
+  '+'?: Partial<CompressedState>
+  '-'?: { a?: string[] }
+}
+interface CompressedUpdates {
+  a?: Record<string, CompressedState>
+  c?: Record<string, CompressedDiff>
+  r?: string[]
+}
+
+function decodeCompressedState(entityId: string, raw: CompressedState): HassEntity {
+  const lc = new Date((raw.lc ?? 0) * 1000).toISOString()
+  const lu = raw.lu && raw.lu !== raw.lc ? new Date(raw.lu * 1000).toISOString() : lc
+  return {
+    entity_id: entityId,
+    state: raw.s,
+    attributes: raw.a ?? {},
+    context: typeof raw.c === 'string'
+      ? {id: raw.c, parent_id: null, user_id: null}
+      : (raw.c as HassEntity['context']) ?? {id: '', parent_id: null, user_id: null},
+    last_changed: lc,
+    last_updated: lu
+  }
+}
+
+function applyCompressedDiff(cur: HassEntity, diff: CompressedDiff): HassEntity {
+  const next: HassEntity = {...cur}
+  const add = diff['+']
+  if (add) {
+    if (add.s !== undefined) next.state = add.s
+    if (add.lc) next.last_updated = next.last_changed = new Date(add.lc * 1000).toISOString()
+    else if (add.lu) next.last_updated = new Date(add.lu * 1000).toISOString()
+  }
+  const addA = add?.a
+  const remA = diff['-']?.a
+  if (addA || remA) {
+    const attrs: Record<string, unknown> = {...cur.attributes}
+    if (remA) for (const k of remA) delete attrs[k]
+    if (addA) Object.assign(attrs, addA)
+    next.attributes = attrs
+  }
+  return next
+}
+
+// Pick the ~100-180 core entities needed to paint the entire home dashboard immediately,
+// avoiding waiting for 1,300+ diagnostic/event entities over slow remote tunnels.
+function priorityEntityIds(): string[] {
+  if (!registryLoaded.value || entities.value.length <= 220) return []
+  const ids = new Set<string>(['sun.sun', 'sensor.qiguang_miot_link', ...weatherIds.value])
+  const devMap = new Map(devices.value.map(d => [d.id, d]))
+  for (const e of deviceEntities.value) {
+    const domain = e.entity_id.split('.')[0]!
+    if (domain === 'event' || domain === 'button') continue
+    if (['light', 'vacuum', 'climate', 'water_heater', 'fan', 'humidifier', 'cover', 'media_player', 'lock'].includes(domain)) {
+      ids.add(e.entity_id)
+      continue
+    }
+    const d = devMap.get(e.device_id)
+    const kind = d?.model?.split('.')[1]
+    const dName = d?.name_by_user || d?.name || ''
+    const fname = e.original_name || ''
+    const probe = fname + ' ' + e.entity_id
+    if (e.platform === 'ecovacs') {
+      ids.add(e.entity_id)
+      continue
+    }
+    if (kind === 'plug') {
+      if (
+        (domain === 'switch' && (!fname || (/开关/.test(fname) && !/(充满|保护|锁|指示灯|童锁)/.test(fname)))) ||
+        (domain === 'sensor' && /(电功率|耗电量|用电量|已工作时间|power|energy)/i.test(probe) && !/(保护|充满|持续|阈值)/.test(fname))
+      ) {
+        ids.add(e.entity_id)
+      }
+      continue
+    }
+    if (kind === 'switch') {
+      if (domain === 'switch' || ((domain === 'select' || domain === 'sensor') && /模式/.test(fname))) {
+        ids.add(e.entity_id)
+      }
+      continue
+    }
+    if (/人在传感器/.test(dName) || /有人无人状态$/.test(fname)) {
+      if (
+        (domain === 'binary_sensor' && (!fname || /有人|无人|存在|occupancy|presence/i.test(probe))) ||
+        (domain === 'sensor' && /(光照|电池|电量|持续时长|距离|illuminance|battery|lux)/i.test(probe))
+      ) {
+        ids.add(e.entity_id)
+      }
+      continue
+    }
+    if (['remote', 'sensor_switch'].includes(kind ?? '') || /无线开关/.test(dName)) {
+      if (/(电池电量|电量低|模式)$/.test(fname)) ids.add(e.entity_id)
+      continue
+    }
+    if (kind === 'gateway' || /网关|中枢/.test(dName)) {
+      if (domain !== 'event' && domain !== 'button') ids.add(e.entity_id)
+      continue
+    }
+    if (kind === 'bhf_light' || kind === 'bathheater' || /浴霸/.test(dName)) {
+      if (domain !== 'event' && domain !== 'button') ids.add(e.entity_id)
+      continue
+    }
+    if (e.platform === 'haier') {
+      if (/(开关机状态|照明状态|工作模式|运行状态|剩余时间|干燥程序|当前温度|目标温度|冷藏室显示温度|冷冻室显示温度)/.test(fname)) {
+        ids.add(e.entity_id)
+      }
+      continue
+    }
+    if (domain === 'sensor') {
+      if (
+        /(温度|室温|湿度|pm\s*2\.?5|pm\s*10|pm\s*1|空气质量|空气等级|aqi|电池电量|锂电池|干电池|猫眼电量|滤芯.*寿命|滤网.*寿命|剩余寿命|水量|水位|风干.*剩余|风干.*时间|工作状态|运行状态|烹饪状态|剩余时间|门状态|temp|humid|pm25|pm10|battery|filter)/i.test(probe) &&
+        !/(小时|天|重置|复位|目标|设定|室外|芯片|cpu|reset|hour|day|outdoor)/i.test(probe)
+      ) {
+        ids.add(e.entity_id)
+      }
+      continue
+    }
+    if (domain === 'binary_sensor') {
+      if (/(门状态|门开关|门磁|门未关|虚掩|缺水|电量低|更换|不足|到期)/.test(fname)) ids.add(e.entity_id)
+      continue
+    }
+    if (domain === 'switch' && kind !== 'lock') {
+      if (/(开关机|电源|总开关|开机|开关状态|^开关$|uv|紫外|杀菌|除菌|灯光|氛围灯|音箱模式|睡眠模式)/i.test(fname)) {
+        ids.add(e.entity_id)
+      }
+    }
+  }
+  let autoCount = 0
+  for (const e of entities.value) {
+    if (ids.size >= 340 || autoCount >= 40) break
+    if (!e.disabled_by && e.entity_id.startsWith('automation.')) {
+      ids.add(e.entity_id)
+      autoCount++
+    }
+  }
+  return ids.size > 0 && ids.size <= 360 ? [...ids] : []
 }
 
 function compactDevice(d: Device): Device {
@@ -857,6 +1039,7 @@ function compactDevice(d: Device): Device {
 
 function compactEntity(e: Entity): Entity {
   const out: Entity = {entity_id: e.entity_id, platform: e.platform, device_id: e.device_id}
+  if (e.name) out.name = e.name
   if (e.original_name) out.original_name = e.original_name
   if (e.area_id) out.area_id = e.area_id
   if (e.disabled_by) out.disabled_by = e.disabled_by
@@ -935,7 +1118,8 @@ function saveTokens(data: AuthData | null) {
   write(key, data.refresh_token, remember.value)
   if (data.access_token && data.expires > Date.now()) {
     try {
-      sessionStorage.setItem(accessCacheKey, JSON.stringify({
+      const store = remember.value ? localStorage : sessionStorage
+      store.setItem(accessCacheKey, JSON.stringify({
         access_token: data.access_token,
         expires: data.expires,
         expires_in: data.expires_in,
@@ -1027,10 +1211,11 @@ export async function login(input = home) {
     }
     if (current !== auth) return
     const route=createRoute()
+    const connOpts = {auth: current, createSocket: route.open, setupRetry: 2, connectTimeout: 20000}
     let c: Connection
     try {
       // Let createSocket overlap token refresh with WebSocket opening when expired; skip refresh entirely if cached access_token is still valid.
-      c = await createConnection({auth: current, createSocket: route.open})
+      c = await createConnection(connOpts)
     } catch (err) {
       if (err === ERR_INVALID_AUTH && usedCachedAccess && current === auth) {
         // Cached short-lived access_token may have been invalidated (e.g. HA restart); refresh once before giving up.
@@ -1038,7 +1223,7 @@ export async function login(input = home) {
         current.data.expires = 0
         await current.refreshAccessToken()
         if (current !== auth) return
-        c = await createConnection({auth: current, createSocket: route.open})
+        c = await createConnection(connOpts)
       } else {
         throw err
       }
@@ -1047,9 +1232,42 @@ export async function login(input = home) {
     connection = c
     resetStatesArrival()
     syncRetryCount = 0
-    stopRoute=route.watchRoute(c,()=>!busy.value && !lightCommands.pending.size && !activeSync)
+    // Two-stage state hydration: fetch ~100-180 core dashboard entities first so remote tunnels paint fast,
+    // then establish the full 1,300+ entity subscription in the background.
+    let fullReady = false
+    let fullStarted = false
+    let fastUnsub: (() => Promise<void>) | undefined
+    let fastFallbackTimer: number | undefined
+    const fastStates: HassEntities = {}
+    stopRoute=route.watchRoute(c,()=>fullReady && !busy.value && !lightCommands.pending.size && !activeSync)
+
+    const stopFast = () => {
+      window.clearTimeout(fastFallbackTimer)
+      fastFallbackTimer = undefined
+      const u = fastUnsub
+      fastUnsub = undefined
+      if (u) void u().catch(() => {})
+    }
+
+    const startFull = () => {
+      window.clearTimeout(fastFallbackTimer)
+      fastFallbackTimer = undefined
+      if (fullStarted || connection !== c) return
+      fullStarted = true
+      subscribeEntities(c, data => {
+        if (connection !== c) return
+        fullReady = true
+        stopFast()
+        states.value = data
+        lightCommands.reconcile(data)
+        markStatesArrived()
+      })
+    }
+
     c.addEventListener('disconnected',()=>{
       if (connection !== c) return
+      stopFast()
+      fullReady = false
       cancelSync()
       resetStatesArrival()
       status.value='重连中'
@@ -1059,6 +1277,7 @@ export async function login(input = home) {
     c.addEventListener('ready',()=>{
       if (connection !== c) return
       status.value='已连接'
+      if (!fullStarted) startFull()
       void (async () => {
         // Let HA's auto-resubscribed entity states arrive first on narrow remote tunnels.
         await waitForInitialStates(c, 5000)
@@ -1071,17 +1290,58 @@ export async function login(input = home) {
     })
     c.addEventListener('reconnect-error',()=>{if (connection === c) expired()})
     status.value='已连接'
-    // Prioritize initial entity states on narrow remote tunnels so device statuses appear ASAP.
-    subscribeEntities(c, data=>{
-      if (connection !== c) return
-      states.value=data
-      lightCommands.reconcile(data)
-      markStatesArrived()
-    })
+
+    const fastIds = priorityEntityIds()
+    if (fastIds.length) {
+      fastFallbackTimer = window.setTimeout(() => {
+        fastFallbackTimer = undefined
+        if (connection === c && !fullStarted) startFull()
+      }, 3000)
+      void c.subscribeMessage<CompressedUpdates>(
+        updates => {
+          if (connection !== c || fullReady) {
+            stopFast()
+            return
+          }
+          if (updates.a) {
+            for (const [eid, raw] of Object.entries(updates.a)) {
+              fastStates[eid] = decodeCompressedState(eid, raw)
+            }
+          }
+          if (updates.r) {
+            for (const eid of updates.r) delete fastStates[eid]
+          }
+          if (updates.c) {
+            for (const [eid, diff] of Object.entries(updates.c)) {
+              const cur = fastStates[eid]
+              if (cur) fastStates[eid] = applyCompressedDiff(cur, diff)
+            }
+          }
+          states.value = {...fastStates}
+          lightCommands.reconcile(states.value)
+          markStatesArrived()
+        },
+        {type: 'subscribe_entities', entity_ids: fastIds},
+        {resubscribe: false}
+      ).then(unsub => {
+        if (connection !== c || fullReady || !c.connected) {
+          void unsub().catch(() => {})
+          return
+        }
+        fastUnsub = unsub
+      }).catch(() => {
+        if (connection === c && !fullStarted) startFull()
+      })
+    } else {
+      startFull()
+    }
+
     await waitForInitialStates(c, 5000)
     if (connection !== c) return
+    // Queue lightweight registry events & user preferences ahead of the heavy full-state snapshot.
     watchRegistries(c)
     void connectPreferences(c).catch(() => {})
+    if (!fullStarted) startFull()
     const needRegistry = !registryLoaded.value || !!syncError.value || Date.now() - lastSynced.value >= REGISTRY_STALE_MS
     if (needRegistry) {
       await sync()
@@ -1206,6 +1466,206 @@ async function refreshAllVacuumSegments(c: Connection) {
   }
 }
 
+export interface PresenceLogEntry {
+  id: string
+  time: number
+  title: string
+  active: boolean
+}
+
+export async function fetchPresenceLogs(
+  deviceName: string,
+  entityIds: string[],
+  nameMap: Record<string, string>,
+  presenceId?: string,
+  hours = 24
+): Promise<PresenceLogEntry[]> {
+  const c = connection
+  if (!c || status.value !== '已连接' || !entityIds.length) return []
+  const now = new Date()
+  const start = new Date(now.getTime() - hours * 3600 * 1000)
+  const startMs = start.getTime()
+
+  const historyRes = await withTimeout(
+    c.sendMessagePromise<Record<string, unknown[]>>({
+      type: 'history/history_during_period',
+      start_time: start.toISOString(),
+      end_time: now.toISOString(),
+      entity_ids: entityIds,
+      minimal_response: false,
+      no_attributes: false,
+      significant_changes_only: false,
+      include_start_time_state: false
+    }),
+    12000,
+    'presence_history_timeout'
+  ).catch(() => null)
+
+  if (!historyRes || typeof historyRes !== 'object') return []
+
+  const cleanLabel = (raw: string) =>
+    raw.replace(deviceName, '')
+      .replace(/^.*?人在传感器\s*/, '')
+      .replace(/^\*+\s*/, '')
+      .replace(/^(存在传感器|人体传感器|传感器)\s*/, '')
+      .trim()
+
+  const milestones = new Set([5, 10, 30, 60])
+  const entries: PresenceLogEntry[] = []
+
+  for (const [eid, rows] of Object.entries(historyRes)) {
+    if (!Array.isArray(rows)) continue
+    const base = cleanLabel(nameMap[eid] || eid)
+    let prevState = ''
+    for (let i = 0; i < rows.length; i++) {
+      const row = rows[i] as Record<string, unknown>
+      const rawState = String(row.s ?? row.state ?? '').trim()
+      if (!rawState || rawState === 'unknown' || rawState === 'unavailable') continue
+      const attrs = (row.a ?? row.attributes) as Record<string, unknown> | undefined
+      const stateTime = eid.startsWith('event.') ? Date.parse(rawState) : NaN
+      const lu = typeof row.lc === 'number' ? row.lc * 1000
+        : typeof row.lu === 'number' ? row.lu * 1000
+          : typeof row.last_changed === 'string' ? Date.parse(row.last_changed)
+            : typeof row.last_updated === 'string' ? Date.parse(row.last_updated) : NaN
+      const ts = Number.isFinite(stateTime) ? stateTime : lu
+      if (!Number.isFinite(ts) || ts < startMs) continue
+
+      if (eid === presenceId || eid.startsWith('binary_sensor.')) {
+        if (rawState === prevState) continue
+        prevState = rawState
+        if (rawState !== 'on' && rawState !== 'off') continue
+        entries.push({
+          id: `${eid}:${Math.round(ts / 1000)}:${i}`,
+          time: ts,
+          title: rawState === 'on' ? '检测到有人' : '变为无人',
+          active: rawState === 'on'
+        })
+      } else if (eid.startsWith('event.')) {
+        if (rawState === prevState) continue
+        prevState = rawState
+        const et = typeof attrs?.event_type === 'string' ? attrs.event_type.trim() : ''
+        const title = et && !/^(triggered|unknown|unavailable)$/i.test(et)
+          ? (base && !et.includes(base) && !/有人|无人|移动|静止|进入|离开/.test(et) ? `${base} · ${et}` : et)
+          : (base || '触发感应')
+        const active = /有人|移动|进入|接近/.test(title) && !/无人/.test(title)
+        entries.push({
+          id: `${eid}:${Math.round(ts / 1000)}:${i}`,
+          time: ts,
+          title,
+          active
+        })
+      } else if (eid.startsWith('sensor.') && /(无人持续时长|有人持续时长)/.test(base)) {
+        const num = Number.parseFloat(rawState)
+        if (!Number.isFinite(num) || !milestones.has(Math.round(num))) continue
+        const key = String(Math.round(num))
+        if (key === prevState) continue
+        prevState = key
+        const isUnoccupied = /无人/.test(base)
+        entries.push({
+          id: `${eid}:${Math.round(ts / 1000)}:${i}`,
+          time: ts,
+          title: `${Math.round(num)}分钟持续${isUnoccupied ? '无人' : '有人'}`,
+          active: !isUnoccupied
+        })
+      }
+    }
+  }
+
+  entries.sort((a, b) => b.time - a.time)
+  const deduped: PresenceLogEntry[] = []
+  for (const item of entries) {
+    const dup = deduped.find(e => e.title === item.title && Math.abs(e.time - item.time) <= 4000)
+    if (!dup) deduped.push(item)
+  }
+  return deduped.slice(0, 40)
+}
+
+export interface RelatedAutomation {
+  id: string
+  name: string
+  enabled: boolean
+  lastTriggered: number | null
+}
+
+export interface RelatedAutomationsResult {
+  byEntity: Record<string, string[]>
+  byDevice: string[]
+  ok: boolean
+}
+
+export function resolveAutomation(id: string): RelatedAutomation {
+  const st = states.value[id]
+  const reg = entities.value.find(e => e.entity_id === id)
+  const name = (typeof st?.attributes.friendly_name === 'string' && st.attributes.friendly_name.trim())
+    || reg?.name?.trim()
+    || reg?.original_name?.trim()
+    || id.replace(/^automation\./, '').replace(/_/g, ' ')
+  const lt = typeof st?.attributes.last_triggered === 'string' ? Date.parse(st.attributes.last_triggered) : NaN
+  return {
+    id,
+    name,
+    enabled: st ? st.state !== 'off' && st.state !== 'unavailable' : !reg?.disabled_by,
+    lastTriggered: Number.isFinite(lt) ? lt : null
+  }
+}
+
+export async function fetchRelatedAutomations(
+  deviceId: string,
+  entityIds: string[]
+): Promise<RelatedAutomationsResult> {
+  const c = connection
+  if (!c || status.value !== '已连接') {
+    return {byEntity: {}, byDevice: [], ok: false}
+  }
+  type RelatedRes = {automation?: unknown}
+  const extractIds = (res: RelatedRes | null): string[] => {
+    if (!res || !Array.isArray(res.automation)) return []
+    const seen = new Set<string>()
+    const out: string[] = []
+    for (const v of res.automation) {
+      if (typeof v === 'string' && v.startsWith('automation.') && !seen.has(v)) {
+        seen.add(v)
+        out.push(v)
+      }
+    }
+    return out
+  }
+
+  const uniqueEntityIds = [...new Set(entityIds.filter(Boolean))]
+  if (!deviceId && !uniqueEntityIds.length) {
+    return {byEntity: {}, byDevice: [], ok: true}
+  }
+
+  let anyOk = false
+  const query = (item_type: 'entity' | 'device', item_id: string) =>
+    withTimeout(
+      c.sendMessagePromise<RelatedRes>({type: 'search/related', item_type, item_id}),
+      8000,
+      'related_timeout'
+    ).then(res => {
+      anyOk = true
+      return res
+    }).catch(() => null)
+
+  const [deviceRes, ...entityResList] = await Promise.all([
+    deviceId ? query('device', deviceId) : Promise.resolve(null),
+    ...uniqueEntityIds.map(eid => query('entity', eid))
+  ])
+
+  const byEntity: Record<string, string[]> = {}
+  const matched = new Set<string>()
+  uniqueEntityIds.forEach((eid, idx) => {
+    const ids = extractIds(entityResList[idx] ?? null)
+    if (ids.length) {
+      byEntity[eid] = ids
+      for (const id of ids) matched.add(id)
+    }
+  })
+
+  const byDevice = extractIds(deviceRes).filter(id => !matched.has(id))
+  return {byEntity, byDevice, ok: anyOk}
+}
+
 export async function signPath(path:string, expires=300):Promise<string | null> {
   const c=connection
   if(!c || status.value!=='已连接' || !path.startsWith('/')) return null
@@ -1322,7 +1782,7 @@ export async function setNumberValue(id: string, value: number): Promise<boolean
 
 export async function controlClimate(
   id: string,
-  action: 'hvac_mode' | 'temperature' | 'fan_mode' | 'swing_mode' | 'turn_on' | 'turn_off',
+  action: 'hvac_mode' | 'preset_mode' | 'temperature' | 'fan_mode' | 'swing_mode' | 'turn_on' | 'turn_off',
   value?: string | number
 ): Promise<boolean> {
   const item = cards.value.flatMap(c => c.items).find((i): i is ClimateItem => i.id === id && !!i.climate)
@@ -1332,6 +1792,9 @@ export async function controlClimate(
   if (action === 'turn_off') return c.canTurnOff ? invokeControl(id + ':off', 'climate', 'turn_off', {}, id) : false
   if (action === 'hvac_mode' && typeof value === 'string' && c.hvacModes.includes(value) && c.hvacMode !== value) {
     return invokeControl(id + ':mode', 'climate', 'set_hvac_mode', {hvac_mode: value}, id)
+  }
+  if (action === 'preset_mode' && typeof value === 'string' && c.presetModes.includes(value) && c.presetMode !== value) {
+    return invokeControl(id + ':preset', 'climate', 'set_preset_mode', {preset_mode: value}, id)
   }
   if (action === 'temperature' && typeof value === 'number' && c.canTargetTemp && value >= c.minTemp && value <= c.maxTemp && c.targetTemp !== value) {
     return invokeControl(id + ':temp', 'climate', 'set_temperature', {temperature: value}, id)
@@ -1501,7 +1964,7 @@ if (new URLSearchParams(location.search).has('auth_callback')) {
     hasSession.value = true
     preloadCachedPreferences()
     hydrateRegistryCache()
-    const cached = readCachedAccess()
+    const cached = readCachedAccess(remember.value)
     auth = new Auth({
       hassUrl,
       clientId: cached?.clientId ?? genClientId(),

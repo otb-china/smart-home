@@ -516,6 +516,85 @@ function purModeIcon(m: string): 'hand' | 'auto' | 'moon' | 'wind' {
   return 'wind'
 }
 
+// Focused minimalist view for TVs / speakers (status, volume, power, play/pause, mute/volume only)
+const isMedia = computed(() =>
+  !isHumidifier.value && !isPurifier.value && (
+    props.card.applianceType === 'media' || !!mediaItem.value
+  )
+)
+
+const mediaView = computed(() => {
+  if (!isMedia.value) return null
+  const mp = mediaItem.value
+  const swPower = !mp
+    ? props.card.items.find(i => i.id.startsWith('switch.') && i.toggle && (i.priority ?? 0) >= 5)
+    : undefined
+  const m = mp?.media
+  const state = m?.state ?? (swPower ? (swPower.value === 'on' ? 'on' : 'off') : 'unknown')
+  const on = !['off', 'standby', 'unavailable', 'unknown'].includes(state)
+  const speakerStandby = props.card.items.some(i => isValid(i) && /(是否为音箱模式|音箱模式$)/.test(shortLabel(i.name)) && i.value === 'on')
+  const sleepStandby = props.card.items.some(i => isValid(i) && /睡眠模式/.test(shortLabel(i.name)) && i.value === 'on')
+  const standby = speakerStandby || sleepStandby
+  const playing = state === 'playing' && !standby
+  const statusText = speakerStandby
+    ? '音箱待机'
+    : sleepStandby
+      ? '睡眠待机'
+      : mp
+        ? (mp.display || (on ? '已开启' : '已关机'))
+        : (on ? '已开启' : '已关机')
+  const standbyNote = speakerStandby ? '熄屏小爱语音待机中' : sleepStandby ? '设备睡眠中' : ''
+  const title = !standby && m?.title && m.title !== props.card.name ? m.title : ''
+
+  const canPower = !!(
+    (m && (on ? m.canTurnOff : m.canTurnOn)) ||
+    (!m && swPower)
+  )
+  const togglePower = () => {
+    if (mp && m) void controlMedia(mp.id, on ? 'turn_off' : 'turn_on')
+    else if (swPower) void toggle(swPower.id)
+  }
+
+  const fallbackPlayBtn = !(m && (m.canPlay || m.canPause))
+    ? props.card.items.find(i =>
+        i.id.startsWith('button.') && i.pressable &&
+        /播放.?暂停|暂停|播放/.test(shortLabel(i.name))
+      )
+    : undefined
+
+  const canPlayPause = !!(m && (m.canPlay || m.canPause)) || !!fallbackPlayBtn
+  const playPause = () => {
+    if (mp && m && (m.canPlay || m.canPause)) void controlMedia(mp.id, 'media_play_pause')
+    else if (fallbackPlayBtn) void pressButton(fallbackPlayBtn.id)
+  }
+
+  const canPrev = !!(mp && m?.canPrev)
+  const canNext = !!(mp && m?.canNext)
+  const prev = () => { if (mp) void controlMedia(mp.id, 'media_previous_track') }
+  const next = () => { if (mp) void controlMedia(mp.id, 'media_next_track') }
+
+  const canVolume = !!(mp && m?.canVolume && m.volume !== null)
+  const volume = m?.volume ?? null
+  const canMute = !!(mp && m?.canMute)
+  const muted = !!m?.muted
+  const setVolume = (v: number) => {
+    if (!mp) return
+    clearPreview(mp.id)
+    void controlMedia(mp.id, 'volume_set', Math.max(0, Math.min(100, Math.round(v))))
+  }
+  const toggleMute = () => {
+    if (mp && m?.canMute) void controlMedia(mp.id, 'volume_mute', !muted)
+  }
+
+  return {
+    id: mp?.id ?? props.card.id,
+    on, standby, playing, statusText, standbyNote, title,
+    canPower, togglePower,
+    canPlayPause, playPause, canPrev, canNext, prev, next,
+    canVolume, volume, canMute, muted, setVolume, toggleMute
+  }
+})
+
 // Whitelisted switch / button / select / number entities
 const powerSwitch = computed(() => {
   if (hasPrimaryDomain.value) return undefined
@@ -998,6 +1077,133 @@ const filteredItems = computed(() => {
                 :disabled="locked"
                 @click="sel.choose(opt)"
               >{{labelFor(opt)}}</button>
+            </div>
+          </div>
+        </section>
+      </template>
+
+      <!-- Focused Minimalist Media View (TV / Speaker: Status, Power, Play/Pause, Volume Only) -->
+      <template v-else-if="isMedia && mediaView">
+        <section class="media-hero" :class="{on: mediaView.on && !mediaView.standby, playing: mediaView.playing}">
+          <div class="media-status-word">{{online ? mediaView.statusText : '未连接'}}</div>
+          <p v-if="online && (mediaView.standbyNote || mediaView.title)" class="media-title">{{mediaView.standbyNote || mediaView.title}}</p>
+          <div v-if="online && mediaView.volume !== null" class="media-vol-badge">
+            <VolumeX v-if="mediaView.muted" :size="14" :stroke-width="2.1"/>
+            <Volume2 v-else :size="14" :stroke-width="2.1"/>
+            <span>{{mediaView.muted ? '已静音' : `音量 ${liveNum(mediaView.id, mediaView.volume)}%`}}</span>
+          </div>
+        </section>
+
+        <button
+          v-if="mediaView.canPower"
+          type="button"
+          class="pur-power-card"
+          :class="{on: mediaView.on}"
+          :disabled="locked"
+          @click="mediaView.togglePower()"
+        >
+          <span class="pur-power-copy">
+            <b>{{mediaView.on ? '关机' : '开机'}}</b>
+            <small>{{mediaView.statusText}}</small>
+          </span>
+          <span class="pur-power-circle" :class="{on: mediaView.on}">
+            <Power :size="20" :stroke-width="2.2"/>
+          </span>
+        </button>
+
+        <section v-if="mediaView.canPlayPause || mediaView.canPrev || mediaView.canNext" class="hum-card">
+          <div class="media-transport" :class="{single: !mediaView.canPrev && !mediaView.canNext}">
+            <button
+              v-if="mediaView.canPrev"
+              type="button"
+              class="media-side-btn"
+              :disabled="locked"
+              aria-label="上一个"
+              @click="mediaView.prev()"
+            ><SkipBack :size="18"/></button>
+            <button
+              v-if="mediaView.canPlayPause"
+              type="button"
+              class="media-play-btn"
+              :class="{playing: mediaView.playing}"
+              :disabled="locked"
+              @click="mediaView.playPause()"
+            >
+              <Pause v-if="mediaView.playing" :size="18"/>
+              <Play v-else :size="18" fill="currentColor"/>
+              <span>{{mediaView.playing ? '暂停' : '播放'}}</span>
+            </button>
+            <button
+              v-if="mediaView.canNext"
+              type="button"
+              class="media-side-btn"
+              :disabled="locked"
+              aria-label="下一个"
+              @click="mediaView.next()"
+            ><SkipForward :size="18"/></button>
+          </div>
+        </section>
+
+        <section v-if="mediaView.canVolume && mediaView.volume !== null" class="hum-card">
+          <div class="media-vol-head">
+            <div class="hum-target-head media-vol-title">
+              <span>音量</span>
+              <span class="hum-sep">|</span>
+              <b>{{mediaView.muted ? '静音' : liveNum(mediaView.id, mediaView.volume) + '%'}}</b>
+            </div>
+            <div class="media-vol-btns">
+              <button
+                v-if="mediaView.canMute"
+                type="button"
+                class="vol-mini-btn"
+                :class="{active: mediaView.muted}"
+                :disabled="locked"
+                :aria-label="mediaView.muted ? '取消静音' : '静音'"
+                @click="mediaView.toggleMute()"
+              >
+                <VolumeX v-if="mediaView.muted" :size="15"/>
+                <Volume2 v-else :size="15"/>
+              </button>
+              <button
+                type="button"
+                class="vol-mini-btn"
+                :disabled="locked || mediaView.volume <= 0"
+                aria-label="减小音量"
+                @click="mediaView.setVolume(mediaView.volume - 1)"
+              ><Minus :size="15"/></button>
+              <button
+                type="button"
+                class="vol-mini-btn"
+                :disabled="locked || mediaView.volume >= 100"
+                aria-label="增大音量"
+                @click="mediaView.setVolume(mediaView.volume + 1)"
+              ><Plus :size="15"/></button>
+            </div>
+          </div>
+
+          <div class="hum-slider-wrap" data-no-sheet-dismiss>
+            <div class="hum-pill-slider" :class="{disabled: locked, off: !mediaView.on || mediaView.muted}">
+              <div
+                class="hum-pill-track"
+                :style="{'--ratio': String(sliderRatio(liveNum(mediaView.id, mediaView.volume), 0, 100))}"
+              >
+                <div class="hum-pill-fill"></div>
+                <span class="hum-bound left">0</span>
+                <span class="hum-bound right">100</span>
+                <div class="hum-pill-thumb"></div>
+              </div>
+              <input
+                class="pill-native"
+                type="range"
+                min="0"
+                max="100"
+                step="1"
+                :value="liveNum(mediaView.id, mediaView.volume)"
+                :disabled="locked"
+                aria-label="音量"
+                @input="onRangeInput(mediaView.id, $event)"
+                @change="mediaView.setVolume(Number(($event.target as HTMLInputElement).value))"
+              >
             </div>
           </div>
         </section>
@@ -2912,6 +3118,125 @@ const filteredItems = computed(() => {
 .pur-sel-pill.active {
   background: linear-gradient(135deg, #178e79, #22ae95);
   color: #ffffff;
+}
+
+/* Focused Minimalist Media (TV / Speaker) Styles */
+.media-hero {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 24px 16px 20px;
+  border-radius: 20px;
+  background: linear-gradient(180deg, #f3f6f7 0%, #edf2f4 100%);
+  text-align: center;
+}
+
+.media-hero.on {
+  background: linear-gradient(180deg, #effaf7 0%, #f3f8f8 100%);
+}
+
+.media-status-word {
+  font-size: 30px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  line-height: 1.2;
+  color: var(--ink-muted);
+}
+
+.media-hero.on .media-status-word {
+  color: var(--teal-800);
+}
+
+.media-title {
+  margin: 8px 0 0;
+  max-width: 100%;
+  font-size: 13px;
+  color: var(--ink-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.media-vol-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 12px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.85);
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.media-transport {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.media-play-btn {
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  height: 44px;
+  border-radius: 14px;
+  background: linear-gradient(135deg, #178e79, #22ae95);
+  color: #ffffff;
+  font-size: 14.5px;
+  font-weight: 600;
+  box-shadow: 0 3px 10px rgba(23, 142, 121, 0.22);
+}
+
+.media-side-btn {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 14px;
+  background: #ffffff;
+  color: var(--ink-primary);
+  box-shadow: 0 1px 2px rgba(15, 36, 38, 0.06);
+  flex: none;
+}
+
+.media-vol-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.media-vol-title {
+  margin-bottom: 0;
+}
+
+.media-vol-btns {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.vol-mini-btn {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: #ffffff;
+  color: var(--ink-primary);
+  box-shadow: 0 1px 2px rgba(15, 36, 38, 0.08);
+}
+
+.vol-mini-btn.active {
+  background: #eaf5f3;
+  color: var(--teal-700);
 }
 
 @keyframes mask-fade {

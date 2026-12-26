@@ -9,7 +9,7 @@ import {fetchWeatherForecast} from './home'
 import {
   TTS_VOICES, getCloudTtsState, getSavedTtsVoice, getSpeechEngineInfo,
   hasAnyTTS, hasCloudTtsEndpoint, hasNativeSpeech, hasWebSpeech,
-  onCloudTtsState, primeAudioPlayback, setSavedTtsVoice, speakText,
+  onCloudTtsState, primeAudioPlayback, speakText,
   startSpeechSession, stopSpeaking,
   type SpeechSession, type TtsVoiceId
 } from './nativeSpeech'
@@ -51,10 +51,6 @@ const cloudTtsState=ref(getCloudTtsState())
 let offCloudTtsState: (() => void) | undefined
 let lastContext: VoiceContext | undefined
 let msgSeq=0
-
-const visibleVoices=computed(() =>
-  hasCloudTtsEndpoint() ? TTS_VOICES : TTS_VOICES.filter(v => !v.cloud)
-)
 
 const activeVoiceLabel=computed(() =>
   TTS_VOICES.find(v => v.id === selectedVoice.value)?.label ?? '系统语音'
@@ -146,14 +142,6 @@ function toggleTts() {
   try { localStorage.setItem(TTS_KEY, ttsEnabled.value ? 'on' : 'off') } catch { /* ignore */ }
   if (ttsEnabled.value) speakText('已开启语音播报', selectedVoice.value)
   else stopSpeaking()
-}
-
-function selectVoice(id: TtsVoiceId) {
-  primeAudioPlayback()
-  selectedVoice.value = id
-  setSavedTtsVoice(id)
-  const label = TTS_VOICES.find(v => v.id === id)?.label ?? '当前音色'
-  if (ttsEnabled.value) speakText(`你好，我是栖光，已切换为${label}`, id)
 }
 
 function clearMessages() {
@@ -300,6 +288,7 @@ function onVisibilityChange() {
 onMounted(() => {
   nativeReady.value=hasNativeSpeech()
   ttsAvailable.value=hasAnyTTS()
+  selectedVoice.value=getSavedTtsVoice()
   offCloudTtsState=onCloudTtsState(s => { cloudTtsState.value = s })
   document.addEventListener('visibilitychange', onVisibilityChange)
   if (props.online) void fetchWeatherForecast()
@@ -411,20 +400,6 @@ onBeforeUnmount(() => {
         >
           <Trash2 :size="16"/>
         </button>
-      </div>
-
-      <!-- Compact Voice Timbre Selector (only shown when TTS is enabled) -->
-      <div v-if="ttsEnabled && visibleVoices.length > 1" class="voice-strip" role="radiogroup" aria-label="播报音色">
-        <button
-          v-for="v in visibleVoices"
-          :key="v.id"
-          type="button"
-          role="radio"
-          class="voice-chip"
-          :class="{on: selectedVoice === v.id}"
-          :aria-checked="selectedVoice === v.id"
-          @click="selectVoice(v.id)"
-        >{{v.label}}</button>
       </div>
 
       <!-- Conversation Feed -->
@@ -579,39 +554,6 @@ onBeforeUnmount(() => {
 .head-btn.on {
   background: var(--teal-100);
   color: var(--teal-700);
-}
-
-.voice-strip {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 8px 0 4px;
-  overflow-x: auto;
-  scrollbar-width: none;
-  flex: none;
-}
-
-.voice-strip::-webkit-scrollbar {
-  display: none;
-}
-
-.voice-chip {
-  flex: none;
-  height: 26px;
-  padding: 0 10px;
-  border-radius: 999px;
-  background: #f3f6f6;
-  color: var(--ink-secondary);
-  font-size: 12px;
-  font-weight: 500;
-  white-space: nowrap;
-  transition: background-color 140ms ease, color 140ms ease;
-}
-
-.voice-chip.on {
-  background: var(--teal-700);
-  color: #ffffff;
-  font-weight: 600;
 }
 
 .feed {

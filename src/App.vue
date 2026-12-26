@@ -43,7 +43,7 @@ import {useBackLayer} from './backStack'
 import {useCardLayout,PLUGS_CARD_ID,PRESENCE_CARD_ID,SWITCHES_CARD_ID,LIGHTING_CARD_ID,ENV_CARD_ID,WEATHER_CARD_ID,ENERGY_CARD_ID,type Size} from './cardLayout'
 import logo from './assets/qiguang.png?inline'
 import {
-  PlugZap, Radar, Radio, LayoutGrid, AudioLines, LogOut, ChevronRight, Power, ChevronDown,
+  PlugZap, Radar, Radio, LayoutGrid, AudioLines, Volume2, LogOut, ChevronRight, Power, ChevronDown,
   Bot, Layers, LampDesk, Refrigerator,
   WashingMachine, Wind, Flame, Fan, AlertTriangle, Info, ExternalLink,
   RefreshCw, X, Check, CheckSquare,
@@ -51,6 +51,10 @@ import {
   CookingPot, Coffee, AirVent, Blinds, Speaker, Download
 } from 'lucide-vue-next'
 import {securePage,hubAddress} from './hub'
+import {
+  TTS_VOICES, getSavedTtsVoice, setSavedTtsVoice, hasCloudTtsEndpoint,
+  primeAudioPlayback, speakText, stopSpeaking, type TtsVoiceId
+} from './nativeSpeech'
 import {home,cards,outdoorWeather,electricityAccounts,haScenes,haScripts,haAutomations,activateScene,login,platforms,extras,showPlatform,logout,remember,hasSession,storageWarning,status,registryLoaded,statesLoaded,statesVisible,syncOnReturn,syncError,subscriptionWarning,syncing,manualSync,setPlugPower,toggle,adjustLight,lampDisplayName,notice,busy,exportDevDeviceSnapshot,type LightItem} from './home'
 
 const runningSceneId=ref('')
@@ -1200,7 +1204,7 @@ watch(hasSession, active=>{
   if(active) return
   if(cardEditing.value) exitCardEdit()
   closeDetail()
-  managing.value=managingDisplay.value=managingSmart.value=brandsOpen.value=inVoice.value=inPlugs.value=inPresence.value=inSwitches.value=inLights.value=false
+  managing.value=managingDisplay.value=managingSmart.value=brandsOpen.value=voiceOpen.value=inVoice.value=inPlugs.value=inPresence.value=inSwitches.value=inLights.value=false
   tab.value='home'
   room.value=''
   homeScroll=0
@@ -1214,6 +1218,23 @@ const smartSummary=computed(()=>{
   const au=haAutomations.value.length
   if(!sc && !au) return '未配置'
   return [sc ? `${sc} 个场景` : '', au ? `${au} 条自动化` : ''].filter(Boolean).join(' · ')
+})
+const voiceOpen=ref(false)
+const ttsVoice=ref<TtsVoiceId>(getSavedTtsVoice())
+const ttsVoiceOptions=computed(()=> hasCloudTtsEndpoint() ? TTS_VOICES : TTS_VOICES.filter(v=>!v.cloud))
+const ttsVoiceLabel=computed(()=> TTS_VOICES.find(v=>v.id===ttsVoice.value)?.label ?? '系统语音')
+function pickTtsVoice(id:TtsVoiceId){
+  primeAudioPlayback()
+  ttsVoice.value=id
+  setSavedTtsVoice(id)
+  const label=TTS_VOICES.find(v=>v.id===id)?.label ?? '当前音色'
+  speakText(`你好，我是栖光，已切换为${label}`, id)
+}
+watch(tab, next=>{
+  if(next!=='me' && voiceOpen.value){
+    voiceOpen.value=false
+    stopSpeaking()
+  }
 })
 const weatherView=computed(()=>outdoorWeather.value)
 const alerts=computed(()=>[
@@ -1467,6 +1488,34 @@ function choose(event:Event,id:string,current:string) {
             <span class="setting-meta" v-if="groups.length">{{groups.length}} 组</span>
             <ChevronRight :size="16" class="chevron"/>
           </button>
+
+          <template v-if="ttsVoiceOptions.length > 1">
+            <button class="setting-row" :aria-expanded="voiceOpen" @click="voiceOpen=!voiceOpen">
+              <span class="setting-icon"><Volume2 :size="17" :stroke-width="1.9"/></span>
+              <span class="setting-title">播报音色</span>
+              <span class="setting-meta">{{ttsVoiceLabel}}</span>
+              <ChevronDown :size="16" class="chevron" :class="{expanded:voiceOpen}"/>
+            </button>
+
+            <div v-if="voiceOpen" class="voice-panel" role="radiogroup" aria-label="播报音色">
+              <div class="voice-grid">
+                <button
+                  v-for="v in ttsVoiceOptions"
+                  :key="v.id"
+                  type="button"
+                  role="radio"
+                  class="voice-option"
+                  :class="{on:ttsVoice===v.id}"
+                  :aria-checked="ttsVoice===v.id"
+                  @click="pickTtsVoice(v.id)"
+                >
+                  <span>{{v.label}}</span>
+                  <Check v-if="ttsVoice===v.id" :size="14" :stroke-width="2.4"/>
+                </button>
+              </div>
+              <small class="voice-panel-hint">点选即可试听并保存</small>
+            </div>
+          </template>
 
           <div class="setting-row setting-toggle" :class="{disabled:!online || !accountName}">
             <span class="setting-icon"><AudioLines :size="17" :stroke-width="1.9"/></span>
@@ -2569,7 +2618,8 @@ function choose(event:Event,id:string,current:string) {
 }
 
 .setting-row + .setting-row::before,
-.brands-panel + .setting-row::before {
+.brands-panel + .setting-row::before,
+.voice-panel + .setting-row::before {
   content: '';
   position: absolute;
   top: 0;
@@ -2636,10 +2686,48 @@ button.setting-row:active:not(:disabled) {
   transform: rotate(180deg);
 }
 
-.brands-panel {
-  padding: 14px 18px 18px;
+.brands-panel,
+.voice-panel {
+  padding: 14px 16px 16px;
   background: var(--surface-soft);
   border-top: 1px solid var(--border-subtle);
+}
+
+.voice-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.voice-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  height: 40px;
+  padding: 0 13px;
+  border-radius: 12px;
+  background: #ffffff;
+  box-shadow: inset 0 0 0 1px rgba(18, 42, 46, 0.06);
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--ink-primary);
+  transition: background-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
+}
+
+.voice-option.on {
+  background: #eaf4f2;
+  color: var(--teal-700);
+  font-weight: 600;
+  box-shadow: inset 0 0 0 1.5px rgba(25, 94, 90, 0.34);
+}
+
+.voice-panel-hint {
+  display: block;
+  margin-top: 9px;
+  font-size: 11.5px;
+  color: var(--ink-muted);
+  text-align: center;
 }
 
 .ha-link {

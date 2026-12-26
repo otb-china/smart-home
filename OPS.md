@@ -64,7 +64,8 @@
 - 远程地址：`https://ha.otblab.cc`（经 Cloudflare Tunnel，仅转发 `8123`，不暴露 `22`）
 - 已接入核心集成：`Xiaomi Home`（直连小米中枢网关）、`Haier`、`Ecovacs`、`IMPC Energy`（蒙电e家双电表）、`QWeather Pro`（和风天气 Pro，JWT 私钥由 HA 内部托管）
 - HA `/config/` 自定义文件（仓库模板都在 `ha/` 目录）：
-  - `/config/configuration.yaml`：包含 `command_line`（米家链路检测）与 `rest_command: !include rest_command.yaml`
+  - `/config/configuration.yaml`：包含 `automation/script/scene` 引入、`command_line`（米家链路检测）与 `rest_command: !include rest_command.yaml`
+  - `/config/.storage/http`（HA 2026.12 UI 管理，位于「设置 → 系统 → 网络」）：`cors_allowed_origins` 已放行 `https://otb-china.github.io`、`http://127.0.0.1:5186`、`http://localhost:5186`（允许网页直接创建/编辑/删除自动化与场景）
   - `/config/qiguang_miot.py`：米家通道探测脚本（模板 `ha/qiguang_miot.py`）
   - `/config/rest_command.yaml`：手机推送服务 `rest_command.qiguang_push`（模板 `ha/rest_command.yaml`）
   - `/config/secrets.yaml`（权限 `600`）：存放 `qiguang_push_url` 与 `qiguang_push_bearer`

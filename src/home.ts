@@ -3185,6 +3185,14 @@ export async function haRequestConfig<T = unknown>(path: string, init: RequestIn
     }
     const text = await res.text()
     return (text ? JSON.parse(text) : null) as T
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      throw new Error('请求 HA 超时，请检查中枢连接后重试')
+    }
+    if (err instanceof TypeError) {
+      throw new Error('浏览器拦截了跨域写入请求，请在 HA「设置 → 系统 → 网络」中配置 CORS 允许来源后重试')
+    }
+    throw err
   } finally {
     window.clearTimeout(timer)
   }

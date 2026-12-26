@@ -5,7 +5,7 @@ import SiriOrb from './SiriOrb.vue'
 import {runVoiceCommand,type VoiceCard,type VoiceContext,type VoiceReply,type VoiceSuggestion} from './voice'
 import type {PendingSmartDraft} from './smartDraft'
 import {fetchWeatherForecast} from './home'
-import {hasAnyTTS,hasNativeSpeech,hasNativeTTS,hasWebSpeech,speakText,startSpeechSession,stopSpeaking,type SpeechSession} from './nativeSpeech'
+import {getSpeechEngineInfo,hasAnyTTS,hasNativeSpeech,hasNativeTTS,hasWebSpeech,speakText,startSpeechSession,stopSpeaking,type SpeechSession} from './nativeSpeech'
 import {vSheetDismiss} from './sheetDismiss'
 
 const TTS_KEY = 'smart-home:voice-tts:v1'
@@ -205,7 +205,7 @@ function startListening(): boolean {
         } else if (code==='not-supported') {
           speechHint.value='当前设备暂不支持本地语音识别，可直接轻点上方快捷指令。'
         } else if (code==='network') {
-          speechHint.value='当前浏览器语音服务连接失败，建议在随手开、Safari 或 Edge 中使用。'
+          speechHint.value=message || getSpeechEngineInfo().networkHint
         } else {
           speechHint.value=message || '语音识别暂不可用，可直接轻点上方快捷指令。'
         }

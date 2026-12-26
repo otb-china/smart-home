@@ -64,7 +64,8 @@ export function isSmartCreationRequest(raw: string): boolean {
 }
 
 function shortRoom(name: string): string {
-  return name.replace(/^\S+\s+/, '').trim() || name
+  const noBrand = name.replace(/\s*·\s*[^·]+$/, '').trim()
+  return noBrand.replace(/^\S+\s+/, '').trim() || noBrand || name
 }
 
 function normalizeForMatch(s: string): string {
@@ -605,14 +606,19 @@ export function parseLocalRuleDraft(
   }
 
   const clauses = text.split(/[，,。；;]|(?:并且|并把|并|然后|同时|顺便|再)/).map(s => s.trim()).filter(Boolean)
+  const triggerRoom = triggers.find((t): t is Extract<AiRuleTrigger, {type: 'presence'}> => t.type === 'presence')?.room
   for (const clause of clauses) {
     if (wantsNotify && /(提醒|通知|发消息|发提醒|推送|告诉我)/.test(clause) && !/(打开|开启|关闭|关掉|全关|全开|调到|调成)/.test(clause)) {
       continue
     }
-    const actPart = clause.replace(/^.*?(?:就|自动|场景|模式|规则)/, '').trim() || clause
-    const state: 'on' | 'off' | null = /(关闭|关掉|全关|熄灭|关一下|关(?=[\u4e00-\u9fff]))/.test(actPart)
+    const afterCond = clause
+      .replace(/^.*?(?:就|自动|场景|模式|规则)/, '')
+      .replace(/^.*?(?:有人|无人)(?:(?:超过|持续)\s*[零一二两三四五六七八九十\d]{1,3}\s*(?:分钟|分))?/, '')
+      .trim()
+    const actPart = afterCond || clause
+    const state: 'on' | 'off' | null = /(关闭|关掉|全关|熄灭|关一下|关(?=[\u4e00-\u9fff]|$))/.test(actPart)
       ? 'off'
-      : /(打开|开启|全开|点亮|启动|开一下|开(?=[\u4e00-\u9fff]))/.test(actPart)
+      : /(打开|开启|全开|点亮|启动|开一下|开(?=[\u4e00-\u9fff]|$))/.test(actPart)
         ? 'on' : null
 
     if (!wantsNotify && /(扫地|小科|机器人|清扫|回充|充电)/.test(actPart)) {
@@ -623,7 +629,7 @@ export function parseLocalRuleDraft(
       continue
     }
     if (/(插座)/.test(actPart) && state) {
-      const r = roomList.find(x => actPart.includes(x))
+      const r = roomList.find(x => actPart.includes(x)) || triggerRoom
       steps.push({type: 'plug_power', ...(r ? {room: r} : {all: true}), state})
       continue
     }
@@ -632,7 +638,7 @@ export function parseLocalRuleDraft(
       continue
     }
     if (/灯/.test(actPart) && state) {
-      const r = roomList.find(x => actPart.includes(x))
+      const r = roomList.find(x => actPart.includes(x)) || triggerRoom
       const lampKw = actPart.match(/(?:客厅|主卧|次卧|南卧|北卧|餐厅|厨房|玄关|主卫|客卫|卫生间|洗漱区)?(?:灯带|筒灯|射灯|吊灯|吸顶灯|主灯|氛围灯|夜灯|灯)/)?.[0]
       if (lampKw && lampKw !== '灯' && lampKw !== `${r || ''}灯`) {
         steps.push({type: 'light_power', ...(r ? {room: r} : {}), target: lampKw, state})
@@ -656,12 +662,16 @@ export function parseLocalRuleDraft(
 
   const named = text.match(/(?:创建|新建|添加|叫|名为|一个)\s*[「“"]?([\u4e00-\u9fffA-Za-z0-9]{2,8}?)(?:场景|模式|自动化|联动|规则)[」”"]?/)?.[1]
   if (triggers.length) {
+    const t0 = triggers[0]!
+    const s0 = steps[0]!
     const autoName = named || (
-      steps[0]!.type === 'notify'
-        ? steps[0]!.title
-        : triggers[0]!.type === 'time'
-          ? `定时${steps[0]!.type === 'light_power' && steps[0]!.state === 'off' ? '关灯' : '执行'}`
-          : '智能联动'
+      s0.type === 'notify'
+        ? s0.title
+        : t0.type === 'presence' && s0.type === 'light_power'
+          ? `${t0.room}${t0.occupied ? '有人' : '无人'}${s0.state === 'on' ? '开灯' : '关灯'}`
+          : t0.type === 'time'
+            ? `定时${s0.type === 'light_power' && s0.state === 'off' ? '关灯' : '执行'}`
+            : '智能联动'
     )
     return compileAiRuleDraft({type: 'create_automation', name: autoName, triggers, window, steps}, viewCards, rooms, false)
   }
@@ -682,9 +692,13 @@ export async function parseSmartVoiceDraft(
     return {error: '出于安全考虑，自动化和场景不支持操作门锁或安防报警。'}
   }
 
+  if (!viewCards.length) {
+    return {error: '家庭设备列表仍在同步中，请稍候 2 秒再试。'}
+  }
+
   const catalog = buildAiCatalog(viewCards, rooms)
-  const promptQuery = forceCreation && !isSmartCreationRequest(query)
-    ? `请帮我创建一个场景或自动化：${query}`
+  const promptQuery = forceCreation && !/^(?:请帮我)?(?:创建|新建|添加|设置)/.test(query)
+    ? `请帮我创建一个条件自动化或一键场景：${query}`
     : query
 
   const aiActions = await requestAiIntent(promptQuery, catalog)

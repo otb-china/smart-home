@@ -85,6 +85,59 @@ export function hasWebSpeech(): boolean {
   return !!(w.SpeechRecognition || w.webkitSpeechRecognition)
 }
 
+export type SpeechEngineKind = 'harmony' | 'safari' | 'edge' | 'chrome' | 'web' | 'none'
+
+export interface SpeechEngineInfo {
+  kind: SpeechEngineKind
+  label: string
+  networkHint: string
+}
+
+export function getSpeechEngineInfo(): SpeechEngineInfo {
+  if (hasNativeSpeech()) {
+    return {
+      kind: 'harmony',
+      label: '鸿蒙原生语音',
+      networkHint: '语音服务暂时不可用，请稍后重试。'
+    }
+  }
+  if (!hasWebSpeech()) {
+    return {
+      kind: 'none',
+      label: '当前浏览器不支持语音',
+      networkHint: '当前环境不支持语音识别，请直接输入文字，或在随手开 / Safari / Edge 中使用。'
+    }
+  }
+  const ua = typeof navigator !== 'undefined' ? navigator.userAgent : ''
+  const isChromium = typeof window !== 'undefined' && 'chrome' in window
+  if (/\bEdg\//.test(ua)) {
+    return {
+      kind: 'edge',
+      label: 'Edge 语音',
+      networkHint: 'Edge 语音服务连接失败，请检查网络或直接输入文字。'
+    }
+  }
+  if (isChromium || /\bChrome\/|\bChromium\/|\bCriOS\//.test(ua)) {
+    return {
+      kind: 'chrome',
+      label: 'Chrome 语音',
+      networkHint: 'Chrome 语音依赖 Google 服务，国内易连接失败；建议改用 Safari / Edge、直接打字，或在手机「随手开」中使用。'
+    }
+  }
+  if (/\bSafari\//.test(ua) && !/\bOPR\//.test(ua)) {
+    return {
+      kind: 'safari',
+      label: 'Safari 语音',
+      networkHint: 'Safari 语音服务连接失败，请检查系统听写/麦克风权限或直接输入文字。'
+    }
+  }
+  return {
+    kind: 'web',
+    label: '浏览器语音',
+    networkHint: '当前浏览器语音服务连接失败，建议改用随手开、Safari / Edge 或直接输入文字。'
+  }
+}
+
 export function getNativeTTSBridge(): SuishoukaiTTSBridge | null {
   const bridge=getSpeechWindow().SuishoukaiTTS
   if (!bridge || typeof bridge.speak!=='function' || typeof bridge.stop!=='function') {
@@ -245,12 +298,22 @@ function startWebSession(callbacks: SpeechCallbacks, lang: string): SpeechSessio
   const Ctor=w.SpeechRecognition || w.webkitSpeechRecognition
   if (!Ctor) throw new Error('unsupported')
 
+  const engine = getSpeechEngineInfo()
   let closed=false
+  let gotResult=false
+  let stopTimer: number | undefined
   const rec=new Ctor()
   rec.lang=lang
   rec.interimResults=true
   rec.continuous=false
   rec.maxAlternatives=1
+
+  function clearStopTimer() {
+    if (stopTimer!==undefined) {
+      window.clearTimeout(stopTimer)
+      stopTimer=undefined
+    }
+  }
 
   rec.onresult=(event) => {
     if (closed) return
@@ -261,6 +324,7 @@ function startWebSession(callbacks: SpeechCallbacks, lang: string): SpeechSessio
     }
     const text=combined.trim()
     if (!text) return
+    gotResult=true
     if (event.results[event.results.length - 1]?.isFinal) {
       callbacks.onFinal(text)
     } else {
@@ -270,12 +334,15 @@ function startWebSession(callbacks: SpeechCallbacks, lang: string): SpeechSessio
 
   rec.onerror=(event) => {
     if (closed) return
-    callbacks.onError(event.error || 'internal')
+    clearStopTimer()
+    const code = event.error || 'internal'
+    callbacks.onError(code, code === 'network' ? engine.networkHint : undefined)
   }
 
   rec.onend=() => {
     if (closed) return
     closed=true
+    clearStopTimer()
     callbacks.onEnd()
   }
 
@@ -285,11 +352,31 @@ function startWebSession(callbacks: SpeechCallbacks, lang: string): SpeechSessio
     source: 'web',
     stop() {
       if (closed) return
-      try { rec.stop() } catch { closed=true; callbacks.onEnd() }
+      try {
+        rec.stop()
+      } catch {
+        closed=true
+        clearStopTimer()
+        callbacks.onEnd()
+        return
+      }
+      // Safety net: if Chrome's Google speech backend hangs silently after stop(), avoid getting stuck forever.
+      clearStopTimer()
+      stopTimer=window.setTimeout(() => {
+        if (closed) return
+        closed=true
+        try { rec.abort() } catch { /* ignore */ }
+        if (!gotResult && engine.kind === 'chrome') {
+          callbacks.onError('network', engine.networkHint)
+        } else {
+          callbacks.onEnd()
+        }
+      }, 2500)
     },
     cancel() {
       if (closed) return
       closed=true
+      clearStopTimer()
       try { rec.abort() } catch { /* ignore */ }
     }
   }

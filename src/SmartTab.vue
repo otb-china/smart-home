@@ -19,7 +19,7 @@ import {
   type SmartTrigger, type SmartAction, type SmartConditionWindow, type WeekdayKey, type DeviceTriggerState
 } from './automationApi'
 import {parseSmartVoiceDraft, type PendingSmartDraft} from './smartDraft'
-import {hasNativeSpeech, hasWebSpeech, startSpeechSession, type SpeechSession} from './nativeSpeech'
+import {getSpeechEngineInfo, hasNativeSpeech, hasWebSpeech, startSpeechSession, type SpeechSession} from './nativeSpeech'
 import type {VoiceCard} from './voice'
 import {vSheetDismiss} from './sheetDismiss'
 
@@ -124,7 +124,8 @@ const safeCards = computed(() =>
 )
 
 function shortRoom(raw: string): string {
-  return raw.replace(/^\S+\s+/, '').trim() || raw
+  const noBrand = raw.replace(/\s*·\s*[^·]+$/, '').trim()
+  return noBrand.replace(/^\S+\s+/, '').trim() || noBrand || raw
 }
 
 function roomLabelOf(c: VoiceCard): string {
@@ -635,6 +636,9 @@ const aiVoiceExamples = [
   '电费余额低于30元给我发提醒'
 ]
 
+const aiEngine = computed(() => getSpeechEngineInfo())
+const canUseAiVoice = computed(() => hasNativeSpeech() || hasWebSpeech())
+
 const aiBarLabel = computed(() => {
   if (!props.online) return '中枢未连接'
   if (aiParsing.value) return 'AI 正在生成规则…'
@@ -642,7 +646,7 @@ const aiBarLabel = computed(() => {
   if (aiCancelling.value) return '松开取消'
   if (aiHolding.value && aiListening.value) return '松开生成 · 上滑取消'
   if (aiListening.value) return '正在聆听 · 轻点生成'
-  return '按住或轻点说出规则'
+  return `按住或轻点说出规则（${aiEngine.value.label}）`
 })
 
 function clearAiTail() {
@@ -741,7 +745,7 @@ function startAiVoice(): boolean {
         }
         aiError.value = code === 'no-speech' ? '未检测到语音，请再试一次。'
           : (code === 'not-allowed' || code === 'service-not-allowed') ? '未获得麦克风权限，请先允许使用麦克风。'
-            : code === 'network' ? '浏览器语音服务连接失败，电脑端可直接用上方输入框打字，或在随手开 / Safari 中使用语音。'
+            : code === 'network' ? (msg || getSpeechEngineInfo().networkHint)
               : (msg || '语音识别暂不可用，可直接在上方输入框打字。')
         aiListening.value = false
         aiHolding.value = false
@@ -1128,6 +1132,7 @@ async function removeInEditor() {
       </div>
 
       <button
+        v-if="canUseAiVoice"
         type="button"
         class="ai-voice-bar"
         :class="{active: aiListening && !aiCancelling, cancel: aiCancelling}"

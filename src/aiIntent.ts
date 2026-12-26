@@ -11,7 +11,8 @@ import {
 export type {AiAction, AiHomeCatalog}
 
 function shortRoom(name: string): string {
-  return name.replace(/^\S+\s+/, '').trim() || name
+  const noBrand = name.replace(/\s*·\s*[^·]+$/, '').trim()
+  return noBrand.replace(/^\S+\s+/, '').trim() || noBrand || name
 }
 
 const SINGLE_PHRASE_MASK = /(先扫后拖|边扫边拖|单双胆|开关机|开关状态|墙壁开关|面板开关|无线开关|冷暖|烧开水|打开看看)/g

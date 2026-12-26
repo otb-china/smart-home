@@ -52,8 +52,8 @@ import {
 } from 'lucide-vue-next'
 import {securePage,hubAddress} from './hub'
 import {
-  TTS_VOICES, getSavedTtsVoice, setSavedTtsVoice, hasCloudTtsEndpoint,
-  primeAudioPlayback, speakText, stopSpeaking, type TtsVoiceId
+  TTS_VOICES, getSavedTtsEnabled, setSavedTtsEnabled, getSavedTtsVoice, setSavedTtsVoice,
+  hasCloudTtsEndpoint, primeAudioPlayback, speakText, stopSpeaking, type TtsVoiceId
 } from './nativeSpeech'
 import {home,cards,outdoorWeather,electricityAccounts,haScenes,haScripts,haAutomations,activateScene,login,platforms,extras,showPlatform,logout,remember,hasSession,storageWarning,status,registryLoaded,statesLoaded,statesVisible,syncOnReturn,syncError,subscriptionWarning,syncing,manualSync,setPlugPower,toggle,adjustLight,lampDisplayName,notice,busy,exportDevDeviceSnapshot,type LightItem} from './home'
 
@@ -68,6 +68,7 @@ async function triggerScene(id:string){
   scenePulseTimer=window.setTimeout(()=>{ if(runningSceneId.value===id) runningSceneId.value='' }, 900)
 }
 
+const appVersion=__APP_VERSION__
 const isDev=import.meta.env.DEV
 const exportingSnapshot=ref(false)
 async function syncDevSnapshot(){
@@ -284,6 +285,11 @@ function setVoiceOrb(visible:boolean){
     if(visible) delete next.voiceOrb
     else next.voiceOrb=false
   })
+}
+function openVoiceAssistant(){
+  if(!online.value) return
+  primeAudioPlayback()
+  inVoice.value=true
 }
 const haierProfiles = [
   { name:'洗衣机', room:'干区', icon:WashingMachine, fields:['运行状态','剩余时间'] },
@@ -1220,15 +1226,44 @@ const smartSummary=computed(()=>{
   return [sc ? `${sc} 个场景` : '', au ? `${au} 条自动化` : ''].filter(Boolean).join(' · ')
 })
 const voiceOpen=ref(false)
-const ttsVoice=ref<TtsVoiceId>(getSavedTtsVoice())
+const localTtsVoice=ref<TtsVoiceId>(getSavedTtsVoice())
+const localTtsEnabled=ref(getSavedTtsEnabled())
+const validTtsVoiceIds=new Set<string>(TTS_VOICES.map(v=>v.id))
+const ttsVoice=computed<TtsVoiceId>(()=>{
+  const synced=cardLayout.value.ttsVoice
+  return synced && validTtsVoiceIds.has(synced) ? synced as TtsVoiceId : localTtsVoice.value
+})
+const ttsEnabled=computed<boolean>(()=>cardLayout.value.ttsEnabled ?? localTtsEnabled.value)
+watch(()=>cardLayout.value.ttsVoice, v=>{
+  if(v && validTtsVoiceIds.has(v)){
+    localTtsVoice.value=v as TtsVoiceId
+    setSavedTtsVoice(v as TtsVoiceId)
+  }
+})
+watch(()=>cardLayout.value.ttsEnabled, v=>{
+  if(typeof v==='boolean'){
+    localTtsEnabled.value=v
+    setSavedTtsEnabled(v)
+  }
+})
 const ttsVoiceOptions=computed(()=> hasCloudTtsEndpoint() ? TTS_VOICES : TTS_VOICES.filter(v=>!v.cloud))
 const ttsVoiceLabel=computed(()=> TTS_VOICES.find(v=>v.id===ttsVoice.value)?.label ?? '系统语音')
 function pickTtsVoice(id:TtsVoiceId){
   primeAudioPlayback()
-  ttsVoice.value=id
+  localTtsVoice.value=id
   setSavedTtsVoice(id)
+  if(accountName.value){
+    patchCardLayout(next=>{ next.ttsVoice=id })
+  }
   const label=TTS_VOICES.find(v=>v.id===id)?.label ?? '当前音色'
   speakText(`你好，我是栖光，已切换为${label}`, id)
+}
+function setTtsEnabled(enabled:boolean){
+  localTtsEnabled.value=enabled
+  setSavedTtsEnabled(enabled)
+  if(accountName.value){
+    patchCardLayout(next=>{ next.ttsEnabled=enabled })
+  }
 }
 watch(tab, next=>{
   if(next!=='me' && voiceOpen.value){
@@ -1537,6 +1572,8 @@ function choose(event:Event,id:string,current:string) {
         <button class="signout-card" :disabled="status==='连接中' || status==='退出中'" @click="logout">
           <LogOut :size="16" :stroke-width="2"/>退出登录
         </button>
+
+        <p class="app-version">栖光 v{{appVersion}}</p>
 
         <div v-if="isDev" class="dev-tools-bar">
           <button
@@ -1859,7 +1896,7 @@ function choose(event:Event,id:string,current:string) {
             :disabled="!online"
             aria-label="语音控制"
             title="语音控制"
-            @click="inVoice=true"
+            @click="openVoiceAssistant"
           >
             <SiriOrb :size="48" :active="inVoice" :disabled="!online"/>
           </button>
@@ -1889,8 +1926,12 @@ function choose(event:Event,id:string,current:string) {
       :cards="viewCards"
       :rooms="rooms"
       :online="online"
+      :auto-listen="true"
+      :tts-enabled="ttsEnabled"
+      :tts-voice="ttsVoice"
       @close="inVoice=false"
       @open-draft="openSmartDraft"
+      @toggle-tts="setTtsEnabled"
     />
 
     <!-- Card Size Picker Sheet (triggered by tapping card corner handle) -->
@@ -2855,6 +2896,17 @@ button.setting-row:active:not(:disabled) {
 
 .signout-card:active:not(:disabled) {
   transform: scale(0.99);
+}
+
+.app-version {
+  margin: 14px 0 0;
+  text-align: center;
+  font-size: 11.5px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  color: var(--ink-muted);
+  opacity: 0.72;
+  font-variant-numeric: tabular-nums;
 }
 
 .dev-tools-bar {

@@ -6,7 +6,7 @@ import type {Group,Source} from './rooms'
 export type Size='wide'|'square'|'mini'
 export type VacuumRoomMeta={x?:number,y?:number,name?:string,poly?:number[],ar?:number}
 export type VacuumMaps=Record<string,Record<string,VacuumRoomMeta>>
-type Layout={sizes:Record<string,Size>,order:string[],homeSizes?:Record<string,Size>,homeOrder?:string[],hidden?:string[],pinned?:string[],voiceOrb?:boolean,meterAliases?:Record<string,string>}
+type Layout={sizes:Record<string,Size>,order:string[],homeSizes?:Record<string,Size>,homeOrder?:string[],hidden?:string[],pinned?:string[],voiceOrb?:boolean,ttsEnabled?:boolean,ttsVoice?:string,meterAliases?:Record<string,string>}
 type Lamps={sizes:Record<string,Size>,order:string[],rooms:Record<string,string>,custom:Record<string,string>}
 type Values={cards:Layout,lamps:Lamps,rooms:Group[]|null,platforms:string[],vacuum:VacuumMaps}
 type Section=keyof Values
@@ -58,6 +58,7 @@ function valid(k:Section,data:unknown):boolean{
   const validSizes=(obj:unknown)=>record(obj) && Object.entries(obj as Record<string,unknown>).every(([key,v])=>id(key) && ['wide','square','mini'].includes(v as string))
   const validIds=(arr:unknown)=>Array.isArray(arr) && arr.every(id)
   const validAliases=(obj:unknown)=>record(obj) && Object.entries(obj as Record<string,unknown>).every(([key,v])=>typeof key==='string' && !!key && typeof v==='string' && v.length<=24)
+  const validTtsVoice=(v:unknown)=>typeof v==='string' && ['claire','diana','anna','bella','charles','alex','david','benjamin','system'].includes(v)
   return validIds(d.order) && validSizes(d.sizes) &&
     (k==='cards'
       ? ((d.homeSizes===undefined || validSizes(d.homeSizes)) &&
@@ -65,6 +66,8 @@ function valid(k:Section,data:unknown):boolean{
          (d.hidden===undefined || validIds(d.hidden)) &&
          (d.pinned===undefined || validIds(d.pinned)) &&
          (d.voiceOrb===undefined || typeof d.voiceOrb==='boolean') &&
+         (d.ttsEnabled===undefined || typeof d.ttsEnabled==='boolean') &&
+         (d.ttsVoice===undefined || validTtsVoice(d.ttsVoice)) &&
          (d.meterAliases===undefined || validAliases(d.meterAliases)))
       : (record(d.rooms) && record(d.custom) &&
         Object.entries(d.rooms).every(([key,v])=>id(key) && typeof v==='string') &&

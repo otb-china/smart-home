@@ -2,7 +2,7 @@
 
 ## HA 账号个性化 v1
 
-- 栖光通过 HA WebSocket 的 `auth/current_user` 识别当前用户。每个 HA 用户独立保存 `qiguang_v1_cards`（卡片布局，含各房间尺寸 `sizes` 与排序 `order`、首页独立尺寸 `homeSizes` 与排序 `homeOrder`、可选的首页隐藏卡片列表 `hidden`、从各房间固定到首页的卡片列表 `pinned`、可选的底部 AI 对话光环开关 `voiceOrb` 未设置时默认显示，以及可选的电表自定义别名映射 `meterAliases`）、`qiguang_v1_lamps`（灯光布局，实体 ID 兼容 `light.*` 与有线灯控开关 `switch.*`）、`qiguang_v1_rooms`（房间合并）、`qiguang_v1_platforms`（额外品牌）、`qiguang_v1_vacuum`（扫地机器人地图房间标点坐标 `x`/`y` 百分比、自定义显示名称 `name`、以及可选的归一化房间轮廓多边形顶点 `poly` 与地图宽高比 `ar`，按 `<设备 ID>:<活动地图名>` 组织）。前四类数据结构沿用下方旧版本说明。`homeSizes`/`homeOrder` 缺失时兼容读取旧版 `sizes`/`order`，首次编辑后自动分离，首页与各房间的卡片尺寸和排序互不影响。`hidden` 与 `pinned` 仅控制全屋首页展示，不影响设备在各自房间页中的展示。不同入口连接同一台 HA 的同一账号时共享设置。授权令牌、记住设备、中枢地址、设备状态均不写入这些偏好。
+- 栖光通过 HA WebSocket 的 `auth/current_user` 识别当前用户。每个 HA 用户独立保存 `qiguang_v1_cards`（卡片布局，含各房间尺寸 `sizes` 与排序 `order`、首页独立尺寸 `homeSizes` 与排序 `homeOrder`、可选的首页隐藏卡片列表 `hidden`、从各房间固定到首页的卡片列表 `pinned`、可选的底部 AI 对话光环开关 `voiceOrb` 未设置时默认显示、可选的语音播报开关 `ttsEnabled` 与播报音色 `ttsVoice`，以及可选的电表自定义别名映射 `meterAliases`）、`qiguang_v1_lamps`（灯光布局，实体 ID 兼容 `light.*` 与有线灯控开关 `switch.*`）、`qiguang_v1_rooms`（房间合并）、`qiguang_v1_platforms`（额外品牌）、`qiguang_v1_vacuum`（扫地机器人地图房间标点坐标 `x`/`y` 百分比、自定义显示名称 `name`、以及可选的归一化房间轮廓多边形顶点 `poly` 与地图宽高比 `ar`，按 `<设备 ID>:<活动地图名>` 组织）。前四类数据结构沿用下方旧版本说明。`homeSizes`/`homeOrder` 缺失时兼容读取旧版 `sizes`/`order`，首次编辑后自动分离，首页与各房间的卡片尺寸和排序互不影响。`hidden` 与 `pinned` 仅控制全屋首页展示，不影响设备在各自房间页中的展示。不同入口连接同一台 HA 的同一账号时共享设置。授权令牌、记住设备、中枢地址、设备状态均不写入这些偏好。
 - 使用 `frontend/subscribe_user_data` 获取初值与变更，不支持订阅时使用 `frontend/get_user_data`。重连、切回前台时重新拉取。首页/房间编辑模式下的拖拽排序、拖角/点选调整大小与加到/移出首页操作在松手或点击后即刻保存，按类别串行调用 `frontend/set_user_data`，同一类别以最后一次写入为准。灯光聚合编辑页仍保留草稿，取消时显示最新同步值。合并房间的空数组表示已全部解除，未配置时在本地推断默认分组。
 - 浏览器 localStorage 缓存键为 `smart-home:account:v1:<中枢地址>:<HA 用户 ID>:<类别>`，包含 `value` 和 `pending`。同时用 `smart-home:last-user:v1:<页面路径>:<中枢地址>` 记录最近登录用户的非敏感标识（`id` 与显示名），供页面刷新时 0 延迟预加载上次布局与房间合并配置，退出登录或授权失效时一并清除。登录后按账号读取并向 HA 校验同步，退出清空内存并保留各账号缓存。写入失败时保留待提交的本地值，自动重试，已确认的缓存以 HA 为准。未同步前清除浏览器数据会丢失待提交修改。共享浏览器上的本地缓存没有加密。
 
@@ -51,8 +51,8 @@
 
 ## 语音播报偏好 v1
 
-- `smart-home:voice-tts:v1` 在 localStorage 记录当前浏览器的语音回复播报开关（`'on'` 或 `'off'`，默认静音），仅控制本地播报，不上传至 HA。
-- `smart-home:tts-voice:v1` 在 localStorage 记录用户选择的播报音色标识（硅基流动 `CosyVoice2-0.5B` 预置音色 `claire` / `diana` / `charles` / `alex` / `anna` / `david` / `bella`，或 `system` 纯本地语音，默认 `claire`）。常用回复的合成音频仅缓存在当前页面内存（最多 40 条），不写入持久化存储。
+- `smart-home:voice-tts:v1` 在 localStorage 缓存当前浏览器的语音回复播报开关（`'on'` 或 `'off'`，默认静音），登录后同步写入 HA 账号偏好 `qiguang_v1_cards.ttsEnabled` 实现手机与电脑跨设备一致。
+- `smart-home:tts-voice:v1` 在 localStorage 缓存用户选择的播报音色标识（硅基流动 `CosyVoice2-0.5B` 预置音色 `claire` / `diana` / `charles` / `alex` / `anna` / `david` / `bella`，或 `system` 纯本地语音，默认 `claire`），登录后同步写入 HA 账号偏好 `qiguang_v1_cards.ttsVoice`。常用回复的合成音频仅缓存在当前页面内存（最多 40 条），不写入持久化存储。
 
 ## 中枢地址及集成显示 v1
 

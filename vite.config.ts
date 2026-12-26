@@ -1,13 +1,19 @@
 import {createMiotProbe} from './miotLink'
 import {parseIntentWithLlm, type AiIntentRequest} from './server/llmIntent'
 import {synthesizeSpeechWithSiliconFlow, type TtsRequest} from './server/tts'
+import {readFileSync} from 'node:fs'
 import {writeFile} from 'node:fs/promises'
 import {resolve} from 'node:path'
 import { fileURLToPath, URL } from 'node:url'
 import { defineConfig, loadEnv } from 'vite'
 import vue from '@vitejs/plugin-vue'
 
+const appVersion = (JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')) as {version?: string}).version || '1.0.0'
+
 export default defineConfig({
+  define: {
+    __APP_VERSION__: JSON.stringify(appVersion)
+  },
   plugins: [
     vue(),
     {

@@ -83,8 +83,9 @@
 
 - 不要在本地运行 `pnpm build`、`npm run build`、`vite build` 或任何会生成 `docs/`、`dist/` 的构建命令。
 - 由 GitHub Actions（`.github/workflows/deploy-pages.yml`）在推送到 `master` 后自动构建并部署。
-- 验证改动时只做类型检查：`npx vue-tsc --noEmit -p tsconfig.app.json`，只关注本次改动涉及的文件（依赖包和已有文件的历史报错可忽略）。
-- 需要看效果时，提示用户自行运行 `pnpm dev` 预览。
+- 验证改动时只做类型检查：`npx vue-tsc --noEmit -p tsconfig.app.json`（修改 `server/`、`vite.config.ts` 或 `worker/` 时同时检查 `npx tsc --noEmit -p tsconfig.node.json` 与 `node --check worker/cloudflare-dashboard-worker.js`），只关注本次改动涉及的文件（依赖包和已有文件的历史报错可忽略）。
+- **版本迭代与自动发布（用户已明确授权）**：每次功能或修复改动验证通过后，自动递增 `package.json` 的修订版本号（patch，例如 `1.0.0 -> 1.0.1`，该版本号会通过 `__APP_VERSION__` 展示在「我的」页底部方便核对线上部署是否生效），并自动 `git add`（严禁纳入 `.env*`、密钥或 `.dev-ha-snapshot.local.json`）、`git commit`、`git push origin master` 触发 GitHub Pages 自动上线。
+- 需要本地预览时，提示用户自行运行 `pnpm dev`。
 
 ## 数据存储与运维
 

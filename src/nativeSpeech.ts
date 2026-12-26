@@ -180,8 +180,21 @@ export const TTS_VOICES: readonly TtsVoiceOption[] = [
   {id: 'system', label: '系统语音', cloud: false}
 ]
 
+const TTS_ENABLED_KEY = 'smart-home:voice-tts:v1'
 const TTS_VOICE_KEY = 'smart-home:tts-voice:v1'
 const VALID_TTS_VOICE_IDS = new Set<string>(TTS_VOICES.map(v => v.id))
+
+export function getSavedTtsEnabled(): boolean {
+  try {
+    return localStorage.getItem(TTS_ENABLED_KEY) === 'on'
+  } catch {
+    return false
+  }
+}
+
+export function setSavedTtsEnabled(enabled: boolean): void {
+  try { localStorage.setItem(TTS_ENABLED_KEY, enabled ? 'on' : 'off') } catch { /* ignore */ }
+}
 
 export function getSavedTtsVoice(): TtsVoiceId {
   try {
@@ -256,9 +269,31 @@ let activeSource: AudioBufferSourceNode | null = null
 let activeAudioEl: HTMLAudioElement | null = null
 let activeAudioUrl: string | null = null
 let activeTtsAbort: AbortController | null = null
+let nativePlayTimer: number | undefined
 let speakSeq = 0
 let lastCloudTtsNotice: 'ready' | 'unconfigured' | 'fallback' | 'idle' = 'idle'
 const cloudTtsListeners = new Set<(state: typeof lastCloudTtsNotice) => void>()
+
+export type TtsPlayState = 'idle' | 'loading' | 'playing'
+let ttsPlayState: TtsPlayState = 'idle'
+const ttsPlayListeners = new Set<(state: TtsPlayState) => void>()
+
+export function getTtsPlayState(): TtsPlayState {
+  return ttsPlayState
+}
+
+export function onTtsPlayState(fn: (state: TtsPlayState) => void): () => void {
+  ttsPlayListeners.add(fn)
+  return () => { ttsPlayListeners.delete(fn) }
+}
+
+function setTtsPlayState(next: TtsPlayState) {
+  if (ttsPlayState === next) return
+  ttsPlayState = next
+  for (const fn of ttsPlayListeners) {
+    try { fn(next) } catch { /* ignore */ }
+  }
+}
 
 export function getCloudTtsState() {
   return lastCloudTtsNotice
@@ -293,6 +328,10 @@ export function primeAudioPlayback(): void {
 }
 
 function stopCloudAudio() {
+  if (nativePlayTimer !== undefined) {
+    window.clearTimeout(nativePlayTimer)
+    nativePlayTimer = undefined
+  }
   if (activeTtsAbort) {
     activeTtsAbort.abort()
     activeTtsAbort = null
@@ -332,13 +371,21 @@ function pickBestLocalVoice(): SpeechSynthesisVoice | null {
   return [...zh].sort((a, b) => score(b) - score(a))[0] ?? null
 }
 
-function speakLocalFallback(text: string): boolean {
+function speakLocalFallback(text: string, seq: number): boolean {
   const native=getNativeTTSBridge()
   if (native) {
     try {
       native.speak(text)
+      setTtsPlayState('playing')
+      if (nativePlayTimer !== undefined) window.clearTimeout(nativePlayTimer)
+      const estMs = Math.min(14000, Math.max(1800, text.length * 240))
+      nativePlayTimer = window.setTimeout(() => {
+        nativePlayTimer = undefined
+        if (seq === speakSeq) setTtsPlayState('idle')
+      }, estMs)
       return true
     } catch {
+      if (seq === speakSeq) setTtsPlayState('idle')
       return false
     }
   }
@@ -350,12 +397,24 @@ function speakLocalFallback(text: string): boolean {
       utter.rate=1.06
       const best = pickBestLocalVoice()
       if (best) utter.voice = best
+      utter.onstart = () => {
+        if (seq === speakSeq) setTtsPlayState('playing')
+      }
+      utter.onend = () => {
+        if (seq === speakSeq) setTtsPlayState('idle')
+      }
+      utter.onerror = () => {
+        if (seq === speakSeq) setTtsPlayState('idle')
+      }
+      setTtsPlayState('playing')
       window.speechSynthesis.speak(utter)
       return true
     } catch {
+      if (seq === speakSeq) setTtsPlayState('idle')
       return false
     }
   }
+  if (seq === speakSeq) setTtsPlayState('idle')
   return false
 }
 
@@ -379,8 +438,10 @@ async function playMp3Buffer(buf: ArrayBuffer, seq: number): Promise<boolean> {
       source.connect(playbackCtx.destination)
       source.onended = () => {
         if (activeSource === source) activeSource = null
+        if (seq === speakSeq) setTtsPlayState('idle')
       }
       activeSource = source
+      setTtsPlayState('playing')
       source.start(0)
       return true
     } catch {
@@ -401,11 +462,22 @@ async function playMp3Buffer(buf: ArrayBuffer, seq: number): Promise<boolean> {
         activeAudioUrl = null
         activeAudioEl = null
       }
+      if (seq === speakSeq) setTtsPlayState('idle')
     }
+    audio.onerror = () => {
+      if (activeAudioUrl === url) {
+        URL.revokeObjectURL(url)
+        activeAudioUrl = null
+        activeAudioEl = null
+      }
+      if (seq === speakSeq) setTtsPlayState('idle')
+    }
+    setTtsPlayState('playing')
     await audio.play()
     return true
   } catch {
     stopCloudAudio()
+    if (seq === speakSeq) setTtsPlayState('idle')
     return false
   }
 }
@@ -422,6 +494,7 @@ function cachePut(key: string, buf: ArrayBuffer) {
 export function stopSpeaking(): void {
   speakSeq += 1
   stopCloudAudio()
+  setTtsPlayState('idle')
   const native=getNativeTTSBridge()
   if (native) {
     try { native.stop() } catch { /* ignore */ }
@@ -440,19 +513,21 @@ export function speakText(raw: string, voiceOverride?: TtsVoiceId): boolean {
   const voice = voiceOverride ?? getSavedTtsVoice()
   const endpoint = resolveTtsEndpoint()
   if (voice === 'system' || !endpoint) {
-    return speakLocalFallback(text)
+    return speakLocalFallback(text, seq)
   }
 
   const cacheKey = `${voice}:${text}`
   const cached = ttsAudioCache.get(cacheKey)
   if (cached) {
     setCloudTtsState('ready')
+    setTtsPlayState('loading')
     void playMp3Buffer(cached, seq).then(ok => {
-      if (!ok && seq === speakSeq) speakLocalFallback(text)
+      if (!ok && seq === speakSeq) speakLocalFallback(text, seq)
     })
     return true
   }
 
+  setTtsPlayState('loading')
   const controller = new AbortController()
   activeTtsAbort = controller
   void (async () => {
@@ -472,7 +547,7 @@ export function speakText(raw: string, voiceOverride?: TtsVoiceId): boolean {
           cachePut(cacheKey, buf)
           setCloudTtsState('ready')
           const played = await playMp3Buffer(buf, seq)
-          if (!played && seq === speakSeq) speakLocalFallback(text)
+          if (!played && seq === speakSeq) speakLocalFallback(text, seq)
           return
         }
       } else if (ct.includes('application/json')) {
@@ -491,7 +566,7 @@ export function speakText(raw: string, voiceOverride?: TtsVoiceId): boolean {
     } finally {
       if (activeTtsAbort === controller) activeTtsAbort = null
     }
-    if (seq === speakSeq) speakLocalFallback(text)
+    if (seq === speakSeq) speakLocalFallback(text, seq)
   })()
 
   return true

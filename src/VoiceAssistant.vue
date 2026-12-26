@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {computed,nextTick,onBeforeUnmount,onMounted,ref} from 'vue'
+import {computed,nextTick,onBeforeUnmount,onMounted,ref,watch} from 'vue'
 import {Mic,Trash2,Volume2,VolumeX,X,Sparkles,ChevronRight} from 'lucide-vue-next'
 import SiriOrb from './SiriOrb.vue'
 import VoiceWave from './VoiceWave.vue'
@@ -7,25 +7,29 @@ import {runVoiceCommand,type VoiceCard,type VoiceContext,type VoiceReply,type Vo
 import type {PendingSmartDraft} from './smartDraft'
 import {fetchWeatherForecast} from './home'
 import {
-  TTS_VOICES, getCloudTtsState, getSavedTtsVoice, getSpeechEngineInfo,
-  hasAnyTTS, hasCloudTtsEndpoint, hasNativeSpeech, hasWebSpeech,
-  onCloudTtsState, primeAudioPlayback, speakText,
+  TTS_VOICES, getCloudTtsState, getSavedTtsEnabled, getSavedTtsVoice,
+  getSpeechEngineInfo, getTtsPlayState, hasAnyTTS, hasCloudTtsEndpoint,
+  hasNativeSpeech, hasWebSpeech, onCloudTtsState, onTtsPlayState,
+  primeAudioPlayback, setSavedTtsEnabled, speakText,
   startSpeechSession, stopSpeaking,
-  type SpeechSession, type TtsVoiceId
+  type SpeechSession, type TtsPlayState, type TtsVoiceId
 } from './nativeSpeech'
 import {vSheetDismiss} from './sheetDismiss'
 
-const TTS_KEY = 'smart-home:voice-tts:v1'
 const TAIL_RELEASE_MS = 220
 
 const props=defineProps<{
   cards: readonly VoiceCard[]
   rooms: Map<string, string>
   online: boolean
+  autoListen?: boolean
+  ttsEnabled?: boolean
+  ttsVoice?: TtsVoiceId
 }>()
 const emit=defineEmits<{
   close: []
   openDraft: [draft: PendingSmartDraft]
+  toggleTts: [enabled: boolean]
 }>()
 
 type Message =
@@ -45,18 +49,28 @@ const voiceBars=ref<number[]>([0, 0, 0, 0, 0])
 const feedEl=ref<HTMLElement>()
 const nativeReady=ref(hasNativeSpeech())
 const ttsAvailable=ref(hasAnyTTS())
-const ttsEnabled=ref(false)
-const selectedVoice=ref<TtsVoiceId>(getSavedTtsVoice())
+const localTtsEnabled=ref(props.ttsEnabled ?? getSavedTtsEnabled())
+const ttsEnabled=computed(() => props.ttsEnabled ?? localTtsEnabled.value)
+const selectedVoice=computed<TtsVoiceId>(() => props.ttsVoice ?? getSavedTtsVoice())
 const cloudTtsState=ref(getCloudTtsState())
+const ttsPlayState=ref<TtsPlayState>(getTtsPlayState())
+const isSpeaking=computed(() => ttsPlayState.value !== 'idle')
 let offCloudTtsState: (() => void) | undefined
+let offTtsPlayState: (() => void) | undefined
 let lastContext: VoiceContext | undefined
 let msgSeq=0
+
+watch(() => props.ttsEnabled, v => {
+  if (typeof v === 'boolean') localTtsEnabled.value = v
+})
 
 const activeVoiceLabel=computed(() =>
   TTS_VOICES.find(v => v.id === selectedVoice.value)?.label ?? '系统语音'
 )
 
 const headSubtitle=computed(() => {
+  if (ttsPlayState.value === 'loading') return '正在合成播报…'
+  if (ttsPlayState.value === 'playing') return '正在播报 · 点喇叭可打断'
   if (!ttsEnabled.value) {
     return nativeReady.value ? '鸿蒙原生语音 · 本地解析' : '本地解析 · 不上传家庭数据'
   }
@@ -68,10 +82,6 @@ const headSubtitle=computed(() => {
   }
   return nativeReady.value ? '鸿蒙原生语音 · 系统播报' : '系统语音播报'
 })
-
-try {
-  ttsEnabled.value = localStorage.getItem(TTS_KEY) === 'on'
-} catch { /* ignore */ }
 
 let session: SpeechSession | null = null
 let tailTimer: number | undefined
@@ -129,18 +139,24 @@ async function submit(raw: string) {
       viaAi: reply.viaAi,
       smartDraft: reply.smartDraft
     })
-    if (ttsEnabled.value) speakText(reply.text)
+    if (ttsEnabled.value) speakText(reply.text, selectedVoice.value)
   } finally {
     running.value=false
     scrollToBottom()
   }
 }
 
-function toggleTts() {
+function onTtsButtonClick() {
   primeAudioPlayback()
-  ttsEnabled.value = !ttsEnabled.value
-  try { localStorage.setItem(TTS_KEY, ttsEnabled.value ? 'on' : 'off') } catch { /* ignore */ }
-  if (ttsEnabled.value) speakText('已开启语音播报', selectedVoice.value)
+  if (isSpeaking.value) {
+    stopSpeaking()
+    return
+  }
+  const next = !ttsEnabled.value
+  localTtsEnabled.value = next
+  setSavedTtsEnabled(next)
+  emit('toggleTts', next)
+  if (next) speakText('已开启语音播报', selectedVoice.value)
   else stopSpeaking()
 }
 
@@ -193,11 +209,11 @@ function cancelListening() {
   voiceBars.value=[0, 0, 0, 0, 0]
 }
 
-function startListening(): boolean {
+function startListening(silentAuto = false): boolean {
   stopSpeaking()
   nativeReady.value=hasNativeSpeech()
   if (!nativeReady.value && !hasWebSpeech()) {
-    speechHint.value='当前环境暂不支持语音识别，请更新随手开或轻点上方快捷指令。'
+    if (!silentAuto) speechHint.value='当前环境暂不支持语音识别，请更新随手开或轻点上方快捷指令。'
     return false
   }
   speechHint.value=''
@@ -233,18 +249,21 @@ function startListening(): boolean {
           if (session===active) session=null
           return
         }
-        if (code==='not-allowed' || code==='service-not-allowed') {
-          speechHint.value=useNative
-            ? '未获得麦克风权限，请在系统设置中允许随手开使用麦克风。'
-            : '未获得麦克风权限，请在浏览器中允许录音后重试。'
-        } else if (code==='no-speech') {
-          speechHint.value='未检测到语音，请靠近麦克风再试一次。'
-        } else if (code==='not-supported') {
-          speechHint.value='当前设备暂不支持本地语音识别，可直接轻点上方快捷指令。'
-        } else if (code==='network') {
-          speechHint.value=message || getSpeechEngineInfo().networkHint
-        } else {
-          speechHint.value=message || '语音识别暂不可用，可直接轻点上方快捷指令。'
+        const quietAutoError = silentAuto && (code==='no-speech' || code==='not-allowed' || code==='service-not-allowed' || code==='not-supported')
+        if (!quietAutoError) {
+          if (code==='not-allowed' || code==='service-not-allowed') {
+            speechHint.value=useNative
+              ? '未获得麦克风权限，请在系统设置中允许随手开使用麦克风。'
+              : '未获得麦克风权限，请在浏览器中允许录音后重试。'
+          } else if (code==='no-speech') {
+            speechHint.value='未检测到语音，请靠近麦克风再试一次。'
+          } else if (code==='not-supported') {
+            speechHint.value='当前设备暂不支持本地语音识别，可直接轻点上方快捷指令。'
+          } else if (code==='network') {
+            speechHint.value=message || getSpeechEngineInfo().networkHint
+          } else {
+            speechHint.value=message || '语音识别暂不可用，可直接轻点上方快捷指令。'
+          }
         }
         listening.value=false
         holding.value=false
@@ -273,7 +292,7 @@ function startListening(): boolean {
     holding.value=false
     cancelling.value=false
     session=null
-    speechHint.value='无法启动语音识别，请确认麦克风权限或轻点上方快捷指令。'
+    if (!silentAuto) speechHint.value='无法启动语音识别，请确认麦克风权限或轻点上方快捷指令。'
     return false
   }
 }
@@ -288,10 +307,15 @@ function onVisibilityChange() {
 onMounted(() => {
   nativeReady.value=hasNativeSpeech()
   ttsAvailable.value=hasAnyTTS()
-  selectedVoice.value=getSavedTtsVoice()
   offCloudTtsState=onCloudTtsState(s => { cloudTtsState.value = s })
+  offTtsPlayState=onTtsPlayState(s => { ttsPlayState.value = s })
   document.addEventListener('visibilitychange', onVisibilityChange)
-  if (props.online) void fetchWeatherForecast()
+  if (props.online) {
+    void fetchWeatherForecast()
+    if (props.autoListen && (hasNativeSpeech() || hasWebSpeech())) {
+      startListening(true)
+    }
+  }
 })
 
 function onBarPointerDown(event: PointerEvent) {
@@ -362,6 +386,7 @@ function onBarPointerCancel(event: PointerEvent) {
 
 onBeforeUnmount(() => {
   offCloudTtsState?.()
+  offTtsPlayState?.()
   document.removeEventListener('visibilitychange', onVisibilityChange)
   cancelListening()
   stopSpeaking()
@@ -374,7 +399,7 @@ onBeforeUnmount(() => {
       <div class="sheet-grabber" aria-hidden="true"></div>
 
       <div class="v-head">
-        <SiriOrb :size="36" :active="listening || running" :level="listening ? voiceLevel : 0" :disabled="!online"/>
+        <SiriOrb :size="36" :active="listening || running || isSpeaking" :level="listening ? voiceLevel : (isSpeaking ? 0.45 : 0)" :disabled="!online"/>
         <div class="v-title">
           <b>语音控制</b>
           <small>{{headSubtitle}}</small>
@@ -383,12 +408,12 @@ onBeforeUnmount(() => {
           v-if="ttsAvailable"
           type="button"
           class="head-btn"
-          :class="{on: ttsEnabled}"
+          :class="{on: ttsEnabled, speaking: isSpeaking}"
           :aria-pressed="ttsEnabled"
-          :aria-label="ttsEnabled ? '关闭语音播报' : '开启语音播报'"
-          @click="toggleTts"
+          :aria-label="isSpeaking ? '打断当前播报' : (ttsEnabled ? '关闭语音播报' : '开启语音播报')"
+          @click="onTtsButtonClick"
         >
-          <Volume2 v-if="ttsEnabled" :size="16"/>
+          <Volume2 v-if="ttsEnabled || isSpeaking" :size="16"/>
           <VolumeX v-else :size="16"/>
         </button>
         <button
@@ -554,6 +579,17 @@ onBeforeUnmount(() => {
 .head-btn.on {
   background: var(--teal-100);
   color: var(--teal-700);
+}
+
+.head-btn.speaking {
+  background: var(--teal-700);
+  color: #ffffff;
+  animation: speak-ring 1.25s ease-in-out infinite;
+}
+
+@keyframes speak-ring {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(25, 134, 120, 0.32); }
+  50% { box-shadow: 0 0 0 6px rgba(25, 134, 120, 0); }
 }
 
 .feed {

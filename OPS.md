@@ -10,6 +10,7 @@
 手机「随手开」(HarmonyOS NEXT) / 电脑浏览器
    ├── 前端页面 ──▶ GitHub Pages (https://otb-china.github.io/smart-home/)
    ├── 语音 AI  ──▶ Cloudflare Worker (https://ai.otblab.cc/) ──▶ 智谱 GLM-4.7-Flash
+   ├── 拟人播报 ──▶ Cloudflare Worker (https://ai.otblab.cc/tts) ──▶ 硅基流动 CosyVoice2-0.5B
    └── 设备控制 ──▶ Cloudflare Tunnel (https://ha.otblab.cc)
                         └──▶ 家里 Home Assistant OS (UTM 虚拟机 / 未来常开小主机)
                                ├── 米家 (直连小米中枢网关) / 海尔 / 科沃斯 / 蒙电e家 / 和风天气
@@ -46,12 +47,15 @@
 - 域名：`https://ai.otblab.cc`
 - 源码模板：`worker/cloudflare-dashboard-worker.js`（改动后粘贴到 Cloudflare 编辑器点 **Deploy**）
 - 端点与自检（浏览器直接打开即可看健康状态，不暴露密钥）：
-  - `GET https://ai.otblab.cc`：检查 `configured`（AI）与 `pushConfigured`（推送）
+  - `GET https://ai.otblab.cc`：检查 `configured`（AI）、`ttsConfigured`（拟人播报）与 `pushConfigured`（推送）
+  - `GET https://ai.otblab.cc/tts`：检查拟人语音合成配置状态与默认音色
   - `GET https://ai.otblab.cc/push`：检查 `configured`、`hasSecret`、`hasServiceAccount`、`tokenCount`、`testMode`
   - `POST /`：AI 语音意图与自动化草稿解析（校验 `Origin`）
+  - `POST /tts`：硅基流动 `CosyVoice2-0.5B` 拟人语音合成代理（校验 `Origin`，未配密钥或异常时前端自动降级回系统语音）
   - `POST /push`：华为 Push Kit v3 通知转发（校验 `Authorization: Bearer <PUSH_SECRET>`）
 - 加密变量（Cloudflare `设置 → 运行时变量和密钥`，全部选 **密钥 / Secret**）：
   - `LLM_API_KEY`：智谱 API Key
+  - `TTS_API_KEY`：硅基流动（SiliconFlow）API Key（本地开发放 `.env.local` 的 `TTS_API_KEY`，不提交 Git）
   - `PUSH_SECRET`：HA 调 Worker `/push` 的共享随机密钥
   - `HW_SERVICE_ACCOUNT_JSON`：华为 AGC 服务账号密钥 `.json` 文件全文
   - `HW_PUSH_TOKENS`：「随手开」真机 Push Token（多台手机用英文逗号 `,` 分隔）

@@ -1,5 +1,9 @@
 const DEFAULT_LLM_BASE_URL = 'https://open.bigmodel.cn/api/paas/v4';
 const DEFAULT_LLM_MODEL = 'glm-4.7-flash';
+const DEFAULT_TTS_BASE_URL = 'https://api.siliconflow.cn/v1';
+const DEFAULT_TTS_MODEL = 'FunAudioLLM/CosyVoice2-0.5B';
+const DEFAULT_TTS_VOICE = 'claire';
+const ALLOWED_TTS_VOICES = new Set(['claire', 'diana', 'anna', 'bella', 'charles', 'alex', 'david', 'benjamin']);
 const DEFAULT_ORIGIN = 'https://otb-china.github.io';
 const DEFAULT_TARGET_URL = 'https://otb-china.github.io/smart-home/';
 const DEFAULT_HW_TOKEN_URI = 'https://oauth-login.cloud.huawei.com/oauth2/v3/token';
@@ -568,11 +572,112 @@ async function handlePushRequest(request, env) {
   }
 }
 
+function resolveTtsVoice(requested, model, envDefault) {
+  if (typeof requested === 'string') {
+    const key = requested.trim().toLowerCase();
+    if (ALLOWED_TTS_VOICES.has(key)) return `${model}:${key}`;
+  }
+  const configured = (envDefault || '').trim();
+  if (configured) return configured.includes(':') ? configured : `${model}:${configured}`;
+  return `${model}:${DEFAULT_TTS_VOICE}`;
+}
+
+async function handleTtsRequest(request, env) {
+  const allowedOrigin = resolveAllowedOrigin(request, env);
+  const headers = makeHeaders(allowedOrigin);
+
+  if (request.method === 'OPTIONS') {
+    return new Response(null, { status: allowedOrigin ? 204 : 403, headers });
+  }
+
+  const apiKey = (env.TTS_API_KEY || '').trim();
+  const model = (env.TTS_MODEL || DEFAULT_TTS_MODEL).trim();
+  const defaultVoice = (env.TTS_VOICE || DEFAULT_TTS_VOICE).trim();
+
+  if (request.method === 'GET') {
+    return new Response(JSON.stringify({
+      ok: true,
+      service: 'qiguang-tts',
+      configured: Boolean(apiKey),
+      model,
+      defaultVoice
+    }), { status: 200, headers });
+  }
+
+  if (request.method !== 'POST') {
+    return new Response(JSON.stringify({ ok: false, fallback: true, reason: 'method_not_allowed' }), { status: 405, headers });
+  }
+
+  if (!allowedOrigin) {
+    return new Response(JSON.stringify({ ok: false, fallback: true, reason: 'forbidden_origin' }), { status: 403, headers });
+  }
+
+  if (!apiKey) {
+    return new Response(JSON.stringify({ ok: false, fallback: true, reason: 'missing_tts_api_key' }), { status: 200, headers });
+  }
+
+  try {
+    const raw = await request.text();
+    if (raw.length > 4096) {
+      return new Response(JSON.stringify({ ok: false, fallback: true, reason: 'payload_too_large' }), { status: 413, headers });
+    }
+    const req = JSON.parse(raw);
+    const text = cleanStr(req && req.text, 200);
+    if (!text) {
+      return new Response(JSON.stringify({ ok: false, fallback: true, reason: 'empty_text' }), { status: 400, headers });
+    }
+    const voice = resolveTtsVoice(req && req.voice, model, env.TTS_VOICE);
+    const rawSpeed = typeof req.speed === 'number' ? req.speed : 1.04;
+    const speed = Number.isFinite(rawSpeed) ? Math.min(1.5, Math.max(0.7, rawSpeed)) : 1.04;
+    const baseUrl = (env.TTS_BASE_URL || DEFAULT_TTS_BASE_URL).trim().replace(/\/+$/, '');
+
+    const upstream = await fetch(`${baseUrl}/audio/speech`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${apiKey}`
+      },
+      body: JSON.stringify({
+        model,
+        input: text,
+        voice,
+        response_format: 'mp3',
+        sample_rate: 32000,
+        speed,
+        gain: 0
+      }),
+      signal: AbortSignal.timeout(8000)
+    });
+
+    if (!upstream.ok) {
+      return new Response(JSON.stringify({ ok: false, fallback: true, reason: `upstream_http_${upstream.status}` }), { status: 200, headers });
+    }
+
+    const audio = await upstream.arrayBuffer();
+    if (!audio.byteLength) {
+      return new Response(JSON.stringify({ ok: false, fallback: true, reason: 'empty_audio' }), { status: 200, headers });
+    }
+
+    const audioHeaders = {
+      'Content-Type': upstream.headers.get('content-type') || 'audio/mpeg',
+      'Cache-Control': 'private, max-age=3600',
+      'Access-Control-Allow-Origin': allowedOrigin,
+      'Vary': 'Origin'
+    };
+    return new Response(audio, { status: 200, headers: audioHeaders });
+  } catch {
+    return new Response(JSON.stringify({ ok: false, fallback: true, reason: 'request_failed' }), { status: 200, headers });
+  }
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (url.pathname === '/push' || url.pathname === '/push/') {
       return handlePushRequest(request, env);
+    }
+    if (url.pathname === '/tts' || url.pathname === '/tts/') {
+      return handleTtsRequest(request, env);
     }
 
     const allowedOrigin = resolveAllowedOrigin(request, env);
@@ -592,6 +697,7 @@ export default {
         ok: true,
         service: 'qiguang-ai-intent',
         configured: Boolean(env.LLM_API_KEY && env.LLM_API_KEY.trim()),
+        ttsConfigured: Boolean(env.TTS_API_KEY && env.TTS_API_KEY.trim()),
         pushConfigured,
         model: (env.LLM_MODEL && env.LLM_MODEL.trim()) || DEFAULT_LLM_MODEL
       }), { status: 200, headers });

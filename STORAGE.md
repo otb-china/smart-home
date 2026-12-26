@@ -52,6 +52,7 @@
 ## 语音播报偏好 v1
 
 - `smart-home:voice-tts:v1` 在 localStorage 记录当前浏览器的语音回复播报开关（`'on'` 或 `'off'`，默认静音），仅控制本地播报，不上传至 HA。
+- `smart-home:tts-voice:v1` 在 localStorage 记录用户选择的播报音色标识（硅基流动 `CosyVoice2-0.5B` 预置音色 `claire` / `diana` / `charles` / `alex` / `anna` / `david` / `bella`，或 `system` 纯本地语音，默认 `claire`）。常用回复的合成音频仅缓存在当前页面内存（最多 40 条），不写入持久化存储。
 
 ## 中枢地址及集成显示 v1
 

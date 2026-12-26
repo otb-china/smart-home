@@ -6,7 +6,13 @@ import VoiceWave from './VoiceWave.vue'
 import {runVoiceCommand,type VoiceCard,type VoiceContext,type VoiceReply,type VoiceSuggestion} from './voice'
 import type {PendingSmartDraft} from './smartDraft'
 import {fetchWeatherForecast} from './home'
-import {getSpeechEngineInfo,hasAnyTTS,hasNativeSpeech,hasNativeTTS,hasWebSpeech,speakText,startSpeechSession,stopSpeaking,type SpeechSession} from './nativeSpeech'
+import {
+  TTS_VOICES, getCloudTtsState, getSavedTtsVoice, getSpeechEngineInfo,
+  hasAnyTTS, hasCloudTtsEndpoint, hasNativeSpeech, hasWebSpeech,
+  onCloudTtsState, primeAudioPlayback, setSavedTtsVoice, speakText,
+  startSpeechSession, stopSpeaking,
+  type SpeechSession, type TtsVoiceId
+} from './nativeSpeech'
 import {vSheetDismiss} from './sheetDismiss'
 
 const TTS_KEY = 'smart-home:voice-tts:v1'
@@ -40,8 +46,32 @@ const feedEl=ref<HTMLElement>()
 const nativeReady=ref(hasNativeSpeech())
 const ttsAvailable=ref(hasAnyTTS())
 const ttsEnabled=ref(false)
+const selectedVoice=ref<TtsVoiceId>(getSavedTtsVoice())
+const cloudTtsState=ref(getCloudTtsState())
+let offCloudTtsState: (() => void) | undefined
 let lastContext: VoiceContext | undefined
 let msgSeq=0
+
+const visibleVoices=computed(() =>
+  hasCloudTtsEndpoint() ? TTS_VOICES : TTS_VOICES.filter(v => !v.cloud)
+)
+
+const activeVoiceLabel=computed(() =>
+  TTS_VOICES.find(v => v.id === selectedVoice.value)?.label ?? '系统语音'
+)
+
+const headSubtitle=computed(() => {
+  if (!ttsEnabled.value) {
+    return nativeReady.value ? '鸿蒙原生语音 · 本地解析' : '本地解析 · 不上传家庭数据'
+  }
+  if (selectedVoice.value !== 'system' && cloudTtsState.value === 'unconfigured') {
+    return '未配硅基流动密钥 · 暂用系统语音'
+  }
+  if (selectedVoice.value !== 'system' && hasCloudTtsEndpoint()) {
+    return `AI 拟人播报 · ${activeVoiceLabel.value}`
+  }
+  return nativeReady.value ? '鸿蒙原生语音 · 系统播报' : '系统语音播报'
+})
 
 try {
   ttsEnabled.value = localStorage.getItem(TTS_KEY) === 'on'
@@ -84,6 +114,7 @@ function scrollToBottom() {
 async function submit(raw: string) {
   const command=raw.trim()
   if (!command || running.value) return
+  primeAudioPlayback()
   cancelListening()
   stopSpeaking()
   speechHint.value=''
@@ -110,10 +141,19 @@ async function submit(raw: string) {
 }
 
 function toggleTts() {
+  primeAudioPlayback()
   ttsEnabled.value = !ttsEnabled.value
   try { localStorage.setItem(TTS_KEY, ttsEnabled.value ? 'on' : 'off') } catch { /* ignore */ }
-  if (ttsEnabled.value) speakText('已开启语音播报')
+  if (ttsEnabled.value) speakText('已开启语音播报', selectedVoice.value)
   else stopSpeaking()
+}
+
+function selectVoice(id: TtsVoiceId) {
+  primeAudioPlayback()
+  selectedVoice.value = id
+  setSavedTtsVoice(id)
+  const label = TTS_VOICES.find(v => v.id === id)?.label ?? '当前音色'
+  if (ttsEnabled.value) speakText(`你好，我是栖光，已切换为${label}`, id)
 }
 
 function clearMessages() {
@@ -260,6 +300,7 @@ function onVisibilityChange() {
 onMounted(() => {
   nativeReady.value=hasNativeSpeech()
   ttsAvailable.value=hasAnyTTS()
+  offCloudTtsState=onCloudTtsState(s => { cloudTtsState.value = s })
   document.addEventListener('visibilitychange', onVisibilityChange)
   if (props.online) void fetchWeatherForecast()
 })
@@ -267,6 +308,7 @@ onMounted(() => {
 function onBarPointerDown(event: PointerEvent) {
   if (!event.isPrimary || event.button!==0 || !props.online || running.value) return
   event.preventDefault()
+  primeAudioPlayback()
   const el=event.currentTarget as HTMLElement | null
   if (el) {
     try { el.setPointerCapture(event.pointerId) } catch { /* ignore */ }
@@ -330,6 +372,7 @@ function onBarPointerCancel(event: PointerEvent) {
 }
 
 onBeforeUnmount(() => {
+  offCloudTtsState?.()
   document.removeEventListener('visibilitychange', onVisibilityChange)
   cancelListening()
   stopSpeaking()
@@ -345,7 +388,7 @@ onBeforeUnmount(() => {
         <SiriOrb :size="36" :active="listening || running" :level="listening ? voiceLevel : 0" :disabled="!online"/>
         <div class="v-title">
           <b>语音控制</b>
-          <small>{{nativeReady ? (hasNativeTTS() && ttsEnabled ? '鸿蒙原生语音 · 播报开' : '鸿蒙原生语音 · 本地解析') : '本地解析 · 不上传家庭数据'}}</small>
+          <small>{{headSubtitle}}</small>
         </div>
         <button
           v-if="ttsAvailable"
@@ -368,6 +411,20 @@ onBeforeUnmount(() => {
         >
           <Trash2 :size="16"/>
         </button>
+      </div>
+
+      <!-- Compact Voice Timbre Selector (only shown when TTS is enabled) -->
+      <div v-if="ttsEnabled && visibleVoices.length > 1" class="voice-strip" role="radiogroup" aria-label="播报音色">
+        <button
+          v-for="v in visibleVoices"
+          :key="v.id"
+          type="button"
+          role="radio"
+          class="voice-chip"
+          :class="{on: selectedVoice === v.id}"
+          :aria-checked="selectedVoice === v.id"
+          @click="selectVoice(v.id)"
+        >{{v.label}}</button>
       </div>
 
       <!-- Conversation Feed -->
@@ -522,6 +579,39 @@ onBeforeUnmount(() => {
 .head-btn.on {
   background: var(--teal-100);
   color: var(--teal-700);
+}
+
+.voice-strip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 0 4px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  flex: none;
+}
+
+.voice-strip::-webkit-scrollbar {
+  display: none;
+}
+
+.voice-chip {
+  flex: none;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 999px;
+  background: #f3f6f6;
+  color: var(--ink-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.voice-chip.on {
+  background: var(--teal-700);
+  color: #ffffff;
+  font-weight: 600;
 }
 
 .feed {

@@ -161,8 +161,65 @@ export function hasNativeTTS(): boolean {
   return !!getNativeTTSBridge()
 }
 
+export type TtsVoiceId = 'claire' | 'diana' | 'anna' | 'bella' | 'charles' | 'alex' | 'david' | 'system'
+
+export interface TtsVoiceOption {
+  id: TtsVoiceId
+  label: string
+  cloud: boolean
+}
+
+export const TTS_VOICES: readonly TtsVoiceOption[] = [
+  {id: 'claire', label: '温柔女声', cloud: true},
+  {id: 'diana', label: '轻快女声', cloud: true},
+  {id: 'charles', label: '磁性男声', cloud: true},
+  {id: 'alex', label: '沉稳男声', cloud: true},
+  {id: 'anna', label: '沉稳女声', cloud: true},
+  {id: 'david', label: '轻快男声', cloud: true},
+  {id: 'bella', label: '元气女声', cloud: true},
+  {id: 'system', label: '系统语音', cloud: false}
+]
+
+const TTS_VOICE_KEY = 'smart-home:tts-voice:v1'
+const VALID_TTS_VOICE_IDS = new Set<string>(TTS_VOICES.map(v => v.id))
+
+export function getSavedTtsVoice(): TtsVoiceId {
+  try {
+    const saved = localStorage.getItem(TTS_VOICE_KEY)
+    if (saved && VALID_TTS_VOICE_IDS.has(saved)) return saved as TtsVoiceId
+  } catch { /* ignore */ }
+  return 'claire'
+}
+
+export function setSavedTtsVoice(id: TtsVoiceId): void {
+  try { localStorage.setItem(TTS_VOICE_KEY, id) } catch { /* ignore */ }
+}
+
+function resolveTtsEndpoint(): string | null {
+  const direct = (import.meta.env.VITE_TTS_URL as string | undefined)?.trim()
+  const aiUrl = (import.meta.env.VITE_AI_URL as string | undefined)?.trim()
+  const raw = direct || aiUrl
+  if (raw) {
+    try {
+      const u = direct ? new URL(direct) : new URL('/tts', raw)
+      const securePage = typeof window !== 'undefined' && window.location.protocol === 'https:'
+      if (securePage && u.protocol !== 'https:') return null
+      if (!['http:', 'https:'].includes(u.protocol)) return null
+      return u.toString()
+    } catch {
+      return null
+    }
+  }
+  if (import.meta.env.DEV) return '/__smart_home/tts'
+  return null
+}
+
+export function hasCloudTtsEndpoint(): boolean {
+  return !!resolveTtsEndpoint()
+}
+
 export function hasAnyTTS(): boolean {
-  return hasNativeTTS() || (typeof window!=='undefined' && 'speechSynthesis' in window)
+  return hasCloudTtsEndpoint() || hasNativeTTS() || (typeof window!=='undefined' && 'speechSynthesis' in window)
 }
 
 export function cleanSpeechTranscript(raw: string): string {
@@ -191,19 +248,91 @@ export function formatSpokenText(raw: string): string {
     .slice(0, 200)
 }
 
-export function stopSpeaking(): void {
-  const native=getNativeTTSBridge()
-  if (native) {
-    try { native.stop() } catch { /* ignore */ }
-  }
-  if (typeof window!=='undefined' && 'speechSynthesis' in window) {
-    try { window.speechSynthesis.cancel() } catch { /* ignore */ }
+// ── Cloud TTS Playback & Smart LRU Cache (SiliconFlow CosyVoice2 with seamless local fallback) ──
+const TTS_CACHE_MAX = 40
+const ttsAudioCache = new Map<string, ArrayBuffer>()
+let playbackCtx: AudioContext | null = null
+let activeSource: AudioBufferSourceNode | null = null
+let activeAudioEl: HTMLAudioElement | null = null
+let activeAudioUrl: string | null = null
+let activeTtsAbort: AbortController | null = null
+let speakSeq = 0
+let lastCloudTtsNotice: 'ready' | 'unconfigured' | 'fallback' | 'idle' = 'idle'
+const cloudTtsListeners = new Set<(state: typeof lastCloudTtsNotice) => void>()
+
+export function getCloudTtsState() {
+  return lastCloudTtsNotice
+}
+
+export function onCloudTtsState(fn: (state: typeof lastCloudTtsNotice) => void): () => void {
+  cloudTtsListeners.add(fn)
+  return () => { cloudTtsListeners.delete(fn) }
+}
+
+function setCloudTtsState(next: typeof lastCloudTtsNotice) {
+  if (lastCloudTtsNotice === next) return
+  lastCloudTtsNotice = next
+  for (const fn of cloudTtsListeners) {
+    try { fn(next) } catch { /* ignore */ }
   }
 }
 
-export function speakText(raw: string): boolean {
-  const text=formatSpokenText(raw)
-  if (!text) return false
+export function primeAudioPlayback(): void {
+  if (typeof window === 'undefined') return
+  const w = getSpeechWindow()
+  const AudioCtx = w.AudioContext || w.webkitAudioContext
+  if (!AudioCtx) return
+  try {
+    if (!playbackCtx || playbackCtx.state === 'closed') {
+      playbackCtx = new AudioCtx()
+    }
+    if (playbackCtx.state === 'suspended') {
+      playbackCtx.resume().catch(() => { /* ignore */ })
+    }
+  } catch { /* ignore */ }
+}
+
+function stopCloudAudio() {
+  if (activeTtsAbort) {
+    activeTtsAbort.abort()
+    activeTtsAbort = null
+  }
+  if (activeSource) {
+    try { activeSource.stop() } catch { /* ignore */ }
+    try { activeSource.disconnect() } catch { /* ignore */ }
+    activeSource = null
+  }
+  if (activeAudioEl) {
+    try { activeAudioEl.pause() } catch { /* ignore */ }
+    activeAudioEl.src = ''
+    activeAudioEl = null
+  }
+  if (activeAudioUrl) {
+    try { URL.revokeObjectURL(activeAudioUrl) } catch { /* ignore */ }
+    activeAudioUrl = null
+  }
+}
+
+function pickBestLocalVoice(): SpeechSynthesisVoice | null {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return null
+  const voices = window.speechSynthesis.getVoices?.() ?? []
+  if (!voices.length) return null
+  const zh = voices.filter(v => /^zh(?:[-_](?:CN|Hans|SG))?/i.test(v.lang))
+  if (!zh.length) return null
+  const score = (v: SpeechSynthesisVoice): number => {
+    const n = `${v.name} ${v.voiceURI}`.toLowerCase()
+    if (/xiaoyi|晓伊/.test(n)) return 100
+    if (/xiaoxiao|晓晓/.test(n)) return 98
+    if (/yunxi|云希|yunyang|云扬/.test(n)) return 92
+    if (/natural|neural|online/.test(n)) return 88
+    if (/enhanced|premium|siri|tingting|婷婷|meijia|sinji/.test(n)) return 80
+    if (/zh[-_]?cn/i.test(v.lang)) return 50
+    return 20
+  }
+  return [...zh].sort((a, b) => score(b) - score(a))[0] ?? null
+}
+
+function speakLocalFallback(text: string): boolean {
   const native=getNativeTTSBridge()
   if (native) {
     try {
@@ -218,7 +347,9 @@ export function speakText(raw: string): boolean {
       window.speechSynthesis.cancel()
       const utter=new SpeechSynthesisUtterance(text)
       utter.lang='zh-CN'
-      utter.rate=1.08
+      utter.rate=1.06
+      const best = pickBestLocalVoice()
+      if (best) utter.voice = best
       window.speechSynthesis.speak(utter)
       return true
     } catch {
@@ -226,6 +357,144 @@ export function speakText(raw: string): boolean {
     }
   }
   return false
+}
+
+async function playMp3Buffer(buf: ArrayBuffer, seq: number): Promise<boolean> {
+  if (seq !== speakSeq) return true
+  const w = getSpeechWindow()
+  const AudioCtx = w.AudioContext || w.webkitAudioContext
+  if (AudioCtx) {
+    try {
+      if (!playbackCtx || playbackCtx.state === 'closed') {
+        playbackCtx = new AudioCtx()
+      }
+      if (playbackCtx.state === 'suspended') {
+        await playbackCtx.resume()
+      }
+      // Copy buffer because decodeAudioData detaches the passed ArrayBuffer
+      const decoded = await playbackCtx.decodeAudioData(buf.slice(0))
+      if (seq !== speakSeq || !playbackCtx) return true
+      const source = playbackCtx.createBufferSource()
+      source.buffer = decoded
+      source.connect(playbackCtx.destination)
+      source.onended = () => {
+        if (activeSource === source) activeSource = null
+      }
+      activeSource = source
+      source.start(0)
+      return true
+    } catch {
+      // Fall through to HTMLAudioElement fallback
+    }
+  }
+
+  if (seq !== speakSeq || typeof Audio === 'undefined') return false
+  try {
+    const blob = new Blob([buf], {type: 'audio/mpeg'})
+    const url = URL.createObjectURL(blob)
+    const audio = new Audio(url)
+    activeAudioEl = audio
+    activeAudioUrl = url
+    audio.onended = () => {
+      if (activeAudioUrl === url) {
+        URL.revokeObjectURL(url)
+        activeAudioUrl = null
+        activeAudioEl = null
+      }
+    }
+    await audio.play()
+    return true
+  } catch {
+    stopCloudAudio()
+    return false
+  }
+}
+
+function cachePut(key: string, buf: ArrayBuffer) {
+  if (ttsAudioCache.has(key)) ttsAudioCache.delete(key)
+  ttsAudioCache.set(key, buf)
+  if (ttsAudioCache.size > TTS_CACHE_MAX) {
+    const oldest = ttsAudioCache.keys().next().value
+    if (oldest !== undefined) ttsAudioCache.delete(oldest)
+  }
+}
+
+export function stopSpeaking(): void {
+  speakSeq += 1
+  stopCloudAudio()
+  const native=getNativeTTSBridge()
+  if (native) {
+    try { native.stop() } catch { /* ignore */ }
+  }
+  if (typeof window!=='undefined' && 'speechSynthesis' in window) {
+    try { window.speechSynthesis.cancel() } catch { /* ignore */ }
+  }
+}
+
+export function speakText(raw: string, voiceOverride?: TtsVoiceId): boolean {
+  const text=formatSpokenText(raw)
+  if (!text) return false
+  stopSpeaking()
+  const seq = speakSeq
+
+  const voice = voiceOverride ?? getSavedTtsVoice()
+  const endpoint = resolveTtsEndpoint()
+  if (voice === 'system' || !endpoint) {
+    return speakLocalFallback(text)
+  }
+
+  const cacheKey = `${voice}:${text}`
+  const cached = ttsAudioCache.get(cacheKey)
+  if (cached) {
+    setCloudTtsState('ready')
+    void playMp3Buffer(cached, seq).then(ok => {
+      if (!ok && seq === speakSeq) speakLocalFallback(text)
+    })
+    return true
+  }
+
+  const controller = new AbortController()
+  activeTtsAbort = controller
+  void (async () => {
+    try {
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({text, voice}),
+        signal: controller.signal
+      })
+      if (seq !== speakSeq) return
+      const ct = (res.headers.get('content-type') || '').toLowerCase()
+      if (res.ok && ct.startsWith('audio/')) {
+        const buf = await res.arrayBuffer()
+        if (seq !== speakSeq) return
+        if (buf.byteLength > 0) {
+          cachePut(cacheKey, buf)
+          setCloudTtsState('ready')
+          const played = await playMp3Buffer(buf, seq)
+          if (!played && seq === speakSeq) speakLocalFallback(text)
+          return
+        }
+      } else if (ct.includes('application/json')) {
+        const meta = await res.json().catch(() => null) as {reason?: string} | null
+        if (meta?.reason === 'missing_tts_api_key') {
+          setCloudTtsState('unconfigured')
+        } else {
+          setCloudTtsState('fallback')
+        }
+      } else {
+        setCloudTtsState('fallback')
+      }
+    } catch {
+      if (seq !== speakSeq) return
+      setCloudTtsState('fallback')
+    } finally {
+      if (activeTtsAbort === controller) activeTtsAbort = null
+    }
+    if (seq === speakSeq) speakLocalFallback(text)
+  })()
+
+  return true
 }
 
 const ZERO_BARS = [0, 0, 0, 0, 0]

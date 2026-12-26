@@ -1455,6 +1455,9 @@ async function removeInEditor() {
               </button>
             </div>
 
+            <p v-if="!editConfigId && !editEntityId && editTriggers.some(t => t.type !== 'time' && t.type !== 'sun')" class="sheet-hint">
+              创建时若已有状态或数值满足条件，且在生效时段内，将立即执行一次。
+            </p>
             <div v-if="editTriggers.length" class="rule-list">
               <div
                 v-for="(t, idx) in editTriggers"

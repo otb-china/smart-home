@@ -61,6 +61,8 @@
 
 ## 功能待办
 
+- **自动化首次判断（已实现，待实测）**：用户截图显示「玄关无人关灯」已启用但尚未触发，截图无法确认当时的传感器状态和持续时长。栖光新建自动化后由 HA 一次性判断当前人员、设备状态或数值阈值，任一满足且符合持续时间与生效时段即触发一次。编辑、重新启用、定时和日出日落不补触发。
+
 - [x] **智能与手机推送提醒（已实测）**：已收纳在「我的 → 智能场景与自动化」二级页（`SmartTab.vue`、`automationApi.ts`、`smartDraft.ts`），底部导航保持居中对称「栖光 · 语音光环 · 我的」，已建好的一键场景自动呈现在首页顶部快捷胶囊。复用 HA 原生配置接口（`/api/config/script/config/{id}` 与 `/api/config/automation/config/{id}`）及 WebSocket 实时订阅，支持跨品牌一键场景与条件自动化（定时、日出日落、人在传感器、室内温湿度/电费余额阈值、设备及扫地机状态、生效时段）可视化创建、**手机原生系统提醒动作（`rest_command.qiguang_push` → Cloudflare Worker `/push` → 华为 Push Kit v3 → 随手开）与一键测试推送**、**AI 语音一句话生成规则草稿（预览确认后写入，绝不静默保存）**、编辑、启停、试运行、删除及与 HA 双向同步；严格屏蔽门锁与报警实体；HA 配置见 `ha/rest_command.yaml`，Worker 代理见 `worker/cloudflare-dashboard-worker.js`。用户已实测栖光「测试推送」与创建提醒全链路送达纯血鸿蒙「随手开」（未申请 AGC 自分类权益前默认为静默通知），HA 的 `Terminal & SSH` 插件已停止关闭。
 - [x] **家庭用电（蒙电e家，已实测）**：接入 HA 市场 `IMPC Energy`（`impc_energy`）双电表（居民阶梯表 + 车位充电桩表），首页展示双电表余额与最近日用电（`EnergyCard.vue`），支持 HA 账号同步的自定义别名（`qiguang_v1_cards.meterAliases`）、居民表本月三档进度估算与分档明细、充电桩基于近 3 月账单反推非阶梯单价与预估电费、近 7 天柱图/全部每日明细、历史月度账单及语音问答。
 - [x] **国内天气适配（已实测）**：`src/home.ts` 与 `HomeStatusStrip.vue` 已接入 HA 市场 `QWeather Pro`（`qweather_pro`，JWT 认证）并自动优先于 `met`，实测读取呼和浩特实时温度（`-20.5°`）、天气概况、体感温度（`-25°`）、室外实时 `AQI`（`优 47`）并过滤 `without_warning` 无预警状态，同时同步至语音天气播报。

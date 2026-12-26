@@ -1,4 +1,4 @@
-import {haCallHaService, haRequestConfig, haSendWsMessage} from './home'
+import {haAutomations, haCallHaService, haRequestConfig, haSendWsMessage, notice} from './home'
 
 export type WeekdayKey = 'mon' | 'tue' | 'wed' | 'thu' | 'fri' | 'sat' | 'sun'
 
@@ -586,6 +586,39 @@ export async function loadHaAutomation(
   }
 }
 
+async function checkNewAutomation(id: string, triggers: Record<string, unknown>[]) {
+  // 复用已保存的阈值和持续时间，定时和日出日落没有可补判的当前状态。
+  const conditions = triggers.flatMap(({trigger, to, ...fields}): Record<string, unknown>[] => {
+    if (trigger === 'state') return [{condition: 'state', state: to, ...fields}]
+    if (trigger === 'numeric_state') return [{condition: 'numeric_state', ...fields}]
+    return []
+  })
+  if (!conditions.length) return
+
+  // 配置写入可能早于实体订阅更新。仅等待新实体，不重试执行。
+  const deadline = Date.now() + 5000
+  while (Date.now() < deadline) {
+    const rule = haAutomations.value.find(item => item.configId === id)
+    if (!rule) {
+      await new Promise(resolve => setTimeout(resolve, 100))
+      continue
+    }
+    if (!rule.enabled || rule.running || rule.lastTriggered) return
+    // 在 HA 端再次排除已自然触发的规则，并由自动化自身校验生效时段。
+    await haSendWsMessage({
+      type: 'execute_script',
+      variables: {rule_id: rule.id},
+      sequence: [
+        {condition: 'or', conditions},
+        {condition: 'template', value_template: "{{ is_state(rule_id, 'on') and state_attr(rule_id, 'last_triggered') is none }}"},
+        {action: 'automation.trigger', target: {entity_id: rule.id}, data: {skip_condition: false}}
+      ]
+    })
+    return
+  }
+  throw new Error('等待自动化实体超时')
+}
+
 export async function saveHaAutomation(draft: SmartAutomationDraft): Promise<string> {
   const name = draft.name.trim()
   if (!name) throw new Error('请填写自动化名称')
@@ -606,6 +639,11 @@ export async function saveHaAutomation(draft: SmartAutomationDraft): Promise<str
     method: 'POST',
     body: JSON.stringify(payload)
   })
+  if (!draft.configId?.trim() && !draft.entityId) {
+    void checkNewAutomation(id, payload.triggers).catch(() => {
+      notice.value = '自动化已保存，未能确认首次执行结果，请查看触发记录'
+    })
+  }
   return id
 }
 

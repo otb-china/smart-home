@@ -43,7 +43,7 @@ import {useBackLayer} from './backStack'
 import {useCardLayout,PLUGS_CARD_ID,PRESENCE_CARD_ID,SWITCHES_CARD_ID,LIGHTING_CARD_ID,ENV_CARD_ID,WEATHER_CARD_ID,ENERGY_CARD_ID,type Size} from './cardLayout'
 import logo from './assets/qiguang.png?inline'
 import {
-  PlugZap, Radar, Radio, Combine, LogOut, ChevronRight, Power, ChevronDown,
+  PlugZap, Radar, Radio, Combine, LogOut, ChevronLeft, ChevronRight, Power, ChevronDown,
   Bot, Layers, LampDesk, Refrigerator,
   WashingMachine, Wind, Flame, Fan, AlertTriangle, Info, ExternalLink,
   RefreshCw, X, Check, CheckSquare,
@@ -51,7 +51,7 @@ import {
   CookingPot, Coffee, AirVent, Blinds, Speaker, Download
 } from 'lucide-vue-next'
 import {securePage,hubAddress} from './hub'
-import {home,cards,outdoorWeather,electricityAccounts,haScenes,haScripts,activateScene,login,platforms,extras,showPlatform,logout,remember,hasSession,storageWarning,status,registryLoaded,statesLoaded,statesVisible,syncOnReturn,syncError,subscriptionWarning,syncing,manualSync,setPlugPower,toggle,adjustLight,lampDisplayName,notice,busy,exportDevDeviceSnapshot,type LightItem} from './home'
+import {home,cards,outdoorWeather,electricityAccounts,haScenes,haScripts,haAutomations,activateScene,login,platforms,extras,showPlatform,logout,remember,hasSession,storageWarning,status,registryLoaded,statesLoaded,statesVisible,syncOnReturn,syncError,subscriptionWarning,syncing,manualSync,setPlugPower,toggle,adjustLight,lampDisplayName,notice,busy,exportDevDeviceSnapshot,type LightItem} from './home'
 
 const runningSceneId=ref('')
 let scenePulseTimer:number|undefined
@@ -90,15 +90,15 @@ const editing=ref(false)
 const address=ref(home)
 const addressError=ref('')
 const brandsOpen=ref(false)
-const tab=ref<'home'|'smart'|'me'>('home')
+const tab=ref<'home'|'me'>('home')
 let homeScroll=0
 function switchTab(next:typeof tab.value){
   if(tab.value===next) return
   if(cardEditing.value) exitCardEdit()
   closeDetail()
   inVoice.value=inPlugs.value=inPresence.value=inSwitches.value=false
-  if(tab.value==='home') homeScroll=window.scrollY
-  if(next==='home') syncOnReturn()
+  if(next==='me') homeScroll=window.scrollY
+  else syncOnReturn()
   tab.value=next
   nextTick(()=>{
     window.scrollTo(0,next==='home'?homeScroll:0)
@@ -127,12 +127,31 @@ const roomsSentinel=ref<HTMLElement>()
 const roomsBar=ref<HTMLElement>()
 const roomsNav=ref<HTMLElement>()
 const roomsStuck=ref(false)
+const roomsScrollLeft=ref(false)
+const roomsScrollRight=ref(false)
+function updateRoomsScroll(){
+  const el=roomsNav.value
+  if(!el){ roomsScrollLeft.value=roomsScrollRight.value=false; return }
+  roomsScrollLeft.value=el.scrollLeft > 4
+  roomsScrollRight.value=el.scrollLeft + el.clientWidth < el.scrollWidth - 4
+}
+function nudgeRoomsNav(dir:-1|1){
+  const el=roomsNav.value
+  if(!el) return
+  el.scrollBy({left: dir * 150, behavior:'smooth'})
+}
 function updateRoomsStuck(){
   const s=roomsSentinel.value, b=roomsBar.value
   if(!s || !b || tab.value!=='home' || inLights.value || cardEditing.value){ roomsStuck.value=false; return }
   roomsStuck.value=b.getBoundingClientRect().top > s.getBoundingClientRect().top + 1
 }
 function selectRoom(id:string){
+  const keys=[...rooms.value.keys()]
+  const prevIdx=keys.indexOf(room.value)
+  const nextIdx=keys.indexOf(id)
+  if(prevIdx>=0 && nextIdx>=0 && nextIdx!==prevIdx){
+    triggerRoomSlide(nextIdx>prevIdx ? 'from-right' : 'from-left')
+  }
   room.value=id
   if(roomsStuck.value && roomsSentinel.value){
     const safeTop=roomsBar.value ? roomsBar.value.getBoundingClientRect().top : 0
@@ -244,12 +263,16 @@ const roomStageStyle=computed(()=>{
 })
 const managing=ref(false)
 const managingDisplay=ref(false)
+const managingSmart=ref(false)
 const inVoice=ref(false)
 const pendingSmartDraft=ref<PendingSmartDraft | null>(null)
 function openSmartDraft(draft: PendingSmartDraft){
   inVoice.value=false
+  managing.value=false
+  managingDisplay.value=false
   pendingSmartDraft.value=draft
-  switchTab('smart')
+  managingSmart.value=true
+  switchTab('me')
 }
 /* Home & Room Cards Layout (wide / square / mini + hidden home cards + drag reorder & corner resize) */
 const {layout:cardLayout,patch:patchCardLayout}=useCardLayout()
@@ -1130,7 +1153,7 @@ function stopCardDrag(){
 }
 
 function onEscape(event:KeyboardEvent){
-  if(event.key!=='Escape' || inLights.value) return
+  if(event.key!=='Escape' || event.defaultPrevented || inLights.value) return
   if(draggingCardId.value){ cancelCardDrag(); return }
   if(cardSizeSheet.value){ cardSizeSheet.value=false; return }
   if(detailCardId.value){ backFromDetail(); return }
@@ -1138,23 +1161,32 @@ function onEscape(event:KeyboardEvent){
   if(inPlugs.value){ inPlugs.value=false; return }
   if(inPresence.value){ inPresence.value=false; return }
   if(inSwitches.value){ inSwitches.value=false; return }
+  if(managingSmart.value){ managingSmart.value=false; return }
   if(managingDisplay.value){ managingDisplay.value=false; return }
   if(cardEditing.value){ exitCardEdit() }
 }
 
 onMounted(()=>{
   window.addEventListener('scroll',updateRoomsStuck,{passive:true})
+  window.addEventListener('resize',updateRoomsScroll,{passive:true})
   window.addEventListener('keydown',onEscape)
+  nextTick(updateRoomsScroll)
 })
 useBackLayer(inSwitches, () => { inSwitches.value = false })
 useBackLayer(managing, () => { managing.value = false })
 useBackLayer(managingDisplay, () => { managingDisplay.value = false })
+useBackLayer(managingSmart, () => { managingSmart.value = false })
 useBackLayer(cardEditing, () => { exitCardEdit() })
 onBeforeUnmount(()=>{
   window.clearTimeout(roomSlideTimer)
   cancelCardDrag()
   window.removeEventListener('scroll',updateRoomsStuck)
+  window.removeEventListener('resize',updateRoomsScroll)
   window.removeEventListener('keydown',onEscape)
+})
+
+watch([rooms, tab, inLights], ()=>{
+  nextTick(updateRoomsScroll)
 })
 
 watch(room,()=>{
@@ -1164,6 +1196,7 @@ watch(room,()=>{
   nextTick(()=>{
     roomsNav.value?.querySelector<HTMLElement>('.room-tab.selected')
       ?.scrollIntoView({behavior:'smooth', inline:'center', block:'nearest'})
+    window.setTimeout(updateRoomsScroll, 260)
   })
 })
 
@@ -1172,7 +1205,7 @@ watch(hasSession, active=>{
   if(active) return
   if(cardEditing.value) exitCardEdit()
   closeDetail()
-  managing.value=managingDisplay.value=brandsOpen.value=inVoice.value=inPlugs.value=inPresence.value=inSwitches.value=inLights.value=false
+  managing.value=managingDisplay.value=managingSmart.value=brandsOpen.value=inVoice.value=inPlugs.value=inPresence.value=inSwitches.value=inLights.value=false
   tab.value='home'
   room.value=''
   homeScroll=0
@@ -1181,6 +1214,12 @@ const quickScenes=computed(()=>[
   ...haScripts.value.map(s=>({id:s.id,name:s.name})),
   ...haScenes.value
 ])
+const smartSummary=computed(()=>{
+  const sc=quickScenes.value.length
+  const au=haAutomations.value.length
+  if(!sc && !au) return '未配置'
+  return [sc ? `${sc} 场景` : '', au ? `${au} 自动化` : ''].filter(Boolean).join(' · ')
+})
 const weatherView=computed(()=>outdoorWeather.value)
 const alerts=computed(()=>[
   preferenceWarning.value,
@@ -1226,7 +1265,7 @@ function choose(event:Event,id:string,current:string) {
     <div class="brand-mark">
       <img class="brand-logo" :src="logo" alt="" width="28" height="28">
       <span class="brand-title">
-        <strong>{{tab==='home'?'栖光':tab==='smart'?'智能':'我的'}}</strong>
+        <strong>{{tab==='home'?'栖光':'我的'}}</strong>
         <span v-if="tab==='home'" class="brand-pinyin" aria-hidden="true">Qīguāng</span>
       </span>
     </div>
@@ -1332,6 +1371,15 @@ function choose(event:Event,id:string,current:string) {
         @restore-all="restoreAllAggregates"
         @back="managingDisplay=false"
       />
+      <SmartTab
+        v-else-if="managingSmart"
+        :cards="viewCards"
+        :rooms="rooms"
+        :online="online"
+        :incoming-draft="pendingSmartDraft"
+        @back="managingSmart=false"
+        @draft-consumed="pendingSmartDraft = null"
+      />
       <template v-else>
         <section class="house-hero">
           <div class="house-head">
@@ -1404,6 +1452,13 @@ function choose(event:Event,id:string,current:string) {
             </div>
           </template>
 
+          <button class="setting-row" :disabled="!online" @click="managingSmart=true">
+            <span class="setting-icon tone-orb"><Sparkles :size="17" :stroke-width="2"/></span>
+            <span class="setting-title">智能场景与自动化</span>
+            <span class="setting-meta">{{smartSummary}}</span>
+            <ChevronRight :size="16" class="chevron"/>
+          </button>
+
           <button class="setting-row" :disabled="!online || !accountName" @click="managingDisplay=true">
             <span class="setting-icon tone-teal"><SlidersHorizontal :size="17" :stroke-width="2"/></span>
             <span class="setting-title">首页展示</span>
@@ -1453,16 +1508,6 @@ function choose(event:Event,id:string,current:string) {
       </template>
     </div>
 
-    <!-- Smart Automation & Scenes tab -->
-    <SmartTab
-      v-if="tab==='smart'"
-      :cards="viewCards"
-      :rooms="rooms"
-      :online="online"
-      :incoming-draft="pendingSmartDraft"
-      @draft-consumed="pendingSmartDraft = null"
-    />
-
     <!-- Home Dashboard tab -->
     <div
       v-show="tab==='home'"
@@ -1475,8 +1520,18 @@ function choose(event:Event,id:string,current:string) {
     >
       <template v-if="!inLights">
         <div ref="roomsSentinel" class="rooms-sentinel" aria-hidden="true"></div>
-        <div ref="roomsBar" class="rooms-sticky" :class="{stuck:roomsStuck,'edit-dim':cardEditing}">
-          <nav ref="roomsNav" class="rooms-nav" aria-label="房间">
+        <div ref="roomsBar" class="rooms-sticky" :class="{stuck:roomsStuck,'edit-dim':cardEditing,'can-left':roomsScrollLeft,'can-right':roomsScrollRight}">
+          <button
+            v-if="roomsScrollLeft"
+            type="button"
+            class="rooms-edge left"
+            aria-label="向左查看更多房间"
+            tabindex="-1"
+            @click="nudgeRoomsNav(-1)"
+          >
+            <ChevronLeft :size="14" :stroke-width="2.2"/>
+          </button>
+          <nav ref="roomsNav" class="rooms-nav" aria-label="房间" @scroll.passive="updateRoomsScroll">
             <button
               v-for="[id,name] in rooms"
               :key="id"
@@ -1486,6 +1541,16 @@ function choose(event:Event,id:string,current:string) {
               @click="selectRoom(id)"
             >{{name}}</button>
           </nav>
+          <button
+            v-if="roomsScrollRight"
+            type="button"
+            class="rooms-edge right"
+            aria-label="向右查看更多房间"
+            tabindex="-1"
+            @click="nudgeRoomsNav(1)"
+          >
+            <ChevronRight :size="14" :stroke-width="2.2"/>
+          </button>
         </div>
       </template>
 
@@ -1745,9 +1810,27 @@ function choose(event:Event,id:string,current:string) {
       </button>
     </div>
 
-    <!-- Floating Card-Aligned Split Dock (iOS 26 Style) + Slim Luminous Voice Orb -->
-    <div v-else-if="!managing && !managingDisplay && !inLights" class="bottom-dock" :class="{'no-orb': !showVoiceOrb}">
-      <nav class="tabbar" :data-tab="tab" aria-label="主导航">
+    <!-- Floating Centered Symmetric Dock: Room Pager Dots + 栖光 · 居中语音光环 · 我的 -->
+    <div v-else-if="!managing && !managingDisplay && !managingSmart && !inLights" class="bottom-dock">
+      <div
+        v-if="tab==='home' && rooms.size > 1"
+        class="room-pager"
+        role="tablist"
+        aria-label="房间分页（支持左右滑动切换）"
+      >
+        <button
+          v-for="[id,name] in rooms"
+          :key="id"
+          type="button"
+          role="tab"
+          class="pager-dot"
+          :class="{active: id===room}"
+          :aria-selected="id===room"
+          :aria-label="'切换到' + name"
+          @click="selectRoom(id)"
+        />
+      </div>
+      <nav class="tabbar" :class="{'no-orb': !showVoiceOrb}" :data-tab="tab" aria-label="主导航">
         <span class="tab-slider" aria-hidden="true"></span>
         <button class="tab-btn" :aria-current="tab==='home'?'page':undefined" @click="switchTab('home')">
           <svg class="tab-glyph" viewBox="0 0 24 24" fill="none" aria-hidden="true">
@@ -1762,20 +1845,19 @@ function choose(event:Event,id:string,current:string) {
           </svg>
           <span>栖光</span>
         </button>
-        <button class="tab-btn" :aria-current="tab==='smart'?'page':undefined" @click="switchTab('smart')">
-          <svg class="tab-glyph" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-            <path
-              d="M11.2 3.2c.25-.72 1.25-.72 1.5 0l1.42 4.18a2.2 2.2 0 0 0 1.38 1.38l4.18 1.42c.72.25.72 1.25 0 1.5l-4.18 1.42a2.2 2.2 0 0 0-1.38 1.38l-1.42 4.18c-.25.72-1.25.72-1.5 0l-1.42-4.18a2.2 2.2 0 0 0-1.38-1.38l-4.18-1.42c-.72-.25-.72-1.25 0-1.5l4.18-1.42a2.2 2.2 0 0 0 1.38-1.38l1.42-4.18Z"
-              :fill="tab==='smart' ? 'currentColor' : 'none'"
-              :stroke="tab==='smart' ? 'none' : 'currentColor'"
-              stroke-width="1.8"
-              stroke-linejoin="round"
-            />
-            <circle cx="11.95" cy="10.95" r="2.05" :fill="tab==='smart' ? '#df8e22' : 'none'"/>
-            <circle cx="18.5" cy="5.5" r="1.25" fill="currentColor" :opacity="tab==='smart' ? 0.9 : 0.65"/>
-          </svg>
-          <span>智能</span>
-        </button>
+        <div v-if="showVoiceOrb" class="orb-slot">
+          <button
+            type="button"
+            class="siri-btn"
+            :class="{active: inVoice}"
+            :disabled="!online"
+            aria-label="语音控制"
+            title="语音控制"
+            @click="inVoice=true"
+          >
+            <SiriOrb :size="48" :active="inVoice" :disabled="!online"/>
+          </button>
+        </div>
         <button class="tab-btn" :aria-current="tab==='me'?'page':undefined" @click="switchTab('me')">
           <svg class="tab-glyph" viewBox="0 0 24 24" fill="none" aria-hidden="true">
             <circle
@@ -1794,19 +1876,6 @@ function choose(event:Event,id:string,current:string) {
           <span>我的</span>
         </button>
       </nav>
-      <div v-if="showVoiceOrb" class="orb-dock">
-        <button
-          type="button"
-          class="siri-btn"
-          :class="{active: inVoice}"
-          :disabled="!online"
-          aria-label="语音控制"
-          title="语音控制"
-          @click="inVoice=true"
-        >
-          <SiriOrb :size="50" :active="inVoice" :disabled="!online"/>
-        </button>
-      </div>
     </div>
 
     <VoiceAssistant
@@ -2873,12 +2942,52 @@ button.setting-row:active:not(:disabled) {
 .rooms-nav {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   overflow-x: auto;
   scrollbar-width: none;
-  padding: 2px 14px 4px;
-  -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 12px, #000 calc(100% - 20px), transparent 100%);
-  mask-image: linear-gradient(90deg, transparent 0, #000 12px, #000 calc(100% - 20px), transparent 100%);
+  padding: 2px 24px 4px 12px;
+}
+
+.rooms-sticky.can-left .rooms-nav {
+  -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 26px, #000 100%);
+  mask-image: linear-gradient(90deg, transparent 0, #000 26px, #000 100%);
+}
+
+.rooms-sticky.can-right .rooms-nav {
+  -webkit-mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 30px), transparent 100%);
+  mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 30px), transparent 100%);
+}
+
+.rooms-sticky.can-left.can-right .rooms-nav {
+  -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 26px, #000 calc(100% - 30px), transparent 100%);
+  mask-image: linear-gradient(90deg, transparent 0, #000 26px, #000 calc(100% - 30px), transparent 100%);
+}
+
+.rooms-edge {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 28px;
+  color: var(--ink-muted);
+  opacity: 0.72;
+  transition: opacity 160ms ease, color 160ms ease;
+}
+
+.rooms-edge.left {
+  left: 2px;
+}
+
+.rooms-edge.right {
+  right: 2px;
+}
+
+.rooms-edge:hover {
+  opacity: 1;
+  color: var(--teal-700);
 }
 
 .rooms-nav::-webkit-scrollbar {
@@ -2888,7 +2997,7 @@ button.setting-row:active:not(:disabled) {
 .room-tab {
   position: relative;
   flex: none;
-  padding: 6px 13px;
+  padding: 6px 12px;
   border-radius: 999px;
   font-size: 14px;
   font-weight: 500;
@@ -3111,32 +3220,54 @@ button.setting-row:active:not(:disabled) {
   white-space: nowrap;
 }
 
-/* Floating Card-Aligned Split Dock (iOS 26 Style) + Slim Luminous Voice Orb */
+/* Floating Centered Symmetric Dock: Room Pager Dots + 栖光 · 居中语音光环 · 我的 */
 .bottom-dock {
   position: fixed;
   z-index: 5;
   bottom: calc(22px + env(safe-area-inset-bottom));
   left: 50%;
   transform: translateX(-50%);
-  width: min(calc(100% - 24px), 420px);
   display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
 }
 
-.bottom-dock.no-orb {
-  width: min(calc(100% - 64px), 292px);
+.room-pager {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.68);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow: inset 0 0 0 1px rgba(18, 42, 46, 0.045);
+}
+
+.pager-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(18, 42, 46, 0.18);
+  transition: width 240ms cubic-bezier(0.32, 0.72, 0, 1), background-color 200ms ease;
+}
+
+.pager-dot.active {
+  width: 14px;
+  background: var(--teal-700);
 }
 
 .tabbar {
+  --side-w: 84px;
+  --orb-slot: 58px;
+  --pill-w: 14px;
+  --pad-x: 8px;
   position: relative;
-  flex: 1;
-  min-width: 0;
-  height: 56px;
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: var(--side-w) var(--orb-slot) var(--side-w);
   align-items: center;
-  padding: 4px;
+  padding: 4px var(--pad-x);
   border-radius: var(--radius-pill);
   background: rgba(255, 255, 255, 0.94);
   backdrop-filter: blur(22px);
@@ -3144,49 +3275,45 @@ button.setting-row:active:not(:disabled) {
   box-shadow:
     inset 0 0 0 1px rgba(18, 42, 46, 0.055),
     0 8px 26px rgba(18, 42, 46, 0.085);
+}
+
+.tabbar.no-orb {
+  --side-w: 76px;
+  --orb-slot: 0px;
+  --pad-x: 10px;
+  grid-template-columns: var(--side-w) var(--side-w);
 }
 
 .tab-slider {
   position: absolute;
-  top: 4px;
-  bottom: 4px;
-  left: 4px;
-  width: calc((100% - 8px) / 3);
+  bottom: 5px;
+  left: calc(var(--pad-x) + (var(--side-w) - var(--pill-w)) / 2);
+  width: var(--pill-w);
+  height: 2.5px;
   border-radius: var(--radius-pill);
-  background: #eff4f4;
+  background: var(--teal-700);
   transition: transform 280ms cubic-bezier(0.32, 0.72, 0, 1);
   pointer-events: none;
 }
 
-.tabbar[data-tab="smart"] .tab-slider {
-  transform: translateX(100%);
-}
-
 .tabbar[data-tab="me"] .tab-slider {
-  transform: translateX(200%);
+  transform: translateX(calc(var(--side-w) + var(--orb-slot)));
 }
 
-.orb-dock {
+.orb-slot {
+  position: relative;
+  z-index: 2;
   display: grid;
   place-items: center;
-  width: 56px;
-  height: 56px;
-  border-radius: 50%;
-  background: rgba(255, 255, 255, 0.94);
-  backdrop-filter: blur(22px);
-  -webkit-backdrop-filter: blur(22px);
-  box-shadow:
-    inset 0 0 0 1px rgba(18, 42, 46, 0.055),
-    0 8px 26px rgba(18, 42, 46, 0.085);
-  flex: none;
+  height: 48px;
 }
 
 .siri-btn {
   position: relative;
   display: grid;
   place-items: center;
-  width: 50px;
-  height: 50px;
+  width: 48px;
+  height: 48px;
   border-radius: 50%;
   transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
 }
@@ -3212,6 +3339,7 @@ button.setting-row:active:not(:disabled) {
   justify-content: center;
   gap: 2.5px;
   height: 48px;
+  padding-bottom: 4px;
   border-radius: var(--radius-pill);
   font-size: 10.5px;
   font-weight: 500;

@@ -3,7 +3,7 @@ import {computed, onBeforeUnmount, ref, watch} from 'vue'
 import {
   Sparkles, Plus, Play, Pencil, Trash2, Clock, Sun, Radar,
   Thermometer, Lightbulb, PlugZap, Bot, Layers, Timer, ExternalLink,
-  AlertTriangle, Check, Mic, X
+  AlertTriangle, Check, Mic, X, ChevronLeft
 } from 'lucide-vue-next'
 import {
   home, haScenes, haScripts, haAutomations, electricityAccounts,
@@ -31,6 +31,7 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{
+  back: []
   draftConsumed: []
 }>()
 
@@ -1008,6 +1009,13 @@ const autoPresets = computed(() => {
 
 <template>
   <div class="smart-view">
+    <div class="head-bar">
+      <button type="button" class="back-icon" aria-label="返回我的" @click="emit('back')">
+        <ChevronLeft :size="20" :stroke-width="2.1"/>
+      </button>
+      <h2>智能场景与自动化</h2>
+    </div>
+
     <!-- AI One-Sentence Rule Creator Hero Banner -->
     <button
       type="button"
@@ -1565,10 +1573,38 @@ const autoPresets = computed(() => {
 
 <style scoped>
 .smart-view {
+  margin: 6px auto 0;
+  max-width: 640px;
   display: flex;
   flex-direction: column;
   gap: 16px;
-  padding-top: 2px;
+}
+
+.head-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.back-icon {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.85);
+  box-shadow: var(--card-ring), var(--shadow-xs);
+  color: var(--ink-primary);
+  flex: none;
+}
+
+.head-bar h2 {
+  margin: 0;
+  flex: 1;
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: var(--ink-primary);
 }
 
 .ai-create-card {

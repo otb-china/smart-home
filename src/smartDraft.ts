@@ -1,5 +1,6 @@
 import {electricityAccounts, lampDisplayName, type cards, type LightItem} from './home'
 import {buildAiCatalog, requestAiIntent, type AiAction} from './aiIntent'
+import {cleanSpeechTranscript} from './nativeSpeech'
 import type {AiRuleStep, AiRuleTrigger, AiRuleWindow} from '../server/llmIntent'
 import {
   defaultConditionWindow,
@@ -40,7 +41,7 @@ type CardLike = (typeof cards.value)[number] & {roomKey: string}
 const FORBIDDEN_RE = /(门锁|智能锁|开门|开锁|解锁|反锁|报警|复位|恢复出厂|童锁|物理锁)/
 
 export function isSmartCreationRequest(raw: string): boolean {
-  const text = raw.trim()
+  const text = cleanSpeechTranscript(raw)
   if (!text) return false
   if (/(?:创建|新建|添加|建一个|建个|加一个|加个|设一个|设置一个|做个|做一个|新增).{0,18}(?:场景|自动化|联动|规则|定时|提醒|通知)/.test(text)) {
     return true
@@ -81,56 +82,74 @@ function resolveLightStep(
   safeCards: readonly CardLike[],
   rooms: Map<string, string>
 ): SmartAction | null {
-  const allLamps: {id: string, name: string, room: string}[] = []
+  const allLamps: {id: string, name: string, room: string, rawRoom: string}[] = []
   for (const c of safeCards) {
     if (!c.hasLamp) continue
     const r = shortRoom(rooms.get(c.roomKey) || c.room)
+    const rawR = shortRoom(c.room)
     for (const item of c.items.filter((i): i is LightItem => !!i.light)) {
-      allLamps.push({id: item.id, name: lampDisplayName(c, item), room: r})
+      allLamps.push({id: item.id, name: lampDisplayName(c, item), room: r, rawRoom: rawR})
     }
   }
   if (!allLamps.length) return null
 
   const roomQ = step.room ? normalizeForMatch(step.room) : ''
   const targetQ = step.target ? normalizeForMatch(step.target) : ''
+  const matchRoom = (l: {room: string, rawRoom: string}) => {
+    const rn = normalizeForMatch(l.room)
+    const rrn = normalizeForMatch(l.rawRoom)
+    return rn === roomQ || rn.includes(roomQ) || roomQ.includes(rn) ||
+      rrn === roomQ || rrn.includes(roomQ) || roomQ.includes(rrn)
+  }
+
+  const fmtLampLabel = (l: {room: string, name: string}) =>
+    l.name.startsWith(l.room) || /^(?:主卫|客卫|主卧|次卧|南卧|北卧|客厅|玄关|餐厅|厨房|洗漱区|干区|阳台)/.test(l.name)
+      ? l.name
+      : `${l.room} · ${l.name}`
 
   if (targetQ) {
-    const inRoom = roomQ ? allLamps.filter(l => normalizeForMatch(l.room).includes(roomQ)) : allLamps
-    const exact = inRoom.filter(l => normalizeForMatch(l.name) === targetQ || normalizeForMatch(l.name) === roomQ + targetQ)
+    const inRoom = roomQ ? allLamps.filter(matchRoom) : allLamps
+    const exact = inRoom.filter(l => normalizeForMatch(l.name) === targetQ || normalizeForMatch(l.room + l.name) === targetQ || normalizeForMatch(l.name) === roomQ + targetQ)
     if (exact.length) {
       return {
         type: 'light',
         entityIds: exact.map(l => l.id),
-        label: exact.map(l => l.name).join('、'),
+        label: exact.map(fmtLampLabel).join('、'),
         state: step.state,
         ...(step.brightnessPct !== undefined ? {brightnessPct: step.brightnessPct} : {})
       }
     }
-    const fuzzy = allLamps.filter(l => {
-      const ln = normalizeForMatch(l.name)
-      return ln === targetQ || ln.includes(targetQ) || targetQ.includes(ln)
-    })
-    if (fuzzy.length) {
-      return {
-        type: 'light',
-        entityIds: fuzzy.map(l => l.id),
-        label: fuzzy.length === 1 ? fuzzy[0]!.name : `${step.target}`,
-        state: step.state,
-        ...(step.brightnessPct !== undefined ? {brightnessPct: step.brightnessPct} : {})
+    if (!(roomQ && targetQ === roomQ + '灯')) {
+      const fuzzy = inRoom.filter(l => {
+        const ln = normalizeForMatch(l.name)
+        const full = normalizeForMatch(l.room + l.name)
+        return ln === targetQ || full === targetQ || ln.includes(targetQ) || targetQ.includes(ln)
+      })
+      const pool = fuzzy.length ? fuzzy : allLamps.filter(l => {
+        const ln = normalizeForMatch(l.name)
+        const full = normalizeForMatch(l.room + l.name)
+        return ln === targetQ || full === targetQ || ln.includes(targetQ) || targetQ.includes(ln)
+      })
+      if (pool.length) {
+        return {
+          type: 'light',
+          entityIds: pool.map(l => l.id),
+          label: pool.length === 1 ? fmtLampLabel(pool[0]!) : `${step.target}`,
+          state: step.state,
+          ...(step.brightnessPct !== undefined ? {brightnessPct: step.brightnessPct} : {})
+        }
       }
     }
   }
 
   if (roomQ) {
-    const byRoom = allLamps.filter(l => {
-      const rn = normalizeForMatch(l.room)
-      return rn === roomQ || rn.includes(roomQ) || roomQ.includes(rn)
-    })
-    if (byRoom.length) {
+    const byRoom = allLamps.filter(matchRoom)
+    const byName = byRoom.length ? byRoom : allLamps.filter(l => normalizeForMatch(l.name).includes(roomQ))
+    if (byName.length) {
       return {
         type: 'light',
-        entityIds: byRoom.map(l => l.id),
-        label: `${step.room}灯光`,
+        entityIds: byName.map(l => l.id),
+        label: byName.length > 1 ? `${step.room}全部灯光` : fmtLampLabel(byName[0]!),
         state: step.state,
         ...(step.brightnessPct !== undefined ? {brightnessPct: step.brightnessPct} : {})
       }
@@ -301,21 +320,28 @@ function resolveTrigger(
   if (trig.type === 'presence') {
     const rawRoom = trig.room.replace(/门口|门外|入户/, '玄关')
     const rq = normalizeForMatch(rawRoom)
-    const sensors = safeCards.filter(c => !!c.presence).flatMap(c => {
-      const bin = c.items.find(i => i.id.startsWith('binary_sensor.') && /有人|无人|存在|presence|occupancy/i.test(i.id + ' ' + i.name))
+    const presenceCards = safeCards.filter(c => !!c.presence)
+    const sensors = presenceCards.flatMap(c => {
+      const bin = c.items.find(i => i.presence)
+        ?? c.items.find(i => i.id.startsWith('binary_sensor.') && /有人|无人|存在|presence|occupancy/i.test(i.id + ' ' + i.name))
         ?? c.items.find(i => i.id.startsWith('binary_sensor.'))
       const rName = shortRoom(rooms.get(c.roomKey) || c.room)
-      return bin ? [{id: bin.id, room: rName, name: c.name}] : []
+      const rawR = shortRoom(c.room)
+      const shared = presenceCards.some(other => other !== c && other.roomKey === c.roomKey)
+      const base = shared ? (c.name.replace(/人在传感器$/, '').trim() || c.name) : rName
+      const label = base.endsWith('人在传感器') ? base : `${base}人在传感器`
+      return bin ? [{id: bin.id, room: rName, rawRoom: rawR, name: c.name, label}] : []
     })
     const hit = sensors.find(s =>
+      normalizeForMatch(s.name).includes(rq) ||
       normalizeForMatch(s.room) === rq || normalizeForMatch(s.room).includes(rq) || rq.includes(normalizeForMatch(s.room)) ||
-      normalizeForMatch(s.name).includes(rq)
+      normalizeForMatch(s.rawRoom) === rq || normalizeForMatch(s.rawRoom).includes(rq)
     )
     if (!hit) return null
     return {
       type: 'presence',
       entityId: hit.id,
-      label: `${hit.room}人在传感器`,
+      label: hit.label,
       occupied: trig.occupied,
       forMinutes: trig.forMinutes ?? 0
     }
@@ -368,7 +394,25 @@ function resolveTrigger(
 
   // device_state
   const tq = normalizeForMatch(trig.target)
+  const presenceCards = safeCards.filter(c => !!c.presence)
   for (const c of safeCards) {
+    if (c.presence && (trig.state === 'on' || trig.state === 'off')) {
+      const rName = shortRoom(rooms.get(c.roomKey) || c.room)
+      const shared = presenceCards.some(other => other !== c && other.roomKey === c.roomKey)
+      const base = shared ? (c.name.replace(/人在传感器$/, '').trim() || c.name) : rName
+      const label = base.endsWith('人在传感器') ? base : `${base}人在传感器`
+      if (
+        normalizeForMatch(label).includes(tq) || tq.includes(normalizeForMatch(base)) ||
+        (tq.includes('人在') && (tq.includes(normalizeForMatch(rName)) || normalizeForMatch(c.name).includes(tq.replace(/人在传感器|传感器|人在/g, ''))))
+      ) {
+        const bin = c.items.find(i => i.presence)
+          ?? c.items.find(i => i.id.startsWith('binary_sensor.') && /有人|无人|存在|presence|occupancy/i.test(i.id + ' ' + i.name))
+          ?? c.items.find(i => i.id.startsWith('binary_sensor.'))
+        if (bin) {
+          return {type: 'presence', entityId: bin.id, label, occupied: trig.state === 'on', forMinutes: trig.forMinutes ?? 0}
+        }
+      }
+    }
     if (c.isVacuum) {
       const vacEnt = c.items.find(i => !!i.vacuum)
       if (vacEnt && (normalizeForMatch(c.name).includes(tq) || tq.includes(normalizeForMatch(c.name)) || /扫地|机器人|小科/.test(trig.target))) {
@@ -476,6 +520,19 @@ export function compileAiRuleDraft(
   }
 }
 
+function parseZhSmallNum(s: string): number {
+  if (/^\d+$/.test(s)) return Number(s)
+  const map: Record<string, number> = {零: 0, 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9}
+  if (s === '十') return 10
+  if (s.startsWith('十')) return 10 + (map[s.slice(1)] ?? 0)
+  if (s.endsWith('十')) return (map[s[0]!] ?? 0) * 10
+  if (s.includes('十')) {
+    const [a, b] = s.split('十')
+    return (map[a!] ?? 0) * 10 + (map[b!] ?? 0)
+  }
+  return map[s] ?? NaN
+}
+
 // ── Local Rule Fallback Parser (works even without AI key or before Worker redeploy) ──
 function parseSpokenTime(text: string): string | null {
   const colon = text.match(/(\d{1,2})\s*[:：]\s*(\d{2})/)
@@ -487,22 +544,10 @@ function parseSpokenTime(text: string): string | null {
       return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`
     }
   }
-  const zhNum = (s: string): number => {
-    if (/^\d+$/.test(s)) return Number(s)
-    const map: Record<string, number> = {零: 0, 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9}
-    if (s === '十') return 10
-    if (s.startsWith('十')) return 10 + (map[s.slice(1)] ?? 0)
-    if (s.endsWith('十')) return (map[s[0]!] ?? 0) * 10
-    if (s.includes('十')) {
-      const [a, b] = s.split('十')
-      return (map[a!] ?? 0) * 10 + (map[b!] ?? 0)
-    }
-    return map[s] ?? NaN
-  }
   const zh = text.match(/(早上|早晨|上午|中午|下午|晚上|晚间|夜间|夜里|凌晨)?\s*([零一二两三四五六七八九十\d]{1,3})\s*(?:点|时)(半|一刻|三刻|[零一二两三四五六七八九十\d]{1,3}\s*分?)?/)
   if (!zh) return null
   const period = zh[1] || ''
-  let hh = zhNum(zh[2]!)
+  let hh = parseZhSmallNum(zh[2]!)
   if (!Number.isFinite(hh)) return null
   if (/(晚上|晚间|夜间|夜里|下午)/.test(period) && hh >= 1 && hh <= 11) hh += 12
   if (period === '凌晨' && hh === 12) hh = 0
@@ -512,7 +557,7 @@ function parseSpokenTime(text: string): string | null {
   else if (mRaw === '一刻') mm = 15
   else if (mRaw === '三刻') mm = 45
   else if (mRaw) {
-    const parsedM = zhNum(mRaw)
+    const parsedM = parseZhSmallNum(mRaw)
     if (Number.isFinite(parsedM)) mm = parsedM
   }
   if (hh < 0 || hh > 23 || mm < 0 || mm > 59) return null
@@ -522,15 +567,27 @@ function parseSpokenTime(text: string): string | null {
 export function parseLocalRuleDraft(
   raw: string,
   viewCards: readonly CardLike[],
-  rooms: Map<string, string>
+  rooms: Map<string, string>,
+  diag?: string[]
 ): PendingSmartDraft | null {
-  const text = raw.trim()
+  const text = cleanSpeechTranscript(raw)
   if (!text || FORBIDDEN_RE.test(text)) return null
 
-  const roomList = Array.from(rooms.entries())
-    .filter(([k]) => k !== '')
-    .map(([, name]) => shortRoom(name))
-    .sort((a, b) => b.length - a.length)
+  const roomSet = new Set<string>()
+  for (const [k, name] of rooms.entries()) {
+    if (k === '') continue
+    const r = shortRoom(name)
+    if (r && r !== '全屋' && r !== '未分区') roomSet.add(r)
+  }
+  for (const c of viewCards) {
+    const r = shortRoom(c.room)
+    if (r && r !== '全屋' && r !== '未分区') roomSet.add(r)
+    if (c.presence) {
+      const sub = c.name.replace(/人在传感器$/, '').trim()
+      if (sub && !/^(?:小米|米家|人在|传感器)$/.test(sub)) roomSet.add(sub)
+    }
+  }
+  const roomList = Array.from(roomSet).sort((a, b) => b.length - a.length)
 
   const triggers: AiRuleTrigger[] = []
   let window: AiRuleWindow | undefined
@@ -549,9 +606,10 @@ export function parseLocalRuleDraft(
     const occupied = !/无人/.test(text)
     const normalizedText = text.replace(/门口|门外|入户/g, '玄关')
     const pRoom = roomList.find(r => normalizedText.includes(r))
-    const forM = text.match(/(?:持续|超过)?\s*(\d{1,3})\s*分钟/)
+    const forM = text.match(/(?:持续|超过)?\s*([零一二两三四五六七八九十\d]{1,3})\s*分钟/)
+    const parsedFor = forM ? parseZhSmallNum(forM[1]!) : 0
     if (pRoom) {
-      triggers.push({type: 'presence', room: pRoom, occupied, forMinutes: forM ? Number(forM[1]) : 0})
+      triggers.push({type: 'presence', room: pRoom, occupied, forMinutes: Number.isFinite(parsedFor) && parsedFor > 0 ? parsedFor : 0})
     }
     if (/(晚上|夜间|夜里|天黑后|日落后)/.test(text)) {
       window = {mode: 'night'}
@@ -616,10 +674,15 @@ export function parseLocalRuleDraft(
       .replace(/^.*?(?:有人|无人)(?:(?:超过|持续)\s*[零一二两三四五六七八九十\d]{1,3}\s*(?:分钟|分))?/, '')
       .trim()
     const actPart = afterCond || clause
-    const state: 'on' | 'off' | null = /(关闭|关掉|全关|熄灭|关一下|关(?=[\u4e00-\u9fff]|$))/.test(actPart)
+    const actForState = actPart.replace(/玄关|开关|开水|网关|离开/g, '')
+    const state: 'on' | 'off' | null = /(关闭|关掉|关上|全关|熄灭|关一下)/.test(actForState)
       ? 'off'
-      : /(打开|开启|全开|点亮|启动|开一下|开(?=[\u4e00-\u9fff]|$))/.test(actPart)
-        ? 'on' : null
+      : /(打开|开启|全开|点亮|启动|开一下)/.test(actForState)
+        ? 'on'
+        : /关(?=[\u4e00-\u9fff]|$)/.test(actForState)
+          ? 'off'
+          : /开(?=[\u4e00-\u9fff]|$)/.test(actForState)
+            ? 'on' : null
 
     if (!wantsNotify && /(扫地|小科|机器人|清扫|回充|充电)/.test(actPart)) {
       const cmd = /(回充|充电|回家|返回)/.test(actPart) ? 'return'
@@ -633,15 +696,30 @@ export function parseLocalRuleDraft(
       steps.push({type: 'plug_power', ...(r ? {room: r} : {all: true}), state})
       continue
     }
-    if (/(全屋|全部|所有).{0,3}灯/.test(actPart) && state) {
-      steps.push({type: 'light_power', all: true, state})
-      continue
-    }
     if (/灯/.test(actPart) && state) {
-      const r = roomList.find(x => actPart.includes(x)) || triggerRoom
-      const lampKw = actPart.match(/(?:客厅|主卧|次卧|南卧|北卧|餐厅|厨房|玄关|主卫|客卫|卫生间|洗漱区)?(?:灯带|筒灯|射灯|吊灯|吸顶灯|主灯|氛围灯|夜灯|灯)/)?.[0]
-      if (lampKw && lampKw !== '灯' && lampKw !== `${r || ''}灯`) {
-        steps.push({type: 'light_power', ...(r ? {room: r} : {}), target: lampKw, state})
+      const explicitRoom = roomList.find(x => actPart.includes(x))
+      const wantsWholeHouse = /全屋.{0,3}灯/.test(actPart) || (!explicitRoom && !triggerRoom && /(全部|所有).{0,3}灯/.test(actPart))
+      if (wantsWholeHouse) {
+        steps.push({type: 'light_power', all: true, state})
+        continue
+      }
+      const r = explicitRoom || triggerRoom
+      const wantsRoomAll = /(?:全部|所有|全).{0,2}灯/.test(actPart) || (r ? actPart.includes(`${r}的灯`) : false)
+      const lampKw = wantsRoomAll ? undefined : actPart.match(/(?:客厅|主卧|次卧|南卧|北卧|餐厅|厨房|玄关|主卫|客卫|卫生间|洗漱区)?(?:灯带|筒灯|射灯|吊灯|吸顶灯|主灯|氛围灯|夜灯|灯)/)?.[0]
+      if (lampKw && lampKw !== '灯') {
+        if (r && lampKw === `${r}灯`) {
+          const targetNorm = normalizeForMatch(lampKw)
+          const hasExactRoomLamp = viewCards.some(c =>
+            c.hasLamp && !c.isLock && c.items.some(i => i.light && normalizeForMatch(lampDisplayName(c, i as LightItem)) === targetNorm)
+          )
+          if (hasExactRoomLamp) {
+            steps.push({type: 'light_power', room: r, target: lampKw, state})
+          } else {
+            steps.push({type: 'light_power', room: r, state})
+          }
+        } else {
+          steps.push({type: 'light_power', ...(r ? {room: r} : {}), target: lampKw, state})
+        }
       } else if (r) {
         steps.push({type: 'light_power', room: r, state})
       } else {
@@ -658,7 +736,10 @@ export function parseLocalRuleDraft(
     }
   }
 
-  if (!steps.length) return null
+  if (!steps.length) {
+    diag?.push('未识别到具体的执行动作')
+    return null
+  }
 
   const named = text.match(/(?:创建|新建|添加|叫|名为|一个)\s*[「“"]?([\u4e00-\u9fffA-Za-z0-9]{2,8}?)(?:场景|模式|自动化|联动|规则)[」”"]?/)?.[1]
   if (triggers.length) {
@@ -673,11 +754,15 @@ export function parseLocalRuleDraft(
             ? `定时${s0.type === 'light_power' && s0.state === 'off' ? '关灯' : '执行'}`
             : '智能联动'
     )
-    return compileAiRuleDraft({type: 'create_automation', name: autoName, triggers, window, steps}, viewCards, rooms, false)
+    const compiled = compileAiRuleDraft({type: 'create_automation', name: autoName, triggers, window, steps}, viewCards, rooms, false)
+    if (!compiled) diag?.push(`未匹配到对应设备或传感器（触发:${t0.type}，动作:${s0.type}）`)
+    return compiled
   }
 
   const sceneName = named || (steps[0]!.type === 'light_power' && steps[0]!.state === 'off' ? '一键关灯' : '快捷场景')
-  return compileAiRuleDraft({type: 'create_scene', name: sceneName, steps}, viewCards, rooms, false)
+  const compiled = compileAiRuleDraft({type: 'create_scene', name: sceneName, steps}, viewCards, rooms, false)
+  if (!compiled) diag?.push(`未匹配到场景里的设备（动作:${steps[0]!.type}）`)
+  return compiled
 }
 
 export async function parseSmartVoiceDraft(
@@ -686,7 +771,7 @@ export async function parseSmartVoiceDraft(
   rooms: Map<string, string>,
   forceCreation = false
 ): Promise<SmartDraftParseResult> {
-  const query = raw.trim()
+  const query = cleanSpeechTranscript(raw)
   if (!query) return {error: '请说出你想创建的场景或自动化规则。'}
   if (FORBIDDEN_RE.test(query)) {
     return {error: '出于安全考虑，自动化和场景不支持操作门锁或安防报警。'}
@@ -701,6 +786,7 @@ export async function parseSmartVoiceDraft(
     ? `请帮我创建一个条件自动化或一键场景：${query}`
     : query
 
+  let aiRuleUnmatched = false
   const aiActions = await requestAiIntent(promptQuery, catalog)
   if (aiActions?.length) {
     const clarify = aiActions.find((a): a is Extract<AiAction, {type: 'clarify'}> => a.type === 'clarify')
@@ -711,18 +797,23 @@ export async function parseSmartVoiceDraft(
     if (rule) {
       const compiled = compileAiRuleDraft(rule, viewCards, rooms, true)
       if (compiled) return {draft: compiled, viaAi: true}
-      return {error: '识别到了规则意图，但未匹配到对应的家庭设备，请换个说法或在下方手动选择。', viaAi: true}
-    }
-    if (clarify) {
+      aiRuleUnmatched = true
+    } else if (clarify) {
       return {error: clarify.message, viaAi: true}
     }
   }
 
   // Fallback to local rule parser
-  const local = parseLocalRuleDraft(query, viewCards, rooms)
+  const diag: string[] = []
+  const local = parseLocalRuleDraft(query, viewCards, rooms, diag)
   if (local) return {draft: local, viaAi: false}
 
+  if (aiRuleUnmatched) {
+    return {error: '识别到了规则意图，但未匹配到对应的家庭设备，请换个说法再试。', viaAi: true}
+  }
   return {
-    error: '没太听明白这条规则，可以这样说：「每天晚上十一点半自动关全屋灯」或「创建晚安场景，关全屋灯」。'
+    error: diag.length
+      ? `暂未能生成规则（${diag[0]}），请换个说法再试。`
+      : '没太听明白这条规则，可以这样说：「每天晚上十一点半自动关全屋灯」或「客厅无人关闭客厅灯」。'
   }
 }

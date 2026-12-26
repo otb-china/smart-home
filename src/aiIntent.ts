@@ -88,7 +88,9 @@ export function buildAiCatalog(viewCards: readonly VoiceCard[], rooms: Map<strin
     }
 
     if (card.presence) {
-      presenceRoomSet.add(room)
+      const sub = card.name.replace(/人在传感器$/, '').trim()
+      if (sub && !/^(?:小米|米家|人在|传感器)$/.test(sub)) presenceRoomSet.add(sub)
+      else presenceRoomSet.add(room)
     }
 
     if (!card.isLamp && !card.isPlug && !card.isVacuum && !card.rockers.length) {

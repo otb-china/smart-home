@@ -15,6 +15,7 @@ export type NativeSpeechEvent =
   | {type: 'start'}
   | {type: 'partial', text: string}
   | {type: 'final', text: string}
+  | {type: 'volume', level: number}
   | {type: 'error', code: string, message?: string}
   | {type: 'end'}
 
@@ -22,6 +23,7 @@ export interface SpeechCallbacks {
   onStart?: () => void
   onPartial: (text: string) => void
   onFinal: (text: string) => void
+  onVolume?: (level: number, bars: number[]) => void
   onError: (code: string, message?: string) => void
   onEnd: () => void
 }
@@ -55,6 +57,8 @@ interface SpeechWindow extends Window {
   __qiguangSpeechEvent?: (event: NativeSpeechEvent) => void
   SpeechRecognition?: new () => SpeechRecognitionLike
   webkitSpeechRecognition?: new () => SpeechRecognitionLike
+  AudioContext?: typeof AudioContext
+  webkitAudioContext?: typeof AudioContext
 }
 
 function getSpeechWindow(): SpeechWindow {
@@ -161,6 +165,15 @@ export function hasAnyTTS(): boolean {
   return hasNativeTTS() || (typeof window!=='undefined' && 'speechSynthesis' in window)
 }
 
+export function cleanSpeechTranscript(raw: string): string {
+  return raw
+    .normalize('NFKC')
+    .trim()
+    .replace(/([\u3400-\u9fff\uf900-\ufaff])[\s\u200b]+(?=[\u3400-\u9fff\uf900-\ufaff\d])/g, '$1')
+    .replace(/(\d)[\s\u200b]+(?=[\u3400-\u9fff\uf900-\ufaff%℃°])/g, '$1')
+    .replace(/\s+/g, ' ')
+}
+
 export function formatSpokenText(raw: string): string {
   return raw
     .replace(/[「」『』【】]/g, '')
@@ -215,14 +228,254 @@ export function speakText(raw: string): boolean {
   return false
 }
 
+const ZERO_BARS = [0, 0, 0, 0, 0]
+const BAR_WEIGHTS = [0.64, 0.88, 1.0, 0.88, 0.64] as const
+
+function normalizeExternalVolume(raw: number): number {
+  if (!Number.isFinite(raw)) return 0
+  if (raw < 0) {
+    // dBFS-style input (e.g. -60..0)
+    return Math.min(1, Math.max(0, (raw + 55) / 48))
+  }
+  if (raw > 1) {
+    // Percentage-style input (e.g. 0..100)
+    return Math.min(1, raw / 100)
+  }
+  return Math.min(1, Math.max(0, raw))
+}
+
+interface CadenceMeter {
+  pulse: (intensity?: number) => void
+  setDirectLevel: (raw: number) => void
+  stop: () => void
+}
+
+function createCadenceMeter(onSample: (level: number, bars: number[]) => void): CadenceMeter {
+  let stopped = false
+  let raf = 0
+  let energy = 0.08
+  let directTarget: number | null = null
+  let smoothLevel = 0
+  const smoothBars = [0, 0, 0, 0, 0]
+  const startedAt = performance.now()
+  let lastEmit = 0
+
+  function frame(now: number) {
+    if (stopped) return
+    raf = window.requestAnimationFrame(frame)
+    if (now - lastEmit < 32) return
+    lastEmit = now
+
+    const t = (now - startedAt) / 1000
+    let targetLevel: number
+    if (directTarget !== null) {
+      targetLevel = directTarget
+      directTarget *= 0.92
+    } else {
+      energy = Math.max(0.06, energy * 0.91)
+      const idleBreath = 0.04 + 0.04 * (0.5 + 0.5 * Math.sin(t * 3.1))
+      targetLevel = Math.max(idleBreath, energy)
+    }
+
+    const alpha = targetLevel > smoothLevel ? 0.42 : 0.16
+    smoothLevel += (targetLevel - smoothLevel) * alpha
+
+    const bars = BAR_WEIGHTS.map((w, idx) => {
+      const ripple = 0.72 + 0.28 * Math.sin(t * (7.2 + idx * 1.4) + idx * 1.25)
+      const target = Math.min(1, smoothLevel * w * (0.78 + 0.42 * ripple))
+      const ba = target > smoothBars[idx]! ? 0.45 : 0.18
+      smoothBars[idx] = smoothBars[idx]! + (target - smoothBars[idx]!) * ba
+      return smoothBars[idx]!
+    })
+    onSample(smoothLevel, bars)
+  }
+
+  raf = window.requestAnimationFrame(frame)
+
+  return {
+    pulse(intensity = 0.82) {
+      if (stopped) return
+      directTarget = null
+      energy = Math.max(energy, Math.min(1, intensity))
+    },
+    setDirectLevel(raw: number) {
+      if (stopped) return
+      directTarget = normalizeExternalVolume(raw)
+    },
+    stop() {
+      if (stopped) return
+      stopped = true
+      if (raf) {
+        window.cancelAnimationFrame(raf)
+        raf = 0
+      }
+    }
+  }
+}
+
+interface MicMeter {
+  stop: () => void
+}
+
+function createMicMeter(
+  onSample: (level: number, bars: number[]) => void,
+  onReady: () => void
+): MicMeter {
+  const w = getSpeechWindow()
+  const AudioCtx = w.AudioContext || w.webkitAudioContext
+  if (!AudioCtx || typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+    return {stop() {}}
+  }
+
+  let stopped = false
+  let raf = 0
+  let stream: MediaStream | null = null
+  let ctx: AudioContext | null = null
+  let source: MediaStreamAudioSourceNode | null = null
+  let analyser: AnalyserNode | null = null
+
+  try {
+    ctx = new AudioCtx()
+    if (ctx.state === 'suspended') {
+      ctx.resume().catch(() => { /* ignore */ })
+    }
+  } catch {
+    return {stop() {}}
+  }
+
+  function release() {
+    if (raf) {
+      window.cancelAnimationFrame(raf)
+      raf = 0
+    }
+    if (source) {
+      try { source.disconnect() } catch { /* ignore */ }
+      source = null
+    }
+    analyser = null
+    if (stream) {
+      for (const track of stream.getTracks()) {
+        try { track.stop() } catch { /* ignore */ }
+      }
+      stream = null
+    }
+    if (ctx) {
+      const c = ctx
+      ctx = null
+      c.close().catch(() => { /* ignore */ })
+    }
+  }
+
+  navigator.mediaDevices.getUserMedia({
+    audio: {
+      echoCancellation: true,
+      noiseSuppression: true,
+      autoGainControl: true
+    }
+  }).then(mediaStream => {
+    if (stopped || !ctx) {
+      for (const track of mediaStream.getTracks()) {
+        try { track.stop() } catch { /* ignore */ }
+      }
+      return
+    }
+    stream = mediaStream
+    if (ctx.state === 'suspended') {
+      ctx.resume().catch(() => { /* ignore */ })
+    }
+    source = ctx.createMediaStreamSource(mediaStream)
+    analyser = ctx.createAnalyser()
+    analyser.fftSize = 256
+    analyser.smoothingTimeConstant = 0.62
+    source.connect(analyser)
+
+    const timeBuf = new Uint8Array(analyser.fftSize)
+    const freqBuf = new Uint8Array(analyser.frequencyBinCount)
+    // Symmetric vocal-band slices across ~180Hz..3300Hz (center holds primary voice formants)
+    const bandRanges: readonly [number, number][] = [
+      [7, 12],
+      [1, 3],
+      [3, 7],
+      [4, 9],
+      [10, 18]
+    ]
+    let noiseFloor = 0.012
+    let smoothLevel = 0
+    const smoothBars = [0, 0, 0, 0, 0]
+    let lastEmit = 0
+
+    onReady()
+
+    function loop(now: number) {
+      if (stopped || !analyser) return
+      raf = window.requestAnimationFrame(loop)
+      if (now - lastEmit < 28) return
+      lastEmit = now
+
+      analyser.getByteTimeDomainData(timeBuf)
+      let sumSq = 0
+      for (let i = 0; i < timeBuf.length; i++) {
+        const sample = (timeBuf[i]! - 128) / 128
+        sumSq += sample * sample
+      }
+      const rms = Math.sqrt(sumSq / timeBuf.length)
+
+      // Adaptive noise floor: settles down fast in silence, tracks steady room hum slowly
+      if (rms < noiseFloor) {
+        noiseFloor += (rms - noiseFloor) * 0.16
+      } else if (rms < noiseFloor * 2.1) {
+        noiseFloor += (rms - noiseFloor) * 0.012
+      }
+      const above = Math.max(0, rms - noiseFloor * 1.15)
+      const rawLevel = Math.min(1, Math.pow(above / 0.13, 0.66))
+      const lvAlpha = rawLevel > smoothLevel ? 0.45 : 0.17
+      smoothLevel += (rawLevel - smoothLevel) * lvAlpha
+
+      analyser.getByteFrequencyData(freqBuf)
+      const bars = bandRanges.map(([lo, hi], idx) => {
+        let sum = 0
+        const end = Math.min(hi, freqBuf.length - 1)
+        for (let b = lo; b <= end; b++) sum += freqBuf[b]!
+        const avg = sum / Math.max(1, end - lo + 1) / 255
+        const shaped = Math.min(1, Math.pow(Math.max(0, avg - 0.06) / 0.62, 0.78))
+        const target = Math.min(1, (smoothLevel * 0.52 + shaped * 0.62) * BAR_WEIGHTS[idx]!)
+        const ba = target > smoothBars[idx]! ? 0.48 : 0.2
+        smoothBars[idx] = smoothBars[idx]! + (target - smoothBars[idx]!) * ba
+        return smoothBars[idx]!
+      })
+
+      onSample(smoothLevel, bars)
+    }
+
+    raf = window.requestAnimationFrame(loop)
+  }).catch(() => {
+    release()
+  })
+
+  return {
+    stop() {
+      if (stopped) return
+      stopped = true
+      release()
+    }
+  }
+}
+
 function startNativeSession(bridge: SuishoukaiSpeechBridge, callbacks: SpeechCallbacks, lang: string): SpeechSession {
   const w=getSpeechWindow()
   let closed=false
   let stopTimer: number | undefined
+  const cadence = callbacks.onVolume ? createCadenceMeter(callbacks.onVolume) : null
+
+  function stopVolume() {
+    if (cadence) cadence.stop()
+    callbacks.onVolume?.(0, [...ZERO_BARS])
+  }
 
   function cleanup() {
     if (closed) return
     closed=true
+    stopVolume()
     if (stopTimer!==undefined) {
       window.clearTimeout(stopTimer)
       stopTimer=undefined
@@ -243,11 +496,20 @@ function startNativeSession(bridge: SuishoukaiSpeechBridge, callbacks: SpeechCal
       case 'start':
         callbacks.onStart?.()
         break
+      case 'volume':
+        if (typeof raw.level === 'number') cadence?.setDirectLevel(raw.level)
+        break
       case 'partial':
-        if (typeof raw.text==='string') callbacks.onPartial(raw.text)
+        if (typeof raw.text==='string') {
+          cadence?.pulse(0.76)
+          callbacks.onPartial(cleanSpeechTranscript(raw.text))
+        }
         break
       case 'final':
-        if (typeof raw.text==='string') callbacks.onFinal(raw.text)
+        if (typeof raw.text==='string') {
+          cadence?.pulse(0.88)
+          callbacks.onFinal(cleanSpeechTranscript(raw.text))
+        }
         break
       case 'error':
         cleanup()
@@ -278,6 +540,7 @@ function startNativeSession(bridge: SuishoukaiSpeechBridge, callbacks: SpeechCal
     source: 'native',
     stop() {
       if (closed) return
+      stopVolume()
       try { bridge.stop() } catch { finish(); return }
       // Safety net in case the native engine already ended without emitting `end`.
       if (stopTimer!==undefined) window.clearTimeout(stopTimer)
@@ -302,6 +565,30 @@ function startWebSession(callbacks: SpeechCallbacks, lang: string): SpeechSessio
   let closed=false
   let gotResult=false
   let stopTimer: number | undefined
+  let micReady=false
+  let cadence = callbacks.onVolume ? createCadenceMeter(callbacks.onVolume) : null
+  const mic = callbacks.onVolume
+    ? createMicMeter(
+        callbacks.onVolume,
+        () => {
+          micReady = true
+          if (cadence) {
+            cadence.stop()
+            cadence = null
+          }
+        }
+      )
+    : null
+
+  function stopMeters() {
+    mic?.stop()
+    if (cadence) {
+      cadence.stop()
+      cadence = null
+    }
+    callbacks.onVolume?.(0, [...ZERO_BARS])
+  }
+
   const rec=new Ctor()
   rec.lang=lang
   rec.interimResults=true
@@ -322,9 +609,10 @@ function startWebSession(callbacks: SpeechCallbacks, lang: string): SpeechSessio
       const res=event.results[i]
       if (res?.[0]?.transcript) combined+=res[0].transcript
     }
-    const text=combined.trim()
+    const text=cleanSpeechTranscript(combined)
     if (!text) return
     gotResult=true
+    if (!micReady) cadence?.pulse(0.8)
     if (event.results[event.results.length - 1]?.isFinal) {
       callbacks.onFinal(text)
     } else {
@@ -335,6 +623,7 @@ function startWebSession(callbacks: SpeechCallbacks, lang: string): SpeechSessio
   rec.onerror=(event) => {
     if (closed) return
     clearStopTimer()
+    stopMeters()
     const code = event.error || 'internal'
     callbacks.onError(code, code === 'network' ? engine.networkHint : undefined)
   }
@@ -343,15 +632,23 @@ function startWebSession(callbacks: SpeechCallbacks, lang: string): SpeechSessio
     if (closed) return
     closed=true
     clearStopTimer()
+    stopMeters()
     callbacks.onEnd()
   }
 
-  rec.start()
+  try {
+    rec.start()
+  } catch (err) {
+    closed=true
+    stopMeters()
+    throw err
+  }
 
   return {
     source: 'web',
     stop() {
       if (closed) return
+      stopMeters()
       try {
         rec.stop()
       } catch {
@@ -377,6 +674,7 @@ function startWebSession(callbacks: SpeechCallbacks, lang: string): SpeechSessio
       if (closed) return
       closed=true
       clearStopTimer()
+      stopMeters()
       try { rec.abort() } catch { /* ignore */ }
     }
   }

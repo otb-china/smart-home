@@ -13,7 +13,7 @@ const SYSTEM_PROMPT = `你是智能家居「栖光」的意图解析器。将用
 规则：
 1. 仅输出合法 JSON 对象，不要输出任何额外解释或代码块。
 2. 房间名、灯具名、设备名、扫地机分区名、场景名必须严格取自输入 catalog，不得编造不存在的设备。
-3. 复合句拆成按顺序排列的多条 actions（最多 6 条）。例如“关闭客厅灯并打开客厅灯带”拆为两条 light_power，分别指定 target:"客厅灯" 与 target:"客厅灯带"；若指整个房间全部灯，仅填 room 不填 target。
+3. 复合句拆成按顺序排列的多条 actions（最多 6 条）。例如“关闭客厅灯并打开客厅灯带”拆为两条 light_power，分别指定 target:"客厅灯" 与 target:"客厅灯带"；若用户点名具体灯具（包括 catalog.lights 中精确存在的“餐厅灯/客厅灯/主卧灯”等单灯），必须填写 target（如 room:"餐厅", target:"餐厅灯"）；只有用户说“某房间所有灯/全部灯”或仅说“开灯/关灯”未指明具体灯名时，才仅填 room 不填 target。
 4. 禁止控制门锁、报警、童锁、复位，遇到此类请求返回 [{"type":"clarify","message":"出于安全考虑，暂不支持语音控制门锁或安防报警。"}]。
 5. 若句子只是查询状态而非控制，必须返回 query，绝不误生成控制动作；遇到否定词（如“别开/不要关”）不生成执行动作。
 6. 结合 prevContext 补全口语省略。
@@ -40,6 +40,17 @@ function cleanStr(value, maxLen = 40) {
   if (typeof value !== 'string') return undefined;
   const s = value.trim().slice(0, maxLen);
   return s || undefined;
+}
+
+function cleanQuery(value, maxLen = 200) {
+  const s = cleanStr(value, maxLen);
+  if (!s) return undefined;
+  return s
+    .normalize('NFKC')
+    .replace(/([\u3400-\u9fff\uf900-\ufaff])[\s\u200b]+(?=[\u3400-\u9fff\uf900-\ufaff\d])/g, '$1')
+    .replace(/(\d)[\s\u200b]+(?=[\u3400-\u9fff\uf900-\ufaff%℃°])/g, '$1')
+    .replace(/\s+/g, ' ')
+    .trim() || undefined;
 }
 
 function cleanNum(value, min, max) {
@@ -76,7 +87,12 @@ function sanitizeRuleTriggers(raw) {
       const room = cleanStr(entry.room, 24);
       if (!room) continue;
       if (FORBIDDEN_RE.test(room)) return { triggers: [], forbidden: true };
-      const occupied = typeof entry.occupied === 'boolean' ? entry.occupied : true;
+      const occRaw = entry.occupied !== undefined ? entry.occupied : (entry.state !== undefined ? entry.state : (entry.status !== undefined ? entry.status : entry.value));
+      const occupied = typeof occRaw === 'boolean'
+        ? occRaw
+        : typeof occRaw === 'string'
+          ? !/^(?:false|0|off|unoccupied|empty|clear|none|no|无人|没人|离开)$/i.test(occRaw.trim())
+          : occRaw !== 0;
       const forMinutes = cleanNum(entry.forMinutes, 0, 240);
       out.push({ type, room, occupied, ...(forMinutes !== undefined ? { forMinutes } : {}) });
     } else if (type === 'numeric') {
@@ -113,7 +129,7 @@ function sanitizeRuleSteps(raw) {
     }
     if (type === 'light_power') {
       const state = entry.state === 'on' || entry.state === 'off' ? entry.state : null;
-      const all = entry.all === true ? true : undefined;
+      const all = entry.all === true && !room && !target ? true : undefined;
       if (!state || (!room && !target && !all)) continue;
       const brightnessPct = state === 'on' ? cleanNum(entry.brightnessPct, 1, 100) : undefined;
       out.push({ type, room, target, all, state, ...(brightnessPct !== undefined ? { brightnessPct } : {}) });
@@ -244,7 +260,7 @@ function sanitizeAiActions(raw) {
       if (FORBIDDEN_RE.test(name)) {
         return [{ type: 'clarify', message: '出于安全考虑，自动化和场景不支持操作门锁或安防报警。' }];
       }
-      const { steps, forbidden } = sanitizeRuleSteps(entry.steps);
+      const { steps, forbidden } = sanitizeRuleSteps(entry.steps || entry.actions);
       if (forbidden) {
         return [{ type: 'clarify', message: '出于安全考虑，自动化和场景不支持操作门锁或安防报警。' }];
       }
@@ -255,8 +271,9 @@ function sanitizeAiActions(raw) {
       if (FORBIDDEN_RE.test(name)) {
         return [{ type: 'clarify', message: '出于安全考虑，自动化和场景不支持操作门锁或安防报警。' }];
       }
-      const trig = sanitizeRuleTriggers(entry.triggers);
-      const stp = sanitizeRuleSteps(entry.steps);
+      const rawTrigs = entry.triggers || (entry.trigger ? [entry.trigger] : undefined);
+      const trig = sanitizeRuleTriggers(rawTrigs);
+      const stp = sanitizeRuleSteps(entry.steps || entry.actions);
       if (trig.forbidden || stp.forbidden) {
         return [{ type: 'clarify', message: '出于安全考虑，自动化和场景不支持操作门锁或安防报警。' }];
       }
@@ -599,7 +616,7 @@ export default {
         return new Response(JSON.stringify({ ok: false, fallback: true, reason: 'payload_too_large' }), { status: 413, headers });
       }
       const req = JSON.parse(raw);
-      const query = cleanStr(req && req.query, 200);
+      const query = cleanQuery(req && req.query, 200);
       if (!query) {
         return new Response(JSON.stringify({ ok: false, fallback: true, reason: 'empty_query' }), { status: 200, headers });
       }
@@ -646,7 +663,8 @@ export default {
       const data = await upstream.json();
       const content = data && data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
       const parsed = typeof content === 'string' ? extractJsonObject(content) : null;
-      const actions = parsed ? sanitizeAiActions(parsed.actions) : [];
+      const rawActions = parsed ? (Array.isArray(parsed.actions) ? parsed.actions : parsed.type ? [parsed] : []) : [];
+      const actions = sanitizeAiActions(rawActions);
       if (!actions.length) {
         return new Response(JSON.stringify({ ok: false, fallback: true, reason: 'no_valid_actions' }), { status: 200, headers });
       }

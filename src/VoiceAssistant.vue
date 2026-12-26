@@ -2,6 +2,7 @@
 import {computed,nextTick,onBeforeUnmount,onMounted,ref} from 'vue'
 import {Mic,Trash2,Volume2,VolumeX,X,Sparkles,ChevronRight} from 'lucide-vue-next'
 import SiriOrb from './SiriOrb.vue'
+import VoiceWave from './VoiceWave.vue'
 import {runVoiceCommand,type VoiceCard,type VoiceContext,type VoiceReply,type VoiceSuggestion} from './voice'
 import type {PendingSmartDraft} from './smartDraft'
 import {fetchWeatherForecast} from './home'
@@ -33,6 +34,8 @@ const cancelling=ref(false)
 const stopping=ref(false)
 const liveTranscript=ref('')
 const speechHint=ref('')
+const voiceLevel=ref(0)
+const voiceBars=ref<number[]>([0, 0, 0, 0, 0])
 const feedEl=ref<HTMLElement>()
 const nativeReady=ref(hasNativeSpeech())
 const ttsAvailable=ref(hasAnyTTS())
@@ -158,6 +161,8 @@ function cancelListening() {
   }
   listening.value=false
   liveTranscript.value=''
+  voiceLevel.value=0
+  voiceBars.value=[0, 0, 0, 0, 0]
 }
 
 function startListening(): boolean {
@@ -175,6 +180,10 @@ function startListening(): boolean {
   const useNative=nativeReady.value
   try {
     const active=startSpeechSession({
+      onVolume(level, bars) {
+        voiceLevel.value=level
+        voiceBars.value=bars
+      },
       onPartial(text) {
         latestText=text.trim()
         liveTranscript.value=latestText
@@ -333,7 +342,7 @@ onBeforeUnmount(() => {
       <div class="sheet-grabber" aria-hidden="true"></div>
 
       <div class="v-head">
-        <SiriOrb :size="36" :active="listening || running" :disabled="!online"/>
+        <SiriOrb :size="36" :active="listening || running" :level="listening ? voiceLevel : 0" :disabled="!online"/>
         <div class="v-title">
           <b>语音控制</b>
           <small>{{nativeReady ? (hasNativeTTS() && ttsEnabled ? '鸿蒙原生语音 · 播报开' : '鸿蒙原生语音 · 本地解析') : '本地解析 · 不上传家庭数据'}}</small>
@@ -415,6 +424,7 @@ onBeforeUnmount(() => {
           type="button"
           class="voice-bar"
           :class="{active: listening && !cancelling, cancel: cancelling}"
+          :style="listening && !cancelling ? {'--vl': voiceLevel.toFixed(3)} : undefined"
           :disabled="!online || running || stopping"
           :aria-pressed="listening"
           :aria-label="barLabel"
@@ -427,10 +437,9 @@ onBeforeUnmount(() => {
           @keydown.space.prevent="listening ? finishListening() : startListening()"
           @contextmenu.prevent
         >
+          <span v-if="listening && !cancelling" class="voice-bar-glow" aria-hidden="true"></span>
           <X v-if="cancelling" :size="18" :stroke-width="2.2"/>
-          <span v-else-if="listening" class="eq-bars" aria-hidden="true">
-            <i/><i/><i/><i/>
-          </span>
+          <VoiceWave v-else-if="listening" :bars="voiceBars" :height="20"/>
           <Mic v-else :size="19" :stroke-width="2.1"/>
           <span>{{barLabel}}</span>
         </button>
@@ -673,13 +682,14 @@ onBeforeUnmount(() => {
 }
 
 .voice-bar {
+  position: relative;
   width: 100%;
   height: 48px;
   border-radius: 999px;
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 8px;
+  gap: 9px;
   background: #eaf4f2;
   color: var(--teal-800);
   font-size: 15px;
@@ -690,7 +700,12 @@ onBeforeUnmount(() => {
   user-select: none;
   -webkit-user-select: none;
   -webkit-touch-callout: none;
-  transition: transform 140ms var(--ease-out), background 180ms ease, color 180ms ease, box-shadow 180ms ease;
+  transition: transform 140ms var(--ease-out), background 180ms ease, color 180ms ease, box-shadow 90ms linear;
+}
+
+.voice-bar > * {
+  position: relative;
+  z-index: 1;
 }
 
 .voice-bar:active:not(:disabled) {
@@ -700,7 +715,22 @@ onBeforeUnmount(() => {
 .voice-bar.active {
   background: linear-gradient(135deg, var(--teal-700), var(--teal-500));
   color: #ffffff;
-  box-shadow: 0 0 0 5px rgba(31, 133, 120, 0.16), var(--shadow-teal);
+  box-shadow:
+    0 0 0 calc(3px + var(--vl, 0) * 10px) rgba(38, 174, 155, calc(0.15 + var(--vl, 0) * 0.22)),
+    var(--shadow-teal);
+}
+
+.voice-bar-glow {
+  position: absolute !important;
+  inset: 0;
+  z-index: 0 !important;
+  border-radius: inherit;
+  pointer-events: none;
+  background: radial-gradient(
+    ellipse 68% 120% at 50% 50%,
+    rgba(116, 238, 218, calc(0.08 + var(--vl, 0) * 0.34)),
+    rgba(116, 238, 218, 0) 74%
+  );
 }
 
 .voice-bar.cancel {
@@ -713,39 +743,6 @@ onBeforeUnmount(() => {
   background: #eef2f3;
   color: var(--ink-muted);
   box-shadow: none;
-}
-
-.eq-bars {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  height: 16px;
-}
-
-.eq-bars i {
-  display: block;
-  width: 2.6px;
-  height: 6px;
-  border-radius: 999px;
-  background: currentColor;
-  animation: eq-bounce 760ms ease-in-out infinite;
-}
-
-.eq-bars i:nth-child(2) {
-  animation-delay: 140ms;
-}
-
-.eq-bars i:nth-child(3) {
-  animation-delay: 280ms;
-}
-
-.eq-bars i:nth-child(4) {
-  animation-delay: 420ms;
-}
-
-@keyframes eq-bounce {
-  0%, 100% { height: 5px; opacity: 0.72; }
-  50% { height: 15px; opacity: 1; }
 }
 
 @keyframes mic-pulse {

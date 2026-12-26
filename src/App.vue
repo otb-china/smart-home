@@ -43,7 +43,7 @@ import {useBackLayer} from './backStack'
 import {useCardLayout,PLUGS_CARD_ID,PRESENCE_CARD_ID,SWITCHES_CARD_ID,LIGHTING_CARD_ID,ENV_CARD_ID,WEATHER_CARD_ID,ENERGY_CARD_ID,type Size} from './cardLayout'
 import logo from './assets/qiguang.png?inline'
 import {
-  PlugZap, Radar, Radio, Combine, LogOut, ChevronRight, Power, ChevronDown,
+  PlugZap, Radar, Radio, LayoutGrid, AudioLines, LogOut, ChevronRight, Power, ChevronDown,
   Bot, Layers, LampDesk, Refrigerator,
   WashingMachine, Wind, Flame, Fan, AlertTriangle, Info, ExternalLink,
   RefreshCw, X, Check, CheckSquare,
@@ -1213,7 +1213,7 @@ const smartSummary=computed(()=>{
   const sc=quickScenes.value.length
   const au=haAutomations.value.length
   if(!sc && !au) return '未配置'
-  return [sc ? `${sc} 场景` : '', au ? `${au} 自动化` : ''].filter(Boolean).join(' · ')
+  return [sc ? `${sc} 个场景` : '', au ? `${au} 条自动化` : ''].filter(Boolean).join(' · ')
 })
 const weatherView=computed(()=>outdoorWeather.value)
 const alerts=computed(()=>[
@@ -1419,7 +1419,7 @@ function choose(event:Event,id:string,current:string) {
         <div class="settings-card">
           <template v-if="extraPlatforms.length">
             <button class="setting-row" :disabled="!online || !accountName" :aria-expanded="brandsOpen" @click="brandsOpen=!brandsOpen">
-              <span class="setting-icon tone-amber"><Layers :size="17" :stroke-width="2"/></span>
+              <span class="setting-icon"><Layers :size="17" :stroke-width="1.9"/></span>
               <span class="setting-title">扩展品牌</span>
               <span class="setting-meta">{{extraPlatforms.length}} 个新集成</span>
               <ChevronDown :size="16" class="chevron" :class="{expanded:brandsOpen}"/>
@@ -1448,28 +1448,28 @@ function choose(event:Event,id:string,current:string) {
           </template>
 
           <button class="setting-row" :disabled="!online" @click="managingSmart=true">
-            <span class="setting-icon tone-orb"><Sparkles :size="17" :stroke-width="2"/></span>
+            <span class="setting-icon"><Sparkles :size="17" :stroke-width="1.9"/></span>
             <span class="setting-title">智能场景与自动化</span>
             <span class="setting-meta">{{smartSummary}}</span>
             <ChevronRight :size="16" class="chevron"/>
           </button>
 
           <button class="setting-row" :disabled="!online || !accountName" @click="managingDisplay=true">
-            <span class="setting-icon tone-teal"><SlidersHorizontal :size="17" :stroke-width="2"/></span>
+            <span class="setting-icon"><SlidersHorizontal :size="17" :stroke-width="1.9"/></span>
             <span class="setting-title">首页展示</span>
             <span class="setting-meta">{{hiddenAggregateCount ? '已隐藏 '+hiddenAggregateCount+' 项' : '全部开启'}}</span>
             <ChevronRight :size="16" class="chevron"/>
           </button>
 
           <button class="setting-row" :disabled="!online || !accountName" @click="managing=true">
-            <span class="setting-icon tone-sky"><Combine :size="17" :stroke-width="2"/></span>
+            <span class="setting-icon"><LayoutGrid :size="17" :stroke-width="1.9"/></span>
             <span class="setting-title">合并房间</span>
             <span class="setting-meta" v-if="groups.length">{{groups.length}} 组</span>
             <ChevronRight :size="16" class="chevron"/>
           </button>
 
           <div class="setting-row setting-toggle" :class="{disabled:!online || !accountName}">
-            <span class="setting-icon tone-orb"><Sparkles :size="17" :stroke-width="2"/></span>
+            <span class="setting-icon"><AudioLines :size="17" :stroke-width="1.9"/></span>
             <span class="setting-title">AI 对话光环</span>
             <span class="switch-wrap">
               <input
@@ -2559,6 +2559,7 @@ function choose(event:Event,id:string,current:string) {
   align-items: center;
   gap: 12px;
   width: 100%;
+  min-height: 58px;
   padding: 13px 16px;
   text-align: left;
   color: var(--ink-primary);
@@ -2594,32 +2595,16 @@ button.setting-row:active:not(:disabled) {
   cursor: default;
 }
 
-/* Qīguāng restrained monochrome-celadon icon tiles */
+/* Qīguāng unified celadon icon tiles */
 .setting-icon {
   display: grid;
   place-items: center;
   width: 32px;
   height: 32px;
   border-radius: 10px;
-  background: #f2f5f5;
-  color: var(--ink-primary);
-  flex: none;
-}
-
-.setting-icon.tone-teal,
-.setting-icon.tone-sky {
-  background: #f2f5f5;
-  color: var(--ink-primary);
-}
-
-.setting-icon.tone-orb {
-  background: #ecf4f2;
+  background: #edf4f3;
   color: var(--teal-700);
-}
-
-.setting-icon.tone-amber {
-  background: #fcf4e6;
-  color: var(--amber-600);
+  flex: none;
 }
 
 .spinning {
@@ -2638,6 +2623,7 @@ button.setting-row:active:not(:disabled) {
   font-size: 12.5px;
   font-weight: 500;
   color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
 }
 
 .chevron {

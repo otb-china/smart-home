@@ -3,7 +3,7 @@ import {computed, onBeforeUnmount, ref, watch} from 'vue'
 import {
   Sparkles, Plus, Play, Pencil, Trash2, Clock, Sun, Radar,
   Thermometer, Lightbulb, PlugZap, Bot, Layers, Timer, ExternalLink,
-  AlertTriangle, Check, Mic, X, ChevronLeft, Bell, ArrowUp
+  AlertTriangle, Check, Mic, X, ChevronLeft, Bell
 } from 'lucide-vue-next'
 import {
   home, haScenes, haScripts, haAutomations, electricityAccounts,
@@ -20,6 +20,7 @@ import {
 } from './automationApi'
 import {parseSmartVoiceDraft, type PendingSmartDraft} from './smartDraft'
 import {getSpeechEngineInfo, hasNativeSpeech, hasWebSpeech, startSpeechSession, type SpeechSession} from './nativeSpeech'
+import VoiceWave from './VoiceWave.vue'
 import type {VoiceCard} from './voice'
 import {vSheetDismiss} from './sheetDismiss'
 
@@ -512,8 +513,9 @@ const editTriggers = ref<SmartTrigger[]>([])
 const editWindow = ref<SmartConditionWindow>(defaultConditionWindow())
 const editActions = ref<SmartAction[]>([])
 
-// Inline Trigger Adder State
+// Inline Trigger Adder / Editor State
 const addingTrigger = ref(false)
+const editingTriggerIdx = ref<number | null>(null)
 const trigTab = ref<'time' | 'sun' | 'presence' | 'numeric' | 'device'>('time')
 const trigTime = ref('22:30')
 const trigSunEvent = ref<'sunrise' | 'sunset'>('sunset')
@@ -528,8 +530,9 @@ const trigDevId = ref('')
 const trigDevState = ref<DeviceTriggerState>('on')
 const trigDevFor = ref(0)
 
-// Inline Action Adder State
+// Inline Action Adder / Editor State
 const addingAction = ref(false)
+const editingActionIdx = ref<number | null>(null)
 const actTab = ref<'light' | 'switch' | 'vacuum' | 'appliance' | 'notify' | 'delay'>('light')
 const actLightKey = ref('')
 const actLightState = ref<'on' | 'off'>('off')
@@ -561,7 +564,9 @@ function resetEditorState() {
   editorNotes.value = []
   confirmDelete.value = false
   addingTrigger.value = false
+  editingTriggerIdx.value = null
   addingAction.value = false
+  editingActionIdx.value = null
 }
 
 function openNewScript(preset?: {name: string, actions: SmartAction[]}) {
@@ -612,8 +617,7 @@ watch(() => props.incomingDraft, pending => {
   emit('draftConsumed')
 }, {immediate: true})
 
-// ── Inline AI Voice & Text Rule Creator ──
-const aiTextInput = ref('')
+// ── Inline AI Voice Rule Creator ──
 const aiParsing = ref(false)
 const aiListening = ref(false)
 const aiHolding = ref(false)
@@ -621,6 +625,8 @@ const aiCancelling = ref(false)
 const aiStopping = ref(false)
 const aiTranscript = ref('')
 const aiError = ref('')
+const aiVoiceLevel = ref(0)
+const aiVoiceBars = ref<number[]>([0, 0, 0, 0, 0])
 let aiSession: SpeechSession | null = null
 let aiTailTimer: number | undefined
 let aiAborted = false
@@ -636,7 +642,6 @@ const aiVoiceExamples = [
   '电费余额低于30元给我发提醒'
 ]
 
-const aiEngine = computed(() => getSpeechEngineInfo())
 const canUseAiVoice = computed(() => hasNativeSpeech() || hasWebSpeech())
 
 const aiBarLabel = computed(() => {
@@ -646,7 +651,7 @@ const aiBarLabel = computed(() => {
   if (aiCancelling.value) return '松开取消'
   if (aiHolding.value && aiListening.value) return '松开生成 · 上滑取消'
   if (aiListening.value) return '正在聆听 · 轻点生成'
-  return `按住或轻点说出规则（${aiEngine.value.label}）`
+  return '按住或轻点说出规则'
 })
 
 function clearAiTail() {
@@ -671,6 +676,8 @@ function cancelAiVoice() {
   }
   aiListening.value = false
   aiTranscript.value = ''
+  aiVoiceLevel.value = 0
+  aiVoiceBars.value = [0, 0, 0, 0, 0]
 }
 
 function finishAiVoice(withTail = false) {
@@ -701,7 +708,6 @@ async function submitAiVoiceText(raw: string) {
     const res = await parseSmartVoiceDraft(spoken, props.cards, props.rooms, true)
     if (res.draft) {
       aiTranscript.value = ''
-      aiTextInput.value = ''
       openPendingDraft(res.draft)
     } else {
       aiError.value = res.error || '未能解析出规则，请换个说法再试。'
@@ -723,6 +729,10 @@ function startAiVoice(): boolean {
   let latestTxt = ''
   try {
     const active = startSpeechSession({
+      onVolume(level, bars) {
+        aiVoiceLevel.value = level
+        aiVoiceBars.value = bars
+      },
       onPartial(text) {
         latestTxt = text.trim()
         aiTranscript.value = latestTxt
@@ -746,7 +756,7 @@ function startAiVoice(): boolean {
         aiError.value = code === 'no-speech' ? '未检测到语音，请再试一次。'
           : (code === 'not-allowed' || code === 'service-not-allowed') ? '未获得麦克风权限，请先允许使用麦克风。'
             : code === 'network' ? (msg || getSpeechEngineInfo().networkHint)
-              : (msg || '语音识别暂不可用，可直接在上方输入框打字。')
+              : (msg || '语音识别暂不可用，请重试或在随手开中使用。')
         aiListening.value = false
         aiHolding.value = false
         aiCancelling.value = false
@@ -879,9 +889,7 @@ async function openEditAutomation(auto: HaAutomation) {
   }
 }
 
-function openTriggerAdder() {
-  addingTrigger.value = true
-  addingAction.value = false
+function initTriggerDefaults() {
   if (!trigPresenceId.value && presenceSensorOptions.value.length) trigPresenceId.value = presenceSensorOptions.value[0]!.id
   if (!trigNumId.value && numericSensorOptions.value.length) {
     const first = numericSensorOptions.value[0]!
@@ -893,6 +901,63 @@ function openTriggerAdder() {
     trigDevId.value = stateDeviceOptions.value[0]!.id
     trigDevState.value = stateDeviceOptions.value[0]!.kind === 'vacuum' ? 'cleaning' : 'on'
   }
+}
+
+function openTriggerAdder() {
+  editingTriggerIdx.value = null
+  addingTrigger.value = true
+  addingAction.value = false
+  editingActionIdx.value = null
+  initTriggerDefaults()
+}
+
+function closeTriggerAdder() {
+  addingTrigger.value = false
+  editingTriggerIdx.value = null
+}
+
+function openEditTrigger(idx: number) {
+  if (editorUnsupported.value) return
+  if (addingTrigger.value && editingTriggerIdx.value === idx) {
+    closeTriggerAdder()
+    return
+  }
+  const t = editTriggers.value[idx]
+  if (!t) return
+  initTriggerDefaults()
+  editingTriggerIdx.value = idx
+  addingTrigger.value = true
+  addingAction.value = false
+  editingActionIdx.value = null
+  if (t.type === 'time') {
+    trigTab.value = 'time'
+    trigTime.value = t.at
+  } else if (t.type === 'sun') {
+    trigTab.value = 'sun'
+    trigSunEvent.value = t.event
+    trigSunOffset.value = t.offsetMinutes
+  } else if (t.type === 'presence') {
+    trigTab.value = 'presence'
+    if (presenceSensorOptions.value.some(p => p.id === t.entityId)) trigPresenceId.value = t.entityId
+    trigPresenceOccupied.value = t.occupied
+    trigPresenceFor.value = t.forMinutes
+  } else if (t.type === 'numeric') {
+    trigTab.value = 'numeric'
+    if (numericSensorOptions.value.some(n => n.id === t.entityId)) trigNumId.value = t.entityId
+    trigNumDir.value = t.direction
+    trigNumVal.value = t.value
+  } else {
+    trigTab.value = 'device'
+    if (stateDeviceOptions.value.some(d => d.id === t.entityId)) trigDevId.value = t.entityId
+    trigDevState.value = t.state
+    trigDevFor.value = t.forMinutes
+  }
+}
+
+function removeTrigger(idx: number) {
+  editTriggers.value.splice(idx, 1)
+  if (editingTriggerIdx.value === idx) closeTriggerAdder()
+  else if (editingTriggerIdx.value !== null && editingTriggerIdx.value > idx) editingTriggerIdx.value -= 1
 }
 
 function onSelectTrigDevice() {
@@ -915,48 +980,53 @@ function onSelectNumericSensor() {
 }
 
 function commitTrigger() {
+  let next: SmartTrigger | null = null
   if (trigTab.value === 'time') {
-    editTriggers.value.push({type: 'time', at: trigTime.value || '22:30'})
+    next = {type: 'time', at: trigTime.value || '22:30'}
   } else if (trigTab.value === 'sun') {
-    editTriggers.value.push({type: 'sun', event: trigSunEvent.value, offsetMinutes: Number(trigSunOffset.value) || 0})
+    next = {type: 'sun', event: trigSunEvent.value, offsetMinutes: Number(trigSunOffset.value) || 0}
   } else if (trigTab.value === 'presence') {
     const opt = presenceSensorOptions.value.find(x => x.id === trigPresenceId.value)
     if (!opt) return
-    editTriggers.value.push({
+    next = {
       type: 'presence',
       entityId: opt.id,
       label: opt.label,
       occupied: trigPresenceOccupied.value,
       forMinutes: Math.max(0, Math.round(Number(trigPresenceFor.value) || 0))
-    })
+    }
   } else if (trigTab.value === 'numeric') {
     const opt = numericSensorOptions.value.find(x => x.id === trigNumId.value)
     if (!opt || !Number.isFinite(Number(trigNumVal.value))) return
-    editTriggers.value.push({
+    next = {
       type: 'numeric',
       entityId: opt.id,
       label: opt.label,
       direction: trigNumDir.value,
       value: Number(trigNumVal.value),
       unit: opt.unit
-    })
+    }
   } else {
     const opt = stateDeviceOptions.value.find(x => x.id === trigDevId.value)
     if (!opt) return
-    editTriggers.value.push({
+    next = {
       type: 'device_state',
       entityId: opt.id,
       label: opt.label,
       state: trigDevState.value,
       forMinutes: Math.max(0, Math.round(Number(trigDevFor.value) || 0))
-    })
+    }
   }
-  addingTrigger.value = false
+  if (!next) return
+  if (editingTriggerIdx.value !== null) {
+    editTriggers.value[editingTriggerIdx.value] = next
+  } else {
+    editTriggers.value.push(next)
+  }
+  closeTriggerAdder()
 }
 
-function openActionAdder() {
-  addingAction.value = true
-  addingTrigger.value = false
+function initActionDefaults() {
   if (!actLightKey.value && lightTargetOptions.value.length) actLightKey.value = lightTargetOptions.value[0]!.key
   if (!actSwitchKey.value && switchTargetOptions.value.length) actSwitchKey.value = switchTargetOptions.value[0]!.key
   if (!actVacuumId.value && vacuumOptions.value.length) actVacuumId.value = vacuumOptions.value[0]!.id
@@ -966,33 +1036,109 @@ function openActionAdder() {
   }
 }
 
+function openActionAdder() {
+  editingActionIdx.value = null
+  addingAction.value = true
+  addingTrigger.value = false
+  editingTriggerIdx.value = null
+  initActionDefaults()
+}
+
+function closeActionAdder() {
+  addingAction.value = false
+  editingActionIdx.value = null
+}
+
+function sortedIdKey(ids: readonly string[]): string {
+  return [...ids].sort().join(',')
+}
+
+function openEditAction(idx: number) {
+  if (editorUnsupported.value) return
+  if (addingAction.value && editingActionIdx.value === idx) {
+    closeActionAdder()
+    return
+  }
+  const a = editActions.value[idx]
+  if (!a) return
+  initActionDefaults()
+  editingActionIdx.value = idx
+  addingAction.value = true
+  addingTrigger.value = false
+  editingTriggerIdx.value = null
+  if (a.type === 'light') {
+    actTab.value = 'light'
+    actLightState.value = a.state
+    actLightUseBright.value = a.brightnessPct !== undefined
+    actLightBright.value = a.brightnessPct ?? 60
+    const targetKey = sortedIdKey(a.entityIds)
+    const matched = lightTargetOptions.value.find(o => sortedIdKey(o.entityIds) === targetKey)
+      ?? lightTargetOptions.value.find(o => o.entityIds.length === 1 && a.entityIds.includes(o.entityIds[0]!))
+    if (matched) actLightKey.value = matched.key
+  } else if (a.type === 'switch') {
+    actTab.value = 'switch'
+    actSwitchState.value = a.state
+    const targetKey = sortedIdKey(a.entityIds)
+    const matched = switchTargetOptions.value.find(o => sortedIdKey(o.entityIds) === targetKey)
+      ?? switchTargetOptions.value.find(o => o.entityIds.length === 1 && a.entityIds.includes(o.entityIds[0]!))
+    if (matched) actSwitchKey.value = matched.key
+  } else if (a.type === 'vacuum') {
+    actTab.value = 'vacuum'
+    if (vacuumOptions.value.some(v => v.id === a.entityId)) actVacuumId.value = a.entityId
+    actVacuumCmd.value = a.command
+  } else if (a.type === 'appliance') {
+    actTab.value = 'appliance'
+    const appOpt = applianceOptions.value.find(o => o.entityId === a.entityId)
+    if (appOpt) {
+      actAppKey.value = appOpt.key
+      const dataStr = JSON.stringify(a.data ?? null)
+      const hitIdx = appOpt.actions.findIndex(act => act.service === a.service && JSON.stringify(act.data ?? null) === dataStr)
+      actAppIdx.value = hitIdx >= 0 ? hitIdx : 0
+    }
+  } else if (a.type === 'notify') {
+    actTab.value = 'notify'
+    actNotifyTitle.value = a.title
+    actNotifyBody.value = a.body
+  } else {
+    actTab.value = 'delay'
+    actDelaySec.value = a.seconds
+  }
+}
+
+function removeAction(idx: number) {
+  editActions.value.splice(idx, 1)
+  if (editingActionIdx.value === idx) closeActionAdder()
+  else if (editingActionIdx.value !== null && editingActionIdx.value > idx) editingActionIdx.value -= 1
+}
+
 const selectedLightOpt = computed(() => lightTargetOptions.value.find(x => x.key === actLightKey.value))
 const selectedAppOpt = computed(() => applianceOptions.value.find(x => x.key === actAppKey.value))
 
 function commitAction() {
+  let next: SmartAction | null = null
   if (actTab.value === 'light') {
     const opt = selectedLightOpt.value
     if (!opt) return
-    editActions.value.push({
+    next = {
       type: 'light',
       entityIds: opt.entityIds,
       label: opt.label,
       state: actLightState.value,
       ...(actLightState.value === 'on' && opt.dimmable && actLightUseBright.value ? {brightnessPct: actLightBright.value} : {})
-    })
+    }
   } else if (actTab.value === 'switch') {
     const opt = switchTargetOptions.value.find(x => x.key === actSwitchKey.value)
     if (!opt) return
-    editActions.value.push({type: 'switch', entityIds: opt.entityIds, label: opt.label, state: actSwitchState.value})
+    next = {type: 'switch', entityIds: opt.entityIds, label: opt.label, state: actSwitchState.value}
   } else if (actTab.value === 'vacuum') {
     const opt = vacuumOptions.value.find(x => x.id === actVacuumId.value)
     if (!opt) return
-    editActions.value.push({type: 'vacuum', entityId: opt.id, label: opt.label, command: actVacuumCmd.value})
+    next = {type: 'vacuum', entityId: opt.id, label: opt.label, command: actVacuumCmd.value}
   } else if (actTab.value === 'appliance') {
     const opt = selectedAppOpt.value
     const act = opt?.actions[actAppIdx.value]
     if (!opt || !act) return
-    editActions.value.push({
+    next = {
       type: 'appliance',
       domain: opt.domain,
       entityId: opt.entityId,
@@ -1000,16 +1146,22 @@ function commitAction() {
       service: act.service,
       data: act.data,
       summary: act.summary
-    })
+    }
   } else if (actTab.value === 'notify') {
     const title = actNotifyTitle.value.trim() || '栖光提醒'
     const body = actNotifyBody.value.trim() || title
-    editActions.value.push({type: 'notify', title, body})
+    next = {type: 'notify', title, body}
     actNotifyBody.value = ''
   } else {
-    editActions.value.push({type: 'delay', seconds: Math.max(1, Number(actDelaySec.value) || 60)})
+    next = {type: 'delay', seconds: Math.max(1, Number(actDelaySec.value) || 60)}
   }
-  addingAction.value = false
+  if (!next) return
+  if (editingActionIdx.value !== null) {
+    editActions.value[editingActionIdx.value] = next
+  } else {
+    editActions.value.push(next)
+  }
+  closeActionAdder()
 }
 
 function toggleWeekday(k: WeekdayKey) {
@@ -1091,38 +1243,17 @@ async function removeInEditor() {
       <h2>智能场景与自动化</h2>
     </div>
 
-    <!-- AI One-Sentence Rule Creator Card (Inline Voice + Text, No Extra Popup) -->
+    <!-- AI Voice Rule Creator Card -->
     <div class="ai-composer-card">
       <div class="ai-composer-head">
         <span class="ai-create-ico" aria-hidden="true">
-          <Sparkles :size="18" :stroke-width="2"/>
+          <Sparkles :size="17" :stroke-width="2"/>
         </span>
         <span class="ai-create-copy">
-          <b>AI 一句话创建智能</b>
-          <small>说出或输入想法，自动生成规则等你确认</small>
+          <b>AI 语音创建智能</b>
+          <small>说出一句话，生成规则等你确认</small>
         </span>
-        <span class="ai-pill">AI 解析</span>
       </div>
-
-      <form class="ai-input-row" @submit.prevent="submitAiVoiceText(aiTextInput)">
-        <input
-          v-model="aiTextInput"
-          type="text"
-          maxlength="120"
-          class="ai-text-input"
-          :disabled="!online || aiParsing"
-          placeholder="如：门口有人时给我发手机提醒"
-          aria-label="输入智能规则描述"
-        />
-        <button
-          type="submit"
-          class="ai-send-btn"
-          :disabled="!online || aiParsing || !aiTextInput.trim()"
-          aria-label="生成规则"
-        >
-          <ArrowUp :size="15" :stroke-width="2.4"/>
-        </button>
-      </form>
 
       <div v-if="aiTranscript" class="ai-spoken">“{{aiTranscript}}”</div>
 
@@ -1136,6 +1267,7 @@ async function removeInEditor() {
         type="button"
         class="ai-voice-bar"
         :class="{active: aiListening && !aiCancelling, cancel: aiCancelling}"
+        :style="aiListening && !aiCancelling ? {'--vl': aiVoiceLevel.toFixed(3)} : undefined"
         :disabled="!online || aiParsing || aiStopping"
         @pointerdown="onAiBarDown"
         @pointermove="onAiBarMove"
@@ -1143,10 +1275,13 @@ async function removeInEditor() {
         @pointercancel="onAiBarCancel"
         @contextmenu.prevent
       >
+        <span v-if="aiListening && !aiCancelling" class="ai-voice-glow" aria-hidden="true"></span>
         <X v-if="aiCancelling" :size="17" :stroke-width="2.2"/>
+        <VoiceWave v-else-if="aiListening" :bars="aiVoiceBars" :height="20"/>
         <Mic v-else :size="17" :stroke-width="2.1"/>
-        <span>{{aiBarLabel}}</span>
+        <span class="ai-voice-text">{{aiBarLabel}}</span>
       </button>
+      <p v-else class="ai-unsupported">当前浏览器暂不支持语音识别，请在随手开或 Safari 中使用</p>
     </div>
 
     <!-- Empty State when no scenes & no automations exist yet -->
@@ -1313,7 +1448,7 @@ async function removeInEditor() {
                 v-if="!editorUnsupported"
                 type="button"
                 class="ed-add-btn"
-                @click="addingTrigger ? (addingTrigger = false) : openTriggerAdder()"
+                @click="addingTrigger ? closeTriggerAdder() : openTriggerAdder()"
               >
                 <Plus :size="13" :stroke-width="2.4"/>
                 <span>{{addingTrigger ? '收起' : '添加触发'}}</span>
@@ -1321,22 +1456,35 @@ async function removeInEditor() {
             </div>
 
             <div v-if="editTriggers.length" class="rule-list">
-              <div v-for="(t, idx) in editTriggers" :key="idx" class="rule-item">
-                <span class="rule-ico">
-                  <Clock v-if="t.type === 'time'" :size="14"/>
-                  <Sun v-else-if="t.type === 'sun'" :size="14"/>
-                  <Radar v-else-if="t.type === 'presence'" :size="14"/>
-                  <Thermometer v-else-if="t.type === 'numeric'" :size="14"/>
-                  <Bot v-else-if="t.type === 'device_state' && t.entityId.startsWith('vacuum.')" :size="14"/>
-                  <Layers v-else :size="14"/>
-                </span>
-                <span class="rule-text">{{describeTrigger(t)}}</span>
+              <div
+                v-for="(t, idx) in editTriggers"
+                :key="idx"
+                class="rule-item"
+                :class="{editing: editingTriggerIdx === idx}"
+              >
+                <button
+                  type="button"
+                  class="rule-main"
+                  :disabled="editorUnsupported"
+                  @click="openEditTrigger(idx)"
+                >
+                  <span class="rule-ico">
+                    <Clock v-if="t.type === 'time'" :size="14"/>
+                    <Sun v-else-if="t.type === 'sun'" :size="14"/>
+                    <Radar v-else-if="t.type === 'presence'" :size="14"/>
+                    <Thermometer v-else-if="t.type === 'numeric'" :size="14"/>
+                    <Bot v-else-if="t.type === 'device_state' && t.entityId.startsWith('vacuum.')" :size="14"/>
+                    <Layers v-else :size="14"/>
+                  </span>
+                  <span class="rule-text">{{describeTrigger(t)}}</span>
+                  <Pencil v-if="!editorUnsupported" :size="12" class="rule-edit-cue"/>
+                </button>
                 <button
                   v-if="!editorUnsupported"
                   type="button"
                   class="rule-del"
                   aria-label="删除触发"
-                  @click="editTriggers.splice(idx, 1)"
+                  @click.stop="removeTrigger(idx)"
                 >
                   <Trash2 :size="14"/>
                 </button>
@@ -1383,6 +1531,7 @@ async function removeInEditor() {
                   <button type="button" :class="{on: !trigPresenceOccupied}" @click="trigPresenceOccupied = false">变为无人</button>
                 </div>
                 <select v-model.number="trigPresenceFor" class="ed-select">
+                  <option v-if="![0, 2, 5, 15, 30].includes(trigPresenceFor)" :value="trigPresenceFor">持续 {{trigPresenceFor}} 分钟</option>
                   <option :value="0">立即触发</option>
                   <option :value="2">持续 2 分钟</option>
                   <option :value="5">持续 5 分钟</option>
@@ -1422,6 +1571,7 @@ async function removeInEditor() {
                   <button type="button" :class="{on: trigDevState === 'off'}" @click="trigDevState = 'off'">变为关闭</button>
                 </div>
                 <select v-model.number="trigDevFor" class="ed-select">
+                  <option v-if="![0, 2, 5, 15, 30].includes(trigDevFor)" :value="trigDevFor">持续 {{trigDevFor}} 分钟</option>
                   <option :value="0">立即触发</option>
                   <option :value="2">持续 2 分钟</option>
                   <option :value="5">持续 5 分钟</option>
@@ -1430,7 +1580,7 @@ async function removeInEditor() {
                 </select>
               </div>
 
-              <button type="button" class="adder-commit" @click="commitTrigger">确认添加触发</button>
+              <button type="button" class="adder-commit" @click="commitTrigger">{{editingTriggerIdx !== null ? '保存触发修改' : '确认添加触发'}}</button>
             </div>
           </div>
 
@@ -1470,7 +1620,7 @@ async function removeInEditor() {
                 v-if="!editorUnsupported"
                 type="button"
                 class="ed-add-btn"
-                @click="addingAction ? (addingAction = false) : openActionAdder()"
+                @click="addingAction ? closeActionAdder() : openActionAdder()"
               >
                 <Plus :size="13" :stroke-width="2.4"/>
                 <span>{{addingAction ? '收起' : '添加动作'}}</span>
@@ -1478,22 +1628,35 @@ async function removeInEditor() {
             </div>
 
             <div v-if="editActions.length" class="rule-list">
-              <div v-for="(a, idx) in editActions" :key="idx" class="rule-item">
-                <span class="rule-ico">
-                  <Lightbulb v-if="a.type === 'light'" :size="14"/>
-                  <PlugZap v-else-if="a.type === 'switch'" :size="14"/>
-                  <Bot v-else-if="a.type === 'vacuum'" :size="14"/>
-                  <Bell v-else-if="a.type === 'notify'" :size="14"/>
-                  <Timer v-else-if="a.type === 'delay'" :size="14"/>
-                  <Layers v-else :size="14"/>
-                </span>
-                <span class="rule-text">{{describeAction(a)}}</span>
+              <div
+                v-for="(a, idx) in editActions"
+                :key="idx"
+                class="rule-item"
+                :class="{editing: editingActionIdx === idx}"
+              >
+                <button
+                  type="button"
+                  class="rule-main"
+                  :disabled="editorUnsupported"
+                  @click="openEditAction(idx)"
+                >
+                  <span class="rule-ico">
+                    <Lightbulb v-if="a.type === 'light'" :size="14"/>
+                    <PlugZap v-else-if="a.type === 'switch'" :size="14"/>
+                    <Bot v-else-if="a.type === 'vacuum'" :size="14"/>
+                    <Bell v-else-if="a.type === 'notify'" :size="14"/>
+                    <Timer v-else-if="a.type === 'delay'" :size="14"/>
+                    <Layers v-else :size="14"/>
+                  </span>
+                  <span class="rule-text">{{describeAction(a)}}</span>
+                  <Pencil v-if="!editorUnsupported" :size="12" class="rule-edit-cue"/>
+                </button>
                 <button
                   v-if="!editorUnsupported"
                   type="button"
                   class="rule-del"
                   aria-label="删除动作"
-                  @click="editActions.splice(idx, 1)"
+                  @click.stop="removeAction(idx)"
                 >
                   <Trash2 :size="14"/>
                 </button>
@@ -1600,6 +1763,7 @@ async function removeInEditor() {
 
               <div v-else class="adder-fields">
                 <select v-model.number="actDelaySec" class="ed-select">
+                  <option v-if="![5, 30, 60, 300, 900, 1800].includes(actDelaySec)" :value="actDelaySec">等待 {{actDelaySec}} 秒</option>
                   <option :value="5">等待 5 秒</option>
                   <option :value="30">等待 30 秒</option>
                   <option :value="60">等待 1 分钟</option>
@@ -1609,7 +1773,7 @@ async function removeInEditor() {
                 </select>
               </div>
 
-              <button type="button" class="adder-commit" @click="commitAction">确认添加动作</button>
+              <button type="button" class="adder-commit" @click="commitAction">{{editingActionIdx !== null ? '保存动作修改' : '确认添加动作'}}</button>
             </div>
           </div>
 
@@ -1726,44 +1890,10 @@ async function removeInEditor() {
   white-space: nowrap;
 }
 
-.ai-input-row {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  padding: 4px 4px 4px 13px;
-  border-radius: 999px;
-  background: #f4f7f7;
-}
-
-.ai-text-input {
-  flex: 1;
-  min-width: 0;
-  height: 32px;
-  border: 0;
-  background: transparent;
-  font-size: 13.5px;
-  color: var(--ink-primary);
-}
-
-.ai-text-input::placeholder {
+.ai-unsupported {
+  margin: 0;
+  font-size: 12px;
   color: var(--ink-muted);
-}
-
-.ai-send-btn {
-  display: grid;
-  place-items: center;
-  width: 30px;
-  height: 30px;
-  border-radius: 50%;
-  background: var(--teal-700);
-  color: #ffffff;
-  flex: none;
-}
-
-.ai-send-btn:disabled {
-  background: #d7dfdf;
-  color: #ffffff;
-  opacity: 1;
 }
 
 .smart-empty {
@@ -1797,15 +1927,6 @@ async function removeInEditor() {
   color: var(--ink-secondary);
 }
 
-.ai-pill {
-  padding: 3px 9px;
-  border-radius: 999px;
-  background: #e9f2f0;
-  color: var(--teal-700);
-  font-size: 11.5px;
-  font-weight: 600;
-}
-
 .ai-spoken {
   padding: 10px 12px;
   border-radius: 12px;
@@ -1831,10 +1952,11 @@ async function removeInEditor() {
 }
 
 .ai-voice-bar {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 8px;
+  gap: 9px;
   width: 100%;
   height: 48px;
   border-radius: 999px;
@@ -1844,14 +1966,42 @@ async function removeInEditor() {
   font-weight: 600;
   touch-action: none;
   box-shadow: 0 6px 18px rgba(25, 94, 90, 0.22);
+  transition: background-color 180ms ease, box-shadow 90ms linear, transform 140ms var(--ease-out);
+}
+
+.ai-voice-bar > * {
+  position: relative;
+  z-index: 1;
 }
 
 .ai-voice-bar.active {
-  background: #134a48;
+  background: linear-gradient(135deg, #134a48, var(--teal-700));
+  box-shadow:
+    0 0 0 calc(3px + var(--vl, 0) * 10px) rgba(38, 174, 155, calc(0.14 + var(--vl, 0) * 0.22)),
+    0 6px 20px rgba(19, 74, 72, 0.26);
+}
+
+.ai-voice-glow {
+  position: absolute !important;
+  inset: 0;
+  z-index: 0 !important;
+  border-radius: inherit;
+  pointer-events: none;
+  background: radial-gradient(
+    ellipse 68% 120% at 50% 50%,
+    rgba(96, 224, 202, calc(0.08 + var(--vl, 0) * 0.34)),
+    rgba(96, 224, 202, 0) 74%
+  );
+  transition: opacity 70ms linear;
+}
+
+.ai-voice-text {
+  letter-spacing: 0.01em;
 }
 
 .ai-voice-bar.cancel {
   background: var(--danger-text);
+  box-shadow: 0 0 0 5px rgba(190, 58, 50, 0.16);
 }
 
 .smart-section {
@@ -2242,10 +2392,32 @@ async function removeInEditor() {
 .rule-item {
   display: flex;
   align-items: center;
-  gap: 9px;
-  padding: 10px 11px;
+  gap: 4px;
+  padding: 4px 6px 4px 4px;
   border-radius: 12px;
   background: #f6f8f8;
+  transition: background-color 140ms ease, box-shadow 140ms ease;
+}
+
+.rule-item.editing {
+  background: #ecf4f2;
+  box-shadow: inset 0 0 0 1.5px rgba(25, 94, 90, 0.34);
+}
+
+.rule-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 6px 6px 6px 7px;
+  border-radius: 9px;
+  text-align: left;
+  transition: background-color 140ms ease;
+}
+
+.rule-main:active:not(:disabled) {
+  background: rgba(18, 42, 46, 0.045);
 }
 
 .rule-ico {
@@ -2265,6 +2437,17 @@ async function removeInEditor() {
   font-size: 13px;
   font-weight: 500;
   color: var(--ink-primary);
+}
+
+.rule-edit-cue {
+  color: var(--ink-muted);
+  opacity: 0.55;
+  flex: none;
+}
+
+.rule-item.editing .rule-edit-cue {
+  color: var(--teal-700);
+  opacity: 1;
 }
 
 .rule-del {

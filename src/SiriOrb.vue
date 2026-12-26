@@ -4,10 +4,12 @@ import {onBeforeUnmount, onMounted, ref, watch} from 'vue'
 const props = withDefaults(defineProps<{
   size?: number
   active?: boolean
+  level?: number
   disabled?: boolean
 }>(), {
   size: 46,
   active: false,
+  level: 0,
   disabled: false
 })
 
@@ -98,8 +100,8 @@ function drawRing(ctx: CanvasRenderingContext2D, size: number, time: number, lev
     return
   }
 
-  const live = Math.min(level, 2.6)
-  const breathe = 1 + Math.sin(time * 2.1) * (0.018 * live)
+  const live = Math.min(level, 3.4)
+  const breathe = 1 + Math.sin(time * 2.1) * (0.018 * live) + Math.max(0, live - 1.9) * 0.028
   const r = baseR * breathe
 
   // 1. Featherlight airy halo glow hugging the ring (keeps the center hollow & pure)
@@ -227,8 +229,9 @@ function tick(ts: number) {
   }
   const dt = lastTs ? Math.min(0.05, (ts - lastTs) / 1000) : 0.016
   lastTs = ts
-  const target = props.active ? 2.4 : hovered.value ? 1.6 : 1
-  energy += (target - energy) * 0.08
+  const lv = Math.min(1, Math.max(0, props.level))
+  const target = props.active ? (1.9 + lv * 1.4) : hovered.value ? 1.6 : 1
+  energy += (target - energy) * (props.active ? 0.16 : 0.08)
   t += dt * energy
   renderOnce()
   raf = window.requestAnimationFrame(tick)

@@ -84,6 +84,7 @@
 - 验证改动时只做类型检查：`npx vue-tsc --noEmit -p tsconfig.app.json`，只关注本次改动涉及的文件（依赖包和已有文件的历史报错可忽略）。
 - 需要看效果时，提示用户自行运行 `pnpm dev` 预览。
 
-## 数据存储
+## 数据存储与运维
 
 - 修改本地存储、迁移或备份前，先阅读 [STORAGE.md](STORAGE.md)。新增字段或调整结构时同步更新文档。
+- 域名、Cloudflare Tunnel/Worker、HA 配置模板、推送密钥存放位置及迁移步骤见 [OPS.md](OPS.md)（严禁在文档中写入任何密钥明文）。

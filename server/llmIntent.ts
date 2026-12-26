@@ -28,7 +28,7 @@ export type AiRuleTrigger =
   | {type: 'sun', event: 'sunrise' | 'sunset', offsetMinutes?: number}
   | {type: 'presence', room: string, occupied: boolean, forMinutes?: number}
   | {type: 'numeric', sensor: string, direction: 'above' | 'below', value: number}
-  | {type: 'device_state', target: string, state: 'on' | 'off', forMinutes?: number}
+  | {type: 'device_state', target: string, state: 'on' | 'off' | 'cleaning' | 'docked' | 'returning' | 'paused' | 'error', forMinutes?: number}
 
 export type AiRuleStep =
   | {type: 'light_power', room?: string, target?: string, all?: boolean, state: 'on' | 'off', brightnessPct?: number}
@@ -36,6 +36,7 @@ export type AiRuleStep =
   | {type: 'plug_power', room?: string, target?: string, all?: boolean, state: 'on' | 'off'}
   | {type: 'vacuum', command: 'start' | 'return' | 'pause' | 'stop'}
   | {type: 'appliance', target: string, command: string, value?: string | number}
+  | {type: 'notify', title: string, body: string}
   | {type: 'delay', seconds: number}
 
 export interface AiRuleWindow {
@@ -86,6 +87,7 @@ export const DEFAULT_LLM_BASE_URL = 'https://open.bigmodel.cn/api/paas/v4'
 export const DEFAULT_LLM_MODEL = 'glm-4.7-flash'
 
 const FORBIDDEN_RE = /(门锁|智能锁|开门|开锁|解锁|反锁|报警|复位|恢复出厂|童锁|物理锁)/
+const ALLOWED_DEVICE_STATES = new Set(['on', 'off', 'cleaning', 'docked', 'returning', 'paused', 'error'])
 const MAX_ACTIONS = 6
 
 const SYSTEM_PROMPT = `你是智能家居「栖光」的意图解析器。将用户的中文语音口语（含同音错字、省略、复合多动作句）严格解析为 JSON：{"actions":[...]}。
@@ -97,7 +99,7 @@ const SYSTEM_PROMPT = `你是智能家居「栖光」的意图解析器。将用
 5. 若句子只是查询状态而非控制，必须返回 query，绝不误生成控制动作；遇到否定词（如“别开/不要关”）不生成执行动作。
 6. 结合 prevContext 补全口语省略。
 7. 如果用户询问超出 catalog 已有设备/传感器能力的问题（如未接入的设备或确认是否具备某功能），严禁硬凑不相关的 query（例如绝不把“用电统计”硬转成查插座开关），必须返回 clarify 用简短自然的中文如实回答；若 catalog 中包含 energyMeters，询问电费余额、日/月用电量、阶梯电价时可返回 topic:"energy" 的 query。
-8. 当用户要求“创建/新建/添加/设置”一个**一键场景**或**条件自动化**（含定时如“每天23点半自动关灯”、感应联动如“晚上玄关有人自动开玄关灯”、阈值触发如“电费低于30元开客厅灯”）时，**不要立即执行设备控制**，而是返回 create_scene 或 create_automation 让用户确认后保存；名称简洁自然（2-12字），设备/房间/传感器名称必须取自 catalog。
+8. 当用户要求“创建/新建/添加/设置”一个**一键场景**或**条件自动化/手机提醒**（含定时如“每天23点半自动关灯”、感应联动如“晚上玄关有人自动开玄关灯”、手机通知如“门口/玄关有人给我发提醒”“小科开始扫地时通知我”“电费低于30元给我发消息”）时，**不要立即执行设备控制**，而是返回 create_scene 或 create_automation 让用户确认后保存；名称简洁自然（2-12字），设备/房间/传感器名称必须取自 catalog（“门口”对应玄关人在传感器）。
 
 允许的 action 格式：
 - light_power: {"type":"light_power","room"?:string,"target"?:string,"all"?:true,"state":"on"|"off"}
@@ -110,8 +112,8 @@ const SYSTEM_PROMPT = `你是智能家居「栖光」的意图解析器。将用
 - scene: {"type":"scene","name":string}
 - create_scene: {"type":"create_scene","name":string,"steps":[RuleStep,...]}
 - create_automation: {"type":"create_automation","name":string,"triggers":[RuleTrigger,...],"window"?:{"mode":"always"|"night"|"custom","after"?:"HH:MM","before"?:"HH:MM","weekdays"?:["mon".."sun"]},"steps":[RuleStep,...]}
-  - RuleTrigger: {"type":"time","at":"HH:MM"} | {"type":"sun","event":"sunrise"|"sunset","offsetMinutes"?:-60..60} | {"type":"presence","room":string,"occupied":true|false,"forMinutes"?:0..120} | {"type":"numeric","sensor":string,"direction":"above"|"below","value":number} | {"type":"device_state","target":string,"state":"on"|"off","forMinutes"?:0..120}
-  - RuleStep: {"type":"light_power","room"?:string,"target"?:string,"all"?:true,"state":"on"|"off","brightnessPct"?:1-100} | {"type":"switch_power","room"?:string,"all"?:true,"state":"on"|"off"} | {"type":"plug_power","room"?:string,"target"?:string,"all"?:true,"state":"on"|"off"} | {"type":"vacuum","command":"start"|"return"|"pause"|"stop"} | {"type":"appliance","target":string,"command":"on"|"off"|"temp"|"humidity"|"mode"|"preset"|"start"|"pause"|"stop","value"?:string|number} | {"type":"delay","seconds":1..3600}
+  - RuleTrigger: {"type":"time","at":"HH:MM"} | {"type":"sun","event":"sunrise"|"sunset","offsetMinutes"?:-60..60} | {"type":"presence","room":string,"occupied":true|false,"forMinutes"?:0..120} | {"type":"numeric","sensor":string,"direction":"above"|"below","value":number} | {"type":"device_state","target":string,"state":"on"|"off"|"cleaning"|"docked"|"returning"|"paused"|"error","forMinutes"?:0..120}
+  - RuleStep: {"type":"light_power","room"?:string,"target"?:string,"all"?:true,"state":"on"|"off","brightnessPct"?:1-100} | {"type":"switch_power","room"?:string,"all"?:true,"state":"on"|"off"} | {"type":"plug_power","room"?:string,"target"?:string,"all"?:true,"state":"on"|"off"} | {"type":"vacuum","command":"start"|"return"|"pause"|"stop"} | {"type":"appliance","target":string,"command":"on"|"off"|"temp"|"humidity"|"mode"|"preset"|"start"|"pause"|"stop","value"?:string|number} | {"type":"notify","title":string,"body":string} | {"type":"delay","seconds":1..3600}
 - query: {"type":"query","topic":"lights"|"presence"|"weather"|"energy"|"gas"|"climate"|"vacuum"|"plugs"|"switches"|"appliance","target"?:string,"room"?:string,"day"?:"today"|"tomorrow"|"day_after"|"week"}
 - clarify: {"type":"clarify","message":string}`
 
@@ -179,7 +181,9 @@ function sanitizeRuleTriggers(raw: unknown): {triggers: AiRuleTrigger[], forbidd
       out.push({type, sensor, direction, value: Number(val.toFixed(2))})
     } else if (type === 'device_state') {
       const target = cleanStr(obj.target, 40)
-      const state = obj.state === 'on' || obj.state === 'off' ? obj.state : null
+      const state = typeof obj.state === 'string' && ALLOWED_DEVICE_STATES.has(obj.state)
+        ? (obj.state as Extract<AiRuleTrigger, {type: 'device_state'}>['state'])
+        : null
       if (!target || !state) continue
       if (FORBIDDEN_RE.test(target)) return {triggers: [], forbidden: true}
       const forMinutes = cleanNum(obj.forMinutes, 0, 240)
@@ -234,6 +238,10 @@ function sanitizeRuleSteps(raw: unknown): {steps: AiRuleStep[], forbidden: boole
         value = s
       }
       out.push({type, target, command, ...(value !== undefined ? {value} : {})})
+    } else if (type === 'notify') {
+      const title = cleanStr(obj.title, 40) || '栖光提醒'
+      const body = cleanStr(obj.body, 140)
+      if (body) out.push({type, title, body})
     } else if (type === 'delay') {
       const seconds = cleanNum(obj.seconds, 1, 3600)
       if (seconds !== undefined) out.push({type, seconds})

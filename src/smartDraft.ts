@@ -42,19 +42,22 @@ const FORBIDDEN_RE = /(门锁|智能锁|开门|开锁|解锁|反锁|报警|复�
 export function isSmartCreationRequest(raw: string): boolean {
   const text = raw.trim()
   if (!text) return false
-  if (/(?:创建|新建|添加|建一个|建个|加一个|加个|设一个|设置一个|做个|做一个|新增).{0,18}(?:场景|自动化|联动|规则|定时)/.test(text)) {
+  if (/(?:创建|新建|添加|建一个|建个|加一个|加个|设一个|设置一个|做个|做一个|新增).{0,18}(?:场景|自动化|联动|规则|定时|提醒|通知)/.test(text)) {
     return true
   }
   if (/(?:场景|自动化|联动|规则).{0,6}(?:创建|新建|添加)/.test(text)) {
     return true
   }
-  if (/(?:每天|每晚|每早|工作日|周末|定时|日落|日出).{0,24}(?:自动|打开|开启|关闭|关掉|全关|全开|启动|扫地|清扫|切换|调到|调成)/.test(text)) {
+  if (/(?:每天|每晚|每早|工作日|周末|定时|日落|日出).{0,24}(?:自动|打开|开启|关闭|关掉|全关|全开|启动|扫地|清扫|切换|调到|调成|提醒|通知|发消息|发提醒|推送)/.test(text)) {
     return true
   }
-  if (/(?:当|如果|只要|每次).{0,24}(?:有人|无人|低于|高于|超过|小于|大于|打开后|关闭后).{0,16}(?:就|自动|打开|开启|关闭|关掉|启动|调)/.test(text)) {
+  if (/(?:当|如果|只要|每次).{0,24}(?:有人|无人|低于|高于|超过|小于|大于|打开后|关闭后|启动|开始|清扫|扫地|完成|回充|异常).{0,18}(?:就|自动|给我|帮我)?(?:打开|开启|关闭|关掉|启动|调|提醒|通知|发消息|发提醒|推送)/.test(text)) {
     return true
   }
-  if (/(?:有人|无人)(?:超过|持续)?\s*[零一二两三四五六七八九十\d]{0,3}\s*(?:分钟|分)?\s*(?:就|自动|便)(?:打开|开启|关闭|关掉|开|关)/.test(text)) {
+  if (/(?:有人|无人)(?:超过|持续)?\s*[零一二两三四五六七八九十\d]{0,3}\s*(?:分钟|分)?\s*(?:就|自动|便|给我|帮我)?(?:打开|开启|关闭|关掉|开|关|提醒|通知|发消息|发提醒|推送)/.test(text)) {
+    return true
+  }
+  if (/(?:门口|玄关|客厅|主卧|卫生间|洗漱区|小科|扫地机|扫地机器人|电费|余额).{0,16}(?:有人|无人|启动|开始|清扫|扫地|完成|回充|异常|低于|高于|超过|小于|大于).{0,12}(?:提醒|通知|发消息|发提醒|推送)/.test(text)) {
     return true
   }
   return false
@@ -295,7 +298,8 @@ function resolveTrigger(
     return {type: 'sun', event: trig.event, offsetMinutes: trig.offsetMinutes ?? 0}
   }
   if (trig.type === 'presence') {
-    const rq = normalizeForMatch(trig.room)
+    const rawRoom = trig.room.replace(/门口|门外|入户/, '玄关')
+    const rq = normalizeForMatch(rawRoom)
     const sensors = safeCards.filter(c => !!c.presence).flatMap(c => {
       const bin = c.items.find(i => i.id.startsWith('binary_sensor.') && /有人|无人|存在|presence|occupancy/i.test(i.id + ' ' + i.name))
         ?? c.items.find(i => i.id.startsWith('binary_sensor.'))
@@ -364,6 +368,12 @@ function resolveTrigger(
   // device_state
   const tq = normalizeForMatch(trig.target)
   for (const c of safeCards) {
+    if (c.isVacuum) {
+      const vacEnt = c.items.find(i => !!i.vacuum)
+      if (vacEnt && (normalizeForMatch(c.name).includes(tq) || tq.includes(normalizeForMatch(c.name)) || /扫地|机器人|小科/.test(trig.target))) {
+        return {type: 'device_state', entityId: vacEnt.id, label: c.name, state: trig.state, forMinutes: trig.forMinutes ?? 0}
+      }
+    }
     if (c.hasLamp) {
       for (const item of c.items.filter((i): i is LightItem => !!i.light)) {
         const name = lampDisplayName(c, item)
@@ -409,6 +419,8 @@ export function compileAiRuleDraft(
   for (const step of action.steps) {
     if (step.type === 'delay') {
       actions.push({type: 'delay', seconds: step.seconds})
+    } else if (step.type === 'notify') {
+      actions.push({type: 'notify', title: step.title, body: step.body})
     } else if (step.type === 'light_power') {
       const resolved = resolveLightStep(step, safeCards, rooms)
       if (resolved) actions.push(resolved)
@@ -534,7 +546,8 @@ export function parseLocalRuleDraft(
 
   if (/(有人|无人)/.test(text)) {
     const occupied = !/无人/.test(text)
-    const pRoom = roomList.find(r => text.includes(r))
+    const normalizedText = text.replace(/门口|门外|入户/g, '玄关')
+    const pRoom = roomList.find(r => normalizedText.includes(r))
     const forM = text.match(/(?:持续|超过)?\s*(\d{1,3})\s*分钟/)
     if (pRoom) {
       triggers.push({type: 'presence', room: pRoom, occupied, forMinutes: forM ? Number(forM[1]) : 0})
@@ -542,6 +555,17 @@ export function parseLocalRuleDraft(
     if (/(晚上|夜间|夜里|天黑后|日落后)/.test(text)) {
       window = {mode: 'night'}
     }
+  }
+
+  const wantsNotify = /(提醒|通知|发消息|发提醒|发个提醒|发条消息|推送|告诉我)/.test(text)
+  if (wantsNotify && /(小科|扫地机|扫地机器人)/.test(text)) {
+    const vacState: Extract<AiRuleTrigger, {type: 'device_state'}>['state'] =
+      /(异常|卡住|报错|故障)/.test(text) ? 'error'
+        : /(完成|结束|停靠|回到基站)/.test(text) ? 'docked'
+          : /(回充|返回)/.test(text) ? 'returning'
+            : /暂停/.test(text) ? 'paused'
+              : 'cleaning'
+    triggers.push({type: 'device_state', target: '小科', state: vacState})
   }
 
   const numMatch = text.match(/(电费|余额|湿度|温度).{0,6}(低于|小于|高于|大于|超过)\s*(\d+(?:\.\d+)?)/)
@@ -556,15 +580,42 @@ export function parseLocalRuleDraft(
 
   // 2. Steps
   const steps: AiRuleStep[] = []
+  if (wantsNotify) {
+    const t0 = triggers[0]
+    let title = '栖光提醒'
+    let body = '智能自动化已触发'
+    if (t0?.type === 'presence') {
+      title = `${t0.room}有人提醒`
+      body = `${t0.room}${t0.occupied ? '检测到有人活动' : '已变为无人'}`
+    } else if (t0?.type === 'device_state' && /小科|扫地/.test(t0.target)) {
+      title = '扫地机提醒'
+      body = t0.state === 'cleaning' ? '小科已开始清扫'
+        : t0.state === 'docked' ? '小科已清扫完成并回到基站'
+          : t0.state === 'returning' ? '小科正在返回基站'
+            : t0.state === 'error' ? '小科清扫异常，请及时查看'
+              : '小科状态已更新'
+    } else if (t0?.type === 'numeric') {
+      title = `${t0.sensor}提醒`
+      body = `${t0.sensor}已${t0.direction === 'below' ? '低于' : '高于'} ${t0.value}`
+    } else if (t0?.type === 'time') {
+      title = '定时提醒'
+      body = `已到 ${t0.at}`
+    }
+    steps.push({type: 'notify', title, body})
+  }
+
   const clauses = text.split(/[，,。；;]|(?:并且|并把|并|然后|同时|顺便|再)/).map(s => s.trim()).filter(Boolean)
   for (const clause of clauses) {
+    if (wantsNotify && /(提醒|通知|发消息|发提醒|推送|告诉我)/.test(clause) && !/(打开|开启|关闭|关掉|全关|全开|调到|调成)/.test(clause)) {
+      continue
+    }
     const actPart = clause.replace(/^.*?(?:就|自动|场景|模式|规则)/, '').trim() || clause
     const state: 'on' | 'off' | null = /(关闭|关掉|全关|熄灭|关一下|关(?=[\u4e00-\u9fff]))/.test(actPart)
       ? 'off'
       : /(打开|开启|全开|点亮|启动|开一下|开(?=[\u4e00-\u9fff]))/.test(actPart)
         ? 'on' : null
 
-    if (/(扫地|小科|机器人|清扫|回充|充电)/.test(actPart)) {
+    if (!wantsNotify && /(扫地|小科|机器人|清扫|回充|充电)/.test(actPart)) {
       const cmd = /(回充|充电|回家|返回)/.test(actPart) ? 'return'
         : /暂停/.test(actPart) ? 'pause'
           : /停止/.test(actPart) ? 'stop' : 'start'
@@ -605,7 +656,13 @@ export function parseLocalRuleDraft(
 
   const named = text.match(/(?:创建|新建|添加|叫|名为|一个)\s*[「“"]?([\u4e00-\u9fffA-Za-z0-9]{2,8}?)(?:场景|模式|自动化|联动|规则)[」”"]?/)?.[1]
   if (triggers.length) {
-    const autoName = named || (triggers[0]!.type === 'time' ? `定时${steps[0]!.type === 'light_power' && steps[0]!.state === 'off' ? '关灯' : '执行'}` : '智能联动')
+    const autoName = named || (
+      steps[0]!.type === 'notify'
+        ? steps[0]!.title
+        : triggers[0]!.type === 'time'
+          ? `定时${steps[0]!.type === 'light_power' && steps[0]!.state === 'off' ? '关灯' : '执行'}`
+          : '智能联动'
+    )
     return compileAiRuleDraft({type: 'create_automation', name: autoName, triggers, window, steps}, viewCards, rooms, false)
   }
 

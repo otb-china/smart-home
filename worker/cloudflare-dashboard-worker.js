@@ -1,9 +1,13 @@
 const DEFAULT_LLM_BASE_URL = 'https://open.bigmodel.cn/api/paas/v4';
 const DEFAULT_LLM_MODEL = 'glm-4.7-flash';
 const DEFAULT_ORIGIN = 'https://otb-china.github.io';
+const DEFAULT_TARGET_URL = 'https://otb-china.github.io/smart-home/';
+const DEFAULT_HW_TOKEN_URI = 'https://oauth-login.cloud.huawei.com/oauth2/v3/token';
+const DEFAULT_PUSH_CATEGORY = 'DEVICE_REMINDER';
 const MAX_BODY_BYTES = 32 * 1024;
 const MAX_ACTIONS = 6;
 const FORBIDDEN_RE = /(门锁|智能锁|开门|开锁|解锁|反锁|报警|复位|恢复出厂|童锁|物理锁)/;
+const ALLOWED_DEVICE_STATES = new Set(['on', 'off', 'cleaning', 'docked', 'returning', 'paused', 'error']);
 
 const SYSTEM_PROMPT = `你是智能家居「栖光」的意图解析器。将用户的中文语音口语（含同音错字、省略、复合多动作句）严格解析为 JSON：{"actions":[...]}。
 规则：
@@ -14,7 +18,7 @@ const SYSTEM_PROMPT = `你是智能家居「栖光」的意图解析器。将用
 5. 若句子只是查询状态而非控制，必须返回 query，绝不误生成控制动作；遇到否定词（如“别开/不要关”）不生成执行动作。
 6. 结合 prevContext 补全口语省略。
 7. 如果用户询问超出 catalog 已有设备/传感器能力的问题（如未接入的设备或确认是否具备某功能），严禁硬凑不相关的 query（例如绝不把“用电统计”硬转成查插座开关），必须返回 clarify 用简短自然的中文如实回答；若 catalog 中包含 energyMeters，询问电费余额、日/月用电量、阶梯电价时可返回 topic:"energy" 的 query。
-8. 当用户要求“创建/新建/添加/设置”一个**一键场景**或**条件自动化**（含定时如“每天23点半自动关灯”、感应联动如“晚上玄关有人自动开玄关灯”、阈值触发如“电费低于30元开客厅灯”）时，**不要立即执行设备控制**，而是返回 create_scene 或 create_automation 让用户确认后保存；名称简洁自然（2-12字），设备/房间/传感器名称必须取自 catalog。
+8. 当用户要求“创建/新建/添加/设置”一个**一键场景**或**条件自动化/手机提醒**（含定时如“每天23点半自动关灯”、感应联动如“晚上玄关有人自动开玄关灯”、手机通知如“门口/玄关有人给我发提醒”“小科开始扫地时通知我”“电费低于30元给我发消息”）时，**不要立即执行设备控制**，而是返回 create_scene 或 create_automation 让用户确认后保存；名称简洁自然（2-12字），设备/房间/传感器名称必须取自 catalog（“门口”对应玄关人在传感器）。
 
 允许的 action 格式：
 - light_power: {"type":"light_power","room"?:string,"target"?:string,"all"?:true,"state":"on"|"off"}
@@ -27,8 +31,8 @@ const SYSTEM_PROMPT = `你是智能家居「栖光」的意图解析器。将用
 - scene: {"type":"scene","name":string}
 - create_scene: {"type":"create_scene","name":string,"steps":[RuleStep,...]}
 - create_automation: {"type":"create_automation","name":string,"triggers":[RuleTrigger,...],"window"?:{"mode":"always"|"night"|"custom","after"?:"HH:MM","before"?:"HH:MM","weekdays"?:["mon".."sun"]},"steps":[RuleStep,...]}
-  - RuleTrigger: {"type":"time","at":"HH:MM"} | {"type":"sun","event":"sunrise"|"sunset","offsetMinutes"?:-60..60} | {"type":"presence","room":string,"occupied":true|false,"forMinutes"?:0..120} | {"type":"numeric","sensor":string,"direction":"above"|"below","value":number} | {"type":"device_state","target":string,"state":"on"|"off","forMinutes"?:0..120}
-  - RuleStep: {"type":"light_power","room"?:string,"target"?:string,"all"?:true,"state":"on"|"off","brightnessPct"?:1-100} | {"type":"switch_power","room"?:string,"all"?:true,"state":"on"|"off"} | {"type":"plug_power","room"?:string,"target"?:string,"all"?:true,"state":"on"|"off"} | {"type":"vacuum","command":"start"|"return"|"pause"|"stop"} | {"type":"appliance","target":string,"command":"on"|"off"|"temp"|"humidity"|"mode"|"preset"|"start"|"pause"|"stop","value"?:string|number} | {"type":"delay","seconds":1..3600}
+  - RuleTrigger: {"type":"time","at":"HH:MM"} | {"type":"sun","event":"sunrise"|"sunset","offsetMinutes"?:-60..60} | {"type":"presence","room":string,"occupied":true|false,"forMinutes"?:0..120} | {"type":"numeric","sensor":string,"direction":"above"|"below","value":number} | {"type":"device_state","target":string,"state":"on"|"off"|"cleaning"|"docked"|"returning"|"paused"|"error","forMinutes"?:0..120}
+  - RuleStep: {"type":"light_power","room"?:string,"target"?:string,"all"?:true,"state":"on"|"off","brightnessPct"?:1-100} | {"type":"switch_power","room"?:string,"all"?:true,"state":"on"|"off"} | {"type":"plug_power","room"?:string,"target"?:string,"all"?:true,"state":"on"|"off"} | {"type":"vacuum","command":"start"|"return"|"pause"|"stop"} | {"type":"appliance","target":string,"command":"on"|"off"|"temp"|"humidity"|"mode"|"preset"|"start"|"pause"|"stop","value"?:string|number} | {"type":"notify","title":string,"body":string} | {"type":"delay","seconds":1..3600}
 - query: {"type":"query","topic":"lights"|"presence"|"weather"|"energy"|"gas"|"climate"|"vacuum"|"plugs"|"switches"|"appliance","target"?:string,"room"?:string,"day"?:"today"|"tomorrow"|"day_after"|"week"}
 - clarify: {"type":"clarify","message":string}`;
 
@@ -84,7 +88,7 @@ function sanitizeRuleTriggers(raw) {
       out.push({ type, sensor, direction, value: Number(val.toFixed(2)) });
     } else if (type === 'device_state') {
       const target = cleanStr(entry.target, 40);
-      const state = entry.state === 'on' || entry.state === 'off' ? entry.state : null;
+      const state = typeof entry.state === 'string' && ALLOWED_DEVICE_STATES.has(entry.state) ? entry.state : null;
       if (!target || !state) continue;
       if (FORBIDDEN_RE.test(target)) return { triggers: [], forbidden: true };
       const forMinutes = cleanNum(entry.forMinutes, 0, 240);
@@ -137,6 +141,10 @@ function sanitizeRuleSteps(raw) {
         value = s;
       }
       out.push({ type, target, command, ...(value !== undefined ? { value } : {}) });
+    } else if (type === 'notify') {
+      const title = cleanStr(entry.title, 40) || '栖光提醒';
+      const body = cleanStr(entry.body, 140);
+      if (body) out.push({ type, title, body });
     } else if (type === 'delay') {
       const seconds = cleanNum(entry.seconds, 1, 3600);
       if (seconds !== undefined) out.push({ type, seconds });
@@ -311,8 +319,245 @@ function makeHeaders(origin) {
   };
 }
 
+// ── Huawei Push Kit v3 (HarmonyOS NEXT, PS256 Service Account JWT) ──
+let cachedHwJwt = null;
+
+function timingSafeEqual(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string') return false;
+  const ab = new TextEncoder().encode(a);
+  const bb = new TextEncoder().encode(b);
+  if (ab.length !== bb.length) return false;
+  let diff = 0;
+  for (let i = 0; i < ab.length; i++) diff |= ab[i] ^ bb[i];
+  return diff === 0;
+}
+
+function toBase64Url(bytes) {
+  let bin = '';
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+}
+
+function encodeJsonB64Url(obj) {
+  return toBase64Url(new TextEncoder().encode(JSON.stringify(obj)));
+}
+
+function pemToDerBytes(pem) {
+  const cleaned = String(pem || '')
+    .replace(/\\n/g, '\n')
+    .replace(/-----BEGIN [A-Z0-9 ]+-----/g, '')
+    .replace(/-----END [A-Z0-9 ]+-----/g, '')
+    .replace(/\s+/g, '');
+  const bin = atob(cleaned);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return bytes;
+}
+
+function readHwServiceAccount(env) {
+  let parsed = null;
+  if (env.HW_SERVICE_ACCOUNT_JSON && env.HW_SERVICE_ACCOUNT_JSON.trim()) {
+    try {
+      parsed = JSON.parse(env.HW_SERVICE_ACCOUNT_JSON);
+    } catch {
+      parsed = null;
+    }
+  }
+  const projectId = cleanStr((parsed && parsed.project_id) || env.HW_PROJECT_ID, 64);
+  const keyId = cleanStr((parsed && parsed.key_id) || env.HW_KEY_ID, 128);
+  const subAccount = cleanStr((parsed && parsed.sub_account) || env.HW_SUB_ACCOUNT, 128);
+  const privateKey = String((parsed && parsed.private_key) || env.HW_PRIVATE_KEY || '').trim();
+  const tokenUri = cleanStr((parsed && parsed.token_uri) || env.HW_TOKEN_URI, 200) || DEFAULT_HW_TOKEN_URI;
+  if (!projectId || !keyId || !subAccount || !privateKey) return null;
+  return { projectId, keyId, subAccount, privateKey, tokenUri };
+}
+
+function parsePushTokens(raw) {
+  if (Array.isArray(raw)) {
+    return raw.map(t => cleanStr(t, 256)).filter(Boolean).slice(0, 20);
+  }
+  if (typeof raw === 'string') {
+    return raw.split(/[\s,;]+/).map(s => s.trim()).filter(Boolean).slice(0, 20);
+  }
+  return [];
+}
+
+function cleanTargetUrl(raw) {
+  const s = cleanStr(raw, 240);
+  if (s && s.startsWith(DEFAULT_TARGET_URL)) return s;
+  return DEFAULT_TARGET_URL;
+}
+
+async function getHwPushJwt(creds) {
+  const now = Math.floor(Date.now() / 1000);
+  if (cachedHwJwt && cachedHwJwt.keyId === creds.keyId && cachedHwJwt.exp - now > 300) {
+    return cachedHwJwt.token;
+  }
+  const cryptoKey = await crypto.subtle.importKey(
+    'pkcs8',
+    pemToDerBytes(creds.privateKey),
+    { name: 'RSA-PSS', hash: 'SHA-256' },
+    false,
+    ['sign']
+  );
+  const headerB64 = encodeJsonB64Url({ alg: 'PS256', typ: 'JWT', kid: creds.keyId });
+  const payloadB64 = encodeJsonB64Url({
+    iss: creds.subAccount,
+    aud: creds.tokenUri,
+    iat: now,
+    exp: now + 3600
+  });
+  const signingInput = `${headerB64}.${payloadB64}`;
+  const sigBuf = await crypto.subtle.sign(
+    { name: 'RSA-PSS', saltLength: 32 },
+    cryptoKey,
+    new TextEncoder().encode(signingInput)
+  );
+  const token = `${signingInput}.${toBase64Url(new Uint8Array(sigBuf))}`;
+  cachedHwJwt = { keyId: creds.keyId, token, exp: now + 3600 };
+  return token;
+}
+
+async function sendHuaweiPushOnce(creds, jwt, payload) {
+  const endpoint = `https://push-api.cloud.huawei.com/v3/${encodeURIComponent(creds.projectId)}/messages:send`;
+  const res = await fetch(endpoint, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      Authorization: `Bearer ${jwt}`,
+      'push-type': '0'
+    },
+    body: JSON.stringify(payload),
+    signal: AbortSignal.timeout(8000)
+  });
+  let body = null;
+  try {
+    body = await res.json();
+  } catch {
+    body = null;
+  }
+  return { status: res.status, ok: res.ok && body && body.code === '80000000', body };
+}
+
+async function handlePushRequest(request, env) {
+  const jsonHeaders = {
+    'Cache-Control': 'no-store',
+    'Content-Type': 'application/json; charset=utf-8'
+  };
+  const secret = (env.PUSH_SECRET || '').trim();
+  const creds = readHwServiceAccount(env);
+  const defaultTokens = parsePushTokens(env.HW_PUSH_TOKENS);
+  const defaultTestMode = String(env.HW_PUSH_TEST_MODE ?? 'true').trim().toLowerCase() !== 'false';
+  const defaultCategory = cleanStr(env.HW_PUSH_CATEGORY, 32) || DEFAULT_PUSH_CATEGORY;
+
+  if (request.method === 'GET') {
+    return new Response(JSON.stringify({
+      ok: true,
+      service: 'qiguang-push',
+      configured: Boolean(secret && creds && defaultTokens.length),
+      hasSecret: Boolean(secret),
+      hasServiceAccount: Boolean(creds),
+      tokenCount: defaultTokens.length,
+      testMode: defaultTestMode,
+      category: defaultCategory
+    }), { status: 200, headers: jsonHeaders });
+  }
+
+  if (request.method !== 'POST') {
+    return new Response(JSON.stringify({ ok: false, reason: 'method_not_allowed' }), { status: 405, headers: jsonHeaders });
+  }
+
+  if (!secret || !creds) {
+    return new Response(JSON.stringify({ ok: false, reason: 'push_not_configured' }), { status: 503, headers: jsonHeaders });
+  }
+
+  const authHeader = request.headers.get('Authorization') || '';
+  const bearer = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+  const headerSecret = (request.headers.get('X-Push-Secret') || '').trim();
+  const provided = bearer || headerSecret;
+  if (!provided || !timingSafeEqual(provided, secret)) {
+    return new Response(JSON.stringify({ ok: false, reason: 'unauthorized' }), { status: 401, headers: jsonHeaders });
+  }
+
+  try {
+    const raw = await request.text();
+    if (raw.length > MAX_BODY_BYTES) {
+      return new Response(JSON.stringify({ ok: false, reason: 'payload_too_large' }), { status: 413, headers: jsonHeaders });
+    }
+    const req = raw.trim() ? JSON.parse(raw) : {};
+    const title = cleanStr(req.title, 40) || '栖光提醒';
+    const body = cleanStr(req.body || req.message, 180) || title;
+    const targetUrl = cleanTargetUrl(req.targetUrl || req.target_url);
+    const tokens = parsePushTokens(req.tokens).length ? parsePushTokens(req.tokens) : defaultTokens;
+    if (!tokens.length) {
+      return new Response(JSON.stringify({ ok: false, reason: 'missing_push_tokens' }), { status: 400, headers: jsonHeaders });
+    }
+    const testMessage = typeof req.testMessage === 'boolean' ? req.testMessage : defaultTestMode;
+    let category = cleanStr(req.category, 32) || defaultCategory;
+
+    const buildBody = (cat) => ({
+      pushOptions: {
+        ...(testMessage ? { testMessage: true } : {}),
+        ttl: 86400
+      },
+      target: { token: tokens },
+      payload: {
+        notification: {
+          category: cat,
+          title,
+          body,
+          foregroundShow: true,
+          clickAction: {
+            actionType: 1,
+            action: 'action.suishoukai.open_url',
+            data: { targetUrl }
+          }
+        }
+      }
+    });
+
+    const jwt = await getHwPushJwt(creds);
+    let result = await sendHuaweiPushOnce(creds, jwt, buildBody(category));
+
+    const code = result.body && result.body.code ? String(result.body.code) : '';
+    if (result.status === 401 || code === '80200001' || code === '80200003') {
+      cachedHwJwt = null;
+    }
+
+    // If self-classification category isn't approved yet, auto-fallback once to MARKETING
+    if (!result.ok && category !== 'MARKETING' && code !== '80300007' && code !== '80200001' && code !== '80200003') {
+      const retry = await sendHuaweiPushOnce(creds, jwt, buildBody('MARKETING'));
+      if (retry.ok) {
+        result = retry;
+        category = 'MARKETING';
+      }
+    }
+
+    return new Response(JSON.stringify({
+      ok: result.ok,
+      httpStatus: result.status,
+      code: result.body && result.body.code,
+      msg: result.body && result.body.msg,
+      requestId: result.body && result.body.requestId,
+      category,
+      testMessage
+    }), { status: result.ok ? 200 : 502, headers: jsonHeaders });
+  } catch (err) {
+    return new Response(JSON.stringify({
+      ok: false,
+      reason: 'push_failed',
+      detail: err instanceof Error ? err.message.slice(0, 160) : 'unknown'
+    }), { status: 500, headers: jsonHeaders });
+  }
+}
+
 export default {
   async fetch(request, env) {
+    const url = new URL(request.url);
+    if (url.pathname === '/push' || url.pathname === '/push/') {
+      return handlePushRequest(request, env);
+    }
+
     const allowedOrigin = resolveAllowedOrigin(request, env);
     const headers = makeHeaders(allowedOrigin);
 
@@ -321,10 +566,16 @@ export default {
     }
 
     if (request.method === 'GET') {
+      const pushConfigured = Boolean(
+        (env.PUSH_SECRET || '').trim() &&
+        readHwServiceAccount(env) &&
+        parsePushTokens(env.HW_PUSH_TOKENS).length
+      );
       return new Response(JSON.stringify({
         ok: true,
         service: 'qiguang-ai-intent',
         configured: Boolean(env.LLM_API_KEY && env.LLM_API_KEY.trim()),
+        pushConfigured,
         model: (env.LLM_MODEL && env.LLM_MODEL.trim()) || DEFAULT_LLM_MODEL
       }), { status: 200, headers });
     }

@@ -12,12 +12,26 @@ export const ALL_WEEKDAYS: {key: WeekdayKey, label: string}[] = [
   {key: 'sun', label: '周日'}
 ]
 
+export type DeviceTriggerState = 'on' | 'off' | 'cleaning' | 'docked' | 'returning' | 'paused' | 'error'
+
+const ALLOWED_DEVICE_STATES = new Set<string>(['on', 'off', 'cleaning', 'docked', 'returning', 'paused', 'error'])
+
+export const DEVICE_STATE_LABELS: Record<DeviceTriggerState, string> = {
+  on: '开启',
+  off: '关闭',
+  cleaning: '开始清扫',
+  docked: '回到基站（清扫完成）',
+  returning: '正在回充',
+  paused: '已暂停',
+  error: '发生异常'
+}
+
 export type SmartTrigger =
   | {type: 'time', at: string}
   | {type: 'sun', event: 'sunrise' | 'sunset', offsetMinutes: number}
   | {type: 'presence', entityId: string, label: string, occupied: boolean, forMinutes: number}
   | {type: 'numeric', entityId: string, label: string, direction: 'above' | 'below', value: number, unit?: string}
-  | {type: 'device_state', entityId: string, label: string, state: 'on' | 'off', forMinutes: number}
+  | {type: 'device_state', entityId: string, label: string, state: DeviceTriggerState, forMinutes: number}
 
 export interface SmartConditionWindow {
   mode: 'always' | 'night' | 'custom'
@@ -31,6 +45,7 @@ export type SmartAction =
   | {type: 'switch', entityIds: string[], label: string, state: 'on' | 'off'}
   | {type: 'vacuum', entityId: string, label: string, command: 'start' | 'return' | 'pause' | 'stop'}
   | {type: 'appliance', domain: string, entityId: string, label: string, service: string, data?: Record<string, unknown>, summary: string}
+  | {type: 'notify', title: string, body: string, targetUrl?: string}
   | {type: 'delay', seconds: number}
 
 export interface SmartScriptDraft {
@@ -248,6 +263,18 @@ function toHaActions(actions: SmartAction[]): Record<string, unknown>[] {
       }
       continue
     }
+    if (act.type === 'notify') {
+      const title = act.title.trim().slice(0, 40) || '栖光提醒'
+      const body = act.body.trim().slice(0, 180) || title
+      const data: Record<string, unknown> = {title, body}
+      if (act.targetUrl?.trim()) data.target_url = act.targetUrl.trim()
+      out.push({
+        alias: `手机提醒 · ${title}`,
+        action: 'rest_command.qiguang_push',
+        data
+      })
+      continue
+    }
     if (act.type === 'appliance') {
       assertSafeEntityIds([act.entityId])
       const step: Record<string, unknown> = {
@@ -300,6 +327,15 @@ function parseHaActions(
     const [domain, service] = actionName.split('.') as [string, string]
     const target = (item.target ?? {}) as Record<string, unknown>
     const data = (item.data ?? item.service_data ?? {}) as Record<string, unknown>
+
+    if (actionName === 'rest_command.qiguang_push') {
+      const title = typeof data.title === 'string' && data.title.trim() ? data.title.trim() : '栖光提醒'
+      const body = typeof data.body === 'string' && data.body.trim() ? data.body.trim() : title
+      const targetUrl = typeof data.target_url === 'string' && data.target_url.trim() ? data.target_url.trim() : undefined
+      actions.push({type: 'notify', title, body, ...(targetUrl ? {targetUrl} : {})})
+      continue
+    }
+
     const entityIds = asStringArray(target.entity_id ?? item.entity_id ?? data.entity_id)
 
     if (!entityIds.length) {
@@ -415,13 +451,13 @@ function parseHaTriggers(
     if (kind === 'state') {
       const eids = asStringArray(item.entity_id)
       const toVal = typeof item.to === 'string' ? item.to : ''
-      if (eids.length && (toVal === 'on' || toVal === 'off')) {
+      if (eids.length && ALLOWED_DEVICE_STATES.has(toVal)) {
         const eid = eids[0]!
         const forMins = Math.round(parseDurationSeconds(item.for) / 60)
-        if (eid.startsWith('binary_sensor.')) {
+        if (eid.startsWith('binary_sensor.') && (toVal === 'on' || toVal === 'off')) {
           triggers.push({type: 'presence', entityId: eid, label: entityNameLookup(eid), occupied: toVal === 'on', forMinutes: forMins})
         } else {
-          triggers.push({type: 'device_state', entityId: eid, label: entityNameLookup(eid), state: toVal, forMinutes: forMins})
+          triggers.push({type: 'device_state', entityId: eid, label: entityNameLookup(eid), state: toVal as DeviceTriggerState, forMinutes: forMins})
         }
         continue
       }
@@ -496,6 +532,17 @@ export async function triggerHaAutomation(entityId: string): Promise<void> {
 
 export async function runHaScript(entityId: string): Promise<void> {
   await haCallHaService('script', 'turn_on', {}, {entity_id: entityId})
+}
+
+export async function sendTestPhonePush(
+  title = '栖光测试提醒',
+  body = '随手开系统级推送通道已连通，点此可直达栖光。'
+): Promise<void> {
+  await haCallHaService('rest_command', 'qiguang_push', {
+    title,
+    body,
+    target_url: 'https://otb-china.github.io/smart-home/'
+  })
 }
 
 export async function loadHaAutomation(
@@ -630,7 +677,7 @@ export function describeTrigger(t: SmartTrigger): string {
     const dir = t.direction === 'above' ? '高于' : '低于'
     return `${t.label} ${dir} ${t.value}${t.unit || ''}`
   }
-  const st = t.state === 'on' ? '开启' : '关闭'
+  const st = DEVICE_STATE_LABELS[t.state] ?? t.state
   return `${t.label} ${st}${t.forMinutes > 0 ? `持续 ${t.forMinutes} 分钟` : ''}`
 }
 
@@ -639,6 +686,9 @@ export function describeAction(a: SmartAction): string {
     return a.seconds >= 60 && a.seconds % 60 === 0
       ? `等待 ${a.seconds / 60} 分钟`
       : `等待 ${a.seconds} 秒`
+  }
+  if (a.type === 'notify') {
+    return `手机提醒 · ${a.title}：${a.body}`
   }
   if (a.type === 'light') {
     const verb = a.state === 'on' ? '打开' : '关闭'

@@ -3,20 +3,20 @@ import {computed, onBeforeUnmount, ref, watch} from 'vue'
 import {
   Sparkles, Plus, Play, Pencil, Trash2, Clock, Sun, Radar,
   Thermometer, Lightbulb, PlugZap, Bot, Layers, Timer, ExternalLink,
-  AlertTriangle, Check, Mic, X, ChevronLeft
+  AlertTriangle, Check, Mic, X, ChevronLeft, Bell
 } from 'lucide-vue-next'
 import {
   home, haScenes, haScripts, haAutomations, electricityAccounts,
-  activateScene, lampDisplayName, notice,
+  activateScene, lampDisplayName, notice, hasHaService,
   type LightItem, type HaAutomation
 } from './home'
 import {
   ALL_WEEKDAYS, defaultConditionWindow,
-  toggleHaAutomation, triggerHaAutomation, runHaScript,
+  toggleHaAutomation, triggerHaAutomation, runHaScript, sendTestPhonePush,
   loadHaAutomation, saveHaAutomation, deleteHaAutomation,
   loadHaScript, saveHaScript, deleteHaScript,
   describeTrigger, describeAction,
-  type SmartTrigger, type SmartAction, type SmartConditionWindow, type WeekdayKey
+  type SmartTrigger, type SmartAction, type SmartConditionWindow, type WeekdayKey, type DeviceTriggerState
 } from './automationApi'
 import {parseSmartVoiceDraft, type PendingSmartDraft} from './smartDraft'
 import {hasNativeSpeech, hasWebSpeech, startSpeechSession, type SpeechSession} from './nativeSpeech'
@@ -375,15 +375,39 @@ const numericSensorOptions = computed<NumericSensorOption[]>(() => {
 })
 
 const stateDeviceOptions = computed(() => {
-  const out: {id: string, label: string}[] = []
+  const out: {id: string, label: string, kind: 'vacuum' | 'switch'}[] = []
+  for (const v of vacuumOptions.value) {
+    out.push({id: v.id, label: `${v.label}（扫地机）`, kind: 'vacuum'})
+  }
   for (const l of lightTargetOptions.value) {
-    if (l.entityIds.length === 1) out.push({id: l.entityIds[0]!, label: l.label})
+    if (l.entityIds.length === 1) out.push({id: l.entityIds[0]!, label: l.label, kind: 'switch'})
   }
   for (const s of switchTargetOptions.value) {
-    if (s.entityIds.length === 1) out.push({id: s.entityIds[0]!, label: s.label})
+    if (s.entityIds.length === 1) out.push({id: s.entityIds[0]!, label: s.label, kind: 'switch'})
   }
-  return out.slice(0, 40)
+  return out.slice(0, 44)
 })
+
+const selectedTrigDevice = computed(() => stateDeviceOptions.value.find(d => d.id === trigDevId.value))
+
+const testingPush = ref(false)
+async function onTestPush() {
+  if (!props.online || testingPush.value) return
+  testingPush.value = true
+  try {
+    const ready = await hasHaService('rest_command', 'qiguang_push')
+    if (!ready) {
+      notice.value = 'HA 尚未配置 rest_command.qiguang_push，请先加入 ha/rest_command.yaml 并重载 YAML'
+      return
+    }
+    await sendTestPhonePush()
+    notice.value = '已发送测试提醒至随手开，请留意手机通知栏'
+  } catch (err) {
+    notice.value = err instanceof Error ? err.message : '测试推送发送失败，请检查 HA 与 Worker 配置'
+  } finally {
+    testingPush.value = false
+  }
+}
 
 // ── Visual Editor Sheet State ──
 const editorOpen = ref(false)
@@ -416,12 +440,12 @@ const trigNumId = ref('')
 const trigNumDir = ref<'above' | 'below'>('below')
 const trigNumVal = ref(35)
 const trigDevId = ref('')
-const trigDevState = ref<'on' | 'off'>('on')
+const trigDevState = ref<DeviceTriggerState>('on')
 const trigDevFor = ref(0)
 
 // Inline Action Adder State
 const addingAction = ref(false)
-const actTab = ref<'light' | 'switch' | 'vacuum' | 'appliance' | 'delay'>('light')
+const actTab = ref<'light' | 'switch' | 'vacuum' | 'appliance' | 'notify' | 'delay'>('light')
 const actLightKey = ref('')
 const actLightState = ref<'on' | 'off'>('off')
 const actLightUseBright = ref(false)
@@ -432,7 +456,15 @@ const actVacuumId = ref('')
 const actVacuumCmd = ref<'start' | 'return' | 'pause' | 'stop'>('start')
 const actAppKey = ref('')
 const actAppIdx = ref(0)
+const actNotifyTitle = ref('栖光提醒')
+const actNotifyBody = ref('')
 const actDelaySec = ref(60)
+
+const notifyQuickTemplates = [
+  {label: '门口有人', title: '玄关提醒', body: '玄关检测到有人活动'},
+  {label: '小科启动扫地', title: '扫地机提醒', body: '小科已开始清扫'},
+  {label: '电费余额低', title: '电费提醒', body: '家庭电费余额偏低，请及时充值'}
+]
 
 const isEditingExisting = computed(() =>
   editorKind.value === 'script' ? !!editSlug.value : !!editConfigId.value
@@ -513,10 +545,10 @@ let aiPressY = 0
 let aiTapStopping = false
 
 const aiVoiceExamples = [
-  '创建晚安场景，关闭全屋灯光',
+  '门口有人时给我发手机提醒',
+  '小科开始扫地时通知我',
   '每天晚上十一点半自动关全屋灯',
-  '晚上玄关检测到有人自动开玄关灯',
-  '创建出门场景，关全屋灯并让小科开始扫地'
+  '电费余额低于30元给我发提醒'
 ]
 
 const aiBarLabel = computed(() => {
@@ -776,7 +808,22 @@ function openTriggerAdder() {
     trigNumDir.value = first.defaultDir
     trigNumVal.value = first.defaultVal
   }
-  if (!trigDevId.value && stateDeviceOptions.value.length) trigDevId.value = stateDeviceOptions.value[0]!.id
+  if (!trigDevId.value && stateDeviceOptions.value.length) {
+    trigDevId.value = stateDeviceOptions.value[0]!.id
+    trigDevState.value = stateDeviceOptions.value[0]!.kind === 'vacuum' ? 'cleaning' : 'on'
+  }
+}
+
+function onSelectTrigDevice() {
+  const dev = stateDeviceOptions.value.find(d => d.id === trigDevId.value)
+  if (!dev) return
+  if (dev.kind === 'vacuum') {
+    if (!['cleaning', 'docked', 'returning', 'paused', 'error'].includes(trigDevState.value)) {
+      trigDevState.value = 'cleaning'
+    }
+  } else if (trigDevState.value !== 'on' && trigDevState.value !== 'off') {
+    trigDevState.value = 'on'
+  }
 }
 
 function onSelectNumericSensor() {
@@ -873,6 +920,11 @@ function commitAction() {
       data: act.data,
       summary: act.summary
     })
+  } else if (actTab.value === 'notify') {
+    const title = actNotifyTitle.value.trim() || '栖光提醒'
+    const body = actNotifyBody.value.trim() || title
+    editActions.value.push({type: 'notify', title, body})
+    actNotifyBody.value = ''
   } else {
     editActions.value.push({type: 'delay', seconds: Math.max(1, Number(actDelaySec.value) || 60)})
   }
@@ -984,6 +1036,23 @@ const scenePresets = computed(() => {
 const autoPresets = computed(() => {
   const list: {name: string, desc: string, triggers: SmartTrigger[], window?: SmartConditionWindow, actions: SmartAction[]}[] = []
   const entryPres = presenceSensorOptions.value.find(p => /玄关/.test(p.label)) ?? presenceSensorOptions.value[0]
+  if (entryPres) {
+    list.push({
+      name: '门口有人提醒',
+      desc: `${entryPres.label}有人 → 手机通知提醒`,
+      triggers: [{type: 'presence', entityId: entryPres.id, label: entryPres.label, occupied: true, forMinutes: 0}],
+      actions: [{type: 'notify', title: '玄关提醒', body: '玄关检测到有人活动'}]
+    })
+  }
+  const vac = vacuumOptions.value[0]
+  if (vac) {
+    list.push({
+      name: `${vac.label}启动提醒`,
+      desc: `${vac.label}开始清扫 → 手机通知提醒`,
+      triggers: [{type: 'device_state', entityId: vac.id, label: vac.label, state: 'cleaning', forMinutes: 0}],
+      actions: [{type: 'notify', title: '扫地机提醒', body: `${vac.label}已开始清扫`}]
+    })
+  }
   const entryLight = lightTargetOptions.value.find(o => /玄关/.test(o.label)) ?? lightTargetOptions.value[1]
   if (entryPres && entryLight) {
     list.push({
@@ -1014,6 +1083,15 @@ const autoPresets = computed(() => {
         <ChevronLeft :size="20" :stroke-width="2.1"/>
       </button>
       <h2>智能场景与自动化</h2>
+      <button
+        type="button"
+        class="add-pill"
+        :disabled="!online || testingPush"
+        @click="onTestPush"
+      >
+        <Bell :size="13.5" :stroke-width="2.1"/>
+        <span>{{testingPush ? '发送中…' : '测试推送'}}</span>
+      </button>
     </div>
 
     <!-- AI One-Sentence Rule Creator Hero Banner -->
@@ -1302,6 +1380,7 @@ const autoPresets = computed(() => {
                   <Sun v-else-if="t.type === 'sun'" :size="14"/>
                   <Radar v-else-if="t.type === 'presence'" :size="14"/>
                   <Thermometer v-else-if="t.type === 'numeric'" :size="14"/>
+                  <Bot v-else-if="t.type === 'device_state' && t.entityId.startsWith('vacuum.')" :size="14"/>
                   <Layers v-else :size="14"/>
                 </span>
                 <span class="rule-text">{{describeTrigger(t)}}</span>
@@ -1379,15 +1458,23 @@ const autoPresets = computed(() => {
               </div>
 
               <div v-else class="adder-fields">
-                <select v-model="trigDevId" class="ed-select">
+                <select v-model="trigDevId" class="ed-select" @change="onSelectTrigDevice">
                   <option v-for="d in stateDeviceOptions" :key="d.id" :value="d.id">{{d.label}}</option>
                 </select>
-                <div class="seg-pair">
+                <select v-if="selectedTrigDevice?.kind === 'vacuum'" v-model="trigDevState" class="ed-select">
+                  <option value="cleaning">开始清扫</option>
+                  <option value="docked">回到基站（清扫完成）</option>
+                  <option value="returning">正在回充</option>
+                  <option value="paused">已暂停</option>
+                  <option value="error">发生异常</option>
+                </select>
+                <div v-else class="seg-pair">
                   <button type="button" :class="{on: trigDevState === 'on'}" @click="trigDevState = 'on'">变为开启</button>
                   <button type="button" :class="{on: trigDevState === 'off'}" @click="trigDevState = 'off'">变为关闭</button>
                 </div>
                 <select v-model.number="trigDevFor" class="ed-select">
                   <option :value="0">立即触发</option>
+                  <option :value="2">持续 2 分钟</option>
                   <option :value="5">持续 5 分钟</option>
                   <option :value="15">持续 15 分钟</option>
                   <option :value="30">持续 30 分钟</option>
@@ -1447,6 +1534,7 @@ const autoPresets = computed(() => {
                   <Lightbulb v-if="a.type === 'light'" :size="14"/>
                   <PlugZap v-else-if="a.type === 'switch'" :size="14"/>
                   <Bot v-else-if="a.type === 'vacuum'" :size="14"/>
+                  <Bell v-else-if="a.type === 'notify'" :size="14"/>
                   <Timer v-else-if="a.type === 'delay'" :size="14"/>
                   <Layers v-else :size="14"/>
                 </span>
@@ -1462,11 +1550,12 @@ const autoPresets = computed(() => {
                 </button>
               </div>
             </div>
-            <p v-else-if="!addingAction" class="ed-empty">点右上角添加灯光、开关插座、扫地机、家电或延时动作</p>
+            <p v-else-if="!addingAction" class="ed-empty">点右上角添加手机提醒、灯光、开关插座、扫地机、家电或延时动作</p>
 
             <!-- Inline Action Builder -->
             <div v-if="addingAction" class="inline-adder">
               <div class="adder-tabs">
+                <button type="button" :class="{on: actTab === 'notify'}" @click="actTab = 'notify'">手机提醒</button>
                 <button v-if="lightTargetOptions.length" type="button" :class="{on: actTab === 'light'}" @click="actTab = 'light'">灯光</button>
                 <button v-if="switchTargetOptions.length" type="button" :class="{on: actTab === 'switch'}" @click="actTab = 'switch'">开关插座</button>
                 <button v-if="vacuumOptions.length" type="button" :class="{on: actTab === 'vacuum'}" @click="actTab = 'vacuum'">扫地机</button>
@@ -1526,6 +1615,32 @@ const autoPresets = computed(() => {
                 <select v-if="selectedAppOpt" v-model.number="actAppIdx" class="ed-select">
                   <option v-for="(act, idx) in selectedAppOpt.actions" :key="idx" :value="idx">{{act.summary}}</option>
                 </select>
+              </div>
+
+              <div v-else-if="actTab === 'notify'" class="adder-fields">
+                <input
+                  v-model="actNotifyTitle"
+                  type="text"
+                  maxlength="40"
+                  class="ed-select"
+                  placeholder="提醒标题（如：玄关提醒）"
+                />
+                <input
+                  v-model="actNotifyBody"
+                  type="text"
+                  maxlength="160"
+                  class="ed-select"
+                  placeholder="提醒内容（如：玄关检测到有人活动）"
+                />
+                <div class="notify-presets">
+                  <button
+                    v-for="tpl in notifyQuickTemplates"
+                    :key="tpl.label"
+                    type="button"
+                    class="notify-tpl-chip"
+                    @click="actNotifyTitle = tpl.title; actNotifyBody = tpl.body"
+                  >{{tpl.label}}</button>
+                </div>
               </div>
 
               <div v-else class="adder-fields">
@@ -1701,6 +1816,21 @@ const autoPresets = computed(() => {
   font-size: 13px;
   font-weight: 500;
   text-align: left;
+}
+
+.notify-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.notify-tpl-chip {
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: #ecf4f2;
+  color: var(--teal-700);
+  font-size: 12px;
+  font-weight: 500;
 }
 
 .ai-voice-bar {

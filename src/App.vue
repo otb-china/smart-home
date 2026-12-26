@@ -43,7 +43,7 @@ import {useBackLayer} from './backStack'
 import {useCardLayout,PLUGS_CARD_ID,PRESENCE_CARD_ID,SWITCHES_CARD_ID,LIGHTING_CARD_ID,ENV_CARD_ID,WEATHER_CARD_ID,ENERGY_CARD_ID,type Size} from './cardLayout'
 import logo from './assets/qiguang.png?inline'
 import {
-  PlugZap, Radar, Radio, Combine, LogOut, ChevronLeft, ChevronRight, Power, ChevronDown,
+  PlugZap, Radar, Radio, Combine, LogOut, ChevronRight, Power, ChevronDown,
   Bot, Layers, LampDesk, Refrigerator,
   WashingMachine, Wind, Flame, Fan, AlertTriangle, Info, ExternalLink,
   RefreshCw, X, Check, CheckSquare,
@@ -134,11 +134,6 @@ function updateRoomsScroll(){
   if(!el){ roomsScrollLeft.value=roomsScrollRight.value=false; return }
   roomsScrollLeft.value=el.scrollLeft > 4
   roomsScrollRight.value=el.scrollLeft + el.clientWidth < el.scrollWidth - 4
-}
-function nudgeRoomsNav(dir:-1|1){
-  const el=roomsNav.value
-  if(!el) return
-  el.scrollBy({left: dir * 150, behavior:'smooth'})
 }
 function updateRoomsStuck(){
   const s=roomsSentinel.value, b=roomsBar.value
@@ -1521,16 +1516,6 @@ function choose(event:Event,id:string,current:string) {
       <template v-if="!inLights">
         <div ref="roomsSentinel" class="rooms-sentinel" aria-hidden="true"></div>
         <div ref="roomsBar" class="rooms-sticky" :class="{stuck:roomsStuck,'edit-dim':cardEditing,'can-left':roomsScrollLeft,'can-right':roomsScrollRight}">
-          <button
-            v-if="roomsScrollLeft"
-            type="button"
-            class="rooms-edge left"
-            aria-label="向左查看更多房间"
-            tabindex="-1"
-            @click="nudgeRoomsNav(-1)"
-          >
-            <ChevronLeft :size="14" :stroke-width="2.2"/>
-          </button>
           <nav ref="roomsNav" class="rooms-nav" aria-label="房间" @scroll.passive="updateRoomsScroll">
             <button
               v-for="[id,name] in rooms"
@@ -1541,16 +1526,6 @@ function choose(event:Event,id:string,current:string) {
               @click="selectRoom(id)"
             >{{name}}</button>
           </nav>
-          <button
-            v-if="roomsScrollRight"
-            type="button"
-            class="rooms-edge right"
-            aria-label="向右查看更多房间"
-            tabindex="-1"
-            @click="nudgeRoomsNav(1)"
-          >
-            <ChevronRight :size="14" :stroke-width="2.2"/>
-          </button>
         </div>
       </template>
 
@@ -1810,26 +1785,8 @@ function choose(event:Event,id:string,current:string) {
       </button>
     </div>
 
-    <!-- Floating Centered Symmetric Dock: Room Pager Dots + 栖光 · 居中语音光环 · 我的 -->
+    <!-- Floating Centered Symmetric Dock: 栖光 · 居中语音光环 · 我的 -->
     <div v-else-if="!managing && !managingDisplay && !managingSmart && !inLights" class="bottom-dock">
-      <div
-        v-if="tab==='home' && rooms.size > 1"
-        class="room-pager"
-        role="tablist"
-        aria-label="房间分页（支持左右滑动切换）"
-      >
-        <button
-          v-for="[id,name] in rooms"
-          :key="id"
-          type="button"
-          role="tab"
-          class="pager-dot"
-          :class="{active: id===room}"
-          :aria-selected="id===room"
-          :aria-label="'切换到' + name"
-          @click="selectRoom(id)"
-        />
-      </div>
       <nav class="tabbar" :class="{'no-orb': !showVoiceOrb}" :data-tab="tab" aria-label="主导航">
         <span class="tab-slider" aria-hidden="true"></span>
         <button class="tab-btn" :aria-current="tab==='home'?'page':undefined" @click="switchTab('home')">
@@ -2945,49 +2902,22 @@ button.setting-row:active:not(:disabled) {
   gap: 4px;
   overflow-x: auto;
   scrollbar-width: none;
-  padding: 2px 24px 4px 12px;
+  padding: 2px 12px 4px;
 }
 
 .rooms-sticky.can-left .rooms-nav {
-  -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 26px, #000 100%);
-  mask-image: linear-gradient(90deg, transparent 0, #000 26px, #000 100%);
+  -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 22px, #000 100%);
+  mask-image: linear-gradient(90deg, transparent 0, #000 22px, #000 100%);
 }
 
 .rooms-sticky.can-right .rooms-nav {
-  -webkit-mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 30px), transparent 100%);
-  mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 30px), transparent 100%);
+  -webkit-mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 22px), transparent 100%);
+  mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 22px), transparent 100%);
 }
 
 .rooms-sticky.can-left.can-right .rooms-nav {
-  -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 26px, #000 calc(100% - 30px), transparent 100%);
-  mask-image: linear-gradient(90deg, transparent 0, #000 26px, #000 calc(100% - 30px), transparent 100%);
-}
-
-.rooms-edge {
-  position: absolute;
-  top: 50%;
-  transform: translateY(-50%);
-  z-index: 2;
-  display: grid;
-  place-items: center;
-  width: 24px;
-  height: 28px;
-  color: var(--ink-muted);
-  opacity: 0.72;
-  transition: opacity 160ms ease, color 160ms ease;
-}
-
-.rooms-edge.left {
-  left: 2px;
-}
-
-.rooms-edge.right {
-  right: 2px;
-}
-
-.rooms-edge:hover {
-  opacity: 1;
-  color: var(--teal-700);
+  -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 22px, #000 calc(100% - 22px), transparent 100%);
+  mask-image: linear-gradient(90deg, transparent 0, #000 22px, #000 calc(100% - 22px), transparent 100%);
 }
 
 .rooms-nav::-webkit-scrollbar {
@@ -3220,7 +3150,7 @@ button.setting-row:active:not(:disabled) {
   white-space: nowrap;
 }
 
-/* Floating Centered Symmetric Dock: Room Pager Dots + 栖光 · 居中语音光环 · 我的 */
+/* Floating Centered Symmetric Dock: 栖光 · 居中语音光环 · 我的 */
 .bottom-dock {
   position: fixed;
   z-index: 5;
@@ -3228,34 +3158,7 @@ button.setting-row:active:not(:disabled) {
   left: 50%;
   transform: translateX(-50%);
   display: flex;
-  flex-direction: column;
   align-items: center;
-  gap: 8px;
-}
-
-.room-pager {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 4px 8px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.68);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  box-shadow: inset 0 0 0 1px rgba(18, 42, 46, 0.045);
-}
-
-.pager-dot {
-  width: 5px;
-  height: 5px;
-  border-radius: 999px;
-  background: rgba(18, 42, 46, 0.18);
-  transition: width 240ms cubic-bezier(0.32, 0.72, 0, 1), background-color 200ms ease;
-}
-
-.pager-dot.active {
-  width: 14px;
-  background: var(--teal-700);
 }
 
 .tabbar {

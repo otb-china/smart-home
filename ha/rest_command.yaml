@@ -1,0 +1,25 @@
+# 栖光 -> 随手开（华为 Push Kit v3）手机提醒通知配置
+#
+# 1. 将本文件复制到 HA 的 /config/rest_command.yaml
+# 2. 在 /config/configuration.yaml 中加入：
+#      rest_command: !include rest_command.yaml
+# 3. 在 /config/secrets.yaml 中加入（与 Cloudflare Worker 的 PUSH_SECRET 一致）：
+#      qiguang_push_url: "https://ai.otblab.cc/push"
+#      qiguang_push_bearer: "Bearer 替换为你自己的随机密钥"
+# 4. 在 HA「开发者工具 → YAML」重载 RESTful Command 或重启 HA 后即可生效。
+
+qiguang_push:
+  url: !secret qiguang_push_url
+  method: POST
+  timeout: 10
+  headers:
+    Authorization: !secret qiguang_push_bearer
+    Content-Type: "application/json"
+  payload: >-
+    {{
+      {
+        "title": title | default("栖光提醒"),
+        "body": body | default(""),
+        "targetUrl": target_url | default("https://otb-china.github.io/smart-home/")
+      } | tojson
+    }}

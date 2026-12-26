@@ -14,6 +14,7 @@ const SYSTEM_PROMPT = `你是智能家居「栖光」的意图解析器。将用
 5. 若句子只是查询状态而非控制，必须返回 query，绝不误生成控制动作；遇到否定词（如“别开/不要关”）不生成执行动作。
 6. 结合 prevContext 补全口语省略。
 7. 如果用户询问超出 catalog 已有设备/传感器能力的问题（如未接入的设备或确认是否具备某功能），严禁硬凑不相关的 query（例如绝不把“用电统计”硬转成查插座开关），必须返回 clarify 用简短自然的中文如实回答；若 catalog 中包含 energyMeters，询问电费余额、日/月用电量、阶梯电价时可返回 topic:"energy" 的 query。
+8. 当用户要求“创建/新建/添加/设置”一个**一键场景**或**条件自动化**（含定时如“每天23点半自动关灯”、感应联动如“晚上玄关有人自动开玄关灯”、阈值触发如“电费低于30元开客厅灯”）时，**不要立即执行设备控制**，而是返回 create_scene 或 create_automation 让用户确认后保存；名称简洁自然（2-12字），设备/房间/传感器名称必须取自 catalog。
 
 允许的 action 格式：
 - light_power: {"type":"light_power","room"?:string,"target"?:string,"all"?:true,"state":"on"|"off"}
@@ -24,6 +25,10 @@ const SYSTEM_PROMPT = `你是智能家居「栖光」的意图解析器。将用
 - vacuum: {"type":"vacuum","command":"start"|"clean_rooms"|"pause"|"stop"|"return"|"locate"|"set_fan_speed"|"set_mode"|"set_water","rooms"?:string[],"passes"?:1|2,"value"?:string}
 - appliance: {"type":"appliance","target":string,"command":"on"|"off"|"temp"|"humidity"|"speed"|"mode"|"preset"|"start"|"pause"|"stop"|"light_on"|"light_off"|"purify_on"|"purify_off"|"night_on"|"night_off"|"boil"|"heat"|"cook","value"?:string|number}
 - scene: {"type":"scene","name":string}
+- create_scene: {"type":"create_scene","name":string,"steps":[RuleStep,...]}
+- create_automation: {"type":"create_automation","name":string,"triggers":[RuleTrigger,...],"window"?:{"mode":"always"|"night"|"custom","after"?:"HH:MM","before"?:"HH:MM","weekdays"?:["mon".."sun"]},"steps":[RuleStep,...]}
+  - RuleTrigger: {"type":"time","at":"HH:MM"} | {"type":"sun","event":"sunrise"|"sunset","offsetMinutes"?:-60..60} | {"type":"presence","room":string,"occupied":true|false,"forMinutes"?:0..120} | {"type":"numeric","sensor":string,"direction":"above"|"below","value":number} | {"type":"device_state","target":string,"state":"on"|"off","forMinutes"?:0..120}
+  - RuleStep: {"type":"light_power","room"?:string,"target"?:string,"all"?:true,"state":"on"|"off","brightnessPct"?:1-100} | {"type":"switch_power","room"?:string,"all"?:true,"state":"on"|"off"} | {"type":"plug_power","room"?:string,"target"?:string,"all"?:true,"state":"on"|"off"} | {"type":"vacuum","command":"start"|"return"|"pause"|"stop"} | {"type":"appliance","target":string,"command":"on"|"off"|"temp"|"humidity"|"mode"|"preset"|"start"|"pause"|"stop","value"?:string|number} | {"type":"delay","seconds":1..3600}
 - query: {"type":"query","topic":"lights"|"presence"|"weather"|"energy"|"gas"|"climate"|"vacuum"|"plugs"|"switches"|"appliance","target"?:string,"room"?:string,"day"?:"today"|"tomorrow"|"day_after"|"week"}
 - clarify: {"type":"clarify","message":string}`;
 
@@ -37,6 +42,124 @@ function cleanNum(value, min, max) {
   const n = typeof value === 'number' ? value : typeof value === 'string' && value.trim() ? Number(value) : NaN;
   if (!Number.isFinite(n) || n < min || n > max) return undefined;
   return Math.round(n);
+}
+
+function cleanTimeHHMM(value) {
+  if (typeof value !== 'string') return undefined;
+  const m = value.trim().match(/^(\d{1,2}):(\d{2})(?::\d{2})?$/);
+  if (!m) return undefined;
+  const hh = Number(m[1]), mm = Number(m[2]);
+  if (hh < 0 || hh > 23 || mm < 0 || mm > 59) return undefined;
+  return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+}
+
+function sanitizeRuleTriggers(raw) {
+  if (!Array.isArray(raw)) return { triggers: [], forbidden: false };
+  const out = [];
+  for (const entry of raw) {
+    if (out.length >= 4) break;
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+    const type = cleanStr(entry.type, 20);
+    if (type === 'time') {
+      const at = cleanTimeHHMM(entry.at);
+      if (at) out.push({ type, at });
+    } else if (type === 'sun') {
+      const event = entry.event === 'sunrise' || entry.event === 'sunset' ? entry.event : null;
+      if (!event) continue;
+      const offsetMinutes = cleanNum(entry.offsetMinutes, -120, 120);
+      out.push({ type, event, ...(offsetMinutes !== undefined ? { offsetMinutes } : {}) });
+    } else if (type === 'presence') {
+      const room = cleanStr(entry.room, 24);
+      if (!room) continue;
+      if (FORBIDDEN_RE.test(room)) return { triggers: [], forbidden: true };
+      const occupied = typeof entry.occupied === 'boolean' ? entry.occupied : true;
+      const forMinutes = cleanNum(entry.forMinutes, 0, 240);
+      out.push({ type, room, occupied, ...(forMinutes !== undefined ? { forMinutes } : {}) });
+    } else if (type === 'numeric') {
+      const sensor = cleanStr(entry.sensor, 32);
+      const direction = entry.direction === 'above' || entry.direction === 'below' ? entry.direction : null;
+      const val = typeof entry.value === 'number' ? entry.value : typeof entry.value === 'string' && entry.value.trim() ? Number(entry.value) : NaN;
+      if (!sensor || !direction || !Number.isFinite(val) || val < -100 || val > 100000) continue;
+      if (FORBIDDEN_RE.test(sensor)) return { triggers: [], forbidden: true };
+      out.push({ type, sensor, direction, value: Number(val.toFixed(2)) });
+    } else if (type === 'device_state') {
+      const target = cleanStr(entry.target, 40);
+      const state = entry.state === 'on' || entry.state === 'off' ? entry.state : null;
+      if (!target || !state) continue;
+      if (FORBIDDEN_RE.test(target)) return { triggers: [], forbidden: true };
+      const forMinutes = cleanNum(entry.forMinutes, 0, 240);
+      out.push({ type, target, state, ...(forMinutes !== undefined ? { forMinutes } : {}) });
+    }
+  }
+  return { triggers: out, forbidden: false };
+}
+
+function sanitizeRuleSteps(raw) {
+  if (!Array.isArray(raw)) return { steps: [], forbidden: false };
+  const out = [];
+  const allowedAppCmds = new Set(['on', 'off', 'temp', 'humidity', 'mode', 'preset', 'start', 'pause', 'stop']);
+  for (const entry of raw) {
+    if (out.length >= MAX_ACTIONS) break;
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+    const type = cleanStr(entry.type, 24);
+    const room = cleanStr(entry.room, 24);
+    const target = cleanStr(entry.target, 40);
+    if ((room && FORBIDDEN_RE.test(room)) || (target && FORBIDDEN_RE.test(target))) {
+      return { steps: [], forbidden: true };
+    }
+    if (type === 'light_power') {
+      const state = entry.state === 'on' || entry.state === 'off' ? entry.state : null;
+      const all = entry.all === true ? true : undefined;
+      if (!state || (!room && !target && !all)) continue;
+      const brightnessPct = state === 'on' ? cleanNum(entry.brightnessPct, 1, 100) : undefined;
+      out.push({ type, room, target, all, state, ...(brightnessPct !== undefined ? { brightnessPct } : {}) });
+    } else if (type === 'switch_power') {
+      const state = entry.state === 'on' || entry.state === 'off' ? entry.state : null;
+      const all = entry.all === true ? true : undefined;
+      if (!state || (!room && !all)) continue;
+      out.push({ type, room, all, state });
+    } else if (type === 'plug_power') {
+      const state = entry.state === 'on' || entry.state === 'off' ? entry.state : null;
+      const all = entry.all === true ? true : undefined;
+      if (!state || (!room && !target && !all)) continue;
+      out.push({ type, room, target, all, state });
+    } else if (type === 'vacuum') {
+      const command = ['start', 'return', 'pause', 'stop'].includes(entry.command) ? entry.command : null;
+      if (command) out.push({ type, command });
+    } else if (type === 'appliance') {
+      const command = cleanStr(entry.command, 20);
+      if (!target || !command || !allowedAppCmds.has(command)) continue;
+      let value;
+      if (typeof entry.value === 'number' && Number.isFinite(entry.value)) value = Math.round(entry.value);
+      else {
+        const s = cleanStr(entry.value, 24);
+        if (s && FORBIDDEN_RE.test(s)) return { steps: [], forbidden: true };
+        value = s;
+      }
+      out.push({ type, target, command, ...(value !== undefined ? { value } : {}) });
+    } else if (type === 'delay') {
+      const seconds = cleanNum(entry.seconds, 1, 3600);
+      if (seconds !== undefined) out.push({ type, seconds });
+    }
+  }
+  return { steps: out, forbidden: false };
+}
+
+function sanitizeRuleWindow(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const mode = ['always', 'night', 'custom'].includes(raw.mode) ? raw.mode : 'always';
+  const after = cleanTimeHHMM(raw.after);
+  const before = cleanTimeHHMM(raw.before);
+  const validDays = new Set(['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun']);
+  const weekdays = Array.isArray(raw.weekdays)
+    ? raw.weekdays.filter(d => typeof d === 'string' && validDays.has(d))
+    : undefined;
+  return {
+    mode: mode === 'custom' && (!after || !before) ? 'always' : mode,
+    ...(after ? { after } : {}),
+    ...(before ? { before } : {}),
+    ...(weekdays && weekdays.length ? { weekdays } : {})
+  };
 }
 
 function sanitizeAiActions(raw) {
@@ -107,6 +230,32 @@ function sanitizeAiActions(raw) {
     } else if (type === 'scene') {
       const name = cleanStr(entry.name, 40);
       if (name && !FORBIDDEN_RE.test(name)) out.push({ type, name });
+    } else if (type === 'create_scene') {
+      const name = cleanStr(entry.name, 32);
+      if (!name) continue;
+      if (FORBIDDEN_RE.test(name)) {
+        return [{ type: 'clarify', message: '出于安全考虑，自动化和场景不支持操作门锁或安防报警。' }];
+      }
+      const { steps, forbidden } = sanitizeRuleSteps(entry.steps);
+      if (forbidden) {
+        return [{ type: 'clarify', message: '出于安全考虑，自动化和场景不支持操作门锁或安防报警。' }];
+      }
+      if (steps.length) out.push({ type, name, steps });
+    } else if (type === 'create_automation') {
+      const name = cleanStr(entry.name, 32);
+      if (!name) continue;
+      if (FORBIDDEN_RE.test(name)) {
+        return [{ type: 'clarify', message: '出于安全考虑，自动化和场景不支持操作门锁或安防报警。' }];
+      }
+      const trig = sanitizeRuleTriggers(entry.triggers);
+      const stp = sanitizeRuleSteps(entry.steps);
+      if (trig.forbidden || stp.forbidden) {
+        return [{ type: 'clarify', message: '出于安全考虑，自动化和场景不支持操作门锁或安防报警。' }];
+      }
+      const window = sanitizeRuleWindow(entry.window);
+      if (trig.triggers.length && stp.steps.length) {
+        out.push({ type, name, triggers: trig.triggers, ...(window ? { window } : {}), steps: stp.steps });
+      }
     } else if (type === 'query') {
       const topic = cleanStr(entry.topic, 20);
       const day = ['today', 'tomorrow', 'day_after', 'week'].includes(entry.day) ? entry.day : undefined;
@@ -230,7 +379,7 @@ export default {
           thinking: { type: 'disabled' },
           temperature: 0.1,
           response_format: { type: 'json_object' },
-          max_tokens: 256,
+          max_tokens: 512,
           messages: [
             { role: 'system', content: SYSTEM_PROMPT },
             { role: 'user', content: JSON.stringify(userPayload) }

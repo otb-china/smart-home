@@ -10,6 +10,7 @@ import {
   type cards, type LightItem, type VacuumItem, type ApplianceType, type WeatherForecastDay
 } from './home'
 import {buildAiCatalog, isCompoundCommand, requestAiIntent, type AiAction} from './aiIntent'
+import {compileAiRuleDraft, isSmartCreationRequest, parseSmartVoiceDraft, type PendingSmartDraft} from './smartDraft'
 
 export type VoiceCard = (typeof cards.value)[number] & {
   roomKey: string
@@ -34,6 +35,7 @@ export interface VoiceReply {
   suggestions?: VoiceSuggestion[]
   context?: VoiceContext
   viaAi?: boolean
+  smartDraft?: PendingSmartDraft
 }
 
 function parseZhSmallInt(raw: string): number | null {
@@ -2036,6 +2038,18 @@ async function executeValidatedAiAction(
     return runLocalVoiceCommand(cmd, viewCards, rooms)
   }
 
+  if (action.type === 'create_scene' || action.type === 'create_automation') {
+    const compiled = compileAiRuleDraft(action, viewCards, rooms, true)
+    if (!compiled) {
+      return {text: '识别到了规则意图，但未匹配到对应的家庭设备，请前往「智能」页手动选择。', tone: 'warn'}
+    }
+    return {
+      text: `已为你生成${compiled.summary}。请确认无误后保存至 HA。`,
+      tone: 'ok',
+      smartDraft: compiled
+    }
+  }
+
   // query
   const r = action.room || ''
   const weatherQuery = action.day === 'tomorrow' ? '明天天气怎么样'
@@ -2067,11 +2081,13 @@ function summarizeActionReplies(results: LocalVoiceReply[]): VoiceReply {
   const parts = results.map(r => r.text.replace(/[。！!]+$/, '').trim()).filter(Boolean)
   const lastCtx = [...results].reverse().find(r => r.context)?.context
   const suggestions = results.flatMap(r => r.suggestions ?? []).slice(0, 4)
+  const smartDraft = results.find(r => r.smartDraft)?.smartDraft
   return {
     text: parts.join('，') + '。',
     tone: hasWarn ? 'warn' : hasOk ? 'ok' : 'info',
     ...(lastCtx ? {context: lastCtx} : {}),
-    ...(suggestions.length ? {suggestions} : {})
+    ...(suggestions.length ? {suggestions} : {}),
+    ...(smartDraft ? {smartDraft} : {})
   }
 }
 
@@ -2111,6 +2127,24 @@ export async function runVoiceCommand(
   if (/(门锁|智能锁|开门|开锁|解锁|反锁|报警)/.test(baseText)) {
     const {unmatched: _, ...reply} = await runLocalVoiceCommand(rawInput, viewCards, rooms, prevContext)
     return reply
+  }
+
+  // 0. Smart scene / automation creation intent (always preview & confirm, never silent-save)
+  if (isSmartCreationRequest(baseText)) {
+    const res = await parseSmartVoiceDraft(baseText, viewCards, rooms)
+    if (res.draft) {
+      return {
+        text: `已为你生成${res.draft.summary}。请点下方按钮确认后保存至 HA。`,
+        tone: 'ok',
+        viaAi: res.viaAi,
+        smartDraft: res.draft
+      }
+    }
+    return {
+      text: res.error || '未能解析出可用的智能规则，可前往「智能」页手动配置。',
+      tone: 'warn',
+      viaAi: res.viaAi
+    }
   }
 
   const compound = isCompoundCommand(baseText)

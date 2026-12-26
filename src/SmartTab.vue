@@ -1,14 +1,14 @@
 <script setup lang="ts">
-import {computed, ref} from 'vue'
+import {computed, onBeforeUnmount, ref, watch} from 'vue'
 import {
   Sparkles, Plus, Play, Pencil, Trash2, Clock, Sun, Radar,
   Thermometer, Lightbulb, PlugZap, Bot, Layers, Timer, ExternalLink,
-  AlertTriangle, Check
+  AlertTriangle, Check, Mic, X
 } from 'lucide-vue-next'
 import {
   home, haScenes, haScripts, haAutomations, electricityAccounts,
   activateScene, lampDisplayName, notice,
-  type cards, type LightItem, type HaAutomation
+  type LightItem, type HaAutomation
 } from './home'
 import {
   ALL_WEEKDAYS, defaultConditionWindow,
@@ -18,14 +18,20 @@ import {
   describeTrigger, describeAction,
   type SmartTrigger, type SmartAction, type SmartConditionWindow, type WeekdayKey
 } from './automationApi'
+import {parseSmartVoiceDraft, type PendingSmartDraft} from './smartDraft'
+import {hasNativeSpeech, hasWebSpeech, startSpeechSession, type SpeechSession} from './nativeSpeech'
+import type {VoiceCard} from './voice'
 import {vSheetDismiss} from './sheetDismiss'
 
-type ViewCard = (typeof cards.value)[number] & {roomKey: string}
-
 const props = defineProps<{
-  cards: readonly ViewCard[]
+  cards: readonly VoiceCard[]
   rooms: Map<string, string>
   online: boolean
+  incomingDraft?: PendingSmartDraft | null
+}>()
+
+const emit = defineEmits<{
+  draftConsumed: []
 }>()
 
 // ── Live Lists ──
@@ -466,6 +472,248 @@ function openNewAutomation(preset?: {name: string, triggers: SmartTrigger[], win
   editorOpen.value = true
 }
 
+function openPendingDraft(pending: PendingSmartDraft) {
+  if (pending.kind === 'script') {
+    openNewScript({name: pending.draft.name, actions: pending.draft.actions})
+  } else {
+    openNewAutomation({
+      name: pending.draft.name,
+      triggers: pending.draft.triggers,
+      window: pending.draft.window,
+      actions: pending.draft.actions
+    })
+  }
+  if (pending.notes.length) {
+    editorError.value = `部分内容未自动匹配：${pending.notes.join('；')}，可在下方补选。`
+  }
+}
+
+watch(() => props.incomingDraft, pending => {
+  if (!pending) return
+  openPendingDraft(pending)
+  emit('draftConsumed')
+}, {immediate: true})
+
+// ── Inline AI Voice Rule Creator Sheet ──
+const aiVoiceOpen = ref(false)
+const aiParsing = ref(false)
+const aiListening = ref(false)
+const aiHolding = ref(false)
+const aiCancelling = ref(false)
+const aiStopping = ref(false)
+const aiTranscript = ref('')
+const aiError = ref('')
+let aiSession: SpeechSession | null = null
+let aiTailTimer: number | undefined
+let aiAborted = false
+let aiPointerId: number | null = null
+let aiPressStart = 0
+let aiPressY = 0
+let aiTapStopping = false
+
+const aiVoiceExamples = [
+  '创建晚安场景，关闭全屋灯光',
+  '每天晚上十一点半自动关全屋灯',
+  '晚上玄关检测到有人自动开玄关灯',
+  '创建出门场景，关全屋灯并让小科开始扫地'
+]
+
+const aiBarLabel = computed(() => {
+  if (!props.online) return '中枢未连接'
+  if (aiParsing.value) return 'AI 正在生成规则…'
+  if (aiStopping.value) return '识别中…'
+  if (aiCancelling.value) return '松开取消'
+  if (aiHolding.value && aiListening.value) return '松开生成 · 上滑取消'
+  if (aiListening.value) return '正在聆听 · 轻点生成'
+  return '按住或轻点说出规则'
+})
+
+function clearAiTail() {
+  if (aiTailTimer !== undefined) {
+    window.clearTimeout(aiTailTimer)
+    aiTailTimer = undefined
+  }
+}
+
+function cancelAiVoice() {
+  clearAiTail()
+  aiHolding.value = false
+  aiCancelling.value = false
+  aiStopping.value = false
+  aiPointerId = null
+  aiTapStopping = false
+  if (aiSession) {
+    aiAborted = true
+    const cur = aiSession
+    aiSession = null
+    cur.cancel()
+  }
+  aiListening.value = false
+  aiTranscript.value = ''
+}
+
+function finishAiVoice(withTail = false) {
+  aiHolding.value = false
+  aiCancelling.value = false
+  clearAiTail()
+  if (!aiSession) return
+  aiStopping.value = true
+  const target = aiSession
+  if (withTail) {
+    aiTailTimer = window.setTimeout(() => {
+      aiTailTimer = undefined
+      if (aiSession === target) target.stop()
+    }, 220)
+  } else {
+    target.stop()
+  }
+}
+
+async function submitAiVoiceText(raw: string) {
+  const spoken = raw.trim()
+  if (!spoken || aiParsing.value) return
+  cancelAiVoice()
+  aiError.value = ''
+  aiTranscript.value = spoken
+  aiParsing.value = true
+  try {
+    const res = await parseSmartVoiceDraft(spoken, props.cards, props.rooms, true)
+    if (res.draft) {
+      aiVoiceOpen.value = false
+      aiTranscript.value = ''
+      openPendingDraft(res.draft)
+    } else {
+      aiError.value = res.error || '未能解析出规则，请换个说法再试。'
+    }
+  } finally {
+    aiParsing.value = false
+  }
+}
+
+function startAiVoice(): boolean {
+  if (!hasNativeSpeech() && !hasWebSpeech()) {
+    aiError.value = '当前环境暂不支持语音识别，可轻点下方示例体验，或在「随手开」中使用语音。'
+    return false
+  }
+  aiError.value = ''
+  aiTranscript.value = ''
+  aiAborted = false
+  let finalTxt = ''
+  let latestTxt = ''
+  try {
+    const active = startSpeechSession({
+      onPartial(text) {
+        latestTxt = text.trim()
+        aiTranscript.value = latestTxt
+      },
+      onFinal(text) {
+        const c = text.trim()
+        if (!c) return
+        finalTxt = c
+        latestTxt = c
+        aiTranscript.value = c
+      },
+      onError(code, msg) {
+        aiStopping.value = false
+        if (aiAborted || code === 'aborted') {
+          aiListening.value = false
+          aiHolding.value = false
+          aiCancelling.value = false
+          if (aiSession === active) aiSession = null
+          return
+        }
+        aiError.value = code === 'no-speech' ? '未检测到语音，请再试一次。'
+          : (code === 'not-allowed' || code === 'service-not-allowed') ? '未获得麦克风权限，请先允许使用麦克风。'
+            : (msg || '语音识别暂不可用。')
+        aiListening.value = false
+        aiHolding.value = false
+        aiCancelling.value = false
+        if (aiSession === active) aiSession = null
+      },
+      onEnd() {
+        const aborted = aiAborted || aiCancelling.value
+        const spoken = (finalTxt || latestTxt).trim()
+        aiAborted = false
+        aiStopping.value = false
+        aiListening.value = false
+        aiHolding.value = false
+        aiCancelling.value = false
+        if (aiSession === active) aiSession = null
+        if (!aborted && spoken) void submitAiVoiceText(spoken)
+      }
+    }, 'zh-CN')
+    aiSession = active
+    aiListening.value = true
+    return true
+  } catch {
+    aiError.value = '无法启动语音识别，请确认麦克风权限。'
+    return false
+  }
+}
+
+function onAiBarDown(event: PointerEvent) {
+  if (!event.isPrimary || event.button !== 0 || !props.online || aiParsing.value) return
+  event.preventDefault()
+  const el = event.currentTarget as HTMLElement | null
+  try { el?.setPointerCapture(event.pointerId) } catch {}
+  aiPointerId = event.pointerId
+  aiPressStart = Date.now()
+  aiPressY = event.clientY
+  aiCancelling.value = false
+  if (aiListening.value) {
+    aiTapStopping = true
+    return
+  }
+  aiTapStopping = false
+  aiHolding.value = true
+  if (!startAiVoice()) {
+    aiHolding.value = false
+    aiPointerId = null
+  }
+}
+
+function onAiBarMove(event: PointerEvent) {
+  if (aiPointerId !== event.pointerId || !aiHolding.value || !aiListening.value) return
+  if (Date.now() - aiPressStart < 180) return
+  aiCancelling.value = aiPressY - event.clientY > 48
+}
+
+function onAiBarUp(event: PointerEvent) {
+  if (aiPointerId !== event.pointerId) return
+  aiPointerId = null
+  if (aiTapStopping) {
+    aiTapStopping = false
+    finishAiVoice()
+    return
+  }
+  if (!aiHolding.value) return
+  const elapsed = Date.now() - aiPressStart
+  const shouldCancel = aiCancelling.value
+  aiHolding.value = false
+  aiCancelling.value = false
+  if (shouldCancel) cancelAiVoice()
+  else if (elapsed >= 420) finishAiVoice(true)
+}
+
+function onAiBarCancel(event: PointerEvent) {
+  if (aiPointerId !== event.pointerId) return
+  aiPointerId = null
+  aiTapStopping = false
+  if (aiCancelling.value) cancelAiVoice()
+  aiHolding.value = false
+  aiCancelling.value = false
+}
+
+watch(aiVoiceOpen, open => {
+  if (!open) {
+    cancelAiVoice()
+    aiError.value = ''
+    aiTranscript.value = ''
+  }
+})
+
+onBeforeUnmount(cancelAiVoice)
+
 async function openEditScript(tile: SceneTile) {
   if (!tile.slug) return
   resetEditorState()
@@ -760,6 +1008,25 @@ const autoPresets = computed(() => {
 
 <template>
   <div class="smart-view">
+    <!-- AI One-Sentence Rule Creator Hero Banner -->
+    <button
+      type="button"
+      class="ai-create-card"
+      :disabled="!online"
+      @click="aiVoiceOpen = true"
+    >
+      <span class="ai-create-ico" aria-hidden="true">
+        <Sparkles :size="18" :stroke-width="2"/>
+      </span>
+      <span class="ai-create-copy">
+        <b>语音一句话创建智能</b>
+        <small>说出定时、感应或场景，AI 自动填好等你确认</small>
+      </span>
+      <span class="ai-create-mic" aria-hidden="true">
+        <Mic :size="16" :stroke-width="2.1"/>
+      </span>
+    </button>
+
     <!-- Section 1: One-Tap Scenes -->
     <section class="smart-section">
       <div class="sec-head">
@@ -891,6 +1158,62 @@ const autoPresets = computed(() => {
       </a>
     </div>
   </div>
+
+  <!-- AI Voice Rule Creation Bottom Sheet -->
+  <Teleport to="body">
+    <div v-if="aiVoiceOpen" class="smart-mask device-sheet-mask" @click.self="aiVoiceOpen = false">
+      <section
+        v-sheet-dismiss="() => { aiVoiceOpen = false }"
+        class="smart-sheet ai-voice-sheet"
+        role="dialog"
+        aria-modal="true"
+        aria-label="语音创建智能规则"
+      >
+        <div class="sheet-sticky-top">
+          <div class="sheet-grabber" aria-hidden="true"></div>
+          <div class="sheet-head">
+            <b>语音创建智能</b>
+            <span class="ai-pill">AI 解析</span>
+          </div>
+        </div>
+
+        <div class="ed-card">
+          <div v-if="aiTranscript" class="ai-spoken">“{{aiTranscript}}”</div>
+          <div v-if="aiError" class="sheet-alert warn">
+            <AlertTriangle :size="15"/>
+            <span>{{aiError}}</span>
+          </div>
+          <div class="ai-ex-list">
+            <button
+              v-for="ex in aiVoiceExamples"
+              :key="ex"
+              type="button"
+              class="ai-ex-chip"
+              :disabled="!online || aiParsing"
+              @click="submitAiVoiceText(ex)"
+            >{{ex}}</button>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          class="ai-voice-bar"
+          :class="{active: aiListening && !aiCancelling, cancel: aiCancelling}"
+          :disabled="!online || aiParsing || aiStopping"
+          data-no-sheet-dismiss
+          @pointerdown="onAiBarDown"
+          @pointermove="onAiBarMove"
+          @pointerup="onAiBarUp"
+          @pointercancel="onAiBarCancel"
+          @contextmenu.prevent
+        >
+          <X v-if="aiCancelling" :size="18" :stroke-width="2.2"/>
+          <Mic v-else :size="18" :stroke-width="2.1"/>
+          <span>{{aiBarLabel}}</span>
+        </button>
+      </section>
+    </div>
+  </Teleport>
 
   <!-- Visual Automation / Scene Editor Bottom Sheet -->
   <Teleport to="body">
@@ -1244,8 +1567,128 @@ const autoPresets = computed(() => {
 .smart-view {
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 16px;
   padding-top: 2px;
+}
+
+.ai-create-card {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  width: 100%;
+  padding: 12px 13px;
+  border-radius: 20px;
+  background: #ffffff;
+  box-shadow: var(--card-ring), var(--shadow-sm);
+  text-align: left;
+  transition: transform 140ms var(--ease-out);
+}
+
+.ai-create-card:active:not(:disabled) {
+  transform: scale(0.985);
+}
+
+.ai-create-ico {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 12px;
+  background: #ecf4f2;
+  color: var(--teal-700);
+  flex: none;
+}
+
+.ai-create-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ai-create-copy b {
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--ink-primary);
+}
+
+.ai-create-copy small {
+  font-size: 11.5px;
+  color: var(--ink-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ai-create-mic {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: var(--teal-700);
+  color: #ffffff;
+  flex: none;
+}
+
+.ai-pill {
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: #e9f2f0;
+  color: var(--teal-700);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.ai-spoken {
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: #f5f7f7;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--ink-primary);
+}
+
+.ai-ex-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.ai-ex-chip {
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: #f5f7f7;
+  color: var(--ink-secondary);
+  font-size: 13px;
+  font-weight: 500;
+  text-align: left;
+}
+
+.ai-voice-bar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  height: 48px;
+  border-radius: 999px;
+  background: var(--teal-700);
+  color: #ffffff;
+  font-size: 14.5px;
+  font-weight: 600;
+  touch-action: none;
+  box-shadow: 0 6px 18px rgba(25, 94, 90, 0.22);
+}
+
+.ai-voice-bar.active {
+  background: #134a48;
+}
+
+.ai-voice-bar.cancel {
+  background: var(--danger-text);
 }
 
 .smart-section {

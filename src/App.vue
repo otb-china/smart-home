@@ -37,6 +37,7 @@ import HomeStatusStrip from './HomeStatusStrip.vue'
 import WeatherCard from './WeatherCard.vue'
 import EnergyCard from './EnergyCard.vue'
 import SmartTab from './SmartTab.vue'
+import type {PendingSmartDraft} from './smartDraft'
 import {vSheetDismiss} from './sheetDismiss'
 import {useBackLayer} from './backStack'
 import {useCardLayout,PLUGS_CARD_ID,PRESENCE_CARD_ID,SWITCHES_CARD_ID,LIGHTING_CARD_ID,ENV_CARD_ID,WEATHER_CARD_ID,ENERGY_CARD_ID,type Size} from './cardLayout'
@@ -244,6 +245,12 @@ const roomStageStyle=computed(()=>{
 const managing=ref(false)
 const managingDisplay=ref(false)
 const inVoice=ref(false)
+const pendingSmartDraft=ref<PendingSmartDraft | null>(null)
+function openSmartDraft(draft: PendingSmartDraft){
+  inVoice.value=false
+  pendingSmartDraft.value=draft
+  switchTab('smart')
+}
 /* Home & Room Cards Layout (wide / square / mini + hidden home cards + drag reorder & corner resize) */
 const {layout:cardLayout,patch:patchCardLayout}=useCardLayout()
 const hiddenHomeIds=computed(()=>new Set(cardLayout.value.hidden ?? []))
@@ -1452,6 +1459,8 @@ function choose(event:Event,id:string,current:string) {
       :cards="viewCards"
       :rooms="rooms"
       :online="online"
+      :incoming-draft="pendingSmartDraft"
+      @draft-consumed="pendingSmartDraft = null"
     />
 
     <!-- Home Dashboard tab -->
@@ -1736,28 +1745,51 @@ function choose(event:Event,id:string,current:string) {
       </button>
     </div>
 
-    <!-- Floating Symmetric 3-Tab Dock + Independent AI Voice Orb -->
-    <div v-else-if="!managing && !managingDisplay && !inLights" class="bottom-dock">
+    <!-- Floating Card-Aligned Split Dock (iOS 26 Style) + Slim Luminous Voice Orb -->
+    <div v-else-if="!managing && !managingDisplay && !inLights" class="bottom-dock" :class="{'no-orb': !showVoiceOrb}">
       <nav class="tabbar" :data-tab="tab" aria-label="主导航">
         <span class="tab-slider" aria-hidden="true"></span>
         <button class="tab-btn" :aria-current="tab==='home'?'page':undefined" @click="switchTab('home')">
           <svg class="tab-glyph" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-            <path d="M10.7 3.5a2.2 2.2 0 0 1 2.6 0l6.4 5c.72.56 1.15 1.42 1.15 2.34V18a2.8 2.8 0 0 1-2.8 2.8H5.95A2.8 2.8 0 0 1 3.15 18v-7.16c0-.92.43-1.78 1.15-2.34l6.4-5Z" fill="currentColor"/>
-            <circle cx="12" cy="14" r="2.7" :fill="tab==='home' ? '#df8e22' : '#ffffff'"/>
+            <path
+              d="M10.75 3.6a2.1 2.1 0 0 1 2.5 0l6.25 4.85c.68.53 1.08 1.34 1.08 2.2v7.25a2.7 2.7 0 0 1-2.7 2.7H6.12a2.7 2.7 0 0 1-2.7-2.7v-7.25c0-.86.4-1.67 1.08-2.2l6.25-4.85Z"
+              :fill="tab==='home' ? 'currentColor' : 'none'"
+              :stroke="tab==='home' ? 'none' : 'currentColor'"
+              stroke-width="1.85"
+              stroke-linejoin="round"
+            />
+            <circle cx="12" cy="14" r="2.5" :fill="tab==='home' ? '#df8e22' : 'none'" :stroke="tab==='home' ? 'none' : 'currentColor'" stroke-width="1.75"/>
           </svg>
           <span>栖光</span>
         </button>
         <button class="tab-btn" :aria-current="tab==='smart'?'page':undefined" @click="switchTab('smart')">
           <svg class="tab-glyph" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-            <path d="M12 2.9c.53 0 .99.35 1.14.86l1.36 4.5a2.3 2.3 0 0 0 1.54 1.54l4.5 1.36a1.19 1.19 0 0 1 0 2.28l-4.5 1.36a2.3 2.3 0 0 0-1.54 1.54l-1.36 4.5a1.19 1.19 0 0 1-2.28 0l-1.36-4.5a2.3 2.3 0 0 0-1.54-1.54l-4.5-1.36a1.19 1.19 0 0 1 0-2.28l4.5-1.36a2.3 2.3 0 0 0 1.54-1.54l1.36-4.5c.15-.51.61-.86 1.14-.86Z" fill="currentColor"/>
-            <circle cx="12" cy="12.3" r="2.1" :fill="tab==='smart' ? '#df8e22' : '#ffffff'"/>
+            <path
+              d="M11.2 3.2c.25-.72 1.25-.72 1.5 0l1.42 4.18a2.2 2.2 0 0 0 1.38 1.38l4.18 1.42c.72.25.72 1.25 0 1.5l-4.18 1.42a2.2 2.2 0 0 0-1.38 1.38l-1.42 4.18c-.25.72-1.25.72-1.5 0l-1.42-4.18a2.2 2.2 0 0 0-1.38-1.38l-4.18-1.42c-.72-.25-.72-1.25 0-1.5l4.18-1.42a2.2 2.2 0 0 0 1.38-1.38l1.42-4.18Z"
+              :fill="tab==='smart' ? 'currentColor' : 'none'"
+              :stroke="tab==='smart' ? 'none' : 'currentColor'"
+              stroke-width="1.8"
+              stroke-linejoin="round"
+            />
+            <circle cx="11.95" cy="10.95" r="2.05" :fill="tab==='smart' ? '#df8e22' : 'none'"/>
+            <circle cx="18.5" cy="5.5" r="1.25" fill="currentColor" :opacity="tab==='smart' ? 0.9 : 0.65"/>
           </svg>
           <span>智能</span>
         </button>
         <button class="tab-btn" :aria-current="tab==='me'?'page':undefined" @click="switchTab('me')">
           <svg class="tab-glyph" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-            <circle cx="12" cy="12" r="9.1" fill="currentColor"/>
-            <path d="M8.6 13.5c.95 1.55 2.15 2.3 3.4 2.3s2.45-.75 3.4-2.3" stroke="#ffffff" stroke-width="1.9" stroke-linecap="round"/>
+            <circle
+              cx="12" cy="12" r="8.6"
+              :fill="tab==='me' ? 'currentColor' : 'none'"
+              :stroke="tab==='me' ? 'none' : 'currentColor'"
+              stroke-width="1.85"
+            />
+            <path
+              d="M8.7 13.4c.9 1.45 2.08 2.2 3.3 2.2s2.4-.75 3.3-2.2"
+              :stroke="tab==='me' ? '#ffffff' : 'currentColor'"
+              stroke-width="1.85"
+              stroke-linecap="round"
+            />
           </svg>
           <span>我的</span>
         </button>
@@ -1772,7 +1804,7 @@ function choose(event:Event,id:string,current:string) {
           title="语音控制"
           @click="inVoice=true"
         >
-          <SiriOrb :size="44" :active="inVoice" :disabled="!online"/>
+          <SiriOrb :size="50" :active="inVoice" :disabled="!online"/>
         </button>
       </div>
     </div>
@@ -1783,6 +1815,7 @@ function choose(event:Event,id:string,current:string) {
       :rooms="rooms"
       :online="online"
       @close="inVoice=false"
+      @open-draft="openSmartDraft"
     />
 
     <!-- Card Size Picker Sheet (triggered by tapping card corner handle) -->
@@ -3078,54 +3111,59 @@ button.setting-row:active:not(:disabled) {
   white-space: nowrap;
 }
 
-/* Floating Symmetric 3-Tab Dock + Independent Circular AI Voice Orb */
+/* Floating Card-Aligned Split Dock (iOS 26 Style) + Slim Luminous Voice Orb */
 .bottom-dock {
   position: fixed;
   z-index: 5;
-  bottom: calc(28px + env(safe-area-inset-bottom));
+  bottom: calc(22px + env(safe-area-inset-bottom));
   left: 50%;
   transform: translateX(-50%);
+  width: min(calc(100% - 24px), 420px);
   display: flex;
   align-items: center;
   gap: 10px;
 }
 
+.bottom-dock.no-orb {
+  width: min(calc(100% - 64px), 292px);
+}
+
 .tabbar {
-  --col-w: 68px;
-  --pill-w: 14px;
-  --pad-x: 6px;
   position: relative;
+  flex: 1;
+  min-width: 0;
+  height: 56px;
   display: grid;
-  grid-template-columns: repeat(3, var(--col-w));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   align-items: center;
-  padding: 4px var(--pad-x);
+  padding: 4px;
   border-radius: var(--radius-pill);
   background: rgba(255, 255, 255, 0.94);
-  backdrop-filter: blur(20px);
-  -webkit-backdrop-filter: blur(20px);
+  backdrop-filter: blur(22px);
+  -webkit-backdrop-filter: blur(22px);
   box-shadow:
-    inset 0 0 0 1px rgba(18, 42, 46, 0.05),
-    0 10px 30px rgba(18, 42, 46, 0.09);
+    inset 0 0 0 1px rgba(18, 42, 46, 0.055),
+    0 8px 26px rgba(18, 42, 46, 0.085);
 }
 
 .tab-slider {
   position: absolute;
-  bottom: 5px;
-  left: calc(var(--pad-x) + (var(--col-w) - var(--pill-w)) / 2);
-  width: var(--pill-w);
-  height: 2.5px;
+  top: 4px;
+  bottom: 4px;
+  left: 4px;
+  width: calc((100% - 8px) / 3);
   border-radius: var(--radius-pill);
-  background: var(--teal-700);
+  background: #eff4f4;
   transition: transform 280ms cubic-bezier(0.32, 0.72, 0, 1);
   pointer-events: none;
 }
 
 .tabbar[data-tab="smart"] .tab-slider {
-  transform: translateX(var(--col-w));
+  transform: translateX(100%);
 }
 
 .tabbar[data-tab="me"] .tab-slider {
-  transform: translateX(calc(var(--col-w) * 2));
+  transform: translateX(200%);
 }
 
 .orb-dock {
@@ -3135,11 +3173,11 @@ button.setting-row:active:not(:disabled) {
   height: 56px;
   border-radius: 50%;
   background: rgba(255, 255, 255, 0.94);
-  backdrop-filter: blur(20px);
-  -webkit-backdrop-filter: blur(20px);
+  backdrop-filter: blur(22px);
+  -webkit-backdrop-filter: blur(22px);
   box-shadow:
-    inset 0 0 0 1px rgba(18, 42, 46, 0.05),
-    0 10px 30px rgba(18, 42, 46, 0.09);
+    inset 0 0 0 1px rgba(18, 42, 46, 0.055),
+    0 8px 26px rgba(18, 42, 46, 0.085);
   flex: none;
 }
 
@@ -3147,8 +3185,8 @@ button.setting-row:active:not(:disabled) {
   position: relative;
   display: grid;
   place-items: center;
-  width: 44px;
-  height: 44px;
+  width: 50px;
+  height: 50px;
   border-radius: 50%;
   transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
 }
@@ -3172,11 +3210,10 @@ button.setting-row:active:not(:disabled) {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 3px;
+  gap: 2.5px;
   height: 48px;
-  padding-bottom: 4px;
   border-radius: var(--radius-pill);
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 500;
   line-height: 1;
   color: var(--ink-muted);
@@ -3189,7 +3226,7 @@ button.setting-row:active:not(:disabled) {
 }
 
 .tab-btn[aria-current] {
-  color: var(--ink-primary);
+  color: var(--teal-800);
   font-weight: 600;
 }
 

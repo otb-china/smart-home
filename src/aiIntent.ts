@@ -47,7 +47,13 @@ export function buildAiCatalog(viewCards: readonly VoiceCard[], rooms: Map<strin
   const appliances: AiApplianceInfo[] = []
   const plugs: {name: string, room: string}[] = []
   const switchRoomSet = new Set<string>()
+  const presenceRoomSet = new Set<string>()
+  const numericSensorSet = new Set<string>()
   let vacuum: AiHomeCatalog['vacuum']
+
+  for (const acc of electricityAccounts.value) {
+    numericSensorSet.add(`${acc.shortName}电费余额`)
+  }
 
   for (const card of viewCards) {
     // Hard privacy/safety exclusion: never expose locks or security sensors to LLM
@@ -80,6 +86,21 @@ export function buildAiCatalog(viewCards: readonly VoiceCard[], rooms: Map<strin
       switchRoomSet.add(room)
     }
 
+    if (card.presence) {
+      presenceRoomSet.add(room)
+    }
+
+    if (!card.isLamp && !card.isPlug && !card.isVacuum && !card.rockers.length) {
+      for (const item of card.items) {
+        if (!item.id.startsWith('sensor.')) continue
+        if ((item.deviceClass === 'humidity' || /湿度/.test(item.name)) && !/目标|设定/.test(item.name)) {
+          numericSensorSet.add(`${room}湿度`)
+        } else if (item.deviceClass === 'temperature' && !/目标|设定|冷藏|冷冻|水温|室外/.test(item.name)) {
+          numericSensorSet.add(`${room}温度`)
+        }
+      }
+    }
+
     if (card.isBathHeater || card.applianceType) {
       const cli = card.items.find(i => i.climate)
       const presets = card.isBathHeater && cli?.climate?.presetModes.length
@@ -102,7 +123,9 @@ export function buildAiCatalog(viewCards: readonly VoiceCard[], rooms: Map<strin
     plugs: plugs.slice(0, 16),
     switchRooms: Array.from(switchRoomSet).slice(0, 16),
     scenes: [...haScripts.value.map(s => s.name), ...haScenes.value.map(s => s.name)].slice(0, 20),
-    ...(electricityAccounts.value.length ? {energyMeters: electricityAccounts.value.map(a => a.shortName).slice(0, 6)} : {})
+    ...(electricityAccounts.value.length ? {energyMeters: electricityAccounts.value.map(a => a.shortName).slice(0, 6)} : {}),
+    ...(presenceRoomSet.size ? {presenceRooms: Array.from(presenceRoomSet).slice(0, 12)} : {}),
+    ...(numericSensorSet.size ? {numericSensors: Array.from(numericSensorSet).slice(0, 16)} : {})
   }
 }
 

@@ -1,0 +1,657 @@
+import {electricityAccounts, lampDisplayName, type cards, type LightItem} from './home'
+import {buildAiCatalog, requestAiIntent, type AiAction} from './aiIntent'
+import type {AiRuleStep, AiRuleTrigger, AiRuleWindow} from '../server/llmIntent'
+import {
+  defaultConditionWindow,
+  describeAction,
+  describeTrigger,
+  type SmartAction,
+  type SmartAutomationDraft,
+  type SmartConditionWindow,
+  type SmartScriptDraft,
+  type SmartTrigger
+} from './automationApi'
+import type {VoiceCard} from './voice'
+
+export type PendingSmartDraft =
+  | {
+    kind: 'script'
+    draft: SmartScriptDraft
+    summary: string
+    notes: string[]
+    viaAi: boolean
+  }
+  | {
+    kind: 'automation'
+    draft: SmartAutomationDraft
+    summary: string
+    notes: string[]
+    viaAi: boolean
+  }
+
+export interface SmartDraftParseResult {
+  draft?: PendingSmartDraft
+  error?: string
+  viaAi?: boolean
+}
+
+type CardLike = (typeof cards.value)[number] & {roomKey: string}
+
+const FORBIDDEN_RE = /(门锁|智能锁|开门|开锁|解锁|反锁|报警|复位|恢复出厂|童锁|物理锁)/
+
+export function isSmartCreationRequest(raw: string): boolean {
+  const text = raw.trim()
+  if (!text) return false
+  if (/(?:创建|新建|添加|建一个|建个|加一个|加个|设一个|设置一个|做个|做一个|新增).{0,18}(?:场景|自动化|联动|规则|定时)/.test(text)) {
+    return true
+  }
+  if (/(?:场景|自动化|联动|规则).{0,6}(?:创建|新建|添加)/.test(text)) {
+    return true
+  }
+  if (/(?:每天|每晚|每早|工作日|周末|定时|日落|日出).{0,24}(?:自动|打开|开启|关闭|关掉|全关|全开|启动|扫地|清扫|切换|调到|调成)/.test(text)) {
+    return true
+  }
+  if (/(?:当|如果|只要|每次).{0,24}(?:有人|无人|低于|高于|超过|小于|大于|打开后|关闭后).{0,16}(?:就|自动|打开|开启|关闭|关掉|启动|调)/.test(text)) {
+    return true
+  }
+  if (/(?:有人|无人)(?:超过|持续)?\s*[零一二两三四五六七八九十\d]{0,3}\s*(?:分钟|分)?\s*(?:就|自动|便)(?:打开|开启|关闭|关掉|开|关)/.test(text)) {
+    return true
+  }
+  return false
+}
+
+function shortRoom(name: string): string {
+  return name.replace(/^\S+\s+/, '').trim() || name
+}
+
+function normalizeForMatch(s: string): string {
+  return s.replace(/[\s·\-_]/g, '').toLowerCase()
+}
+
+function toSafeCards(viewCards: readonly CardLike[]) {
+  return viewCards.filter(c => !c.isLock && !/门锁|智能锁|报警/.test(c.name))
+}
+
+function resolveLightStep(
+  step: Extract<AiRuleStep, {type: 'light_power'}>,
+  safeCards: readonly CardLike[],
+  rooms: Map<string, string>
+): SmartAction | null {
+  const allLamps: {id: string, name: string, room: string}[] = []
+  for (const c of safeCards) {
+    if (!c.hasLamp) continue
+    const r = shortRoom(rooms.get(c.roomKey) || c.room)
+    for (const item of c.items.filter((i): i is LightItem => !!i.light)) {
+      allLamps.push({id: item.id, name: lampDisplayName(c, item), room: r})
+    }
+  }
+  if (!allLamps.length) return null
+
+  const roomQ = step.room ? normalizeForMatch(step.room) : ''
+  const targetQ = step.target ? normalizeForMatch(step.target) : ''
+
+  if (targetQ) {
+    const inRoom = roomQ ? allLamps.filter(l => normalizeForMatch(l.room).includes(roomQ)) : allLamps
+    const exact = inRoom.filter(l => normalizeForMatch(l.name) === targetQ || normalizeForMatch(l.name) === roomQ + targetQ)
+    if (exact.length) {
+      return {
+        type: 'light',
+        entityIds: exact.map(l => l.id),
+        label: exact.map(l => l.name).join('、'),
+        state: step.state,
+        ...(step.brightnessPct !== undefined ? {brightnessPct: step.brightnessPct} : {})
+      }
+    }
+    const fuzzy = allLamps.filter(l => {
+      const ln = normalizeForMatch(l.name)
+      return ln === targetQ || ln.includes(targetQ) || targetQ.includes(ln)
+    })
+    if (fuzzy.length) {
+      return {
+        type: 'light',
+        entityIds: fuzzy.map(l => l.id),
+        label: fuzzy.length === 1 ? fuzzy[0]!.name : `${step.target}`,
+        state: step.state,
+        ...(step.brightnessPct !== undefined ? {brightnessPct: step.brightnessPct} : {})
+      }
+    }
+  }
+
+  if (roomQ) {
+    const byRoom = allLamps.filter(l => {
+      const rn = normalizeForMatch(l.room)
+      return rn === roomQ || rn.includes(roomQ) || roomQ.includes(rn)
+    })
+    if (byRoom.length) {
+      return {
+        type: 'light',
+        entityIds: byRoom.map(l => l.id),
+        label: `${step.room}灯光`,
+        state: step.state,
+        ...(step.brightnessPct !== undefined ? {brightnessPct: step.brightnessPct} : {})
+      }
+    }
+  }
+
+  if (step.all) {
+    return {
+      type: 'light',
+      entityIds: allLamps.map(l => l.id),
+      label: '全屋灯光',
+      state: step.state,
+      ...(step.brightnessPct !== undefined ? {brightnessPct: step.brightnessPct} : {})
+    }
+  }
+  return null
+}
+
+function resolvePlugOrSwitchStep(
+  step: Extract<AiRuleStep, {type: 'plug_power' | 'switch_power'}>,
+  safeCards: readonly CardLike[],
+  rooms: Map<string, string>
+): SmartAction | null {
+  if (step.type === 'plug_power') {
+    const plugs = safeCards
+      .filter(c => c.isPlug && c.plug)
+      .map(c => ({id: c.plug!.id, name: c.name, room: shortRoom(rooms.get(c.roomKey) || c.room)}))
+    if (!plugs.length) return null
+    if (step.all) {
+      return {type: 'switch', entityIds: plugs.map(p => p.id), label: '全部智能插座', state: step.state}
+    }
+    const tq = step.target ? normalizeForMatch(step.target) : ''
+    const rq = step.room ? normalizeForMatch(step.room) : ''
+    const hits = plugs.filter(p =>
+      (tq && (normalizeForMatch(p.name).includes(tq) || normalizeForMatch(p.room + p.name).includes(tq))) ||
+      (!tq && rq && normalizeForMatch(p.room).includes(rq))
+    )
+    if (hits.length) {
+      return {
+        type: 'switch',
+        entityIds: hits.map(p => p.id),
+        label: hits.length === 1 ? `${hits[0]!.room} · ${hits[0]!.name}` : `${step.room || step.target}插座`,
+        state: step.state
+      }
+    }
+    return null
+  }
+
+  const rockers = safeCards.flatMap(c => {
+    const rName = shortRoom(rooms.get(c.roomKey) || c.room)
+    return c.rockers
+      .filter(r => r.toggle && r.rocker?.mode !== '无线开关')
+      .map(r => ({id: r.id, room: rName, label: r.rocker?.title || r.rocker?.label || c.name}))
+  })
+  if (!rockers.length) return null
+  if (step.all) {
+    return {type: 'switch', entityIds: rockers.map(r => r.id), label: '全屋墙壁开关', state: step.state}
+  }
+  const rq = step.room ? normalizeForMatch(step.room) : ''
+  const hits = rq ? rockers.filter(r => normalizeForMatch(r.room).includes(rq)) : []
+  if (hits.length) {
+    return {type: 'switch', entityIds: hits.map(r => r.id), label: `${step.room}开关`, state: step.state}
+  }
+  return null
+}
+
+function resolveApplianceStep(
+  step: Extract<AiRuleStep, {type: 'appliance'}>,
+  safeCards: readonly CardLike[],
+  rooms: Map<string, string>
+): SmartAction | null {
+  const tq = normalizeForMatch(step.target)
+  const candidates = safeCards.filter(c => !c.isLamp && !c.isPlug && !c.isVacuum && !c.rockers.length && !c.presence)
+  const match = candidates.find(c => {
+    const r = shortRoom(rooms.get(c.roomKey) || c.room)
+    const full = normalizeForMatch(r + c.name)
+    const cn = normalizeForMatch(c.name)
+    return cn === tq || full === tq || full.includes(tq) || tq.includes(cn)
+  })
+  if (!match) return null
+  const label = `${shortRoom(rooms.get(match.roomKey) || match.room)} · ${match.name}`
+  const cmd = step.command
+  const val = step.value
+
+  const cli = match.items.find(i => !!i.climate)
+  if (cli?.climate) {
+    if (cmd === 'off') return {type: 'appliance', domain: 'climate', entityId: cli.id, label, service: 'turn_off', summary: '关闭'}
+    if (cmd === 'on') return {type: 'appliance', domain: 'climate', entityId: cli.id, label, service: 'turn_on', summary: '开启'}
+    if (cmd === 'temp' && typeof val === 'number') {
+      return {type: 'appliance', domain: 'climate', entityId: cli.id, label, service: 'set_temperature', data: {temperature: val}, summary: `调至 ${val}°C`}
+    }
+    if ((cmd === 'preset' || cmd === 'mode') && typeof val === 'string') {
+      const hit = cli.climate.presetModes.find(p => p.includes(val) || val.includes(p))
+      if (hit) return {type: 'appliance', domain: 'climate', entityId: cli.id, label, service: 'set_preset_mode', data: {preset_mode: hit}, summary: hit}
+      const modeMap: Record<string, string> = {暖风: 'heat', 制热: 'heat', 制冷: 'cool', 换气: 'fan_only', 送风: 'fan_only', 干燥: 'dry', 除湿: 'dry', 自动: 'auto'}
+      const hvac = modeMap[val] || val
+      if (cli.climate.hvacModes.includes(hvac)) {
+        return {type: 'appliance', domain: 'climate', entityId: cli.id, label, service: 'set_hvac_mode', data: {hvac_mode: hvac}, summary: val}
+      }
+    }
+  }
+
+  const hum = match.items.find(i => !!i.humidifier)
+  if (hum?.humidifier) {
+    if (cmd === 'off') return {type: 'appliance', domain: 'humidifier', entityId: hum.id, label, service: 'turn_off', summary: '关闭'}
+    if (cmd === 'on') return {type: 'appliance', domain: 'humidifier', entityId: hum.id, label, service: 'turn_on', summary: '开启'}
+    if (cmd === 'humidity' && typeof val === 'number') {
+      return {type: 'appliance', domain: 'humidifier', entityId: hum.id, label, service: 'set_humidity', data: {humidity: val}, summary: `湿度 ${val}%`}
+    }
+    if ((cmd === 'mode' || cmd === 'preset') && typeof val === 'string') {
+      const hit = hum.humidifier.modes.find(m => m.includes(val) || val.includes(m))
+      if (hit) return {type: 'appliance', domain: 'humidifier', entityId: hum.id, label, service: 'set_mode', data: {mode: hit}, summary: hit}
+    }
+  }
+
+  const fan = match.items.find(i => !!i.fan)
+  if (fan?.fan) {
+    if (cmd === 'off') return {type: 'appliance', domain: 'fan', entityId: fan.id, label, service: 'turn_off', summary: '关闭'}
+    if (cmd === 'on') return {type: 'appliance', domain: 'fan', entityId: fan.id, label, service: 'turn_on', summary: '开启'}
+    if ((cmd === 'mode' || cmd === 'preset') && typeof val === 'string') {
+      const hit = fan.fan.presetModes.find(p => p.includes(val) || val.includes(p))
+      if (hit) return {type: 'appliance', domain: 'fan', entityId: fan.id, label, service: 'set_preset_mode', data: {preset_mode: hit}, summary: hit}
+    }
+  }
+
+  const wh = match.items.find(i => !!i.waterHeater)
+  if (wh?.waterHeater) {
+    if (cmd === 'off') return {type: 'appliance', domain: 'water_heater', entityId: wh.id, label, service: 'turn_off', summary: '关闭'}
+    if (cmd === 'on') return {type: 'appliance', domain: 'water_heater', entityId: wh.id, label, service: 'turn_on', summary: '开启加热'}
+    if (cmd === 'temp' && typeof val === 'number') {
+      return {type: 'appliance', domain: 'water_heater', entityId: wh.id, label, service: 'set_temperature', data: {temperature: val}, summary: `水温 ${val}°C`}
+    }
+  }
+
+  const cov = match.items.find(i => !!i.cover)
+  if (cov?.cover) {
+    if (cmd === 'on') return {type: 'appliance', domain: 'cover', entityId: cov.id, label, service: 'open_cover', summary: '打开'}
+    if (cmd === 'off') return {type: 'appliance', domain: 'cover', entityId: cov.id, label, service: 'close_cover', summary: '关闭'}
+    if (cmd === 'stop') return {type: 'appliance', domain: 'cover', entityId: cov.id, label, service: 'stop_cover', summary: '停止'}
+  }
+
+  const mp = match.items.find(i => !!i.media)
+  if (mp?.media) {
+    if (cmd === 'off') return {type: 'appliance', domain: 'media_player', entityId: mp.id, label, service: 'turn_off', summary: '关闭'}
+    if (cmd === 'on') return {type: 'appliance', domain: 'media_player', entityId: mp.id, label, service: 'turn_on', summary: '开启'}
+    if (cmd === 'pause') return {type: 'appliance', domain: 'media_player', entityId: mp.id, label, service: 'media_pause', summary: '暂停播放'}
+  }
+
+  const sw = match.items.find(i => i.id.startsWith('switch.') && i.toggle && (i.priority ?? 0) >= 5)
+  if (sw && (cmd === 'on' || cmd === 'off')) {
+    return {type: 'appliance', domain: 'switch', entityId: sw.id, label, service: cmd === 'on' ? 'turn_on' : 'turn_off', summary: cmd === 'on' ? '开启' : '关闭'}
+  }
+
+  return null
+}
+
+function resolveTrigger(
+  trig: AiRuleTrigger,
+  safeCards: readonly CardLike[],
+  rooms: Map<string, string>
+): SmartTrigger | null {
+  if (trig.type === 'time') {
+    return {type: 'time', at: trig.at}
+  }
+  if (trig.type === 'sun') {
+    return {type: 'sun', event: trig.event, offsetMinutes: trig.offsetMinutes ?? 0}
+  }
+  if (trig.type === 'presence') {
+    const rq = normalizeForMatch(trig.room)
+    const sensors = safeCards.filter(c => !!c.presence).flatMap(c => {
+      const bin = c.items.find(i => i.id.startsWith('binary_sensor.') && /有人|无人|存在|presence|occupancy/i.test(i.id + ' ' + i.name))
+        ?? c.items.find(i => i.id.startsWith('binary_sensor.'))
+      const rName = shortRoom(rooms.get(c.roomKey) || c.room)
+      return bin ? [{id: bin.id, room: rName, name: c.name}] : []
+    })
+    const hit = sensors.find(s =>
+      normalizeForMatch(s.room) === rq || normalizeForMatch(s.room).includes(rq) || rq.includes(normalizeForMatch(s.room)) ||
+      normalizeForMatch(s.name).includes(rq)
+    )
+    if (!hit) return null
+    return {
+      type: 'presence',
+      entityId: hit.id,
+      label: `${hit.room}人在传感器`,
+      occupied: trig.occupied,
+      forMinutes: trig.forMinutes ?? 0
+    }
+  }
+  if (trig.type === 'numeric') {
+    const sq = normalizeForMatch(trig.sensor)
+    const pool: {id: string, label: string, unit: string}[] = []
+    for (const acc of electricityAccounts.value) {
+      const balId = acc.entityIds.find(id => id.endsWith('_balance'))
+      if (balId) pool.push({id: balId, label: `${acc.shortName}电费余额`, unit: '元'})
+    }
+    for (const c of safeCards) {
+      if (c.isLamp || c.isPlug || c.isVacuum || c.rockers.length) continue
+      const rName = shortRoom(rooms.get(c.roomKey) || c.room)
+      for (const item of c.items) {
+        if (!item.id.startsWith('sensor.')) continue
+        if ((item.deviceClass === 'humidity' || /湿度/.test(item.name)) && !/目标|设定/.test(item.name)) {
+          pool.push({id: item.id, label: `${rName}湿度`, unit: '%'})
+          break
+        }
+      }
+      for (const item of c.items) {
+        if (!item.id.startsWith('sensor.')) continue
+        if (item.deviceClass === 'temperature' && !/目标|设定|冷藏|冷冻|水温|室外/.test(item.name)) {
+          pool.push({id: item.id, label: `${rName}温度`, unit: '°C'})
+          break
+        }
+      }
+    }
+    const hit = pool.find(p => {
+      const pl = normalizeForMatch(p.label)
+      return pl === sq || pl.includes(sq) || sq.includes(pl)
+    }) ?? (sq.includes('电费') || sq.includes('余额')
+      ? pool.find(p => p.unit === '元')
+      : sq.includes('湿度')
+        ? pool.find(p => p.unit === '%')
+        : sq.includes('温度')
+          ? pool.find(p => p.unit === '°C')
+          : undefined)
+    if (!hit) return null
+    return {
+      type: 'numeric',
+      entityId: hit.id,
+      label: hit.label,
+      direction: trig.direction,
+      value: trig.value,
+      unit: hit.unit
+    }
+  }
+
+  // device_state
+  const tq = normalizeForMatch(trig.target)
+  for (const c of safeCards) {
+    if (c.hasLamp) {
+      for (const item of c.items.filter((i): i is LightItem => !!i.light)) {
+        const name = lampDisplayName(c, item)
+        if (normalizeForMatch(name).includes(tq) || tq.includes(normalizeForMatch(name))) {
+          return {type: 'device_state', entityId: item.id, label: name, state: trig.state, forMinutes: trig.forMinutes ?? 0}
+        }
+      }
+    }
+    if (c.isPlug && c.plug) {
+      const rName = shortRoom(rooms.get(c.roomKey) || c.room)
+      if (normalizeForMatch(rName + c.name).includes(tq)) {
+        return {type: 'device_state', entityId: c.plug.id, label: `${rName} · ${c.name}`, state: trig.state, forMinutes: trig.forMinutes ?? 0}
+      }
+    }
+  }
+  return null
+}
+
+function resolveWindow(w?: AiRuleWindow): SmartConditionWindow {
+  const base = defaultConditionWindow()
+  if (!w) return base
+  return {
+    mode: w.mode,
+    after: w.after || base.after,
+    before: w.before || base.before,
+    weekdays: w.weekdays ? [...w.weekdays] : []
+  }
+}
+
+export function compileAiRuleDraft(
+  action: Extract<AiAction, {type: 'create_scene' | 'create_automation'}>,
+  viewCards: readonly CardLike[],
+  rooms: Map<string, string>,
+  viaAi = true
+): PendingSmartDraft | null {
+  const safeCards = toSafeCards(viewCards)
+  const notes: string[] = []
+  const actions: SmartAction[] = []
+
+  const vacCard = safeCards.find(c => c.isVacuum)
+  const vacEnt = vacCard?.items.find(i => !!i.vacuum)
+
+  for (const step of action.steps) {
+    if (step.type === 'delay') {
+      actions.push({type: 'delay', seconds: step.seconds})
+    } else if (step.type === 'light_power') {
+      const resolved = resolveLightStep(step, safeCards, rooms)
+      if (resolved) actions.push(resolved)
+      else notes.push(`未找到灯光「${step.target || step.room || '目标'}」`)
+    } else if (step.type === 'switch_power' || step.type === 'plug_power') {
+      const resolved = resolvePlugOrSwitchStep(step, safeCards, rooms)
+      if (resolved) actions.push(resolved)
+      else notes.push(`未找到开关或插座「${step.type === 'plug_power' ? (step.target || step.room || '目标') : (step.room || '目标')}」`)
+    } else if (step.type === 'vacuum') {
+      if (vacCard && vacEnt) {
+        actions.push({type: 'vacuum', entityId: vacEnt.id, label: vacCard.name, command: step.command})
+      } else {
+        notes.push('未找到扫地机器人')
+      }
+    } else if (step.type === 'appliance') {
+      const resolved = resolveApplianceStep(step, safeCards, rooms)
+      if (resolved) actions.push(resolved)
+      else notes.push(`未找到家电动作「${step.target}」`)
+    }
+  }
+
+  if (!actions.length) return null
+
+  if (action.type === 'create_scene') {
+    const summary = `一键场景「${action.name}」：${actions.map(describeAction).join(' → ')}`
+    return {
+      kind: 'script',
+      draft: {name: action.name, actions},
+      summary,
+      notes,
+      viaAi
+    }
+  }
+
+  const triggers: SmartTrigger[] = []
+  for (const t of action.triggers) {
+    const resolved = resolveTrigger(t, safeCards, rooms)
+    if (resolved) triggers.push(resolved)
+    else notes.push('有部分触发传感器未在当前家庭中找到')
+  }
+  if (!triggers.length) return null
+
+  const window = resolveWindow(action.window)
+  const winTag = window.mode === 'night' ? '（仅夜间）' : window.mode === 'custom' ? `（${window.after}–${window.before}）` : ''
+  const summary = `自动化「${action.name}」：${triggers.map(describeTrigger).join(' / ')}${winTag} → ${actions.map(describeAction).join('、')}`
+  return {
+    kind: 'automation',
+    draft: {name: action.name, triggers, window, actions},
+    summary,
+    notes,
+    viaAi
+  }
+}
+
+// ── Local Rule Fallback Parser (works even without AI key or before Worker redeploy) ──
+function parseSpokenTime(text: string): string | null {
+  const colon = text.match(/(\d{1,2})\s*[:：]\s*(\d{2})/)
+  if (colon) {
+    let hh = Number(colon[1])
+    const mm = Number(colon[2])
+    if (/(晚上|晚间|夜里|夜间|下午)/.test(text) && hh >= 1 && hh <= 11) hh += 12
+    if (hh >= 0 && hh <= 23 && mm >= 0 && mm <= 59) {
+      return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`
+    }
+  }
+  const zhNum = (s: string): number => {
+    if (/^\d+$/.test(s)) return Number(s)
+    const map: Record<string, number> = {零: 0, 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9}
+    if (s === '十') return 10
+    if (s.startsWith('十')) return 10 + (map[s.slice(1)] ?? 0)
+    if (s.endsWith('十')) return (map[s[0]!] ?? 0) * 10
+    if (s.includes('十')) {
+      const [a, b] = s.split('十')
+      return (map[a!] ?? 0) * 10 + (map[b!] ?? 0)
+    }
+    return map[s] ?? NaN
+  }
+  const zh = text.match(/(早上|早晨|上午|中午|下午|晚上|晚间|夜间|夜里|凌晨)?\s*([零一二两三四五六七八九十\d]{1,3})\s*(?:点|时)(半|一刻|三刻|[零一二两三四五六七八九十\d]{1,3}\s*分?)?/)
+  if (!zh) return null
+  const period = zh[1] || ''
+  let hh = zhNum(zh[2]!)
+  if (!Number.isFinite(hh)) return null
+  if (/(晚上|晚间|夜间|夜里|下午)/.test(period) && hh >= 1 && hh <= 11) hh += 12
+  if (period === '凌晨' && hh === 12) hh = 0
+  const mRaw = (zh[3] || '').replace(/分$/, '').trim()
+  let mm = 0
+  if (mRaw === '半') mm = 30
+  else if (mRaw === '一刻') mm = 15
+  else if (mRaw === '三刻') mm = 45
+  else if (mRaw) {
+    const parsedM = zhNum(mRaw)
+    if (Number.isFinite(parsedM)) mm = parsedM
+  }
+  if (hh < 0 || hh > 23 || mm < 0 || mm > 59) return null
+  return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`
+}
+
+export function parseLocalRuleDraft(
+  raw: string,
+  viewCards: readonly CardLike[],
+  rooms: Map<string, string>
+): PendingSmartDraft | null {
+  const text = raw.trim()
+  if (!text || FORBIDDEN_RE.test(text)) return null
+
+  const roomList = Array.from(rooms.entries())
+    .filter(([k]) => k !== '')
+    .map(([, name]) => shortRoom(name))
+    .sort((a, b) => b.length - a.length)
+
+  const triggers: AiRuleTrigger[] = []
+  let window: AiRuleWindow | undefined
+
+  // 1. Triggers
+  const at = parseSpokenTime(text)
+  if (at) {
+    triggers.push({type: 'time', at})
+  } else if (/日落|天黑/.test(text)) {
+    triggers.push({type: 'sun', event: 'sunset', offsetMinutes: 0})
+  } else if (/日出|天亮/.test(text)) {
+    triggers.push({type: 'sun', event: 'sunrise', offsetMinutes: 0})
+  }
+
+  if (/(有人|无人)/.test(text)) {
+    const occupied = !/无人/.test(text)
+    const pRoom = roomList.find(r => text.includes(r))
+    const forM = text.match(/(?:持续|超过)?\s*(\d{1,3})\s*分钟/)
+    if (pRoom) {
+      triggers.push({type: 'presence', room: pRoom, occupied, forMinutes: forM ? Number(forM[1]) : 0})
+    }
+    if (/(晚上|夜间|夜里|天黑后|日落后)/.test(text)) {
+      window = {mode: 'night'}
+    }
+  }
+
+  const numMatch = text.match(/(电费|余额|湿度|温度).{0,6}(低于|小于|高于|大于|超过)\s*(\d+(?:\.\d+)?)/)
+  if (numMatch) {
+    const kind = numMatch[1]!
+    const dir = /低于|小于/.test(numMatch[2]!) ? 'below' : 'above'
+    const value = Number(numMatch[3])
+    const r = roomList.find(x => text.includes(x))
+    const sensor = kind === '电费' || kind === '余额' ? '电费余额' : `${r || ''}${kind}`
+    triggers.push({type: 'numeric', sensor, direction: dir, value})
+  }
+
+  // 2. Steps
+  const steps: AiRuleStep[] = []
+  const clauses = text.split(/[，,。；;]|(?:并且|并把|并|然后|同时|顺便|再)/).map(s => s.trim()).filter(Boolean)
+  for (const clause of clauses) {
+    const actPart = clause.replace(/^.*?(?:就|自动|场景|模式|规则)/, '').trim() || clause
+    const state: 'on' | 'off' | null = /(关闭|关掉|全关|熄灭|关一下|关(?=[\u4e00-\u9fff]))/.test(actPart)
+      ? 'off'
+      : /(打开|开启|全开|点亮|启动|开一下|开(?=[\u4e00-\u9fff]))/.test(actPart)
+        ? 'on' : null
+
+    if (/(扫地|小科|机器人|清扫|回充|充电)/.test(actPart)) {
+      const cmd = /(回充|充电|回家|返回)/.test(actPart) ? 'return'
+        : /暂停/.test(actPart) ? 'pause'
+          : /停止/.test(actPart) ? 'stop' : 'start'
+      steps.push({type: 'vacuum', command: cmd})
+      continue
+    }
+    if (/(插座)/.test(actPart) && state) {
+      const r = roomList.find(x => actPart.includes(x))
+      steps.push({type: 'plug_power', ...(r ? {room: r} : {all: true}), state})
+      continue
+    }
+    if (/(全屋|全部|所有).{0,3}灯/.test(actPart) && state) {
+      steps.push({type: 'light_power', all: true, state})
+      continue
+    }
+    if (/灯/.test(actPart) && state) {
+      const r = roomList.find(x => actPart.includes(x))
+      const lampKw = actPart.match(/(?:客厅|主卧|次卧|南卧|北卧|餐厅|厨房|玄关|主卫|客卫|卫生间|洗漱区)?(?:灯带|筒灯|射灯|吊灯|吸顶灯|主灯|氛围灯|夜灯|灯)/)?.[0]
+      if (lampKw && lampKw !== '灯' && lampKw !== `${r || ''}灯`) {
+        steps.push({type: 'light_power', ...(r ? {room: r} : {}), target: lampKw, state})
+      } else if (r) {
+        steps.push({type: 'light_power', room: r, state})
+      } else {
+        steps.push({type: 'light_power', all: true, state})
+      }
+      continue
+    }
+    const appKw = actPart.match(/(净化器|加湿器|浴霸|热水器|空调|油烟机|电视|风扇|窗帘)/)?.[1]
+    if (appKw) {
+      if (/睡眠/.test(actPart)) steps.push({type: 'appliance', target: appKw, command: 'preset', value: '睡眠'})
+      else if (/暖风/.test(actPart)) steps.push({type: 'appliance', target: appKw, command: 'preset', value: '暖风'})
+      else if (/换气/.test(actPart)) steps.push({type: 'appliance', target: appKw, command: 'preset', value: '换气'})
+      else if (state) steps.push({type: 'appliance', target: appKw, command: state})
+    }
+  }
+
+  if (!steps.length) return null
+
+  const named = text.match(/(?:创建|新建|添加|叫|名为|一个)\s*[「“"]?([\u4e00-\u9fffA-Za-z0-9]{2,8}?)(?:场景|模式|自动化|联动|规则)[」”"]?/)?.[1]
+  if (triggers.length) {
+    const autoName = named || (triggers[0]!.type === 'time' ? `定时${steps[0]!.type === 'light_power' && steps[0]!.state === 'off' ? '关灯' : '执行'}` : '智能联动')
+    return compileAiRuleDraft({type: 'create_automation', name: autoName, triggers, window, steps}, viewCards, rooms, false)
+  }
+
+  const sceneName = named || (steps[0]!.type === 'light_power' && steps[0]!.state === 'off' ? '一键关灯' : '快捷场景')
+  return compileAiRuleDraft({type: 'create_scene', name: sceneName, steps}, viewCards, rooms, false)
+}
+
+export async function parseSmartVoiceDraft(
+  raw: string,
+  viewCards: readonly VoiceCard[],
+  rooms: Map<string, string>,
+  forceCreation = false
+): Promise<SmartDraftParseResult> {
+  const query = raw.trim()
+  if (!query) return {error: '请说出你想创建的场景或自动化规则。'}
+  if (FORBIDDEN_RE.test(query)) {
+    return {error: '出于安全考虑，自动化和场景不支持操作门锁或安防报警。'}
+  }
+
+  const catalog = buildAiCatalog(viewCards, rooms)
+  const promptQuery = forceCreation && !isSmartCreationRequest(query)
+    ? `请帮我创建一个场景或自动化：${query}`
+    : query
+
+  const aiActions = await requestAiIntent(promptQuery, catalog)
+  if (aiActions?.length) {
+    const clarify = aiActions.find((a): a is Extract<AiAction, {type: 'clarify'}> => a.type === 'clarify')
+    const rule = aiActions.find(
+      (a): a is Extract<AiAction, {type: 'create_scene' | 'create_automation'}> =>
+        a.type === 'create_scene' || a.type === 'create_automation'
+    )
+    if (rule) {
+      const compiled = compileAiRuleDraft(rule, viewCards, rooms, true)
+      if (compiled) return {draft: compiled, viaAi: true}
+      return {error: '识别到了规则意图，但未匹配到对应的家庭设备，请换个说法或在下方手动选择。', viaAi: true}
+    }
+    if (clarify) {
+      return {error: clarify.message, viaAi: true}
+    }
+  }
+
+  // Fallback to local rule parser
+  const local = parseLocalRuleDraft(query, viewCards, rooms)
+  if (local) return {draft: local, viaAi: false}
+
+  return {
+    error: '没太听明白这条规则，可以这样说：「每天晚上十一点半自动关全屋灯」或「创建晚安场景，关全屋灯」。'
+  }
+}

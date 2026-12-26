@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import {computed,nextTick,onBeforeUnmount,onMounted,ref} from 'vue'
-import {Mic,Trash2,Volume2,VolumeX,X} from 'lucide-vue-next'
+import {Mic,Trash2,Volume2,VolumeX,X,Sparkles,ChevronRight} from 'lucide-vue-next'
 import SiriOrb from './SiriOrb.vue'
 import {runVoiceCommand,type VoiceCard,type VoiceContext,type VoiceReply,type VoiceSuggestion} from './voice'
+import type {PendingSmartDraft} from './smartDraft'
 import {fetchWeatherForecast} from './home'
 import {hasAnyTTS,hasNativeSpeech,hasNativeTTS,hasWebSpeech,speakText,startSpeechSession,stopSpeaking,type SpeechSession} from './nativeSpeech'
 import {vSheetDismiss} from './sheetDismiss'
@@ -15,11 +16,14 @@ const props=defineProps<{
   rooms: Map<string, string>
   online: boolean
 }>()
-const emit=defineEmits<{close: []}>()
+const emit=defineEmits<{
+  close: []
+  openDraft: [draft: PendingSmartDraft]
+}>()
 
 type Message =
   | {id: number, role: 'user', text: string}
-  | {id: number, role: 'bot', text: string, tone: VoiceReply['tone'], suggestions?: VoiceSuggestion[], viaAi?: boolean}
+  | {id: number, role: 'bot', text: string, tone: VoiceReply['tone'], suggestions?: VoiceSuggestion[], viaAi?: boolean, smartDraft?: PendingSmartDraft}
 
 const messages=ref<Message[]>([])
 const running=ref(false)
@@ -92,7 +96,8 @@ async function submit(raw: string) {
       text: reply.text,
       tone: reply.tone,
       suggestions: reply.suggestions,
-      viaAi: reply.viaAi
+      viaAi: reply.viaAi,
+      smartDraft: reply.smartDraft
     })
     if (ttsEnabled.value) speakText(reply.text)
   } finally {
@@ -375,6 +380,16 @@ onBeforeUnmount(() => {
             <div class="bubble" :class="m.role==='bot' ? m.tone : ''">
               <span v-if="m.role==='bot' && m.viaAi" class="ai-tag">AI</span>{{m.text}}
             </div>
+            <button
+              v-if="m.role==='bot' && m.smartDraft"
+              type="button"
+              class="draft-cta"
+              @click="emit('openDraft', m.smartDraft!)"
+            >
+              <Sparkles :size="14" :stroke-width="2.1"/>
+              <span>确认并保存「{{m.smartDraft.draft.name}}」</span>
+              <ChevronRight :size="15" :stroke-width="2.2"/>
+            </button>
             <div v-if="m.role==='bot' && m.suggestions?.length" class="sug-row">
               <button
                 v-for="s in m.suggestions"
@@ -593,6 +608,22 @@ onBeforeUnmount(() => {
   font-size: 10.5px;
   font-weight: 700;
   vertical-align: 1px;
+}
+
+.draft-cta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  align-self: flex-start;
+  margin-top: 7px;
+  height: 36px;
+  padding: 0 13px;
+  border-radius: 999px;
+  background: var(--teal-700);
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 600;
+  box-shadow: 0 4px 12px rgba(25, 94, 90, 0.2);
 }
 
 .live-wave {

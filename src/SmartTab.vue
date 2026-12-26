@@ -3,7 +3,7 @@ import {computed, onBeforeUnmount, ref, watch} from 'vue'
 import {
   Sparkles, Plus, Play, Pencil, Trash2, Clock, Sun, Radar,
   Thermometer, Lightbulb, PlugZap, Bot, Layers, Timer, ExternalLink,
-  AlertTriangle, Check, Mic, X, ChevronLeft, Bell
+  AlertTriangle, Check, Mic, X, ChevronLeft, Bell, ArrowUp
 } from 'lucide-vue-next'
 import {
   home, haScenes, haScripts, haAutomations, electricityAccounts,
@@ -611,8 +611,8 @@ watch(() => props.incomingDraft, pending => {
   emit('draftConsumed')
 }, {immediate: true})
 
-// ── Inline AI Voice Rule Creator Sheet ──
-const aiVoiceOpen = ref(false)
+// ── Inline AI Voice & Text Rule Creator ──
+const aiTextInput = ref('')
 const aiParsing = ref(false)
 const aiListening = ref(false)
 const aiHolding = ref(false)
@@ -696,8 +696,8 @@ async function submitAiVoiceText(raw: string) {
   try {
     const res = await parseSmartVoiceDraft(spoken, props.cards, props.rooms, true)
     if (res.draft) {
-      aiVoiceOpen.value = false
       aiTranscript.value = ''
+      aiTextInput.value = ''
       openPendingDraft(res.draft)
     } else {
       aiError.value = res.error || '未能解析出规则，请换个说法再试。'
@@ -741,7 +741,8 @@ function startAiVoice(): boolean {
         }
         aiError.value = code === 'no-speech' ? '未检测到语音，请再试一次。'
           : (code === 'not-allowed' || code === 'service-not-allowed') ? '未获得麦克风权限，请先允许使用麦克风。'
-            : (msg || '语音识别暂不可用。')
+            : code === 'network' ? '浏览器语音服务连接失败，电脑端可直接用上方输入框打字，或在随手开 / Safari 中使用语音。'
+              : (msg || '语音识别暂不可用，可直接在上方输入框打字。')
         aiListening.value = false
         aiHolding.value = false
         aiCancelling.value = false
@@ -820,14 +821,6 @@ function onAiBarCancel(event: PointerEvent) {
   aiHolding.value = false
   aiCancelling.value = false
 }
-
-watch(aiVoiceOpen, open => {
-  if (!open) {
-    cancelAiVoice()
-    aiError.value = ''
-    aiTranscript.value = ''
-  }
-})
 
 onBeforeUnmount(cancelAiVoice)
 
@@ -1083,81 +1076,6 @@ async function removeInEditor() {
     confirmDelete.value = false
   }
 }
-
-// ── One-Tap Starter Presets built from real user devices ──
-const scenePresets = computed(() => {
-  const list: {name: string, desc: string, actions: SmartAction[]}[] = []
-  const allLights = lightTargetOptions.value.find(o => o.key === 'all')
-  if (allLights) {
-    list.push({
-      name: '晚安关灯',
-      desc: '关闭全屋灯光',
-      actions: [{type: 'light', entityIds: allLights.entityIds, label: allLights.label, state: 'off'}]
-    })
-  }
-  const vac = vacuumOptions.value[0]
-  if (allLights && vac) {
-    list.push({
-      name: '出门离家',
-      desc: `关全屋灯 · 启动${vac.label}`,
-      actions: [
-        {type: 'light', entityIds: allLights.entityIds, label: allLights.label, state: 'off'},
-        {type: 'vacuum', entityId: vac.id, label: vac.label, command: 'start'}
-      ]
-    })
-  }
-  const entryLight = lightTargetOptions.value.find(o => /玄关/.test(o.label)) ?? lightTargetOptions.value.find(o => /客厅/.test(o.label))
-  if (entryLight) {
-    list.push({
-      name: '回家亮灯',
-      desc: `打开${entryLight.label}`,
-      actions: [{type: 'light', entityIds: entryLight.entityIds, label: entryLight.label, state: 'on'}]
-    })
-  }
-  return list
-})
-
-const autoPresets = computed(() => {
-  const list: {name: string, desc: string, triggers: SmartTrigger[], window?: SmartConditionWindow, actions: SmartAction[]}[] = []
-  const entryPres = presenceSensorOptions.value.find(p => /玄关/.test(p.label)) ?? presenceSensorOptions.value[0]
-  if (entryPres) {
-    list.push({
-      name: '门口有人提醒',
-      desc: `${entryPres.label}有人 → 手机通知提醒`,
-      triggers: [{type: 'presence', entityId: entryPres.id, label: entryPres.label, occupied: true, forMinutes: 0}],
-      actions: [{type: 'notify', title: '玄关提醒', body: '玄关检测到有人活动'}]
-    })
-  }
-  const vac = vacuumOptions.value[0]
-  if (vac) {
-    list.push({
-      name: `${vac.label}启动提醒`,
-      desc: `${vac.label}开始清扫 → 手机通知提醒`,
-      triggers: [{type: 'device_state', entityId: vac.id, label: vac.label, state: 'cleaning', forMinutes: 0}],
-      actions: [{type: 'notify', title: '扫地机提醒', body: `${vac.label}已开始清扫`}]
-    })
-  }
-  const entryLight = lightTargetOptions.value.find(o => /玄关/.test(o.label)) ?? lightTargetOptions.value[1]
-  if (entryPres && entryLight) {
-    list.push({
-      name: '夜间玄关感应亮灯',
-      desc: `日落后 · ${entryPres.label}有人 → 开${entryLight.label}`,
-      triggers: [{type: 'presence', entityId: entryPres.id, label: entryPres.label, occupied: true, forMinutes: 0}],
-      window: {mode: 'night', after: '18:00', before: '07:00', weekdays: []},
-      actions: [{type: 'light', entityIds: entryLight.entityIds, label: entryLight.label, state: 'on'}]
-    })
-  }
-  const allLights = lightTargetOptions.value.find(o => o.key === 'all')
-  if (allLights) {
-    list.push({
-      name: '定时晚安关灯',
-      desc: '每天 23:30 → 关闭全屋灯光',
-      triggers: [{type: 'time', at: '23:30'}],
-      actions: [{type: 'light', entityIds: allLights.entityIds, label: allLights.label, state: 'off'}]
-    })
-  }
-  return list
-})
 </script>
 
 <template>
@@ -1169,36 +1087,85 @@ const autoPresets = computed(() => {
       <h2>智能场景与自动化</h2>
     </div>
 
-    <!-- AI One-Sentence Rule Creator Hero Banner -->
-    <button
-      type="button"
-      class="ai-create-card"
-      :disabled="!online"
-      @click="aiVoiceOpen = true"
-    >
-      <span class="ai-create-ico" aria-hidden="true">
-        <Sparkles :size="18" :stroke-width="2"/>
-      </span>
-      <span class="ai-create-copy">
-        <b>语音一句话创建智能</b>
-        <small>说出定时、感应或场景，AI 自动填好等你确认</small>
-      </span>
-      <span class="ai-create-mic" aria-hidden="true">
-        <Mic :size="16" :stroke-width="2.1"/>
-      </span>
-    </button>
-
-    <!-- Section 1: One-Tap Scenes -->
-    <section class="smart-section">
-      <div class="sec-head">
-        <h2>一键场景</h2>
-        <button type="button" class="add-pill" :disabled="!online" @click="openNewScript()">
-          <Plus :size="14" :stroke-width="2.4"/>
-          <span>新建</span>
-        </button>
+    <!-- AI One-Sentence Rule Creator Card (Inline Voice + Text, No Extra Popup) -->
+    <div class="ai-composer-card">
+      <div class="ai-composer-head">
+        <span class="ai-create-ico" aria-hidden="true">
+          <Sparkles :size="18" :stroke-width="2"/>
+        </span>
+        <span class="ai-create-copy">
+          <b>AI 一句话创建智能</b>
+          <small>说出或输入想法，自动生成规则等你确认</small>
+        </span>
+        <span class="ai-pill">AI 解析</span>
       </div>
 
-      <div v-if="sceneTiles.length" class="scene-grid">
+      <form class="ai-input-row" @submit.prevent="submitAiVoiceText(aiTextInput)">
+        <input
+          v-model="aiTextInput"
+          type="text"
+          maxlength="120"
+          class="ai-text-input"
+          :disabled="!online || aiParsing"
+          placeholder="如：门口有人时给我发手机提醒"
+          aria-label="输入智能规则描述"
+        />
+        <button
+          type="submit"
+          class="ai-send-btn"
+          :disabled="!online || aiParsing || !aiTextInput.trim()"
+          aria-label="生成规则"
+        >
+          <ArrowUp :size="15" :stroke-width="2.4"/>
+        </button>
+      </form>
+
+      <div v-if="aiTranscript" class="ai-spoken">“{{aiTranscript}}”</div>
+
+      <div v-if="aiError" class="sheet-alert warn">
+        <AlertTriangle :size="14"/>
+        <span>{{aiError}}</span>
+      </div>
+
+      <button
+        type="button"
+        class="ai-voice-bar"
+        :class="{active: aiListening && !aiCancelling, cancel: aiCancelling}"
+        :disabled="!online || aiParsing || aiStopping"
+        @pointerdown="onAiBarDown"
+        @pointermove="onAiBarMove"
+        @pointerup="onAiBarUp"
+        @pointercancel="onAiBarCancel"
+        @contextmenu.prevent
+      >
+        <X v-if="aiCancelling" :size="17" :stroke-width="2.2"/>
+        <Mic v-else :size="17" :stroke-width="2.1"/>
+        <span>{{aiBarLabel}}</span>
+      </button>
+    </div>
+
+    <!-- Empty State when no scenes & no automations exist yet -->
+    <div v-if="!sceneTiles.length && !haAutomations.length" class="smart-empty">
+      <p>还没有智能规则，试试点一句让 AI 生成</p>
+      <div class="empty-chips">
+        <button
+          v-for="ex in aiVoiceExamples"
+          :key="ex"
+          type="button"
+          class="empty-chip"
+          :disabled="!online || aiParsing"
+          @click="submitAiVoiceText(ex)"
+        >{{ex}}</button>
+      </div>
+    </div>
+
+    <!-- Section 1: One-Tap Scenes (shown only when non-empty) -->
+    <section v-if="sceneTiles.length" class="smart-section">
+      <div class="sec-head">
+        <h2>一键场景</h2>
+      </div>
+
+      <div class="scene-grid">
         <div
           v-for="tile in sceneTiles"
           :key="tile.id"
@@ -1230,39 +1197,15 @@ const autoPresets = computed(() => {
           </div>
         </div>
       </div>
-
-      <div v-else class="starter-card">
-        <div class="starter-head">
-          <Sparkles :size="15" :stroke-width="2" class="starter-ico"/>
-          <span>快速创建常用场景（自动同步至 HA）</span>
-        </div>
-        <div class="starter-list">
-          <button
-            v-for="p in scenePresets"
-            :key="p.name"
-            type="button"
-            class="starter-chip"
-            :disabled="!online"
-            @click="openNewScript(p)"
-          >
-            <b>{{p.name}}</b>
-            <small>{{p.desc}}</small>
-          </button>
-        </div>
-      </div>
     </section>
 
-    <!-- Section 2: Conditional Automations -->
-    <section class="smart-section">
+    <!-- Section 2: Conditional Automations (shown only when non-empty) -->
+    <section v-if="haAutomations.length" class="smart-section">
       <div class="sec-head">
         <h2>条件自动化</h2>
-        <button type="button" class="add-pill" :disabled="!online" @click="openNewAutomation()">
-          <Plus :size="14" :stroke-width="2.4"/>
-          <span>新建</span>
-        </button>
       </div>
 
-      <div v-if="haAutomations.length" class="auto-card">
+      <div class="auto-card">
         <div
           v-for="auto in haAutomations"
           :key="auto.id"
@@ -1290,26 +1233,6 @@ const autoPresets = computed(() => {
           />
         </div>
       </div>
-
-      <div v-else class="starter-card">
-        <div class="starter-head">
-          <Clock :size="15" :stroke-width="2" class="starter-ico"/>
-          <span>暂无自动化，可从模板开始</span>
-        </div>
-        <div class="starter-list">
-          <button
-            v-for="p in autoPresets"
-            :key="p.name"
-            type="button"
-            class="starter-chip"
-            :disabled="!online"
-            @click="openNewAutomation(p)"
-          >
-            <b>{{p.name}}</b>
-            <small>{{p.desc}}</small>
-          </button>
-        </div>
-      </div>
     </section>
 
     <div v-if="home" class="smart-foot">
@@ -1320,63 +1243,7 @@ const autoPresets = computed(() => {
     </div>
   </div>
 
-  <!-- AI Voice Rule Creation Bottom Sheet -->
-  <Teleport to="body">
-    <div v-if="aiVoiceOpen" class="smart-mask device-sheet-mask" @click.self="aiVoiceOpen = false">
-      <section
-        v-sheet-dismiss="() => { aiVoiceOpen = false }"
-        class="smart-sheet ai-voice-sheet"
-        role="dialog"
-        aria-modal="true"
-        aria-label="语音创建智能规则"
-      >
-        <div class="sheet-sticky-top">
-          <div class="sheet-grabber" aria-hidden="true"></div>
-          <div class="sheet-head">
-            <b>语音创建智能</b>
-            <span class="ai-pill">AI 解析</span>
-          </div>
-        </div>
-
-        <div class="ed-card">
-          <div v-if="aiTranscript" class="ai-spoken">“{{aiTranscript}}”</div>
-          <div v-if="aiError" class="sheet-alert warn">
-            <AlertTriangle :size="15"/>
-            <span>{{aiError}}</span>
-          </div>
-          <div class="ai-ex-list">
-            <button
-              v-for="ex in aiVoiceExamples"
-              :key="ex"
-              type="button"
-              class="ai-ex-chip"
-              :disabled="!online || aiParsing"
-              @click="submitAiVoiceText(ex)"
-            >{{ex}}</button>
-          </div>
-        </div>
-
-        <button
-          type="button"
-          class="ai-voice-bar"
-          :class="{active: aiListening && !aiCancelling, cancel: aiCancelling}"
-          :disabled="!online || aiParsing || aiStopping"
-          data-no-sheet-dismiss
-          @pointerdown="onAiBarDown"
-          @pointermove="onAiBarMove"
-          @pointerup="onAiBarUp"
-          @pointercancel="onAiBarCancel"
-          @contextmenu.prevent
-        >
-          <X v-if="aiCancelling" :size="18" :stroke-width="2.2"/>
-          <Mic v-else :size="18" :stroke-width="2.1"/>
-          <span>{{aiBarLabel}}</span>
-        </button>
-      </section>
-    </div>
-  </Teleport>
-
-  <!-- Visual Automation / Scene Editor Bottom Sheet -->
+  <!-- Visual Automation / Scene Confirmation & Editor Bottom Sheet -->
   <Teleport to="body">
     <div v-if="editorOpen" class="smart-mask device-sheet-mask" @click.self="editorOpen = false">
       <section
@@ -1805,21 +1672,20 @@ const autoPresets = computed(() => {
   color: var(--ink-primary);
 }
 
-.ai-create-card {
+.ai-composer-card {
   display: flex;
-  align-items: center;
+  flex-direction: column;
   gap: 11px;
-  width: 100%;
-  padding: 12px 13px;
+  padding: 13px;
   border-radius: 20px;
   background: #ffffff;
   box-shadow: var(--card-ring), var(--shadow-sm);
-  text-align: left;
-  transition: transform 140ms var(--ease-out);
 }
 
-.ai-create-card:active:not(:disabled) {
-  transform: scale(0.985);
+.ai-composer-head {
+  display: flex;
+  align-items: center;
+  gap: 11px;
 }
 
 .ai-create-ico {
@@ -1855,15 +1721,75 @@ const autoPresets = computed(() => {
   white-space: nowrap;
 }
 
-.ai-create-mic {
+.ai-input-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 4px 4px 13px;
+  border-radius: 999px;
+  background: #f4f7f7;
+}
+
+.ai-text-input {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  border: 0;
+  background: transparent;
+  font-size: 13.5px;
+  color: var(--ink-primary);
+}
+
+.ai-text-input::placeholder {
+  color: var(--ink-muted);
+}
+
+.ai-send-btn {
   display: grid;
   place-items: center;
-  width: 34px;
-  height: 34px;
+  width: 30px;
+  height: 30px;
   border-radius: 50%;
   background: var(--teal-700);
   color: #ffffff;
   flex: none;
+}
+
+.ai-send-btn:disabled {
+  background: #d7dfdf;
+  color: #ffffff;
+  opacity: 1;
+}
+
+.smart-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 24px 12px 14px;
+  text-align: center;
+}
+
+.smart-empty p {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--ink-muted);
+}
+
+.empty-chips {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 7px;
+}
+
+.empty-chip {
+  padding: 7px 12px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.86);
+  box-shadow: var(--card-ring), var(--shadow-xs);
+  font-size: 12.5px;
+  color: var(--ink-secondary);
 }
 
 .ai-pill {
@@ -1882,23 +1808,6 @@ const autoPresets = computed(() => {
   font-size: 14px;
   font-weight: 500;
   color: var(--ink-primary);
-}
-
-.ai-ex-list {
-  display: flex;
-  flex-direction: column;
-  gap: 7px;
-}
-
-.ai-ex-chip {
-  width: 100%;
-  padding: 10px 12px;
-  border-radius: 12px;
-  background: #f5f7f7;
-  color: var(--ink-secondary);
-  font-size: 13px;
-  font-weight: 500;
-  text-align: left;
 }
 
 .notify-presets {
@@ -1959,20 +1868,6 @@ const autoPresets = computed(() => {
   font-weight: 700;
   letter-spacing: -0.015em;
   color: var(--ink-primary);
-}
-
-.add-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 29px;
-  padding: 0 11px;
-  border-radius: 999px;
-  background: #ffffff;
-  color: var(--teal-700);
-  font-size: 12.5px;
-  font-weight: 600;
-  box-shadow: var(--card-ring), var(--shadow-xs);
 }
 
 .scene-grid {
@@ -2147,58 +2042,6 @@ const autoPresets = computed(() => {
 
 .switch-input:checked::after {
   transform: translateX(18px);
-}
-
-.starter-card {
-  padding: 14px;
-  border-radius: 20px;
-  background: #ffffff;
-  box-shadow: var(--card-ring), var(--shadow-sm);
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.starter-head {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12.5px;
-  font-weight: 500;
-  color: var(--ink-muted);
-}
-
-.starter-ico {
-  color: var(--teal-700);
-}
-
-.starter-list {
-  display: flex;
-  flex-direction: column;
-  gap: 7px;
-}
-
-.starter-chip {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 2px;
-  width: 100%;
-  padding: 10px 12px;
-  border-radius: 13px;
-  background: #f5f7f7;
-  text-align: left;
-}
-
-.starter-chip b {
-  font-size: 13.5px;
-  font-weight: 600;
-  color: var(--ink-primary);
-}
-
-.starter-chip small {
-  font-size: 11.5px;
-  color: var(--ink-muted);
 }
 
 .smart-foot {

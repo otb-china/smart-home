@@ -7,12 +7,12 @@ import {
 } from 'lucide-vue-next'
 import {
   home, haScenes, haScripts, haAutomations, electricityAccounts,
-  activateScene, lampDisplayName, notice, hasHaService,
+  activateScene, lampDisplayName, notice,
   type LightItem, type HaAutomation
 } from './home'
 import {
   ALL_WEEKDAYS, defaultConditionWindow,
-  toggleHaAutomation, triggerHaAutomation, runHaScript, sendTestPhonePush,
+  toggleHaAutomation, triggerHaAutomation, runHaScript,
   loadHaAutomation, saveHaAutomation, deleteHaAutomation,
   loadHaScript, saveHaScript, deleteHaScript,
   describeTrigger, describeAction,
@@ -123,12 +123,48 @@ const safeCards = computed(() =>
   props.cards.filter(c => !c.isLock && !/门锁|智能锁|报警/.test(c.name))
 )
 
+function shortRoom(raw: string): string {
+  return raw.replace(/^\S+\s+/, '').trim() || raw
+}
+
+function roomLabelOf(c: VoiceCard): string {
+  return shortRoom(props.rooms.get(c.roomKey) || c.room)
+}
+
+function qualifiedLampName(c: VoiceCard, item: LightItem): string {
+  const room = roomLabelOf(c)
+  const raw = lampDisplayName(c, item)
+  if (raw.startsWith(room) || /^(?:主卫|客卫|主卧|次卧|南卧|北卧|客厅|玄关|餐厅|厨房|洗漱区|干区|阳台)/.test(raw)) {
+    return raw
+  }
+  return `${room} · ${raw}`
+}
+
+function groupByRoom<T extends {room: string}>(items: T[]): {group: string, options: T[]}[] {
+  const byGroup = new Map<string, T[]>()
+  for (const [, name] of props.rooms) {
+    const label = shortRoom(name)
+    if (label && label !== '全屋' && !byGroup.has(label)) byGroup.set(label, [])
+  }
+  for (const item of items) {
+    const g = item.room || '其他区域'
+    if (!byGroup.has(g)) byGroup.set(g, [])
+    byGroup.get(g)!.push(item)
+  }
+  const out: {group: string, options: T[]}[] = []
+  for (const [group, options] of byGroup) {
+    if (options.length) out.push({group, options})
+  }
+  return out
+}
+
 const entityNameMap = computed(() => {
   const map = new Map<string, string>()
   for (const c of safeCards.value) {
+    const room = roomLabelOf(c)
     for (const item of c.items) {
-      if (item.light) map.set(item.id, lampDisplayName(c, item as LightItem))
-      else map.set(item.id, `${c.room} ${c.name}`.trim())
+      if (item.light) map.set(item.id, qualifiedLampName(c, item as LightItem))
+      else map.set(item.id, c.name.startsWith(room) ? c.name : `${room} · ${c.name}`)
     }
   }
   for (const acc of electricityAccounts.value) {
@@ -144,75 +180,115 @@ function lookupEntityName(id: string): string {
 
 interface LightTargetOption {
   key: string
+  room: string
   label: string
   entityIds: string[]
   dimmable: boolean
 }
 
-const lightTargetOptions = computed<LightTargetOption[]>(() => {
+const lightTargetGroups = computed<{group: string, options: LightTargetOption[]}[]>(() => {
   const allIds: string[] = []
   let anyDim = false
-  const byRoom = new Map<string, {label: string, ids: string[], dimmable: boolean}>()
-  const singles: LightTargetOption[] = []
+  const byRoom = new Map<string, {roomKey: string, room: string, ids: string[], dimmable: boolean, items: LightTargetOption[]}>()
 
   for (const c of safeCards.value) {
     if (!c.hasLamp) continue
     const lamps = c.items.filter((i): i is LightItem => !!i.light)
     if (!lamps.length) continue
-    const roomLabel = (props.rooms.get(c.roomKey) || c.room).replace(/^\S+\s+/, '') || c.room
-    let rg = byRoom.get(c.roomKey)
+    const room = roomLabelOf(c)
+    let rg = byRoom.get(room)
     if (!rg) {
-      rg = {label: `${roomLabel}全部灯光`, ids: [], dimmable: false}
-      byRoom.set(c.roomKey, rg)
+      rg = {roomKey: c.roomKey, room, ids: [], dimmable: false, items: []}
+      byRoom.set(room, rg)
     }
     for (const l of lamps) {
       allIds.push(l.id)
       rg.ids.push(l.id)
       if (l.light.dimmable) { anyDim = true; rg.dimmable = true }
-      singles.push({
+      rg.items.push({
         key: `one:${l.id}`,
-        label: lampDisplayName(c, l),
+        room,
+        label: qualifiedLampName(c, l),
         entityIds: [l.id],
         dimmable: l.light.dimmable
       })
     }
   }
 
-  const out: LightTargetOption[] = []
-  if (allIds.length) out.push({key: 'all', label: '全屋灯光', entityIds: allIds, dimmable: anyDim})
-  for (const [k, g] of byRoom) {
-    if (g.ids.length > 1) out.push({key: `room:${k}`, label: g.label, entityIds: g.ids, dimmable: g.dimmable})
+  const groups: {group: string, options: LightTargetOption[]}[] = []
+  if (allIds.length) {
+    groups.push({
+      group: '全屋',
+      options: [{key: 'all', room: '全屋', label: '全屋灯光', entityIds: allIds, dimmable: anyDim}]
+    })
   }
-  out.push(...singles)
-  return out
+  const orderedRooms: string[] = []
+  for (const [, name] of props.rooms) {
+    const r = shortRoom(name)
+    if (r && r !== '全屋' && byRoom.has(r) && !orderedRooms.includes(r)) orderedRooms.push(r)
+  }
+  for (const r of byRoom.keys()) {
+    if (!orderedRooms.includes(r)) orderedRooms.push(r)
+  }
+  for (const room of orderedRooms) {
+    const rg = byRoom.get(room)!
+    const options: LightTargetOption[] = []
+    if (rg.ids.length > 1) {
+      options.push({
+        key: `room:${rg.roomKey}`,
+        room,
+        label: `${room}全部灯光`,
+        entityIds: rg.ids,
+        dimmable: rg.dimmable
+      })
+    }
+    options.push(...rg.items)
+    groups.push({group: room, options})
+  }
+  return groups
 })
+
+const lightTargetOptions = computed<LightTargetOption[]>(() =>
+  lightTargetGroups.value.flatMap(g => g.options)
+)
 
 interface SwitchTargetOption {
   key: string
+  room: string
   label: string
   entityIds: string[]
 }
 
-const switchTargetOptions = computed<SwitchTargetOption[]>(() => {
-  const out: SwitchTargetOption[] = []
+const switchTargetGroups = computed<{group: string, options: SwitchTargetOption[]}[]>(() => {
+  const singles: SwitchTargetOption[] = []
   const plugIds: string[] = []
   for (const c of safeCards.value) {
+    const room = roomLabelOf(c)
     if (c.isPlug && c.plug) {
       plugIds.push(c.plug.id)
-      out.push({key: c.plug.id, label: `${c.room} · ${c.name}`, entityIds: [c.plug.id]})
+      singles.push({key: c.plug.id, room, label: `${room} · ${c.name}`, entityIds: [c.plug.id]})
     }
     for (const r of c.rockers) {
       if (r.toggle && r.rocker?.mode !== '无线开关') {
         const title = r.rocker?.title || r.rocker?.label || r.name
-        out.push({key: r.id, label: `${c.room} · ${title}`, entityIds: [r.id]})
+        singles.push({key: r.id, room, label: `${room} · ${title}`, entityIds: [r.id]})
       }
     }
   }
+  const groups: {group: string, options: SwitchTargetOption[]}[] = []
   if (plugIds.length > 1) {
-    out.unshift({key: 'all_plugs', label: '全部智能插座', entityIds: plugIds})
+    groups.push({
+      group: '全屋',
+      options: [{key: 'all_plugs', room: '全屋', label: '全部智能插座', entityIds: plugIds}]
+    })
   }
-  return out
+  groups.push(...groupByRoom(singles))
+  return groups
 })
+
+const switchTargetOptions = computed<SwitchTargetOption[]>(() =>
+  switchTargetGroups.value.flatMap(g => g.options)
+)
 
 const vacuumOptions = computed(() =>
   safeCards.value
@@ -225,6 +301,7 @@ const vacuumOptions = computed(() =>
 
 interface ApplianceActionOption {
   key: string
+  room: string
   label: string
   domain: string
   entityId: string
@@ -235,7 +312,8 @@ const applianceOptions = computed<ApplianceActionOption[]>(() => {
   const out: ApplianceActionOption[] = []
   for (const c of safeCards.value) {
     if (c.isLamp || c.isPlug || c.isVacuum || c.rockers.length || c.isWirelessSwitch || c.presence) continue
-    const label = `${c.room} · ${c.name}`
+    const room = roomLabelOf(c)
+    const label = `${room} · ${c.name}`
     const cli = c.items.find(i => !!i.climate)
     if (cli?.climate) {
       const acts: ApplianceActionOption['actions'] = [
@@ -251,13 +329,13 @@ const applianceOptions = computed<ApplianceActionOption[]>(() => {
           acts.push({service: 'set_hvac_mode', data: {hvac_mode: m}, summary: zh[m] || m})
         }
       }
-      out.push({key: cli.id, label, domain: 'climate', entityId: cli.id, actions: acts})
+      out.push({key: cli.id, room, label, domain: 'climate', entityId: cli.id, actions: acts})
       continue
     }
     const hum = c.items.find(i => !!i.humidifier)
     if (hum?.humidifier) {
       out.push({
-        key: hum.id, label, domain: 'humidifier', entityId: hum.id,
+        key: hum.id, room, label, domain: 'humidifier', entityId: hum.id,
         actions: [
           {service: 'turn_on', summary: '开启'},
           {service: 'turn_off', summary: '关闭'},
@@ -276,13 +354,13 @@ const applianceOptions = computed<ApplianceActionOption[]>(() => {
       for (const p of fan.fan.presetModes.slice(0, 4)) {
         acts.push({service: 'set_preset_mode', data: {preset_mode: p}, summary: p})
       }
-      out.push({key: fan.id, label, domain: 'fan', entityId: fan.id, actions: acts})
+      out.push({key: fan.id, room, label, domain: 'fan', entityId: fan.id, actions: acts})
       continue
     }
     const wh = c.items.find(i => !!i.waterHeater)
     if (wh?.waterHeater) {
       out.push({
-        key: wh.id, label, domain: 'water_heater', entityId: wh.id,
+        key: wh.id, room, label, domain: 'water_heater', entityId: wh.id,
         actions: [
           {service: 'turn_on', summary: '开启加热'},
           {service: 'turn_off', summary: '关闭'},
@@ -295,7 +373,7 @@ const applianceOptions = computed<ApplianceActionOption[]>(() => {
     const cov = c.items.find(i => !!i.cover)
     if (cov?.cover) {
       out.push({
-        key: cov.id, label, domain: 'cover', entityId: cov.id,
+        key: cov.id, room, label, domain: 'cover', entityId: cov.id,
         actions: [
           {service: 'open_cover', summary: '打开'},
           {service: 'close_cover', summary: '关闭'},
@@ -307,7 +385,7 @@ const applianceOptions = computed<ApplianceActionOption[]>(() => {
     const mp = c.items.find(i => !!i.media)
     if (mp?.media) {
       out.push({
-        key: mp.id, label, domain: 'media_player', entityId: mp.id,
+        key: mp.id, room, label, domain: 'media_player', entityId: mp.id,
         actions: [
           {service: 'turn_on', summary: '开启'},
           {service: 'turn_off', summary: '关闭'},
@@ -319,7 +397,7 @@ const applianceOptions = computed<ApplianceActionOption[]>(() => {
     const sw = c.items.find(i => i.id.startsWith('switch.') && i.toggle && (i.priority ?? 0) >= 5)
     if (sw) {
       out.push({
-        key: sw.id, label, domain: 'switch', entityId: sw.id,
+        key: sw.id, room, label, domain: 'switch', entityId: sw.id,
         actions: [{service: 'turn_on', summary: '开启'}, {service: 'turn_off', summary: '关闭'}]
       })
     }
@@ -327,15 +405,20 @@ const applianceOptions = computed<ApplianceActionOption[]>(() => {
   return out
 })
 
-const presenceSensorOptions = computed(() =>
-  safeCards.value
-    .filter(c => !!c.presence)
-    .flatMap(c => {
-      const bin = c.items.find(i => i.id.startsWith('binary_sensor.') && /有人|无人|存在|presence|occupancy/i.test(i.id + ' ' + i.name))
-        ?? c.items.find(i => i.id.startsWith('binary_sensor.'))
-      return bin ? [{id: bin.id, label: `${c.room}人在传感器`}] : []
-    })
-)
+const applianceGroups = computed(() => groupByRoom(applianceOptions.value))
+
+const presenceSensorOptions = computed(() => {
+  const list = safeCards.value.filter(c => !!c.presence)
+  return list.flatMap(c => {
+    const bin = c.items.find(i => i.id.startsWith('binary_sensor.') && /有人|无人|存在|presence|occupancy/i.test(i.id + ' ' + i.name))
+      ?? c.items.find(i => i.id.startsWith('binary_sensor.'))
+    if (!bin) return []
+    const shared = list.some(other => other !== c && other.roomKey === c.roomKey)
+    const room = roomLabelOf(c)
+    const base = shared ? (c.name.replace(/人在传感器$/, '').trim() || c.name) : room
+    return [{id: bin.id, label: base.endsWith('人在传感器') ? base : `${base}人在传感器`}]
+  })
+})
 
 interface NumericSensorOption {
   id: string
@@ -374,40 +457,41 @@ const numericSensorOptions = computed<NumericSensorOption[]>(() => {
   return out
 })
 
-const stateDeviceOptions = computed(() => {
-  const out: {id: string, label: string, kind: 'vacuum' | 'switch'}[] = []
-  for (const v of vacuumOptions.value) {
-    out.push({id: v.id, label: `${v.label}（扫地机）`, kind: 'vacuum'})
+interface StateDeviceOption {
+  id: string
+  room: string
+  label: string
+  kind: 'vacuum' | 'switch'
+}
+
+const stateDeviceGroups = computed<{group: string, options: StateDeviceOption[]}[]>(() => {
+  const groups: {group: string, options: StateDeviceOption[]}[] = []
+  if (vacuumOptions.value.length) {
+    groups.push({
+      group: '扫地机器人',
+      options: vacuumOptions.value.map(v => ({id: v.id, room: '扫地机器人', label: `${v.label}（扫地机）`, kind: 'vacuum'}))
+    })
   }
+  const byRoomItems: StateDeviceOption[] = []
   for (const l of lightTargetOptions.value) {
-    if (l.entityIds.length === 1) out.push({id: l.entityIds[0]!, label: l.label, kind: 'switch'})
+    if (l.entityIds.length === 1) {
+      byRoomItems.push({id: l.entityIds[0]!, room: l.room, label: l.label, kind: 'switch'})
+    }
   }
   for (const s of switchTargetOptions.value) {
-    if (s.entityIds.length === 1) out.push({id: s.entityIds[0]!, label: s.label, kind: 'switch'})
+    if (s.entityIds.length === 1) {
+      byRoomItems.push({id: s.entityIds[0]!, room: s.room, label: s.label, kind: 'switch'})
+    }
   }
-  return out.slice(0, 44)
+  groups.push(...groupByRoom(byRoomItems))
+  return groups
 })
 
-const selectedTrigDevice = computed(() => stateDeviceOptions.value.find(d => d.id === trigDevId.value))
+const stateDeviceOptions = computed<StateDeviceOption[]>(() =>
+  stateDeviceGroups.value.flatMap(g => g.options)
+)
 
-const testingPush = ref(false)
-async function onTestPush() {
-  if (!props.online || testingPush.value) return
-  testingPush.value = true
-  try {
-    const ready = await hasHaService('rest_command', 'qiguang_push')
-    if (!ready) {
-      notice.value = 'HA 尚未配置 rest_command.qiguang_push，请先加入 ha/rest_command.yaml 并重载 YAML'
-      return
-    }
-    await sendTestPhonePush()
-    notice.value = '已发送测试提醒至随手开，请留意手机通知栏'
-  } catch (err) {
-    notice.value = err instanceof Error ? err.message : '测试推送发送失败，请检查 HA 与 Worker 配置'
-  } finally {
-    testingPush.value = false
-  }
-}
+const selectedTrigDevice = computed(() => stateDeviceOptions.value.find(d => d.id === trigDevId.value))
 
 // ── Visual Editor Sheet State ──
 const editorOpen = ref(false)
@@ -1083,15 +1167,6 @@ const autoPresets = computed(() => {
         <ChevronLeft :size="20" :stroke-width="2.1"/>
       </button>
       <h2>智能场景与自动化</h2>
-      <button
-        type="button"
-        class="add-pill"
-        :disabled="!online || testingPush"
-        @click="onTestPush"
-      >
-        <Bell :size="13.5" :stroke-width="2.1"/>
-        <span>{{testingPush ? '发送中…' : '测试推送'}}</span>
-      </button>
     </div>
 
     <!-- AI One-Sentence Rule Creator Hero Banner -->
@@ -1459,7 +1534,9 @@ const autoPresets = computed(() => {
 
               <div v-else class="adder-fields">
                 <select v-model="trigDevId" class="ed-select" @change="onSelectTrigDevice">
-                  <option v-for="d in stateDeviceOptions" :key="d.id" :value="d.id">{{d.label}}</option>
+                  <optgroup v-for="g in stateDeviceGroups" :key="g.group" :label="g.group">
+                    <option v-for="d in g.options" :key="d.id" :value="d.id">{{d.label}}</option>
+                  </optgroup>
                 </select>
                 <select v-if="selectedTrigDevice?.kind === 'vacuum'" v-model="trigDevState" class="ed-select">
                   <option value="cleaning">开始清扫</option>
@@ -1565,7 +1642,9 @@ const autoPresets = computed(() => {
 
               <div v-if="actTab === 'light'" class="adder-fields">
                 <select v-model="actLightKey" class="ed-select">
-                  <option v-for="o in lightTargetOptions" :key="o.key" :value="o.key">{{o.label}}</option>
+                  <optgroup v-for="g in lightTargetGroups" :key="g.group" :label="g.group">
+                    <option v-for="o in g.options" :key="o.key" :value="o.key">{{o.label}}</option>
+                  </optgroup>
                 </select>
                 <div class="seg-pair">
                   <button type="button" :class="{on: actLightState === 'on'}" @click="actLightState = 'on'">打开</button>
@@ -1588,7 +1667,9 @@ const autoPresets = computed(() => {
 
               <div v-else-if="actTab === 'switch'" class="adder-fields">
                 <select v-model="actSwitchKey" class="ed-select">
-                  <option v-for="o in switchTargetOptions" :key="o.key" :value="o.key">{{o.label}}</option>
+                  <optgroup v-for="g in switchTargetGroups" :key="g.group" :label="g.group">
+                    <option v-for="o in g.options" :key="o.key" :value="o.key">{{o.label}}</option>
+                  </optgroup>
                 </select>
                 <div class="seg-pair">
                   <button type="button" :class="{on: actSwitchState === 'on'}" @click="actSwitchState = 'on'">开启</button>
@@ -1610,7 +1691,9 @@ const autoPresets = computed(() => {
 
               <div v-else-if="actTab === 'appliance'" class="adder-fields">
                 <select v-model="actAppKey" class="ed-select" @change="actAppIdx = 0">
-                  <option v-for="a in applianceOptions" :key="a.key" :value="a.key">{{a.label}}</option>
+                  <optgroup v-for="g in applianceGroups" :key="g.group" :label="g.group">
+                    <option v-for="a in g.options" :key="a.key" :value="a.key">{{a.label}}</option>
+                  </optgroup>
                 </select>
                 <select v-if="selectedAppOpt" v-model.number="actAppIdx" class="ed-select">
                   <option v-for="(act, idx) in selectedAppOpt.actions" :key="idx" :value="idx">{{act.summary}}</option>

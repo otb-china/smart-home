@@ -97,7 +97,7 @@ git push origin master
 1. 在新手机的「随手开」中复制新的 **Push Token**；
 2. 打开 Cloudflare `qiguang-ai-intent → 设置 → 运行时变量和密钥 → 编辑 HW_PUSH_TOKENS`（多台设备用英文逗号拼接）→ 保存部署；
 3. 访问 `https://ai.otblab.cc/push` 确认 `tokenCount` 正确；
-4. 在栖光 **「我的 → 智能场景与自动化」** 点右上角 **「测试推送」** 验收。
+4. 在栖光 **「我的 → 智能场景与自动化」** 打开任意一条提醒规则点 **「立即试运行」**（或在 HA 开发者工具调用 `rest_command.qiguang_push`）验收。
 
 ### 调试签名到期（约半年）
 - 用 DevEco Studio 重新安装一次「随手开」；若安装后 Push Token 变化，按上面 4 步更新 `HW_PUSH_TOKENS` 即可，其他任何配置无需修改。
@@ -105,7 +105,7 @@ git push origin master
 ### 推送收不到时的 3 步排查
 1. 浏览器打开 `https://ai.otblab.cc/push`，确认 `"configured": true` 且 `tokenCount >= 1`；
 2. 确认家里 Mac / UTM 虚拟机处于开机且未休眠状态（HA 在线）；
-3. 进栖光 **「我的 → 智能场景与自动化」** 点 **「测试推送」**：
+3. 在栖光打开任意一条提醒规则点 **「立即试运行」**（或在 HA 开发者工具调用 `rest_command.qiguang_push`）：
    - 若提示未配置 `rest_command.qiguang_push`：检查 HA `/config/configuration.yaml` 与 `secrets.yaml`；
    - 若提示发送成功但手机未弹：检查手机通知权限或重新复制最新 Push Token。
 

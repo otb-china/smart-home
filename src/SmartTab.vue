@@ -486,7 +486,7 @@ const displayGroups = computed(() => autoGroups.value.map(group => {
   type Row = {auto: HaAutomation, summary?: string, window?: string, occupied?: boolean}
   const sections = new Map<string, {title: string, rows: Row[]}>()
   for (const auto of group.items) {
-    const rule = groupView.value === '全部' ? undefined : presenceRule(auto)
+    const rule = presenceRule(auto)
     const t = rule?.triggers[0]
     const sensor = t?.type === 'presence' ? presenceSensorOptions.value.find(s => s.id === t.entityId) : undefined
     const key = sensor?.id ?? ''

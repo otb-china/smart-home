@@ -1,0 +1,114 @@
+/* 作用在根节点，覆盖挂在 body 上的设备弹窗。保留设备插画、地图和开关本身的状态色。 */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg-top: #10191b;
+  --bg-mid: #121c1f;
+  --bg-base: #101719;
+  --apple-wallpaper: linear-gradient(180deg, var(--bg-top), var(--bg-mid) 180px, var(--bg-base));
+  --surface: #1c292c;
+  --surface-solid: #1c292c;
+  --surface-soft: #28383b;
+  --surface-glass: rgba(28,41,44,.88);
+  --surface-glass-strong: rgba(28,41,44,.96);
+  --ink-primary: #ecf4f3;
+  --ink-secondary: #bdcdcd;
+  --ink-muted: #9aafb2;
+  --border-subtle: rgba(199,232,231,.09);
+  --border-default: rgba(199,232,231,.17);
+  --card-ring: inset 0 0 0 1px var(--border-subtle);
+  --shadow-sm: 0 3px 12px #0002;
+  --teal-950: #d0faf0;
+  --teal-900: #a8e9de;
+  --teal-800: #83dfcf;
+  --teal-700: #78d6c6;
+  --teal-600: #33978b;
+  --teal-100: #234440;
+  --teal-50: #203b39;
+  --amber-600: #efba71;
+  --amber-500: #f8bd6b;
+  --amber-100: #473621;
+  --amber-50: #372d20;
+  --ok-text: #7bdccc;
+  --ok-bg: #21413e;
+  --local-text: #94c7ff;
+  --local-bg: #22384b;
+  --warn-text: #f8be76;
+  --warn-bg: #443524;
+  --danger-text: #ffa29a;
+  --danger-bg: #462d2c;
+}
+
+html[data-theme="dark"] body :is(
+  .dcard,.overview,.lamp,.env-card,.weather-card,.energy-card,.house-hero,.settings-card,.signout-card,
+  .list-card,.group-card,.panel-card,.single-card,.scene-card,.auto-card,.ai-composer-card,.ed-card,.review,
+  .room-tab.selected,.scene-pill:not(.running),.connection,.switch-card,.wireless-card,.empty-state,
+  .sheet-box,.sheet,.w-sheet,.energy-sheet,.env-sheet,.smart-sheet,.sheet-sticky-top,.sheet-card,.batch-card,.block-card,
+  .h-card,.w-card,.g-card,.ht-card,.d-card,.c-card,.k-card,.ws-card,.s-card,.p-card,.bh-card,.f-card,
+  .pl-power-card,.hum-power-card,.pur-power-card,.hum-card,.map-card,.params-card,.stats-strip,
+  .anchor-pill,.batch-btn:not(.on),.back-icon,.voice-bar,.head-btn,.bot .bubble,.edit-dock,.tabbar
+) { background-color: var(--surface) !important; }
+
+html[data-theme="dark"] body :is(
+  .house-brand-strip,.voice-panel,.size-option,.sensor-row,.plug-card,.more-badge,.wide-chevron,
+  .room-chip:not(.bright),.bulb:not(.lit),.card-power-btn:not(.on),.lamp:not(.on) .power,.keys button:not(.on),
+  .setting-icon,.setting-row:active,.voice-option,.scene-ico-well,.metric-tray,.source-pill,.sq-pill,
+  .spark-well,.square-pill,.summary-tray,.meter-strip,.history-row,.fc-row,.meter-tab,.alias-input,
+  .env-metrics,.env-row,.env-tag:not(.warn),.all-entities,.entity-search,.info-tile,.metric-tile,.sensor-tile,
+  .slider-group,.lamp-slider-group,.pl-runtime,.bat-card,.life-item,.life-details,.step-btn,.dock-orb,.zone,
+  .sheet-item,.sheet-back,.icon-btn,.name-input,.speech-hint,.prompt-chip,.sug-btn,.auto-chip,.msg-input,
+  .ai-spoken,.ed-input,.ed-select,.empty-chip,.inline-adder,.rule-item,.rule-ico,.seg-pair,.seg-triple,
+  .adder-tabs,.seg-bar,.seg-track,.mode-seg,.pill-track,.hum-pill-track,.bh-pill-track,.full-select,
+  .opt-chip:not(.active),.opt-pill:not(.on),.prog-chip:not(.on),.lamp-power-btn:not(.on),.plug-power:not(.on)
+) { background-color: var(--surface-soft) !important; }
+
+html[data-theme="dark"] body :is(.rooms-sticky.stuck,.anchor,.top),
+html[data-theme="dark"] .rooms-sticky.stuck::before {
+  background-color: var(--bg-top);
+}
+html[data-theme="dark"] body :is(.group-heading,.sensor-heading,.review button,.scene-pill:not(.running) .scene-ico,
+  .seg-pair button.on,.seg-triple button.on,.adder-tabs button.on,.seg-btn.active,.mode-seg button.active,
+  .seg-item.active,.ed-add-btn,.ai-create-ico,.env-tag.done,.room-chip.bright,.hero-ha-link) {
+  color: var(--ok-text);
+}
+html[data-theme="dark"] body :is(.seg-pair button.on,.seg-triple button.on,.adder-tabs button.on,.seg-btn.active,
+  .mode-seg button.active,.seg-item.active,.ed-add-btn,.ai-create-ico,.room-chip.bright,.hero-ha-link,.env-tag.done) {
+  background-color: var(--ok-bg) !important;
+}
+html[data-theme="dark"] body :is(.keys button:not(.on),.bulb:not(.lit),.more-badge,.env-tag,.overview small:not(.lit)) {
+  color: var(--ink-secondary);
+}
+html[data-theme="dark"] body :is(.conflict-note,.sheet-alert.warn,.env-tag.warn,.warn-card,.w-warn-inline,.w-alert,.d-alert,.w-warn,.mop-warn,.enable-banner) {
+  color: var(--warn-text);
+  background-color: var(--warn-bg);
+}
+html[data-theme="dark"] body :is(.sheet-alert.info,.ai-spoken,.connection.gateway) {color:var(--local-text)}
+html[data-theme="dark"] body .sheet-grabber {background:var(--border-default)}
+html[data-theme="dark"] body :is(.auto-row,.setting-row,.toggle-row) + :is(.auto-row,.setting-row,.toggle-row)::before {
+  background:var(--border-subtle);
+}
+html[data-theme="dark"] body :is(.btn-primary,.save-btn,.adder-commit,.scene-pill.running,.switch-input:checked,
+  .card-power-btn.on,.keys button.on,.switches .bulb.lit,.wd-chip.on,.ai-voice-btn) {
+  --teal-700: #15665f;
+  --teal-600: #218477;
+}
+html[data-theme="dark"] body .switch-input:not(:checked) {background-color:#455456}
+html[data-theme="dark"] body .hero-btn-main {background:var(--surface-soft)}
+html[data-theme="dark"] body .connection.online {color:var(--ok-text)}
+html[data-theme="dark"] body .connection.offline {color:var(--danger-text)}
+html[data-theme="dark"] body .tabbar {background-color:var(--surface-glass-strong)!important}
+
+html[data-theme="dark"] .sheet-box :is(
+  .hero-card,.pl-hero,.h-hero,.ws-hero,.c-hero,.g-hero,.f-hero,.purify-card,.hum-hero,.media-hero,
+  .pur-hero,.w-hero,.bh-hero,.ht-hero,.k-hero,.s-hero,.p-hero,.d-hero
+) {background:linear-gradient(155deg,var(--surface-soft),var(--teal-50))}
+html[data-theme="dark"] .sheet-box :is(.hero-card.warn,.g-hero.alert,.f-hero.alert,.w-hero.warn,.d-hero.warn,.c-hero.error,.pur-hero.bad) {
+  background:var(--warn-bg);
+}
+html[data-theme="dark"] .sheet-box :is(.hero-card.warn .hero-state,.w-alert,.d-alert) {color:var(--warn-text)}
+html[data-theme="dark"] .sheet-box :is(.opt-pill,.vol-chip,.mode-btn,.p-btn,.act-btn,.opt-chip,.hour-chip,.chip-order,.calib-input-wrap,.diag-box,.bh-mode-tile,.trans-btn,.msg-btn,.dur-pill,.life-bar,.power-pill,.media-side-btn,.vol-row,.h-pill,.k-pill,.w-pill,.f-pill,.c-pill,.d-pill,.bh-pill,.g-pill,.s-pill):not(.active,.on,.selected,.warn) {
+  background-color:var(--surface-soft);
+  color:var(--ink-secondary);
+}
+html[data-theme="dark"] body :is(.key-btn:not(.on),.power:not(.lit,.on),.detail-power:not(.lit,.on),.tools,.anchor-pill:not(.bright),.new-room-form,.sheet-back,.batch-btn:not(.on)) {
+  background-color:var(--surface-soft);
+}

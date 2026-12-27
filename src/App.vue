@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import {ref,computed,watch,nextTick,onMounted,onBeforeUnmount} from 'vue'
 import {accountName,preferenceWarning} from './preferences'
+import HomeToolsSheet from './HomeToolsSheet.vue'
+import {homeIssues, homeOfflineDevices, lockState} from './homeTools'
 import NetworkBadge from './NetworkBadge.vue'
 import RoomManager from "./RoomManager.vue"
 import HomeDisplayManager, {type AggregateOption} from './HomeDisplayManager.vue'
@@ -40,10 +42,10 @@ import SmartTab from './SmartTab.vue'
 import type {PendingSmartDraft} from './smartDraft'
 import {vSheetDismiss} from './sheetDismiss'
 import {useBackLayer} from './backStack'
-import {useCardLayout,PLUGS_CARD_ID,PRESENCE_CARD_ID,SWITCHES_CARD_ID,LIGHTING_CARD_ID,ENV_CARD_ID,WEATHER_CARD_ID,ENERGY_CARD_ID,type Size} from './cardLayout'
+import {useCardLayout,ISSUES_CARD_ID,OFFLINE_CARD_ID,PLUGS_CARD_ID,PRESENCE_CARD_ID,SWITCHES_CARD_ID,LIGHTING_CARD_ID,ENV_CARD_ID,WEATHER_CARD_ID,ENERGY_CARD_ID,type Size} from './cardLayout'
 import logo from './assets/qiguang.png?inline'
 import {
-  PlugZap, Radar, Radio, LayoutGrid, AudioLines, Volume2, LogOut, ChevronRight, Power, ChevronDown,
+  Moon, PlugZap, Radar, Radio, LayoutGrid, AudioLines, Volume2, LogOut, ChevronRight, Power, ChevronDown,
   Bot, Layers, LampDesk, Refrigerator,
   WashingMachine, Wind, Flame, Fan, AlertTriangle, Info, ExternalLink,
   RefreshCw, X, Check, CheckSquare,
@@ -96,11 +98,13 @@ const address=ref(home)
 const addressError=ref('')
 const brandsOpen=ref(false)
 const tab=ref<'home'|'me'>('home')
+const tool=ref<'issues'|'offline'|null>(null)
 let homeScroll=0
 function switchTab(next:typeof tab.value){
   if(tab.value===next) return
   if(cardEditing.value) exitCardEdit()
   closeDetail()
+  tool.value=null
   inVoice.value=inPlugs.value=inPresence.value=inSwitches.value=false
   if(next==='me') homeScroll=window.scrollY
   else syncOnReturn()
@@ -176,7 +180,7 @@ function triggerRoomSlide(dir:'from-right'|'from-left'){
 }
 
 function canSwipeRoom(){
-  return tab.value==='home' && !inLights.value && !inSwitches.value && !inPresence.value &&
+  return tab.value==='home' && !tool.value && !inLights.value && !inSwitches.value && !inPresence.value &&
     !inPlugs.value && !inVoice.value && !detailCard.value && !cardEditing.value &&
     !draggingCardId.value && rooms.value.size>1
 }
@@ -276,6 +280,22 @@ function openSmartDraft(draft: PendingSmartDraft){
 }
 /* Home & Room Cards Layout (wide / square / mini + hidden home cards + drag reorder & corner resize) */
 const {layout:cardLayout,patch:patchCardLayout}=useCardLayout()
+const darkMedia=window.matchMedia('(prefers-color-scheme: dark)')
+const systemDark=ref(darkMedia.matches)
+const followTheme=()=>{systemDark.value=darkMedia.matches}
+darkMedia.addEventListener('change',followTheme)
+onBeforeUnmount(()=>darkMedia.removeEventListener('change',followTheme))
+const appearance=computed({
+  get:()=>cardLayout.value.theme ?? 'system',
+  set:(value:'light'|'dark'|'system')=>patchCardLayout(next=>{
+    if(value==='system') delete next.theme
+    else next.theme=value
+  })
+})
+watch(()=>appearance.value==='system' ? systemDark.value : appearance.value==='dark',dark=>{
+  document.documentElement.dataset.theme=dark?'dark':'light'
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content',dark?'#10191b':'#edf2f2')
+},{immediate:true})
 const hiddenHomeIds=computed(()=>new Set(cardLayout.value.hidden ?? []))
 const pinnedHomeIds=computed(()=>new Set(cardLayout.value.pinned ?? []))
 const showVoiceOrb=computed(()=>cardLayout.value.voiceOrb!==false)
@@ -314,17 +334,12 @@ const rawCards=computed(()=>cards.value.map(card=>{
     return {...card,icon:Radio,glyph,highlights}
   }
   if(card.isLock){
-    const validItem=(match:(i:(typeof card.items)[number])=>boolean)=>
-      card.items.find(i=>match(i) && !['unknown','unavailable'].includes(i.value))
-    const lockEnt=validItem(i=>i.id.startsWith('lock.'))
-    const doorState=validItem(i=>!i.id.startsWith('event.') && /(门状态|门开关|门磁|门未关|虚掩|锁舌|门锁状态)/.test(i.name))
     const bats=card.items.filter(i=>
       (i.battery || /(电池电量|锂电池|干电池|猫眼电量)$/.test(i.name)) &&
       !/(低电量|电量低|报警|告警)/.test(i.name) &&
       !['unknown','unavailable'].includes(i.value)
     )
-    const stateLabel=lockEnt?.display
-      || (doorState ? (/未关|打开|开启|虚掩/.test(doorState.display) ? doorState.display : '已上锁') : '')
+    const stateLabel=lockState(card).text
     const batHighlights=bats.slice(0,2).map(b=>{
       const tag=/猫眼|锂/.test(b.name) ? '锂电池' : bats.length>1 ? '干电池' : '电量'
       return `${tag} ${b.display}`
@@ -695,7 +710,12 @@ const homeDeviceCards=computed(()=>viewCards.value.filter(c=>!c.isLamp && !c.roc
 const defaultHomeDeviceIds=computed(()=>new Set(homeDeviceCards.value.map(c=>c.id)))
 const shown=computed(()=>room.value ? viewCards.value.filter(c=>room.value===c.roomKey) : homeDeviceCards.value)
 
-const AGGREGATE_IDS=[WEATHER_CARD_ID,ENV_CARD_ID,LIGHTING_CARD_ID,SWITCHES_CARD_ID,PRESENCE_CARD_ID,PLUGS_CARD_ID,ENERGY_CARD_ID] as const
+const checksReady=computed(()=>online.value && registryLoaded.value && statesLoaded.value && viewCards.value.length>0)
+const issues=computed(()=>homeIssues(checksReady.value ? viewCards.value : []))
+const offlineDevices=computed(()=>homeOfflineDevices(checksReady.value ? viewCards.value : []))
+const issueSummary=computed(()=>!checksReady.value?'等待同步':issues.value.length ? issues.value.length+' 台需关注':'未发现异常')
+const offlineSummary=computed(()=>!checksReady.value?'等待同步':offlineDevices.value.length ? offlineDevices.value.length+' 台离线':'全部在线')
+const AGGREGATE_IDS=[ISSUES_CARD_ID,OFFLINE_CARD_ID,WEATHER_CARD_ID,ENV_CARD_ID,LIGHTING_CARD_ID,SWITCHES_CARD_ID,PRESENCE_CARD_ID,PLUGS_CARD_ID,ENERGY_CARD_ID] as const
 const showEnvStrip=computed(()=>!hiddenHomeIds.value.has(ENV_CARD_ID))
 const showWeather=computed(()=>!room.value && !!weatherView.value && !hiddenHomeIds.value.has(WEATHER_CARD_ID))
 const showEnergy=computed(()=>!room.value && electricityAccounts.value.length>0 && !hiddenHomeIds.value.has(ENERGY_CARD_ID))
@@ -721,6 +741,8 @@ const aggregateOptions=computed<AggregateOption[]>(()=>[
     subtitle:`内蒙电网 · ${electricityAccounts.value.map(a=>a.shortName).join(' / ')}`,
     visible:!hiddenHomeIds.value.has(ENERGY_CARD_ID)
   }] : []),
+  {id:ISSUES_CARD_ID,name:'异常设备',kind:'issues',count:1,unit:'',subtitle:'低电量、耗材不足与设备故障',visible:!hiddenHomeIds.value.has(ISSUES_CARD_ID)},
+  {id:OFFLINE_CARD_ID,name:'离线设备',kind:'offline',count:1,unit:'',subtitle:'离线或不可用的设备',visible:!hiddenHomeIds.value.has(OFFLINE_CARD_ID)},
   {id:LIGHTING_CARD_ID,name:'灯光聚合',kind:'lighting',count:lampCount.value,unit:'盏灯',visible:!hiddenHomeIds.value.has(LIGHTING_CARD_ID)},
   {
     id:SWITCHES_CARD_ID,
@@ -764,6 +786,8 @@ function isEntryOnHome(id:string){
 }
 
 type GridEntry =
+  | {kind:'issues', id:string}
+  | {kind:'offline', id:string}
   | {kind:'weather', id:string}
   | {kind:'plugs', id:string}
   | {kind:'presence', id:string}
@@ -787,6 +811,10 @@ const homeEntries=computed<GridEntry[]>(()=>{
   if(showPresence.value) push({kind:'presence',id:PRESENCE_CARD_ID})
   if(showPlugs.value) push({kind:'plugs',id:PLUGS_CARD_ID})
   if(showEnergy.value) push({kind:'energy',id:ENERGY_CARD_ID})
+  if(!room.value && viewCards.value.length){
+    if(!hiddenHomeIds.value.has(ISSUES_CARD_ID)) push({kind:'issues',id:ISSUES_CARD_ID})
+    if(!hiddenHomeIds.value.has(OFFLINE_CARD_ID)) push({kind:'offline',id:OFFLINE_CARD_ID})
+  }
   for(const card of shown.value){
     if(!room.value && hiddenHomeIds.value.has(card.id)) continue
     if(card.isLamp && !card.isBathHeater){
@@ -832,6 +860,7 @@ function cardSizeOf(entry:GridEntry):Size{
     ? (cardLayout.value.homeSizes !== undefined ? cardLayout.value.homeSizes[entry.id] : cardLayout.value.sizes[entry.id])
     : cardLayout.value.sizes[entry.id]
   if(saved) return saved
+  if(entry.kind==='issues' || entry.kind==='offline') return 'square'
   if(entry.kind!=='device' && entry.kind!=='lamp') return 'wide'
   if(entry.kind==='lamp') return entry.item.light.dimmable || entry.item.light.temperature ? 'wide' : 'square'
   if(entry.card.isWirelessSwitch) return 'square'
@@ -1162,6 +1191,7 @@ function onEscape(event:KeyboardEvent){
   if(draggingCardId.value){ cancelCardDrag(); return }
   if(cardSizeSheet.value){ cardSizeSheet.value=false; return }
   if(detailCardId.value){ backFromDetail(); return }
+  if(tool.value){ tool.value=null; return }
   if(inVoice.value){ inVoice.value=false; return }
   if(inPlugs.value){ inPlugs.value=false; return }
   if(inPresence.value){ inPresence.value=false; return }
@@ -1195,6 +1225,7 @@ watch([rooms, tab, inLights], ()=>{
 })
 
 watch(room,()=>{
+  tool.value=null
   inPlugs.value=inPresence.value=inSwitches.value=false
   if(cardEditing.value) exitCardEdit()
   closeDetail()
@@ -1210,6 +1241,7 @@ watch(hasSession, active=>{
   if(active) return
   if(cardEditing.value) exitCardEdit()
   closeDetail()
+  tool.value=null
   managing.value=managingDisplay.value=managingSmart.value=brandsOpen.value=voiceOpen.value=inVoice.value=inPlugs.value=inPresence.value=inSwitches.value=inLights.value=false
   tab.value='home'
   room.value=''
@@ -1524,6 +1556,16 @@ function choose(event:Event,id:string,current:string) {
             <ChevronRight :size="16" class="chevron"/>
           </button>
 
+          <label class="setting-row">
+            <span class="setting-icon"><Moon :size="17"/></span>
+            <span class="setting-title">外观</span>
+            <select v-model="appearance" class="appearance" :disabled="!online || !accountName" aria-label="外观">
+              <option value="system">跟随系统</option>
+              <option value="light">浅色模式</option>
+              <option value="dark">深色模式</option>
+            </select>
+          </label>
+
           <template v-if="ttsVoiceOptions.length > 1">
             <button class="setting-row" :aria-expanded="voiceOpen" @click="voiceOpen=!voiceOpen">
               <span class="setting-icon"><Volume2 :size="17" :stroke-width="1.9"/></span>
@@ -1738,6 +1780,30 @@ function choose(event:Event,id:string,current:string) {
               :card-selected="cardSelected.has(entry.id)"
               @edit="enterCardEdit(entry.id)"
               @select="toggleSelectCard(entry.id)"
+              @resize="openResizeSheet(entry.id)"
+              @drag="(event,resize,el)=>startCardDrag(event,resize,entry.id,el)"
+            />
+          </div>
+          <div v-else-if="entry.kind==='issues' && !inLights"
+            class="home-slot" :class="[cardSizeOf(entry),{'compact-wide':cardSizeOf(entry)==='wide',moving:draggingCardId===entry.id}]">
+            <OverviewCard issues :id="entry.id" title="异常设备"
+              :summary="issueSummary" :active="!!issues.length" :disabled="false" :groups="[]"
+              @open="tool='issues'"
+              :card-size="draggingCardId===entry.id && previewCardSize ? previewCardSize : cardSizeOf(entry)"
+              :card-editing="cardEditing" :card-selected="cardSelected.has(entry.id)"
+              @edit="enterCardEdit(entry.id)" @select="toggleSelectCard(entry.id)"
+              @resize="openResizeSheet(entry.id)"
+              @drag="(event,resize,el)=>startCardDrag(event,resize,entry.id,el)"
+            />
+          </div>
+          <div v-else-if="entry.kind==='offline' && !inLights"
+            class="home-slot" :class="[cardSizeOf(entry),{'compact-wide':cardSizeOf(entry)==='wide',moving:draggingCardId===entry.id}]">
+            <OverviewCard offline :id="entry.id" title="离线设备"
+              :summary="offlineSummary" :active="!!offlineDevices.length" :disabled="false" :groups="[]"
+              @open="tool='offline'"
+              :card-size="draggingCardId===entry.id && previewCardSize ? previewCardSize : cardSizeOf(entry)"
+              :card-editing="cardEditing" :card-selected="cardSelected.has(entry.id)"
+              @edit="enterCardEdit(entry.id)" @select="toggleSelectCard(entry.id)"
               @resize="openResizeSheet(entry.id)"
               @drag="(event,resize,el)=>startCardDrag(event,resize,entry.id,el)"
             />
@@ -1963,6 +2029,9 @@ function choose(event:Event,id:string,current:string) {
         </div>
       </div>
     </div>
+
+    <HomeToolsSheet v-if="tool && !detailCard" :tool="tool" :rows="tool==='offline'?offlineDevices:issues" :ready="checksReady"
+      @open="openDeviceDetail" @close="tool=null"/>
 
     <div v-if="inPresence && !detailCard" class="sheet-mask device-sheet-mask" @click.self="inPresence=false">
       <section v-sheet-dismiss="() => { inPresence = false }" class="sheet-box" role="dialog" aria-modal="true" aria-label="人在传感器">
@@ -2242,6 +2311,7 @@ function choose(event:Event,id:string,current:string) {
 }
 
 /* Header */
+.appearance {font-size:14px;color:var(--ink-secondary);border:0;background:var(--surface);padding:8px 0}
 .topbar {
   display: flex;
   align-items: center;

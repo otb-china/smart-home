@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import {computed} from 'vue'
-import {ChevronLeft,Thermometer,Zap,CloudSun} from 'lucide-vue-next'
+import {AlertTriangle,ChevronLeft,Thermometer,WifiOff,Zap,CloudSun} from 'lucide-vue-next'
 import DeviceGlyph from './DeviceGlyph.vue'
 
 export interface AggregateOption {
   id:string
   name:string
-  kind:'weather'|'env'|'lighting'|'switches'|'presence'|'plugs'|'energy'
+  kind:'weather'|'env'|'lighting'|'switches'|'presence'|'plugs'|'energy'|'issues'|'offline'
   count:number
   unit:string
   subtitle?:string
@@ -53,7 +53,9 @@ const hiddenCount=computed(()=>props.aggregates.filter(a=>!a.visible).length)
         :class="{off:!agg.visible, empty:agg.count===0}"
       >
         <span class="item-icon" :class="[agg.kind,{off:!agg.visible}]" aria-hidden="true">
-          <CloudSun v-if="agg.kind==='weather'" :size="19" :stroke-width="2" class="env-svg"/>
+          <AlertTriangle v-if="agg.kind==='issues'" :size="19" class="env-svg"/>
+          <WifiOff v-else-if="agg.kind==='offline'" :size="18" class="env-svg"/>
+          <CloudSun v-else-if="agg.kind==='weather'" :size="19" :stroke-width="2" class="env-svg"/>
           <Thermometer v-else-if="agg.kind==='env'" :size="19" :stroke-width="2" class="env-svg"/>
           <Zap v-else-if="agg.kind==='energy'" :size="18" :stroke-width="2.1" class="env-svg"/>
           <svg v-else-if="agg.kind==='lighting'" viewBox="0 0 40 40" fill="none" class="agg-svg">
@@ -181,6 +183,16 @@ const hiddenCount=computed(()=>props.aggregates.filter(a=>!a.visible).length)
 .item-icon.energy {
   background: linear-gradient(145deg, #edf7f5, #d8eee9);
   color: var(--teal-700);
+}
+
+.item-icon.issues {
+  background: var(--warn-bg);
+  color: var(--warn-text);
+}
+
+.item-icon.offline {
+  background: var(--danger-bg);
+  color: var(--danger-text);
 }
 
 .item-icon.lighting {

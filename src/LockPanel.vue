@@ -4,6 +4,7 @@ import {
   ShieldCheck, ShieldAlert, ChevronDown,
   Battery, BatteryWarning, Search
 } from 'lucide-vue-next'
+import {lockState} from './homeTools'
 import DeviceGlyph from './DeviceGlyph.vue'
 import {status, type cards} from './home'
 import {vSheetDismiss} from './sheetDismiss'
@@ -65,21 +66,6 @@ const lowBatteryAlert = computed(() =>
 )
 
 // 2. Hero status (strictly read-only)
-const lockEntity = computed(() => props.card.items.find(i => i.id.startsWith('lock.') && isValid(i)))
-const doorStateItem = computed(() =>
-  props.card.items.find(i =>
-    !i.id.startsWith('event.') &&
-    /(门状态|门开关|门磁|门未关|虚掩|开门状态|关门状态)/.test(i.name) &&
-    isValid(i)
-  )
-)
-const boltStateItem = computed(() =>
-  props.card.items.find(i =>
-    !i.id.startsWith('event.') &&
-    /(反锁|锁舌|门锁状态|锁状态|上锁状态)/.test(i.name) &&
-    isValid(i)
-  )
-)
 const alarmItem = computed(() =>
   props.card.items.find(i =>
     !i.id.startsWith('event.') &&
@@ -94,32 +80,11 @@ const heroStatus = computed<{title: string, sub: string, tone: 'safe' | 'warn' |
   if (alarmItem.value) {
     return {title: shortLabel(alarmItem.value.name), sub: '检测到门锁异常，请及时核实', tone: 'warn'}
   }
-  if (lockEntity.value) {
-    const v = lockEntity.value.value
-    if (v === 'locked') {
-      return {title: '已上锁', sub: lowBatteryAlert.value ? '电量偏低，请及时充电或更换电池' : '安全守护中', tone: lowBatteryAlert.value ? 'warn' : 'safe'}
-    }
-    if (v === 'unlocked' || v === 'jammed') {
-      return {title: lockEntity.value.display, sub: '请确认房门已关好上锁', tone: 'warn'}
-    }
+  const lock = lockState(props.card)
+  if (lock.attention) {
+    return {title: lock.text, sub: '请核实房门和上锁状态', tone: lock.text === '锁定状态未知' ? 'neutral' : 'warn'}
   }
-  const doorVal = doorStateItem.value?.display ?? ''
-  const boltVal = boltStateItem.value?.display ?? ''
-  if (/未关|打开|开启|虚掩|异常|超时|撬/.test(doorVal + ' ' + boltVal)) {
-    return {title: doorVal || boltVal, sub: '请确认房门已关好上锁', tone: 'warn'}
-  }
-  if (/已关|关闭|已上锁|上锁|落锁|正常/.test(doorVal + ' ' + boltVal)) {
-    return {
-      title: /上锁|落锁/.test(boltVal) ? boltVal : '已上锁',
-      sub: lowBatteryAlert.value ? '电量偏低，请及时充电或更换电池' : '安全守护中',
-      tone: lowBatteryAlert.value ? 'warn' : 'safe'
-    }
-  }
-  return {
-    title: '门锁在线',
-    sub: lowBatteryAlert.value ? '电量偏低，请及时充电或更换电池' : '只读监测中',
-    tone: lowBatteryAlert.value ? 'warn' : 'safe'
-  }
+  return {title: lock.text, sub: lowBatteryAlert.value ? '电量偏低，请及时充电或更换电池' : '只读监测中', tone: lowBatteryAlert.value ? 'warn' : 'safe'}
 })
 
 // 3. Concise core info tiles (non-battery meaningful read-only states)

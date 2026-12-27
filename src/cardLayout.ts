@@ -1,5 +1,7 @@
 import {useLayout} from './preferences'
 export type {Size} from './preferences'
+export const ISSUES_CARD_ID='__issues__'
+export const OFFLINE_CARD_ID='__offline__'
 export const PLUGS_CARD_ID='__plugs__'
 export const PRESENCE_CARD_ID='__presence__'
 export const SWITCHES_CARD_ID='__switches__'

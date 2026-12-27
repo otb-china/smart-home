@@ -4,6 +4,7 @@ import {
   CloudSun, Sunrise, Sunset, Package, Wind, ChevronRight, AlertTriangle,
   Bot, WashingMachine, CookingPot, Flame, Fan, Droplets
 } from 'lucide-vue-next'
+import {consumableReading} from './homeTools'
 import {vSheetDismiss} from './sheetDismiss'
 import type {cards, OutdoorWeather} from './home'
 
@@ -238,36 +239,10 @@ const consumableReadings = computed<MetricReading[]>(() => {
   const list: MetricReading[] = []
   for (const card of props.cards) {
     for (const item of card.items) {
-      if (!isValidVal(item.value)) continue
-      if (item.id.startsWith('binary_sensor.') && /(滤芯|滤网|耗材).*(更换|不足|到期|提醒)/.test(item.name) && item.value === 'on') {
-        list.push({
-          cardId: card.id,
-          device: card.name,
-          room: card.room,
-          label: item.name.replace(card.name, '').trim() || item.name,
-          value: 0,
-          display: '需更换',
-          warn: true
-        })
-        continue
-      }
-      if (!item.id.startsWith('sensor.')) continue
-      const isConsumable =
-        /(滤芯|滤网|过滤|边刷|主刷|滚刷|拖布|尘袋|除菌|海绵|耗材).*(寿命|剩余|百分比|比例|life|left|remain)/i.test(item.name) ||
-        /(filter.?life|brush.?life|剩余寿命)/i.test(item.name)
-      if (!isConsumable || /(时间|小时|天|hour|day|重置|复位)/i.test(item.name)) continue
-      const num = Number.parseFloat(item.value)
-      if (!Number.isFinite(num) || num < 0 || num > 100) continue
-      const short = item.name.replace(card.name, '').replace(/^\s*[-·:：\s]+/, '').trim() || item.name
-      list.push({
-        cardId: card.id,
-        device: card.name,
-        room: card.room,
-        label: short,
-        value: Math.round(num),
-        display: `${Math.round(num)}%`,
-        warn: num <= 15
-      })
+      const reading = consumableReading(item)
+      if (!reading) continue
+      const label = item.name.replace(card.name, '').replace(/^\s*[-·:：\s]+/, '').trim() || item.name
+      list.push({cardId: card.id, device: card.name, room: card.room, label, ...reading})
     }
   }
   return list.sort((a, b) => a.value - b.value)

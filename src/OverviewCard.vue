@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import {onBeforeUnmount} from 'vue'
-import {ChevronRight,Check,ChevronsUpDown,Lightbulb,Power} from 'lucide-vue-next'
+import {AlertTriangle,ChevronRight,Check,ChevronsUpDown,Lightbulb,Power,WifiOff} from 'lucide-vue-next'
 import DeviceGlyph from './DeviceGlyph.vue'
 import type {Size} from './cardLayout'
 
 const props=defineProps<{
   id:string
   title:string
+  issues?:boolean
+  offline?:boolean
   plugs?:boolean
   switches?:boolean
   presence?:boolean
@@ -67,7 +69,7 @@ onBeforeUnmount(cancelOverviewHold)
   <!-- Home Dashboard Overview Card -->
   <div
     class="overview"
-    :class="[cardSize,{plugs,presence,switches,'lit-any':active,editing:cardEditing,selected:cardSelected}]"
+    :class="[cardSize,{plugs,presence:presence||issues||offline,switches,'lit-any':active,editing:cardEditing,selected:cardSelected}]"
     :data-card="id"
     @pointerdown="startOverview"
     @pointermove="moveOverview"
@@ -78,7 +80,13 @@ onBeforeUnmount(cancelOverviewHold)
     @click="activateOverview"
   >
     <!-- Unified 38x38 icon slot -->
-    <span v-if="plugs || presence" class="fixture-icon" :class="{well:true, active}" aria-hidden="true">
+    <span v-if="issues" class="fixture-icon well check-icon" :class="{warn:active}" aria-hidden="true">
+      <AlertTriangle :size="20"/>
+    </span>
+    <span v-else-if="offline" class="fixture-icon well check-icon offline-icon" :class="{danger:active}" aria-hidden="true">
+      <WifiOff :size="19"/>
+    </span>
+    <span v-else-if="plugs || presence" class="fixture-icon" :class="{well:true, active}" aria-hidden="true">
       <DeviceGlyph :kind="plugs ? 'plug' : 'presence'" :active="active"/>
     </span>
     <span v-else-if="switches" class="plate-icon" :class="{active}" aria-hidden="true">
@@ -96,7 +104,7 @@ onBeforeUnmount(cancelOverviewHold)
     </span>
 
     <button class="entry-copy" @keydown.enter.shift.prevent.stop="emit('edit')" @click.stop="activateOverview">
-      <b>{{cardSize==='mini' && presence?'人在':cardSize==='mini' && plugs?'插座':title}}</b>
+      <b>{{cardSize==='mini' && issues?'异常':cardSize==='mini' && offline?'离线':cardSize==='mini' && presence?'人在':cardSize==='mini' && plugs?'插座':title}}</b>
       <small :class="{lit:active}">{{summary}}</small>
     </button>
 
@@ -109,7 +117,7 @@ onBeforeUnmount(cancelOverviewHold)
     >
       <Check v-if="cardSelected" :size="13" :stroke-width="3"/>
     </button>
-    <span v-else-if="presence" class="more-badge" aria-hidden="true">
+    <span v-else-if="presence || issues || offline" class="more-badge" aria-hidden="true">
       <ChevronRight :size="16" :stroke-width="2.1"/>
     </span>
     <button
@@ -123,7 +131,7 @@ onBeforeUnmount(cancelOverviewHold)
       <component :is="switches || plugs?Power:Lightbulb" :size="cardSize==='mini'?15:18" :fill="!switches && !plugs && active?'currentColor':'none'" :stroke-width="2"/>
     </button>
 
-    <div v-if="cardSize==='wide' && !presence" class="strip room-strip" @click.stop>
+    <div v-if="cardSize==='wide' && !presence && !issues && !offline" class="strip room-strip" @click.stop>
       <div
         v-for="g in groups"
         :key="g.id"
@@ -629,4 +637,9 @@ small.lit {
 .overview .room-chip-name:active:not(:disabled) {
   opacity: 0.65;
 }
+.overview.presence .check-icon {color:var(--ok-text);background:var(--ok-bg)}
+.overview.presence .check-icon.warn {color:var(--warn-text);background:var(--warn-bg)}
+.overview.presence .check-icon.danger {color:var(--danger-text);background:var(--danger-bg)}
+.overview:has(.check-icon.warn) small.lit {color:var(--warn-text)}
+.overview:has(.check-icon.danger) small.lit {color:var(--danger-text)}
 </style>

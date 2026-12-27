@@ -1,5 +1,15 @@
 # AGENTS.md
 
+## 强制收尾流程（每次改动必须执行）
+
+> **用户已明确长期授权：每次代码/文档改动完成后，必须自动递增版本号、`git commit` 并 `git push origin master`，无需再询问是否提交或推送。**
+
+在回复用户“已完成”之前，按顺序执行以下 4 步（不要跳过，也不要只停在本地未提交状态）：
+1. **类型校验（严禁本地构建）**：运行 `npx vue-tsc --noEmit -p tsconfig.app.json`（若修改 `server/`、`vite.config.ts` 或 `worker/`，同时运行 `npx tsc --noEmit -p tsconfig.node.json` 与 `node --check worker/cloudflare-dashboard-worker.js`）。禁止运行 `pnpm build` / `npm run build` / `vite build`。
+2. **递增版本号**：将 `package.json` 的 `version` 修订号（patch）加 1（如 `1.0.7 -> 1.0.8`），供「我的」页底部核对线上部署生效。
+3. **自动提交并推送**：仅 `git add` 本次涉及的源码与文档（**严禁**纳入 `.env*`、密钥文件或 `.dev-ha-snapshot.local.json`），执行 `git commit -m "v<新版本号>: <简短中文说明>"` 与 `git push origin master` 触发 GitHub Pages 自动部署。若沙箱拦截 `.git/index.lock` 或网络推送，直接请求提权执行，不得静默省略。
+4. **回报结果**：在最终回复中写明新版本号（如 `v1.0.8`）和提交短哈希。
+
 ## 项目定位
 
 - 「栖光」是面向鸿蒙手机的家庭控制网页，用同一套界面查看和控制米家、海尔智家设备。延续[米家与海尔智家整合规划](codex://threads/01a2a226-f049-7171-9b65-8e8c1a9c168c)，在本工作区继续开发。
@@ -84,8 +94,7 @@
 
 - 不要在本地运行 `pnpm build`、`npm run build`、`vite build` 或任何会生成 `docs/`、`dist/` 的构建命令。
 - 由 GitHub Actions（`.github/workflows/deploy-pages.yml`）在推送到 `master` 后自动构建并部署。
-- 验证改动时只做类型检查：`npx vue-tsc --noEmit -p tsconfig.app.json`（修改 `server/`、`vite.config.ts` 或 `worker/` 时同时检查 `npx tsc --noEmit -p tsconfig.node.json` 与 `node --check worker/cloudflare-dashboard-worker.js`），只关注本次改动涉及的文件（依赖包和已有文件的历史报错可忽略）。
-- **版本迭代与自动发布（用户已明确授权）**：每次功能或修复改动验证通过后，自动递增 `package.json` 的修订版本号（patch，例如 `1.0.0 -> 1.0.1`，该版本号会通过 `__APP_VERSION__` 展示在「我的」页底部方便核对线上部署是否生效），并自动 `git add`（严禁纳入 `.env*`、密钥或 `.dev-ha-snapshot.local.json`）、`git commit`、`git push origin master` 触发 GitHub Pages 自动上线。
+- 验证、递增 `package.json` 版本号、自动 `git commit` 与 `git push origin master` 严格执行顶部「强制收尾流程」。
 - 需要本地预览时，提示用户自行运行 `pnpm dev`。
 
 ## 数据存储与运维

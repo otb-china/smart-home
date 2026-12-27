@@ -60,27 +60,34 @@ function scrolledInside(sheet: HTMLElement, target: EventTarget | null): boolean
   return sheet.scrollTop > 1
 }
 
+function maskOf(el: HTMLElement): HTMLElement | null {
+  const parent = el.parentElement
+  if (!parent) return null
+  for (const cls of parent.classList) {
+    if (cls === 'mask' || cls === 'device-sheet-mask' || cls.endsWith('-mask')) return parent
+  }
+  return null
+}
+
 function bind(el: HTMLElement, getHandler: () => CloseHandler) {
-  let pointerId: number | null = null
+  let mode: 'touch' | 'mouse' | null = null
+  let activeId: number | null = null
   let startX = 0
   let startY = 0
-  let startTime = 0
+  let dragBaseY = 0
   let lastY = 0
   let dragging = false
   let fromHeader = false
   let closing = false
   let timer: number | undefined
-
-  function maskEl() {
-    const parent = el.parentElement
-    return parent?.classList.contains('sheet-mask') || parent?.classList.contains('mask') ? parent : null
-  }
+  let samples: {y: number, t: number}[] = []
 
   function resetStyles() {
     el.style.transform = ''
     el.style.transition = ''
+    el.style.willChange = ''
     el.style.cursor = ''
-    const mask = maskEl()
+    const mask = maskOf(el)
     if (mask) {
       mask.style.backgroundColor = ''
       mask.style.transition = ''
@@ -92,123 +99,109 @@ function bind(el: HTMLElement, getHandler: () => CloseHandler) {
     event.stopImmediatePropagation()
   }
 
-  function onTouchMove(event: TouchEvent) {
-    if (!event.cancelable) return
-    const touch = event.touches[0]
-    if (dragging || (fromHeader && touch && touch.clientY > startY)) {
-      event.preventDefault()
-    } else if (!fromHeader && touch && touch.clientY - startY > 4 && !scrolledInside(el, event.target)) {
-      event.preventDefault()
-    }
+  function recordSample(y: number) {
+    const now = performance.now()
+    samples.push({y, t: now})
+    while (samples.length > 6 && now - samples[0]!.t > 120) samples.shift()
   }
 
-  function onPointerDown(event: PointerEvent) {
-    if (closing || pointerId !== null || !event.isPrimary || event.button !== 0) return
-    if (!getHandler()) return
-    if (isBlockedTarget(event.target)) return
-
-    fromHeader = isHeaderZone(el, event.target, event.clientY)
-    if (!fromHeader && scrolledInside(el, event.target)) return
-
-    pointerId = event.pointerId
-    startX = event.clientX
-    startY = event.clientY
-    lastY = startY
-    startTime = performance.now()
-    dragging = false
-
-    if (fromHeader) el.style.cursor = 'grabbing'
-    window.addEventListener('pointermove', onPointerMove)
-    window.addEventListener('pointerup', onPointerUp)
-    window.addEventListener('pointercancel', onPointerCancel)
-    el.addEventListener('touchmove', onTouchMove, {passive: false})
+  function releaseVelocity(): number {
+    if (samples.length < 2) return 0
+    const end = samples[samples.length - 1]!
+    let ref = samples[0]!
+    for (let i = samples.length - 2; i >= 0; i--) {
+      const s = samples[i]!
+      ref = s
+      if (end.t - s.t >= 45) break
+    }
+    const dt = end.t - ref.t
+    if (dt < 4) return 0
+    return (end.y - ref.y) / dt
   }
 
-  function onPointerMove(event: PointerEvent) {
-    if (event.pointerId !== pointerId) return
-    const dx = event.clientX - startX
-    const dy = event.clientY - startY
-
-    if (!dragging) {
-      if (dy < 8) {
-        if (!fromHeader && (dy < -8 || Math.abs(dx) > 12)) cancel()
-        return
-      }
-      if (Math.abs(dx) > dy * 0.85) {
-        cancel()
-        return
-      }
-      if (!fromHeader && scrolledInside(el, event.target)) {
-        cancel()
-        return
-      }
-      dragging = true
-      el.style.transition = 'none'
-      const mask = maskEl()
-      if (mask) mask.style.transition = 'none'
-    }
-
-    lastY = event.clientY
-    const offset = Math.max(0, dy)
-    el.style.transform = `translateY(${offset}px)`
-    const mask = maskEl()
+  function applyOffset(offset: number) {
+    el.style.transform = `translate3d(0, ${offset}px, 0)`
+    const mask = maskOf(el)
     if (mask) {
-      const ratio = Math.min(1, offset / Math.max(240, el.offsetHeight))
-      mask.style.backgroundColor = `rgba(0, 0, 0, ${(0.36 * (1 - ratio * 0.72)).toFixed(3)})`
+      const ratio = Math.min(1, offset / Math.max(220, el.offsetHeight))
+      mask.style.backgroundColor = `rgba(0, 0, 0, ${(0.34 * (1 - ratio * 0.78)).toFixed(3)})`
     }
+  }
+
+  function beginDrag(clientY: number) {
+    dragging = true
+    dragBaseY = clientY
+    lastY = clientY
+    samples = []
+    recordSample(clientY)
+    el.style.transition = 'none'
+    el.style.willChange = 'transform'
+    const mask = maskOf(el)
+    if (mask) mask.style.transition = 'none'
+  }
+
+  function springBack() {
+    el.style.transition = 'transform 210ms cubic-bezier(0.22, 1, 0.36, 1)'
+    el.style.transform = 'translate3d(0, 0, 0)'
+    const mask = maskOf(el)
+    if (mask) {
+      mask.style.transition = 'background-color 210ms ease'
+      mask.style.backgroundColor = ''
+    }
+    window.clearTimeout(timer)
+    timer = window.setTimeout(resetStyles, 220)
   }
 
   function detach() {
-    pointerId = null
-    window.removeEventListener('pointermove', onPointerMove)
-    window.removeEventListener('pointerup', onPointerUp)
-    window.removeEventListener('pointercancel', onPointerCancel)
+    mode = null
+    activeId = null
+    window.removeEventListener('pointermove', onMouseMove)
+    window.removeEventListener('pointerup', onMouseUp)
+    window.removeEventListener('pointercancel', onMouseCancel)
     el.removeEventListener('touchmove', onTouchMove)
+    el.removeEventListener('touchend', onTouchEnd)
+    el.removeEventListener('touchcancel', onTouchCancel)
   }
 
   function cancel() {
     const wasDragging = dragging
     dragging = false
     detach()
-    if (!wasDragging) return
-    el.style.transition = 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1)'
-    el.style.transform = 'translateY(0)'
-    const mask = maskEl()
-    if (mask) {
-      mask.style.transition = 'background-color 220ms ease'
-      mask.style.backgroundColor = ''
-    }
-    window.clearTimeout(timer)
-    timer = window.setTimeout(resetStyles, 230)
-  }
-
-  function onPointerUp(event: PointerEvent) {
-    if (event.pointerId !== pointerId) return
-    if (!dragging) {
-      detach()
+    if (!wasDragging) {
+      el.style.cursor = ''
       return
     }
-    const dy = Math.max(0, lastY - startY)
-    const dt = Math.max(1, performance.now() - startTime)
-    const velocity = dy / dt
-    const threshold = Math.min(110, Math.max(72, el.offsetHeight * 0.25))
-    const shouldClose = dy >= threshold || (dy > 32 && velocity > 0.45)
+    springBack()
+  }
+
+  function finishDrag() {
+    if (!dragging) {
+      detach()
+      el.style.cursor = ''
+      return
+    }
+    const offset = Math.max(0, lastY - dragBaseY)
+    const vel = releaseVelocity()
+    const threshold = fromHeader
+      ? Math.min(72, Math.max(48, el.offsetHeight * 0.14))
+      : Math.min(86, Math.max(58, el.offsetHeight * 0.17))
+    const flickUpCancel = vel < -0.35
+    const shouldClose = !flickUpCancel && (offset >= threshold || (offset >= 20 && vel >= 0.28))
 
     dragging = false
     detach()
 
-    // Prevent trailing click after drag release.
     window.addEventListener('click', swallowClick, {capture: true, once: true})
     window.setTimeout(() => window.removeEventListener('click', swallowClick, true), 120)
 
     const handler = getHandler()
     if (shouldClose && handler) {
       closing = true
-      el.style.transition = 'transform 170ms cubic-bezier(0.32, 0.72, 0, 1)'
-      el.style.transform = `translateY(${el.offsetHeight + 24}px)`
-      const mask = maskEl()
+      el.style.transition = 'transform 160ms cubic-bezier(0.32, 0.72, 0, 1)'
+      el.style.transform = `translate3d(0, ${el.offsetHeight + 28}px, 0)`
+      const mask = maskOf(el)
       if (mask) {
-        mask.style.transition = 'background-color 170ms ease'
+        mask.style.transition = 'background-color 160ms ease'
         mask.style.backgroundColor = 'rgba(0, 0, 0, 0)'
       }
       window.clearTimeout(timer)
@@ -216,22 +209,158 @@ function bind(el: HTMLElement, getHandler: () => CloseHandler) {
         closing = false
         resetStyles()
         handler()
-      }, 165)
+      }, 155)
     } else {
-      el.style.transition = 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1)'
-      el.style.transform = 'translateY(0)'
-      const mask = maskEl()
-      if (mask) {
-        mask.style.transition = 'background-color 220ms ease'
-        mask.style.backgroundColor = ''
-      }
-      window.clearTimeout(timer)
-      timer = window.setTimeout(resetStyles, 230)
+      springBack()
     }
   }
 
-  function onPointerCancel(event: PointerEvent) {
-    if (event.pointerId !== pointerId) return
+  // ── Touch Events (mobile / HarmonyOS / iOS — immune to pointercancel scroll hijack) ──
+  function onTouchStart(event: TouchEvent) {
+    if (closing || mode !== null || event.touches.length !== 1) return
+    if (!getHandler()) return
+    if (isBlockedTarget(event.target)) return
+    const touch = event.touches[0]!
+    fromHeader = isHeaderZone(el, event.target, touch.clientY)
+    if (!fromHeader && scrolledInside(el, event.target)) return
+
+    mode = 'touch'
+    activeId = touch.identifier
+    startX = touch.clientX
+    startY = touch.clientY
+    lastY = startY
+    dragging = false
+    samples = []
+
+    el.addEventListener('touchmove', onTouchMove, {passive: false})
+    el.addEventListener('touchend', onTouchEnd)
+    el.addEventListener('touchcancel', onTouchCancel)
+  }
+
+  function findTouch(list: TouchList): Touch | null {
+    for (let i = 0; i < list.length; i++) {
+      if (list[i]!.identifier === activeId) return list[i]!
+    }
+    return null
+  }
+
+  function onTouchMove(event: TouchEvent) {
+    if (mode !== 'touch') return
+    if (event.touches.length > 1) {
+      cancel()
+      return
+    }
+    const touch = findTouch(event.touches)
+    if (!touch) return
+    const dx = touch.clientX - startX
+    const dy = touch.clientY - startY
+
+    if (!dragging) {
+      if (dy <= 0) {
+        if (!fromHeader && dy < -4) cancel()
+        return
+      }
+      if (Math.abs(dx) > Math.max(12, dy * 1.15)) {
+        cancel()
+        return
+      }
+      if (!fromHeader && scrolledInside(el, event.target)) {
+        cancel()
+        return
+      }
+      const onControl = event.target instanceof Element && !!event.target.closest('button,a,summary')
+      const triggerDist = onControl ? 7 : (fromHeader ? 4 : 5)
+      if (!onControl && event.cancelable) event.preventDefault()
+      if (dy < triggerDist) return
+      if (event.cancelable) event.preventDefault()
+      beginDrag(touch.clientY)
+      return
+    }
+
+    if (event.cancelable) event.preventDefault()
+    lastY = touch.clientY
+    recordSample(touch.clientY)
+    applyOffset(Math.max(0, touch.clientY - dragBaseY))
+  }
+
+  function onTouchEnd(event: TouchEvent) {
+    if (mode !== 'touch') return
+    const touch = findTouch(event.changedTouches)
+    if (!touch) return
+    if (dragging) {
+      lastY = touch.clientY
+      recordSample(touch.clientY)
+    }
+    finishDrag()
+  }
+
+  function onTouchCancel() {
+    if (mode !== 'touch') return
+    cancel()
+  }
+
+  // ── Mouse Pointer Events (desktop preview) ──
+  function onMouseDown(event: PointerEvent) {
+    if (event.pointerType !== 'mouse') return
+    if (closing || mode !== null || !event.isPrimary || event.button !== 0) return
+    if (!getHandler()) return
+    if (isBlockedTarget(event.target)) return
+
+    fromHeader = isHeaderZone(el, event.target, event.clientY)
+    if (!fromHeader && scrolledInside(el, event.target)) return
+
+    mode = 'mouse'
+    activeId = event.pointerId
+    startX = event.clientX
+    startY = event.clientY
+    lastY = startY
+    dragging = false
+    samples = []
+
+    if (fromHeader) el.style.cursor = 'grabbing'
+    window.addEventListener('pointermove', onMouseMove)
+    window.addEventListener('pointerup', onMouseUp)
+    window.addEventListener('pointercancel', onMouseCancel)
+  }
+
+  function onMouseMove(event: PointerEvent) {
+    if (mode !== 'mouse' || event.pointerId !== activeId) return
+    const dx = event.clientX - startX
+    const dy = event.clientY - startY
+
+    if (!dragging) {
+      if (dy < (fromHeader ? 4 : 6)) {
+        if (!fromHeader && (dy < -6 || Math.abs(dx) > 12)) cancel()
+        return
+      }
+      if (Math.abs(dx) > Math.max(12, dy * 1.1)) {
+        cancel()
+        return
+      }
+      if (!fromHeader && scrolledInside(el, event.target)) {
+        cancel()
+        return
+      }
+      beginDrag(event.clientY)
+      return
+    }
+
+    lastY = event.clientY
+    recordSample(event.clientY)
+    applyOffset(Math.max(0, event.clientY - dragBaseY))
+  }
+
+  function onMouseUp(event: PointerEvent) {
+    if (mode !== 'mouse' || event.pointerId !== activeId) return
+    if (dragging) {
+      lastY = event.clientY
+      recordSample(event.clientY)
+    }
+    finishDrag()
+  }
+
+  function onMouseCancel(event: PointerEvent) {
+    if (mode !== 'mouse' || event.pointerId !== activeId) return
     cancel()
   }
 
@@ -251,7 +380,8 @@ function bind(el: HTMLElement, getHandler: () => CloseHandler) {
     }
   }
   syncBackLayer()
-  el.addEventListener('pointerdown', onPointerDown)
+  el.addEventListener('touchstart', onTouchStart, {passive: true})
+  el.addEventListener('pointerdown', onMouseDown)
   const cleanup = () => {
     window.clearTimeout(timer)
     detach()
@@ -261,7 +391,8 @@ function bind(el: HTMLElement, getHandler: () => CloseHandler) {
       unregisterBack = null
       fn()
     }
-    el.removeEventListener('pointerdown', onPointerDown)
+    el.removeEventListener('touchstart', onTouchStart)
+    el.removeEventListener('pointerdown', onMouseDown)
     resetStyles()
   }
   return Object.assign(cleanup, {syncBackLayer})

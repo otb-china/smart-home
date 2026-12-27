@@ -45,7 +45,7 @@ import {useBackLayer} from './backStack'
 import {useCardLayout,ISSUES_CARD_ID,OFFLINE_CARD_ID,PLUGS_CARD_ID,PRESENCE_CARD_ID,SWITCHES_CARD_ID,LIGHTING_CARD_ID,ENV_CARD_ID,WEATHER_CARD_ID,ENERGY_CARD_ID,type Size} from './cardLayout'
 import logo from './assets/qiguang.png?inline'
 import {
-  Moon, PlugZap, Radar, Radio, LayoutGrid, AudioLines, Volume2, LogOut, ChevronRight, Power, ChevronDown,
+  Moon, Monitor, PlugZap, Radar, Radio, LayoutGrid, AudioLines, Volume2, LogOut, ChevronRight, Power, ChevronDown,
   Bot, Layers, LampDesk, Refrigerator,
   WashingMachine, Wind, Flame, Fan, AlertTriangle, Info, ExternalLink,
   RefreshCw, X, Check, CheckSquare,
@@ -292,6 +292,24 @@ const appearance=computed({
     else next.theme=value
   })
 })
+const appearanceOptions = [
+  {id: 'system' as const, label: '跟随系统'},
+  {id: 'light' as const, label: '浅色'},
+  {id: 'dark' as const, label: '深色'}
+]
+const appearanceLabel=computed(()=>appearanceOptions.find(o=>o.id===appearance.value)?.label ?? '跟随系统')
+const themeOpen=ref(false)
+function toggleThemePanel(){
+  themeOpen.value=!themeOpen.value
+  if(themeOpen.value) voiceOpen.value=false
+}
+function toggleVoicePanel(){
+  voiceOpen.value=!voiceOpen.value
+  if(voiceOpen.value) themeOpen.value=false
+}
+function pickAppearance(mode:'system'|'light'|'dark'){
+  appearance.value=mode
+}
 watch(()=>appearance.value==='system' ? systemDark.value : appearance.value==='dark',dark=>{
   document.documentElement.dataset.theme=dark?'dark':'light'
   document.querySelector('meta[name="theme-color"]')?.setAttribute('content',dark?'#10191b':'#edf2f2')
@@ -1242,7 +1260,7 @@ watch(hasSession, active=>{
   if(cardEditing.value) exitCardEdit()
   closeDetail()
   tool.value=null
-  managing.value=managingDisplay.value=managingSmart.value=brandsOpen.value=voiceOpen.value=inVoice.value=inPlugs.value=inPresence.value=inSwitches.value=inLights.value=false
+  managing.value=managingDisplay.value=managingSmart.value=brandsOpen.value=themeOpen.value=voiceOpen.value=inVoice.value=inPlugs.value=inPresence.value=inSwitches.value=inLights.value=false
   tab.value='home'
   room.value=''
   homeScroll=0
@@ -1298,9 +1316,12 @@ function setTtsEnabled(enabled:boolean){
   }
 }
 watch(tab, next=>{
-  if(next!=='me' && voiceOpen.value){
-    voiceOpen.value=false
-    stopSpeaking()
+  if(next!=='me'){
+    themeOpen.value=false
+    if(voiceOpen.value){
+      voiceOpen.value=false
+      stopSpeaking()
+    }
   }
 })
 const weatherView=computed(()=>outdoorWeather.value)
@@ -1556,18 +1577,35 @@ function choose(event:Event,id:string,current:string) {
             <ChevronRight :size="16" class="chevron"/>
           </button>
 
-          <label class="setting-row">
-            <span class="setting-icon"><Moon :size="17"/></span>
+          <button class="setting-row" :disabled="!online || !accountName" :aria-expanded="themeOpen" @click="toggleThemePanel">
+            <span class="setting-icon"><Moon :size="17" :stroke-width="1.9"/></span>
             <span class="setting-title">外观</span>
-            <select v-model="appearance" class="appearance" :disabled="!online || !accountName" aria-label="外观">
-              <option value="system">跟随系统</option>
-              <option value="light">浅色模式</option>
-              <option value="dark">深色模式</option>
-            </select>
-          </label>
+            <span class="setting-meta">{{appearanceLabel}}</span>
+            <ChevronDown :size="16" class="chevron" :class="{expanded:themeOpen}"/>
+          </button>
+
+          <div v-if="themeOpen" class="voice-panel" role="radiogroup" aria-label="外观模式">
+            <div class="theme-grid">
+              <button
+                v-for="opt in appearanceOptions"
+                :key="opt.id"
+                type="button"
+                role="radio"
+                class="voice-option theme-option"
+                :class="{on:appearance===opt.id}"
+                :aria-checked="appearance===opt.id"
+                @click="pickAppearance(opt.id)"
+              >
+                <Monitor v-if="opt.id==='system'" :size="15" :stroke-width="1.9"/>
+                <Sun v-else-if="opt.id==='light'" :size="15" :stroke-width="1.9"/>
+                <Moon v-else :size="15" :stroke-width="1.9"/>
+                <span>{{opt.label}}</span>
+              </button>
+            </div>
+          </div>
 
           <template v-if="ttsVoiceOptions.length > 1">
-            <button class="setting-row" :aria-expanded="voiceOpen" @click="voiceOpen=!voiceOpen">
+            <button class="setting-row" :aria-expanded="voiceOpen" @click="toggleVoicePanel">
               <span class="setting-icon"><Volume2 :size="17" :stroke-width="1.9"/></span>
               <span class="setting-title">音色</span>
               <span class="setting-meta">{{ttsVoiceLabel}}</span>
@@ -2311,7 +2349,6 @@ function choose(event:Event,id:string,current:string) {
 }
 
 /* Header */
-.appearance {font-size:14px;color:var(--ink-secondary);border:0;background:var(--surface);padding:8px 0}
 .topbar {
   display: flex;
   align-items: center;
@@ -2810,6 +2847,12 @@ button.setting-row:active:not(:disabled) {
   gap: 8px;
 }
 
+.theme-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
 .voice-option {
   display: flex;
   align-items: center;
@@ -2824,6 +2867,13 @@ button.setting-row:active:not(:disabled) {
   font-weight: 500;
   color: var(--ink-primary);
   transition: background-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
+}
+
+.theme-option {
+  justify-content: center;
+  gap: 6px;
+  padding: 0 8px;
+  font-size: 13px;
 }
 
 .voice-option.on {

@@ -45,13 +45,13 @@ html[data-theme="dark"] body :is(
   .sheet-box,.sheet,.w-sheet,.energy-sheet,.env-sheet,.smart-sheet,.sheet-sticky-top,.sheet-card,.batch-card,.block-card,
   .h-card,.w-card,.g-card,.ht-card,.d-card,.c-card,.k-card,.ws-card,.s-card,.p-card,.bh-card,.f-card,
   .pl-power-card,.hum-power-card,.pur-power-card,.hum-card,.map-card,.params-card,.stats-strip,
-  .anchor-pill,.batch-btn:not(.on),.back-icon,.voice-bar,.head-btn,.bot .bubble,.edit-dock,.tabbar
+  .anchor-pill,.batch-btn:not(.on),.back-icon,.voice-bar,.head-btn,.bot .bubble,.edit-dock,.tabbar,.voice-option:not(.on)
 ) { background-color: var(--surface) !important; }
 
 html[data-theme="dark"] body :is(
   .house-brand-strip,.voice-panel,.size-option,.sensor-row,.plug-card,.more-badge,.wide-chevron,
   .room-chip:not(.bright),.bulb:not(.lit),.card-power-btn:not(.on),.lamp:not(.on) .power,.keys button:not(.on),
-  .setting-icon,.setting-row:active,.voice-option,.scene-ico-well,.metric-tray,.source-pill,.sq-pill,
+  .setting-icon,.setting-row:active,.scene-ico-well,.metric-tray,.source-pill,.sq-pill,
   .spark-well,.square-pill,.summary-tray,.meter-strip,.history-row,.fc-row,.meter-tab,.alias-input,
   .env-metrics,.env-row,.env-tag:not(.warn),.all-entities,.entity-search,.info-tile,.metric-tile,.sensor-tile,
   .slider-group,.lamp-slider-group,.pl-runtime,.bat-card,.life-item,.life-details,.step-btn,.dock-orb,.zone,
@@ -67,11 +67,11 @@ html[data-theme="dark"] .rooms-sticky.stuck::before {
 }
 html[data-theme="dark"] body :is(.group-heading,.sensor-heading,.review button,.scene-pill:not(.running) .scene-ico,
   .seg-pair button.on,.seg-triple button.on,.adder-tabs button.on,.seg-btn.active,.mode-seg button.active,
-  .seg-item.active,.ed-add-btn,.ai-create-ico,.env-tag.done,.room-chip.bright,.hero-ha-link) {
+  .seg-item.active,.ed-add-btn,.ai-create-ico,.env-tag.done,.room-chip.bright,.hero-ha-link,.voice-option.on) {
   color: var(--ok-text);
 }
 html[data-theme="dark"] body :is(.seg-pair button.on,.seg-triple button.on,.adder-tabs button.on,.seg-btn.active,
-  .mode-seg button.active,.seg-item.active,.ed-add-btn,.ai-create-ico,.room-chip.bright,.hero-ha-link,.env-tag.done) {
+  .mode-seg button.active,.seg-item.active,.ed-add-btn,.ai-create-ico,.room-chip.bright,.hero-ha-link,.env-tag.done,.voice-option.on) {
   background-color: var(--ok-bg) !important;
 }
 html[data-theme="dark"] body :is(.keys button:not(.on),.bulb:not(.lit),.more-badge,.env-tag,.overview small:not(.lit)) {

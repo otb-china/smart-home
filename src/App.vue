@@ -3150,12 +3150,7 @@ function choose(event:Event,id:string,current:string) {
   background: rgba(18, 42, 46, 0.06);
 }
 
-button.setting-row:hover:not(:disabled) {
-  background: rgba(18, 42, 46, 0.025);
-}
-
 button.setting-row:active:not(:disabled) {
-  background: rgba(18, 42, 46, 0.05);
   transform: none;
 }
 
@@ -3515,7 +3510,6 @@ button.setting-row:active:not(:disabled) {
 }
 
 .acc-row:active:not(:disabled) {
-  background: var(--surface-soft);
   transform: none;
 }
 

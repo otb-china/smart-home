@@ -51,7 +51,7 @@ html[data-theme="dark"] body :is(
 html[data-theme="dark"] body :is(
   .voice-panel,.size-option,.sensor-row,.issue-row,.empty-box,.close-btn,.plug-card,.more-badge,.wide-chevron,
   .room-chip:not(.bright),.bulb:not(.lit),.card-power-btn:not(.on),.lamp:not(.on) .power,.keys button:not(.on),
-  .setting-row:active,.scene-ico-well,.metric-tray,.source-pill,.sq-pill,
+  .scene-ico-well,.metric-tray,.source-pill,.sq-pill,
   .spark-well,.square-pill,.summary-tray,.meter-strip,.history-row,.fc-row,.meter-tab,.alias-input,
   .env-metrics,.env-row,.env-tag:not(.warn),.env-wide-badge,.env-sq-badge,.env-mini-badge,.env-sq-pill:not(.warn),.w-badge:not(.warn),.icon-well:not(.warn),.all-entities,.entity-search,.info-tile,.metric-tile,.sensor-tile,
   .slider-group,.lamp-slider-group,.pl-runtime,.bat-card,.life-item,.life-details,.step-btn,.dock-orb,.zone,

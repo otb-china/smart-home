@@ -2,8 +2,8 @@
 import {computed, onMounted, onBeforeUnmount, ref, watch} from 'vue'
 import {
   Sparkles, Plus, Play, Pencil, Trash2, Clock, Sun, Radar,
-  Thermometer, Lightbulb, LightbulbOff, ArrowRight, PlugZap, Bot, Layers, Timer,
-  AlertTriangle, Check, Mic, X, ChevronLeft, Bell
+  Thermometer, Lightbulb, LightbulbOff, PlugZap, Bot, Layers, Timer,
+  AlertTriangle, Check, Mic, X, ChevronLeft, ChevronDown, Bell
 } from 'lucide-vue-next'
 import {
   haScenes, haScripts, haAutomations, electricityAccounts,
@@ -104,11 +104,44 @@ function fmtRelativeTime(iso?: string): string {
   return `${d.getMonth() + 1}/${d.getDate()} ${hhmm}`
 }
 
-function fmtLastRun(iso?: string): string {
+function fmtCompactRun(iso?: string): string {
   const rel = fmtRelativeTime(iso)
-  if (rel === '尚未触发') return '尚未触发'
-  if (rel === '刚刚执行') return '刚刚触发'
-  return `${rel}触发`
+  if (rel === '刚刚执行') return '刚刚'
+  return rel
+}
+
+const expandedSensors = ref(new Set<string>())
+function toggleSensorExpand(key: string) {
+  const next = new Set(expandedSensors.value)
+  if (next.has(key)) next.delete(key)
+  else next.add(key)
+  expandedSensors.value = next
+}
+
+async function onToggleGroup(autos: HaAutomation[], enabled: boolean) {
+  if (!props.online) return
+  const targets = autos.filter(a => a.enabled !== enabled && !togglingAuto.value.has(a.id))
+  if (!targets.length) return
+  const next = new Set(togglingAuto.value)
+  for (const a of targets) next.add(a.id)
+  togglingAuto.value = next
+  try {
+    const results = await Promise.allSettled(targets.map(async a => {
+      await toggleHaAutomation(a.id, enabled)
+      if (enabled) {
+        try { await checkEnabledLights(a) }
+        catch { notice.value = '已发送启用指令，未能确认灯光补检查结果' }
+      }
+    }))
+    const failed = results.find((r): r is PromiseRejectedResult => r.status === 'rejected')
+    if (failed) {
+      notice.value = failed.reason instanceof Error ? failed.reason.message : '切换失败，请检查连接'
+    }
+  } finally {
+    const after = new Set(togglingAuto.value)
+    for (const a of targets) after.delete(a.id)
+    togglingAuto.value = after
+  }
 }
 
 async function runSceneTile(tile: SceneTile) {
@@ -495,68 +528,147 @@ function formatRuleTrigger(rule: SmartAutomationDraft, roomLabel: string): strin
 
 type RuleIconKind = 'light-on' | 'light-off' | 'notify' | 'plug' | 'vacuum' | 'time' | 'generic'
 type RuleIconTone = 'amber' | 'slate' | 'teal' | 'coral' | 'sky'
-type CondChipTone = 'warm' | 'indigo' | 'neutral' | 'muted'
 
-function formatCondChip(rule: SmartAutomationDraft): {text: string, tone: CondChipTone} | null {
+function formatCondText(rule: SmartAutomationDraft): string {
   const w = rule.window
   const weekdays = ALL_WEEKDAYS.filter(day => w.weekdays.includes(day.key))
   const daySuffix = weekdays.length && weekdays.length < 7 ? ' · ' + weekdays.map(d => d.label).join('、') : ''
-  if (w.mode === 'lux') return {text: `夜间 / < ${w.lux?.below} lx${daySuffix}`, tone: 'warm'}
-  if (w.mode === 'night') return {text: `仅夜间${daySuffix}`, tone: 'indigo'}
-  if (w.mode === 'custom') return {text: `${w.after}–${w.before}${daySuffix}`, tone: 'neutral'}
+  if (w.mode === 'lux') return `夜间 / < ${w.lux?.below} lx${daySuffix}`
+  if (w.mode === 'night') return `仅夜间${daySuffix}`
+  if (w.mode === 'custom') return `${w.after}–${w.before}${daySuffix}`
   const isClockOnly = rule.triggers.length === 1 && (rule.triggers[0]?.type === 'time' || rule.triggers[0]?.type === 'sun')
-  if (isClockOnly && !daySuffix) return null
-  return {text: `全天${daySuffix}`, tone: 'muted'}
+  if (isClockOnly && !daySuffix) return ''
+  return `全天${daySuffix}`
 }
 
+function formatPresencePhrase(rule: SmartAutomationDraft, roomLabel: string): string {
+  const t = rule.triggers[0]
+  if (t?.type !== 'presence') return rule.name
+  const when = (t.occupied ? '有人' : '无人') + (t.forMinutes ? `${t.forMinutes}分钟` : '')
+  if (rule.slots?.length) return `${when}分时动作`
+  const act = formatRuleActions(rule, roomLabel).text
+  return act ? `${when}${act}` : rule.name
+}
+
+type DisplayRow = {
+  auto: HaAutomation
+  triggerText?: string
+  actionText?: string
+  shortPhrase: string
+  standaloneTitle: string
+  standaloneSub: string
+  condText: string
+  iconKind: RuleIconKind
+  iconTone: RuleIconTone
+  occupied?: boolean
+}
+
+type DisplayEntry =
+  | {
+      kind: 'presence-group'
+      key: string
+      title: string
+      rows: DisplayRow[]
+      autos: HaAutomation[]
+      anyEnabled: boolean
+      issue?: string
+      pauseLabel?: string
+    }
+  | {
+      kind: 'rule'
+      key: string
+      row: DisplayRow
+    }
+
 const displayGroups = computed(() => autoGroups.value.map(group => {
-  type Row = {
-    auto: HaAutomation
-    triggerText?: string
-    actionText?: string
-    condChip?: {text: string, tone: CondChipTone} | null
-    iconKind: RuleIconKind
-    iconTone: RuleIconTone
-    occupied?: boolean
-  }
   const label = group.name === '未分类' ? '其他' : group.name
-  const sections = new Map<string, {title: string, rows: Row[]}>()
+  const presenceBuckets = new Map<string, {sensorLabel: string, rows: DisplayRow[]}>()
+  const standaloneRows: DisplayRow[] = []
+
   for (const auto of group.items) {
     const pRule = presenceRule(auto)
     const draft = pRule ?? ruleDraft(auto)
     const t = pRule?.triggers[0]
-    const sensor = t?.type === 'presence' ? presenceSensorOptions.value.find(s => s.id === t.entityId) : undefined
-    const key = sensor?.id ?? ''
-    const section = sections.get(key) ?? {title: sensor?.label ?? '', rows: [] as Row[]}
+    const sensorId = t?.type === 'presence' ? t.entityId : ''
+    const sensor = sensorId ? presenceSensorOptions.value.find(s => s.id === sensorId) : undefined
+
+    let row: DisplayRow
     if (draft) {
       const trig = formatRuleTrigger(draft, label)
       const act = formatRuleActions(draft, label)
+      const condText = formatCondText(draft)
       const isClock = draft.triggers.length === 1 && (draft.triggers[0]?.type === 'time' || draft.triggers[0]?.type === 'sun')
-      section.rows.push({
+      const iconKind: RuleIconKind = act.iconKind === 'generic' && isClock ? 'time' : act.iconKind
+      const iconTone: RuleIconTone = act.iconKind === 'generic' && isClock ? 'sky' : act.iconTone
+      const isNotify = draft.actions[0]?.type === 'notify'
+      const standaloneTitle = isNotify ? auto.name : (act.text || auto.name)
+      const subParts = [trig, condText && condText !== '全天' ? condText : ''].filter(Boolean)
+      row = {
         auto,
         triggerText: trig,
         actionText: act.text || auto.name,
-        condChip: formatCondChip(draft),
-        iconKind: act.iconKind === 'generic' && isClock ? 'time' : act.iconKind,
-        iconTone: act.iconKind === 'generic' && isClock ? 'sky' : act.iconTone,
+        shortPhrase: pRule ? formatPresencePhrase(pRule, label) : (act.text || auto.name),
+        standaloneTitle,
+        standaloneSub: subParts.join(' · ') || condText || fmtCompactRun(auto.lastTriggered),
+        condText,
+        iconKind,
+        iconTone,
         occupied: t?.type === 'presence' ? t.occupied : undefined
-      })
+      }
     } else {
-      section.rows.push({auto, iconKind: 'generic', iconTone: 'teal'})
+      row = {
+        auto,
+        shortPhrase: auto.name,
+        standaloneTitle: auto.name,
+        standaloneSub: auto.enabled ? fmtCompactRun(auto.lastTriggered) : '已停用',
+        condText: '',
+        iconKind: 'generic',
+        iconTone: 'teal'
+      }
     }
-    sections.set(key, section)
-  }
-  const sensorCount = [...sections.keys()].filter(Boolean).length
-  for (const [id, section] of sections) {
-    if (id) {
-      section.rows.sort((a,b) => Number(b.occupied) - Number(a.occupied))
-      if (sensorCount <= 1) section.title = ''
-    } else if (sensorCount > 1) {
-      section.title = '其他规则'
+
+    if (sensorId) {
+      const bucket = presenceBuckets.get(sensorId) ?? {sensorLabel: sensor?.label || '人在传感器', rows: []}
+      bucket.rows.push(row)
+      presenceBuckets.set(sensorId, bucket)
+    } else {
+      standaloneRows.push(row)
     }
   }
-  return {...group, label, sections: [...sections].map(([id, section]) => ({id, ...section}))}
+
+  const sensorCount = presenceBuckets.size
+  const entries: DisplayEntry[] = []
+  for (const [sensorId, bucket] of presenceBuckets) {
+    bucket.rows.sort((a, b) => Number(b.occupied) - Number(a.occupied))
+    const autos = bucket.rows.map(r => r.auto)
+    const anyEnabled = autos.some(a => a.enabled)
+    const issue = autos.map(a => props.health.report.issues.get(a.id)).find(Boolean)
+    const paused = autos.map(a => a.enabled ? fmtPause(pauseTime(a)) : '').find(Boolean)
+    entries.push({
+      kind: 'presence-group',
+      key: `${group.name}:${sensorId}`,
+      title: sensorCount <= 1 ? '人在传感器' : bucket.sensorLabel,
+      rows: bucket.rows,
+      autos,
+      anyEnabled,
+      issue,
+      pauseLabel: paused
+    })
+  }
+  for (const row of standaloneRows) {
+    entries.push({kind: 'rule', key: row.auto.id, row})
+  }
+  return {...group, label, entries}
 }))
+
+function rowMetaSummary(row: DisplayRow): string {
+  const paused = row.auto.enabled ? fmtPause(pauseTime(row.auto)) : ''
+  const parts = [
+    row.condText,
+    row.auto.enabled ? (paused || fmtCompactRun(row.auto.lastTriggered)) : '已停用'
+  ].filter(Boolean)
+  return parts.join(' · ')
+}
 
 interface NumericSensorOption {
   attribute?:string
@@ -1884,55 +1996,125 @@ async function removeInEditor() {
       <div v-for="group in displayGroups" :key="group.name" class="room-group">
         <div v-if="group.label" class="room-sec-head">
           <h3>{{group.label}}</h3>
-          <small>{{group.items.length}} 条</small>
         </div>
         <div class="auto-card">
-          <div v-for="section in group.sections" :key="section.id" class="auto-section">
-            <h4 v-if="section.title" class="sensor-heading"><Radar :size="13.5"/>{{section.title}}</h4>
-            <div
-              v-for="row in section.rows"
-              :key="row.auto.id"
-              class="auto-row"
-              :class="{off: !row.auto.enabled}"
-            >
+          <div v-for="entry in group.entries" :key="entry.key" class="auto-entry">
+            <!-- Merged Presence Sensor Row (1 rule → open editor directly; 2+ rules → tap to expand) -->
+            <template v-if="entry.kind === 'presence-group'">
+              <div class="auto-row" :class="{off: !entry.anyEnabled}">
+                <button
+                  type="button"
+                  class="auto-main"
+                  :aria-expanded="entry.rows.length > 1 ? expandedSensors.has(entry.key) : undefined"
+                  @click="entry.rows.length === 1 ? openEditAutomation(entry.rows[0]!.auto) : toggleSensorExpand(entry.key)"
+                >
+                  <span class="auto-row-ico teal" aria-hidden="true">
+                    <Radar :size="17" :stroke-width="1.95"/>
+                  </span>
+                  <span class="auto-copy">
+                    <span class="auto-title-line">
+                      <b>{{entry.title}}</b>
+                      <ChevronDown
+                        v-if="entry.rows.length > 1"
+                        :size="14"
+                        :stroke-width="2"
+                        class="auto-chevron"
+                        :class="{open: expandedSensors.has(entry.key)}"
+                        aria-hidden="true"
+                      />
+                    </span>
+                    <span class="auto-sub">
+                      <template v-for="(r, idx) in entry.rows" :key="r.auto.id">
+                        <span v-if="idx > 0" class="auto-sub-sep" aria-hidden="true"> · </span>
+                        <span class="auto-sub-part" :class="{off: !r.auto.enabled && entry.anyEnabled}">{{r.shortPhrase}}</span>
+                      </template>
+                    </span>
+                    <small v-if="entry.issue" class="rule-warning">{{entry.issue}}</small>
+                    <small v-else-if="entry.pauseLabel" class="auto-pause-note">{{entry.pauseLabel}}</small>
+                  </span>
+                </button>
+                <input
+                  type="checkbox"
+                  role="switch"
+                  class="switch-input"
+                  :checked="entry.anyEnabled"
+                  :disabled="!online || entry.autos.some(a => togglingAuto.has(a.id))"
+                  :aria-label="(entry.anyEnabled ? '停用' : '启用') + group.label + entry.title"
+                  @change="onToggleGroup(entry.autos, ($event.target as HTMLInputElement).checked)"
+                />
+              </div>
+
+              <!-- Expanded individual rules inside the same white card -->
+              <div v-if="entry.rows.length > 1 && expandedSensors.has(entry.key)" class="auto-sublist">
+                <div
+                  v-for="row in entry.rows"
+                  :key="row.auto.id"
+                  class="auto-sub-row"
+                  :class="{off: !row.auto.enabled}"
+                >
+                  <button type="button" class="auto-sub-main" @click="openEditAutomation(row.auto)">
+                    <span class="auto-sub-ico" :class="row.iconTone" aria-hidden="true">
+                      <Lightbulb v-if="row.iconKind === 'light-on'" :size="13.5" fill="currentColor" :stroke-width="1.8"/>
+                      <LightbulbOff v-else-if="row.iconKind === 'light-off'" :size="13" :stroke-width="2"/>
+                      <Bell v-else-if="row.iconKind === 'notify'" :size="13" :stroke-width="2"/>
+                      <PlugZap v-else-if="row.iconKind === 'plug'" :size="13" :stroke-width="2"/>
+                      <Bot v-else-if="row.iconKind === 'vacuum'" :size="13" :stroke-width="2"/>
+                      <Clock v-else-if="row.iconKind === 'time'" :size="13" :stroke-width="2"/>
+                      <Sparkles v-else :size="12.5" :stroke-width="2"/>
+                    </span>
+                    <span class="auto-sub-copy">
+                      <b>{{row.triggerText}} · {{row.actionText}}</b>
+                      <small v-if="health.report.issues.has(row.auto.id)" class="rule-warning">{{health.report.issues.get(row.auto.id)}}</small>
+                      <small v-else :class="{paused: row.auto.enabled && !!pauseTime(row.auto)}">{{rowMetaSummary(row)}}</small>
+                    </span>
+                  </button>
+                  <input
+                    type="checkbox"
+                    role="switch"
+                    class="switch-input sm"
+                    :checked="row.auto.enabled"
+                    :disabled="!online || togglingAuto.has(row.auto.id)"
+                    :aria-label="(row.auto.enabled ? '停用' : '启用') + row.auto.name"
+                    @change="onToggleAutomation(row.auto, ($event.target as HTMLInputElement).checked)"
+                  />
+                </div>
+              </div>
+            </template>
+
+            <!-- Standalone (Non-Presence) Rule Row -->
+            <div v-else class="auto-row" :class="{off: !entry.row.auto.enabled}">
               <button
                 type="button"
                 class="auto-main"
-                @click="openEditAutomation(row.auto)"
+                @click="openEditAutomation(entry.row.auto)"
               >
-                <span class="auto-row-ico" :class="row.iconTone" aria-hidden="true">
-                  <Lightbulb v-if="row.iconKind === 'light-on'" :size="16.5" fill="currentColor" :stroke-width="1.8"/>
-                  <LightbulbOff v-else-if="row.iconKind === 'light-off'" :size="16" :stroke-width="2"/>
-                  <Bell v-else-if="row.iconKind === 'notify'" :size="15.5" :stroke-width="2"/>
-                  <PlugZap v-else-if="row.iconKind === 'plug'" :size="16" :stroke-width="2"/>
-                  <Bot v-else-if="row.iconKind === 'vacuum'" :size="16" :stroke-width="2"/>
-                  <Clock v-else-if="row.iconKind === 'time'" :size="15.5" :stroke-width="2"/>
+                <span class="auto-row-ico" :class="entry.row.iconTone" aria-hidden="true">
+                  <Lightbulb v-if="entry.row.iconKind === 'light-on'" :size="16.5" fill="currentColor" :stroke-width="1.8"/>
+                  <LightbulbOff v-else-if="entry.row.iconKind === 'light-off'" :size="16" :stroke-width="2"/>
+                  <Bell v-else-if="entry.row.iconKind === 'notify'" :size="15.5" :stroke-width="2"/>
+                  <PlugZap v-else-if="entry.row.iconKind === 'plug'" :size="16" :stroke-width="2"/>
+                  <Bot v-else-if="entry.row.iconKind === 'vacuum'" :size="16" :stroke-width="2"/>
+                  <Clock v-else-if="entry.row.iconKind === 'time'" :size="15.5" :stroke-width="2"/>
                   <Sparkles v-else :size="15" :stroke-width="2"/>
                 </span>
                 <span class="auto-copy">
-                  <span v-if="row.triggerText && row.actionText" class="rule-flow">
-                    <span class="rule-trig">{{row.triggerText}}</span>
-                    <ArrowRight :size="12.5" :stroke-width="2.2" class="rule-arrow" aria-hidden="true"/>
-                    <b class="rule-act">{{row.actionText}}</b>
+                  <span class="auto-title-line">
+                    <b>{{entry.row.standaloneTitle}}</b>
                   </span>
-                  <b v-else class="rule-act">{{row.auto.name}}</b>
-                  <small v-if="health.report.issues.has(row.auto.id)" class="rule-warning">{{health.report.issues.get(row.auto.id)}}</small>
-                  <span class="rule-meta-line">
-                    <span v-if="row.condChip" class="rule-cond-chip" :class="row.condChip.tone">{{row.condChip.text}}</span>
-                    <span class="rule-status-time" :class="{paused: row.auto.enabled && !!pauseTime(row.auto)}">
-                      {{row.auto.enabled ? fmtPause(pauseTime(row.auto)) || fmtLastRun(row.auto.lastTriggered) : '已停用'}}
-                    </span>
+                  <span class="auto-sub">
+                    {{entry.row.auto.enabled ? (fmtPause(pauseTime(entry.row.auto)) || entry.row.standaloneSub) : '已停用'}}
                   </span>
+                  <small v-if="health.report.issues.has(entry.row.auto.id)" class="rule-warning">{{health.report.issues.get(entry.row.auto.id)}}</small>
                 </span>
               </button>
               <input
                 type="checkbox"
                 role="switch"
                 class="switch-input"
-                :checked="row.auto.enabled"
-                :disabled="!online || togglingAuto.has(row.auto.id)"
-                :aria-label="(row.auto.enabled ? '停用' : '启用') + row.auto.name"
-                @change="onToggleAutomation(row.auto, ($event.target as HTMLInputElement).checked)"
+                :checked="entry.row.auto.enabled"
+                :disabled="!online || togglingAuto.has(entry.row.auto.id)"
+                :aria-label="(entry.row.auto.enabled ? '停用' : '启用') + entry.row.auto.name"
+                @change="onToggleAutomation(entry.row.auto, ($event.target as HTMLInputElement).checked)"
               />
             </div>
           </div>
@@ -2827,7 +3009,7 @@ async function removeInEditor() {
 .smart-section {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 13px;
 }
 
 .sec-head {
@@ -2947,20 +3129,14 @@ async function removeInEditor() {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  padding: 2px 4px 8px;
+  padding: 0 4px 7px;
 }
 
 .room-sec-head h3 {
   margin: 0;
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 600;
-  color: var(--ink-secondary);
-}
-
-.room-sec-head small {
-  font-size: 12px;
   color: var(--ink-muted);
-  font-variant-numeric: tabular-nums;
 }
 
 .auto-card {
@@ -2970,19 +3146,18 @@ async function removeInEditor() {
   overflow: hidden;
 }
 
-.auto-section + .auto-section {
-  border-top: 1px solid rgba(18, 42, 46, 0.06);
+.auto-entry {
+  position: relative;
 }
 
-.sensor-heading {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin: 0;
-  padding: 11px 15px 2px;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--teal-700);
+.auto-entry + .auto-entry::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 61px;
+  right: 15px;
+  height: 1px;
+  background: rgba(18, 42, 46, 0.055);
 }
 
 .auto-row {
@@ -2994,18 +3169,8 @@ async function removeInEditor() {
   transition: opacity 160ms ease;
 }
 
-.auto-row + .auto-row::before {
-  content: '';
-  position: absolute;
-  top: 0;
-  left: 60px;
-  right: 15px;
-  height: 1px;
-  background: rgba(18, 42, 46, 0.055);
-}
-
 .auto-row.off {
-  opacity: 0.62;
+  opacity: 0.56;
 }
 
 .auto-main {
@@ -3014,7 +3179,7 @@ async function removeInEditor() {
   display: flex;
   align-items: center;
   gap: 11px;
-  padding: 12px 4px 12px 14px;
+  padding: 13px 4px 13px 14px;
   text-align: left;
 }
 
@@ -3022,36 +3187,51 @@ async function removeInEditor() {
   transform: none;
 }
 
-.auto-row-ico {
+.auto-row-ico,
+.auto-sub-ico {
   display: grid;
   place-items: center;
-  width: 36px;
-  height: 36px;
-  border-radius: 11px;
   flex: none;
 }
 
-.auto-row-ico.amber {
+.auto-row-ico {
+  width: 36px;
+  height: 36px;
+  border-radius: 11px;
+}
+
+.auto-sub-ico {
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+}
+
+.auto-row-ico.amber,
+.auto-sub-ico.amber {
   background: linear-gradient(145deg, #fdf2d8, #f8e2b2);
   color: #b5680d;
 }
 
-.auto-row-ico.slate {
+.auto-row-ico.slate,
+.auto-sub-ico.slate {
   background: #eff3f4;
   color: #65787c;
 }
 
-.auto-row-ico.teal {
+.auto-row-ico.teal,
+.auto-sub-ico.teal {
   background: #eaf5f3;
   color: var(--teal-700);
 }
 
-.auto-row-ico.coral {
+.auto-row-ico.coral,
+.auto-sub-ico.coral {
   background: #fdf2e6;
   color: #b4651c;
 }
 
-.auto-row-ico.sky {
+.auto-row-ico.sky,
+.auto-sub-ico.sky {
   background: #edf4fb;
   color: #2b6496;
 }
@@ -3060,88 +3240,136 @@ async function removeInEditor() {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 3px;
 }
 
-.rule-flow {
-  display: flex;
+.auto-title-line {
+  display: inline-flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 5px;
-  line-height: 1.25;
+  gap: 4px;
+  min-width: 0;
 }
 
-.rule-trig {
-  font-size: 13.5px;
-  font-weight: 500;
-  color: var(--ink-secondary);
-}
-
-.rule-arrow {
-  color: var(--ink-muted);
-  opacity: 0.6;
-  flex: none;
-}
-
-.rule-act {
+.auto-title-line b {
   font-size: 14.5px;
   font-weight: 600;
   color: var(--ink-primary);
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-
-.rule-meta-line {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-  line-height: 1.2;
-}
-
-.rule-cond-chip {
-  display: inline-flex;
-  align-items: center;
-  padding: 2px 7px;
-  border-radius: 6px;
-  font-size: 11px;
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
+  line-height: 1.25;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.rule-cond-chip.warm {
-  background: #fbf3e4;
-  color: #9e6318;
-}
-
-.rule-cond-chip.indigo {
-  background: #eef1f9;
-  color: #4a578f;
-}
-
-.rule-cond-chip.neutral {
-  background: #eef4f3;
-  color: var(--teal-700);
-}
-
-.rule-cond-chip.muted {
-  background: #f2f5f5;
+.auto-chevron {
   color: var(--ink-muted);
+  opacity: 0.5;
+  flex: none;
+  transition: transform 180ms var(--ease-out), opacity 160ms ease;
 }
 
-.rule-status-time {
+.auto-chevron.open {
+  transform: rotate(180deg);
+  opacity: 0.8;
+}
+
+.auto-sub {
+  font-size: 12px;
+  color: var(--ink-muted);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.auto-sub-part.off {
+  opacity: 0.48;
+  text-decoration: line-through;
+}
+
+.auto-sub-sep {
+  opacity: 0.55;
+}
+
+.auto-pause-note {
   font-size: 11.5px;
-  color: var(--ink-muted);
-  font-variant-numeric: tabular-nums;
-}
-
-.rule-status-time.paused {
   color: var(--warn-text);
   font-weight: 500;
 }
 
-.auto-copy .rule-warning { font-size: 12px; color: var(--danger-text); white-space: normal; overflow-wrap: anywhere; }
+.auto-sublist {
+  border-top: 1px solid rgba(18, 42, 46, 0.055);
+  background: rgba(18, 42, 46, 0.016);
+}
+
+.auto-sub-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 15px 0 0;
+  transition: opacity 160ms ease;
+}
+
+.auto-sub-row + .auto-sub-row::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 61px;
+  right: 15px;
+  height: 1px;
+  background: rgba(18, 42, 46, 0.05);
+}
+
+.auto-sub-row.off {
+  opacity: 0.55;
+}
+
+.auto-sub-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 17px;
+  padding: 10px 4px 10px 20px;
+  text-align: left;
+}
+
+.auto-sub-main:active {
+  transform: none;
+}
+
+.auto-sub-copy {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.auto-sub-copy b {
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--ink-primary);
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.auto-sub-copy small {
+  font-size: 11.5px;
+  color: var(--ink-muted);
+  line-height: 1.3;
+  font-variant-numeric: tabular-nums;
+}
+
+.auto-sub-copy small.paused {
+  color: var(--warn-text);
+  font-weight: 500;
+}
+
+.auto-copy .rule-warning,
+.auto-sub-copy .rule-warning {
+  font-size: 11.5px;
+  color: var(--danger-text);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 
 .switch-input {
   appearance: none;

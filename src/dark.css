@@ -67,30 +67,35 @@ html[data-theme="dark"] body .ai-voice-bar:not(.active):not(.cancel) {
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1), 0 8px 22px rgba(0, 0, 0, 0.28);
 }
 html[data-theme="dark"] body .smart-feature-icon,
-html[data-theme="dark"] body .auto-row-ico.amber {
+html[data-theme="dark"] body .auto-row-ico.amber,
+html[data-theme="dark"] body .auto-sub-ico.amber {
   background: rgba(239, 186, 113, 0.16) !important;
   color: var(--amber-500);
 }
-html[data-theme="dark"] body .auto-row-ico.teal {
+html[data-theme="dark"] body .auto-row-ico.teal,
+html[data-theme="dark"] body .auto-sub-ico.teal {
   background: var(--ok-bg);
   color: var(--ok-text);
 }
-html[data-theme="dark"] body .auto-row-ico.slate {
+html[data-theme="dark"] body .auto-row-ico.slate,
+html[data-theme="dark"] body .auto-sub-ico.slate {
   background: var(--surface-soft);
   color: var(--ink-muted);
 }
-html[data-theme="dark"] body .auto-row-ico.coral {
+html[data-theme="dark"] body .auto-row-ico.coral,
+html[data-theme="dark"] body .auto-sub-ico.coral {
   background: rgba(242, 179, 102, 0.15);
   color: #f2b974;
 }
-html[data-theme="dark"] body .auto-row-ico.sky {
+html[data-theme="dark"] body .auto-row-ico.sky,
+html[data-theme="dark"] body .auto-sub-ico.sky {
   background: var(--local-bg);
   color: var(--local-text);
 }
-html[data-theme="dark"] body .rule-cond-chip.warm { background: var(--warn-bg); color: var(--warn-text); }
-html[data-theme="dark"] body .rule-cond-chip.indigo { background: rgba(154, 174, 240, 0.14); color: #a4b8f5; }
-html[data-theme="dark"] body .rule-cond-chip.neutral { background: var(--ok-bg); color: var(--ok-text); }
-html[data-theme="dark"] body .rule-cond-chip.muted { background: var(--surface-soft); color: var(--ink-muted); }
+html[data-theme="dark"] body .auto-sublist {
+  border-top-color: var(--border-subtle);
+  background: rgba(255, 255, 255, 0.025);
+}
 html[data-theme="dark"] body .smart-feature-pill:not(.has-issues) {
   background: var(--ok-bg);
   color: var(--ok-text);
@@ -107,7 +112,7 @@ html[data-theme="dark"] body :is(.rooms-sticky.stuck,.anchor,.top),
 html[data-theme="dark"] .rooms-sticky.stuck::before {
   background-color: var(--bg-top);
 }
-html[data-theme="dark"] body :is(.group-heading,.sensor-heading,.review button,.scene-pill:not(.running) .scene-ico,
+html[data-theme="dark"] body :is(.group-heading,.review button,.scene-pill:not(.running) .scene-ico,
   .seg-pair button.on,.seg-triple button.on,.adder-tabs button.on,.seg-btn.active,.mode-seg button.active,
   .seg-item.active,.ed-add-btn,.ai-create-ico,.env-tag.done,.room-chip.bright,.voice-option.on) {
   color: var(--ok-text);
@@ -133,7 +138,7 @@ html[data-theme="dark"] body :is(.check-icon:not(.warn):not(.danger),.empty-ico)
 }
 html[data-theme="dark"] body :is(.sheet-alert.info,.ai-spoken,.connection.gateway) {color:var(--local-text)}
 html[data-theme="dark"] body .sheet-grabber {background:var(--border-default)}
-html[data-theme="dark"] body :is(.auto-row,.setting-row,.toggle-row) + :is(.auto-row,.setting-row,.toggle-row)::before {
+html[data-theme="dark"] body :is(.auto-entry,.auto-sub-row,.auto-row,.setting-row,.toggle-row) + :is(.auto-entry,.auto-sub-row,.auto-row,.setting-row,.toggle-row)::before {
   background:var(--border-subtle);
 }
 html[data-theme="dark"] body :is(.btn-primary,.save-btn,.adder-commit,.scene-pill.running,.switch-input:checked,

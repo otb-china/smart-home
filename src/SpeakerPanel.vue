@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import DeviceRules from './DeviceRules.vue'
 import {computed, onBeforeUnmount, ref, watch, type Component} from 'vue'
 import {
   Play, Pause, SkipBack, SkipForward, Volume2, VolumeX, BellOff,
@@ -326,6 +327,7 @@ function isValidItem(i: Item) {
       </section>
 
       <!-- Slim Collapsible All Raw Entities -->
+      <DeviceRules :card="card"/>
       <details class="all-entities">
         <summary>全部状态 ({{card.items.length}})<ChevronDown :size="13"/></summary>
         <div class="raw-list">

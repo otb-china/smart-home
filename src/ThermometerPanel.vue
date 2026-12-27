@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import DeviceRules from './DeviceRules.vue'
 import {computed, ref, type Component} from 'vue'
 import {Thermometer, Droplets, Battery, BatteryWarning, ChevronDown} from 'lucide-vue-next'
 import DeviceGlyph from './DeviceGlyph.vue'
@@ -139,6 +140,7 @@ const showRaw = ref(false)
       </section>
 
       <!-- Slim Collapsible All Raw Entities -->
+      <DeviceRules :card="card"/>
       <details class="all-entities" :open="showRaw" @toggle="showRaw = ($event.target as HTMLDetailsElement).open">
         <summary>全部状态 ({{card.items.length}})<ChevronDown :size="13"/></summary>
         <div class="raw-list">

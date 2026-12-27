@@ -2,7 +2,7 @@
 import {ref,watch} from 'vue'
 import {haAutomations,automationState,haSendWsMessage} from './home'
 import {describeAction,describeTrigger,toHaConditions,type SmartAutomationDraft} from './automationApi'
-import {scheduled,slotCheck,stateCheck,validateSlots} from './automationOptions'
+import {isEvent,slotCheck,stateCheck,validateSlots} from './automationOptions'
 import {presenceLight} from './automationLighting'
 
 const props=defineProps<{draft:SmartAutomationDraft,second?:SmartAutomationDraft,lookup:(id:string)=>string,disabled:boolean}>()
@@ -24,16 +24,23 @@ async function preview(d:SmartAutomationDraft) {
   try {validateSlots(d.slots??[])} catch(e){return [(e as Error).message]}
   if(d.entityId && !haAutomations.value.find(a=>a.id===d.entityId)?.enabled) return ['规则停用或不可用']
   if(d.pauseUntil && d.pauseUntil>Date.now()/1000) return ['暂停中，到期后等待新的触发']
-  const events=d.triggers.filter(scheduled)
-  const states=d.triggers.filter(t=>!scheduled(t))
-  if(d.matchAll && events.length>1) return ['全部满足时最多选一个时间事件']
+  const last=haAutomations.value.find(a=>a.id===d.entityId)?.lastTriggered
+  if(last && d.cooldown && Date.parse(last)+d.cooldown*60000>Date.now())return ['仍在冷却中']
+  if(d.daily){
+    const used=Number(automationState(d.daily.id)?.state)
+    if(!Number.isFinite(used))return ['计数器不可用']
+    if(last && used>=d.daily.max && await test({condition:'template',value_template:'{{ '+Date.parse(last)/1000+" >= as_timestamp(today_at('00:00')) }}"}))return ['已达每日次数上限']
+  }
+  const events=d.triggers.filter(isEvent)
+  const states=d.triggers.filter(t=>!isEvent(t))
+  if(d.matchAll && events.length>1) return ['全部满足时最多选一个时间、转换或持续数值事件']
   const results=await Promise.all(states.map(t=>test(stateCheck(t))))
   const waiting=states.filter((_,i)=>!results[i]).map(describeTrigger)
   if((d.matchAll && waiting.length)||(!d.matchAll && states.length && !results.some(Boolean))) {
     out.push('未满足或状态未知 · '+waiting.join('、'))
     if(!events.length||d.matchAll) return out
   }
-  if(events.length && (d.matchAll || !results.some(Boolean))) return [...out,'等待时间事件 · '+events.map(describeTrigger).join('、')]
+  if(events.length && (d.matchAll || !results.some(Boolean))) return [...out,'等待实际事件 · '+events.map(describeTrigger).join('、')]
   for(const c of toHaConditions(d.window)) {
     if(!await test(c)) return [c.condition==='numeric_state'?'照度未满足或不可用':'当前不在生效时段或星期内']
   }

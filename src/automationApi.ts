@@ -1,4 +1,6 @@
-import {allCheck, pauseCheck, readOptions, readSlots, scheduled, slotCheck, validateSlots, type RuleOptions} from './automationOptions'
+import {limitBlocks,readLimits} from './ruleLimits'
+import {areaIds,areaAction} from './applianceRules'
+import {allCheck, pauseCheck, readOptions, readSlots, isEvent, slotCheck, validateSlots, type RuleOptions} from './automationOptions'
 import {recoveryPlan, guardedLight, readGuardedLight, sameConfig} from './automationLighting'
 import {automationState, cards, type HaAutomation, haAutomations, haCallHaService, haRequestConfig, haSendWsMessage, notice} from './home'
 
@@ -14,7 +16,7 @@ export const ALL_WEEKDAYS: {key: WeekdayKey, label: string}[] = [
   {key: 'sun', label: '周日'}
 ]
 
-export type DeviceTriggerState = 'on' | 'off' | 'cleaning' | 'docked' | 'returning' | 'paused' | 'error'
+export type DeviceTriggerState = string
 
 const ALLOWED_DEVICE_STATES = new Set<string>(['on', 'off', 'cleaning', 'docked', 'returning', 'paused', 'error'])
 
@@ -32,8 +34,8 @@ export type SmartTrigger =
   | {type: 'time', at: string}
   | {type: 'sun', event: 'sunrise' | 'sunset', offsetMinutes: number}
   | {type: 'presence', entityId: string, label: string, occupied: boolean, forMinutes: number}
-  | {type: 'numeric', entityId: string, label: string, direction: 'above' | 'below', value: number, unit?: string}
-  | {type: 'device_state', entityId: string, label: string, state: DeviceTriggerState, forMinutes: number}
+  | {type: 'numeric', entityId: string, label: string, direction: 'above' | 'below', value: number, upper?:number, attribute?:string, forMinutes?:number, unit?: string}
+  | {type: 'device_state', entityId: string, label: string, state: DeviceTriggerState, from?:string, forMinutes: number}
 
 export interface SmartConditionWindow {
   mode: 'always' | 'night' | 'custom' | 'lux'
@@ -162,6 +164,12 @@ function toHaTrigger(t: SmartTrigger): Record<string, unknown> {
       trigger: 'numeric_state',
       entity_id: [t.entityId]
     }
+    if(t.attribute)out.attribute=t.attribute
+    if(t.upper!==undefined){
+      if(t.direction!=='above'||!Number.isFinite(t.upper)||t.upper<=t.value)throw new Error('上限应大于下限')
+      out.below=t.upper
+    }
+    if(t.forMinutes)out.for={minutes:t.forMinutes}
     if (t.direction === 'above') out.above = t.value
     else out.below = t.value
     return out
@@ -169,7 +177,7 @@ function toHaTrigger(t: SmartTrigger): Record<string, unknown> {
   const out: Record<string, unknown> = {
     trigger: 'state',
     entity_id: [t.entityId],
-    to: t.state
+    to: t.state, id:'qg_device', ...(t.from?{from:t.from}:{})
   }
   if (t.forMinutes > 0) out.for = {minutes: Math.round(t.forMinutes)}
   return out
@@ -381,6 +389,12 @@ function parseHaActions(
       continue
     }
 
+    if (domain === 'switch' && (service === 'turn_on' || service === 'turn_off') && entityIds.length===1 && typeof item.alias==='string' && item.alias.includes(' · ') && !/^(打开|关闭)/.test(item.alias)) {
+      const parts=item.alias.split(' · ')
+      const summary=parts.pop()!
+      actions.push({type:'appliance',domain,service,entityId:entityIds[0]!,label:parts.join(' · '),summary})
+      continue
+    }
     if (domain === 'switch' && (service === 'turn_on' || service === 'turn_off')) {
       const label = typeof item.alias === 'string' && item.alias.trim()
         ? item.alias.trim().replace(/^(?:打开|关闭)/, '')
@@ -418,10 +432,17 @@ function parseHaActions(
       continue
     }
 
-    if (['climate', 'water_heater', 'fan', 'humidifier', 'cover', 'media_player', 'select', 'number'].includes(domain)) {
+    if(domain==='vacuum' && service==='send_command' && entityIds.length===1){
+      const ids=areaIds(data)
+      const step=areaAction(entityIds[0]!,String(item.alias??'').replace(/ · 选区清扫$/,''),ids)
+      if(ids.length && sameConfig(step.data,data)){actions.push(step);continue}
+    }
+    if ((domain==='vacuum' && service==='set_fan_speed' && typeof data.fan_speed==='string') || ['climate', 'water_heater', 'fan', 'humidifier', 'cover', 'media_player', 'select', 'number'].includes(domain)) {
       const cleanData = {...data}
       delete cleanData.entity_id
-      const summary = service === 'turn_on' ? '开启'
+      const alias=typeof item.alias==='string'?item.alias:''
+      const saved=alias.includes(' · ')?alias.split(' · ').pop():''
+      const summary = saved || (service === 'turn_on' ? '开启'
         : service === 'turn_off' ? '关闭'
           : service === 'open_cover' ? '打开'
             : service === 'close_cover' ? '关闭'
@@ -430,12 +451,12 @@ function parseHaActions(
                   : service === 'set_preset_mode' && cleanData.preset_mode ? `模式 ${cleanData.preset_mode}`
                     : service === 'set_hvac_mode' && cleanData.hvac_mode ? `模式 ${cleanData.hvac_mode}`
                       : service === 'select_option' && cleanData.option ? `${cleanData.option}`
-                        : service
+                        : service)
       actions.push({
         type: 'appliance',
         domain,
         entityId: entityIds[0]!,
-        label: entityNameLookup(entityIds[0]!),
+        label: saved?alias.slice(0,-saved.length-3):entityNameLookup(entityIds[0]!),
         service,
         ...(Object.keys(cleanData).length ? {data: cleanData} : {}),
         summary
@@ -473,13 +494,13 @@ function parseHaTriggers(
     if (kind === 'state') {
       const eids = asStringArray(item.entity_id)
       const toVal = typeof item.to === 'string' ? item.to : ''
-      if (eids.length && ALLOWED_DEVICE_STATES.has(toVal)) {
+      if (eids.length===1 && (ALLOWED_DEVICE_STATES.has(toVal)||((item.id==='qg_device'||item.id==='qg_event') && toVal)) && (item.from===undefined||typeof item.from==='string')) {
         const eid = eids[0]!
         const forMins = Math.round(parseDurationSeconds(item.for) / 60)
-        if (eid.startsWith('binary_sensor.') && (toVal === 'on' || toVal === 'off')) {
+        if (item.id!=='qg_device' && item.id!=='qg_event' && !item.from && eid.startsWith('binary_sensor.') && (toVal === 'on' || toVal === 'off')) {
           triggers.push({type: 'presence', entityId: eid, label: entityNameLookup(eid), occupied: toVal === 'on', forMinutes: forMins})
         } else {
-          triggers.push({type: 'device_state', entityId: eid, label: entityNameLookup(eid), state: toVal as DeviceTriggerState, forMinutes: forMins})
+          triggers.push({type: 'device_state', entityId: eid, label: entityNameLookup(eid), state:toVal,from:typeof item.from==='string'?item.from:undefined, forMinutes: forMins})
         }
         continue
       }
@@ -488,12 +509,16 @@ function parseHaTriggers(
       const eids = asStringArray(item.entity_id)
       const above = typeof item.above === 'number' ? item.above : typeof item.above === 'string' ? Number(item.above) : NaN
       const below = typeof item.below === 'number' ? item.below : typeof item.below === 'string' ? Number(item.below) : NaN
-      if (eids.length && (Number.isFinite(above) || Number.isFinite(below))) {
+      if (eids.length===1 && (item.attribute===undefined || (typeof item.attribute==='string' && ['current_temperature','current_humidity','percentage','volume_level'].includes(item.attribute))) && (Number.isFinite(above) || Number.isFinite(below))) {
         triggers.push({
           type: 'numeric',
           entityId: eids[0]!,
-          label: entityNameLookup(eids[0]!),
+          label: entityNameLookup(eids[0]!)+(typeof item.attribute==='string'?' · '+({current_temperature:'当前温度',current_humidity:'当前湿度',percentage:'风速',volume_level:'音量比例'} as Record<string,string>)[item.attribute]:''),
+
           direction: Number.isFinite(above) ? 'above' : 'below',
+          attribute:typeof item.attribute==='string'?item.attribute:undefined,
+          upper:Number.isFinite(above)&&Number.isFinite(below)?below:undefined,
+          forMinutes:parseDurationSeconds(item.for)/60,
           value: Number.isFinite(above) ? above : below
         })
         continue
@@ -574,7 +599,8 @@ export async function checkEnabledLights(auto: HaAutomation) {
   const a = draft.actions[0]
   if (!plan || a?.type !== 'light') return
   const raw = JSON.parse(source)
-  if (!sameConfig(raw.actions,[guardedLight(a)]) && !sameConfig(raw.actions,[guardedLight(a,true)])) return
+  const steps=asArray(raw.actions).slice(draft.daily?1:0)
+  if (!sameConfig(steps,[guardedLight(a)]) && !sameConfig(steps,[guardedLight(a,true)])) return
   const current = haAutomations.value.find(r=>r.id===auto.id && r.configId===auto.configId)
   if (!current || current.running || current.lastTriggered !== auto.lastTriggered) return
   const last = auto.lastTriggered ? Date.parse(auto.lastTriggered) / 1000 : 0
@@ -644,10 +670,12 @@ export async function loadHaAutomation(
   let options:RuleOptions = {}
   let act = parseHaActions(raw.actions ?? raw.action, entityNameLookup)
   try {
-    const parsed = readOptions(trig.triggers,primary,rest)
+    const limits=readLimits(rest,asArray(raw.actions??raw.action))
+    const parsed = readOptions(trig.triggers,primary,limits.conditions)
+    act=parseHaActions(limits.actions,entityNameLookup)
     rest = parsed.rest
-    options = parsed.options
-    const timed = readSlots(asArray(raw.actions ?? raw.action),value=>parseHaActions(value,entityNameLookup),actions=>toHaActions(actions,true))
+    options = {...parsed.options,...limits.options}
+    const timed = readSlots(limits.actions,value=>parseHaActions(value,entityNameLookup),actions=>toHaActions(actions,true))
     if(timed) {
       options.slots = timed.slots
       act = {actions:timed.actions,unsupported:false,notes:[]}
@@ -665,7 +693,7 @@ export async function loadHaAutomation(
   }
   const plan = !options.slots && recoveryPlan(trig.triggers, act.actions)
   const recovery = !!(plan && sameConfig(restore, plan.sources) && sameConfig(restoreGuard, plan.guard)
-    && sameConfig(asArray(raw.actions ?? raw.action), [guardedLight(act.actions[0] as Extract<SmartAction,{type:'light'}>,true)]))
+    && sameConfig(asArray(raw.actions ?? raw.action).slice(options.daily?1:0), [guardedLight(act.actions[0] as Extract<SmartAction,{type:'light'}>,true)]))
   if ((restore.length || restoreGuard) && !recovery) {
     trig.unsupported = true
     trig.notes.push('恢复检查已在 HA 中修改')
@@ -702,6 +730,8 @@ function darkTrigger(triggers: SmartTrigger[], w: SmartConditionWindow) {
 async function checkNewAutomation(id: string, triggers: Record<string, unknown>[]) {
   // 复用已保存的阈值和持续时间，定时和日出日落没有可补判的当前状态。
   const conditions = triggers.flatMap(({trigger, to, ...fields}): Record<string, unknown>[] => {
+    if(fields.from || trigger==='numeric_state' && fields.for)return []
+    delete fields.id
     if (trigger === 'state') return [{condition: 'state', state: to, ...fields}]
     if (trigger === 'numeric_state') return [{condition: 'numeric_state', ...fields}]
     return []
@@ -742,8 +772,8 @@ export async function saveHaAutomation(draft: SmartAutomationDraft): Promise<str
   const id = draft.configId?.trim() || `qg_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`
   const extra = darkTrigger(draft.triggers, draft.window)
   const all = draft.matchAll && draft.triggers.length>1
-  const eventOnly = all && draft.triggers.some(scheduled)
-  const triggers = draft.triggers.map(t => all && scheduled(t) ? {...toHaTrigger(t),id:'qg_event'} : toHaTrigger(t))
+  const eventOnly = all && draft.triggers.some(isEvent)
+  const triggers = draft.triggers.map(t => all && isEvent(t) ? {...toHaTrigger(t),id:'qg_event'} : toHaTrigger(t))
   const conditions = toHaConditions(draft.window)
   if (draft.pauseUntil && draft.pauseUntil > Date.now()/1000) conditions.push(pauseCheck(draft.pauseUntil))
   if (all) conditions.push(allCheck(draft.triggers))
@@ -751,6 +781,8 @@ export async function saveHaAutomation(draft: SmartAutomationDraft): Promise<str
   const plan = verifiedRecovery(draft)
   if (!plan && draft.recover!==false && !draft.slots?.length && recoveryPlan(draft.triggers, draft.actions)) throw new Error('传感器或灯光绑定已变化，请重新选择设备')
   if (plan) conditions.push(plan.guard)
+  const limits=limitBlocks(draft)
+  conditions.push(...limits.conditions)
   const base = toHaActions(draft.actions,true,!!plan)
   const actions = draft.slots?.length ? [{
     alias:'栖光分时动作',
@@ -763,7 +795,7 @@ export async function saveHaAutomation(draft: SmartAutomationDraft): Promise<str
     description: draft.description?.trim() ?? '',
     triggers: [...triggers, ...(extra ? [extra.trigger] : []), ...(plan?.sources ?? [])],
     conditions,
-    actions,
+    actions:[...limits.actions,...actions],
     mode: 'single'
   }
   await haRequestConfig(`/api/config/automation/config/${encodeURIComponent(id)}`, {
@@ -861,10 +893,10 @@ export function describeTrigger(t: SmartTrigger): string {
   }
   if (t.type === 'numeric') {
     const dir = t.direction === 'above' ? '高于' : '低于'
-    return `${t.label} ${dir} ${t.value}${t.unit || ''}`
+    return t.label+' '+dir+' '+t.value+(t.upper!==undefined?' 且低于 '+t.upper:'')+(t.unit??'')+(t.forMinutes?' 持续 '+t.forMinutes+' 分钟':'')
   }
   const st = DEVICE_STATE_LABELS[t.state] ?? t.state
-  return `${t.label} ${st}${t.forMinutes > 0 ? `持续 ${t.forMinutes} 分钟` : ''}`
+  return `${t.label} ${t.from ? (DEVICE_STATE_LABELS[t.from]??t.from)+' → ' : ''}${st}${t.forMinutes > 0 ? `持续 ${t.forMinutes} 分钟` : ''}`
 }
 
 export function describeAction(a: SmartAction): string {

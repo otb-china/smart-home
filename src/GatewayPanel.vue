@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import DeviceRules from './DeviceRules.vue'
 import {computed, ref, type Component} from 'vue'
 import {ChevronDown, Search, Lightbulb} from 'lucide-vue-next'
 import DeviceGlyph from './DeviceGlyph.vue'
@@ -198,6 +199,7 @@ const filteredItems = computed(() => {
       <p v-else-if="online" class="g-empty-note">当前 HA 集成未提供指示灯控制开关</p>
 
       <!-- Slim Collapsible All Raw Entities -->
+      <DeviceRules :card="card"/>
       <details class="all-entities">
         <summary>全部状态 ({{card.items.length}})<ChevronDown :size="13"/></summary>
         <label v-if="card.items.length > 8" class="entity-search" data-no-sheet-dismiss>

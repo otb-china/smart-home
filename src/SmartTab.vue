@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {computed, onBeforeUnmount, ref, watch} from 'vue'
+import {computed, onMounted, onBeforeUnmount, ref, watch} from 'vue'
 import {
   Sparkles, Plus, Play, Pencil, Trash2, Clock, Sun, Radar,
   Thermometer, Lightbulb, PlugZap, Bot, Layers, Timer, ExternalLink,
@@ -11,7 +11,7 @@ import {
   type LightItem, type HaAutomation
 } from './home'
 import {
-  ALL_WEEKDAYS, defaultConditionWindow,
+  DEVICE_STATE_LABELS, ALL_WEEKDAYS, defaultConditionWindow,
   toggleHaAutomation, checkEnabledLights, triggerHaAutomation, runHaScript,
   loadHaAutomation, saveHaAutomation, savePauseOnly, deleteHaAutomation,
   loadHaScript, saveHaScript, deleteHaScript,
@@ -25,7 +25,9 @@ import type {VoiceCard, VoiceReply} from './voice'
 import {voiceHomeRequest} from './voiceHome'
 import RuleUpgrades from './RuleUpgrades.vue'
 import RuleSimulation from './RuleSimulation.vue'
-import {allActions, scheduled, validateSlots, type Slot, type RuleOptions} from './automationOptions'
+import {appliances,areaAction,areaIds,vacuumAreas} from './applianceRules'
+import {automationCounters,automationState} from './home'
+import {allActions, isEvent, validateSlots, type Slot, type RuleOptions} from './automationOptions'
 import AutomationReview from './AutomationReview.vue'
 import {groupViews, useAutomationGroups} from './automationGroups'
 import {checkConflicts, resolveDecisions, type RuleDecision} from './automationReview'
@@ -36,11 +38,13 @@ const props = defineProps<{
   cards: readonly VoiceCard[]
   rooms: Map<string, string>
   online: boolean
+  deviceRule?:{cardId:string,rule?:HaAutomation}
   incomingDraft?: PendingSmartDraft | null
   incomingChoices?: PendingSmartDraft[]
 }>()
 
 const emit = defineEmits<{
+  deviceConsumed: []
   back: []
   draftConsumed: []
 }>()
@@ -323,110 +327,10 @@ const vacuumOptions = computed(() =>
     })
 )
 
-interface ApplianceActionOption {
-  key: string
-  room: string
-  label: string
-  domain: string
-  entityId: string
-  actions: {service: string, data?: Record<string, unknown>, summary: string}[]
-}
-
-const applianceOptions = computed<ApplianceActionOption[]>(() => {
-  const out: ApplianceActionOption[] = []
-  for (const c of safeCards.value) {
-    if (c.isLamp || c.isPlug || c.isVacuum || c.rockers.length || c.isWirelessSwitch || c.presence) continue
-    const room = roomLabelOf(c)
-    const label = `${room} · ${c.name}`
-    const cli = c.items.find(i => !!i.climate)
-    if (cli?.climate) {
-      const acts: ApplianceActionOption['actions'] = [
-        {service: 'turn_off', summary: '关闭'}
-      ]
-      for (const p of cli.climate.presetModes.slice(0, 6)) {
-        acts.unshift({service: 'set_preset_mode', data: {preset_mode: p}, summary: p})
-      }
-      if (!cli.climate.presetModes.length) {
-        if (cli.climate.canTurnOn) acts.unshift({service: 'turn_on', summary: '开启'})
-        for (const m of cli.climate.hvacModes.filter(x => x !== 'off').slice(0, 4)) {
-          const zh: Record<string, string> = {heat: '暖风/制热', cool: '制冷', fan_only: '换气/送风', dry: '除湿', auto: '自动'}
-          acts.push({service: 'set_hvac_mode', data: {hvac_mode: m}, summary: zh[m] || m})
-        }
-      }
-      out.push({key: cli.id, room, label, domain: 'climate', entityId: cli.id, actions: acts})
-      continue
-    }
-    const hum = c.items.find(i => !!i.humidifier)
-    if (hum?.humidifier) {
-      out.push({
-        key: hum.id, room, label, domain: 'humidifier', entityId: hum.id,
-        actions: [
-          {service: 'turn_on', summary: '开启'},
-          {service: 'turn_off', summary: '关闭'},
-          {service: 'set_humidity', data: {humidity: 50}, summary: '目标湿度 50%'},
-          {service: 'set_humidity', data: {humidity: 55}, summary: '目标湿度 55%'}
-        ]
-      })
-      continue
-    }
-    const fan = c.items.find(i => !!i.fan)
-    if (fan?.fan) {
-      const acts: ApplianceActionOption['actions'] = [
-        {service: 'turn_on', summary: '开启'},
-        {service: 'turn_off', summary: '关闭'}
-      ]
-      for (const p of fan.fan.presetModes.slice(0, 4)) {
-        acts.push({service: 'set_preset_mode', data: {preset_mode: p}, summary: p})
-      }
-      out.push({key: fan.id, room, label, domain: 'fan', entityId: fan.id, actions: acts})
-      continue
-    }
-    const wh = c.items.find(i => !!i.waterHeater)
-    if (wh?.waterHeater) {
-      out.push({
-        key: wh.id, room, label, domain: 'water_heater', entityId: wh.id,
-        actions: [
-          {service: 'turn_on', summary: '开启加热'},
-          {service: 'turn_off', summary: '关闭'},
-          {service: 'set_temperature', data: {temperature: 55}, summary: '水温 55°C'},
-          {service: 'set_temperature', data: {temperature: 65}, summary: '水温 65°C'}
-        ]
-      })
-      continue
-    }
-    const cov = c.items.find(i => !!i.cover)
-    if (cov?.cover) {
-      out.push({
-        key: cov.id, room, label, domain: 'cover', entityId: cov.id,
-        actions: [
-          {service: 'open_cover', summary: '打开'},
-          {service: 'close_cover', summary: '关闭'},
-          {service: 'stop_cover', summary: '停止'}
-        ]
-      })
-      continue
-    }
-    const mp = c.items.find(i => !!i.media)
-    if (mp?.media) {
-      out.push({
-        key: mp.id, room, label, domain: 'media_player', entityId: mp.id,
-        actions: [
-          {service: 'turn_on', summary: '开启'},
-          {service: 'turn_off', summary: '关闭'},
-          {service: 'media_pause', summary: '暂停播放'}
-        ]
-      })
-      continue
-    }
-    const sw = c.items.find(i => i.id.startsWith('switch.') && i.toggle && (i.priority ?? 0) >= 5)
-    if (sw) {
-      out.push({
-        key: sw.id, room, label, domain: 'switch', entityId: sw.id,
-        actions: [{service: 'turn_on', summary: '开启'}, {service: 'turn_off', summary: '关闭'}]
-      })
-    }
-  }
-  return out
+const applianceOptions=computed(()=>appliances(safeCards.value,roomLabelOf))
+const vacuumRooms=computed(()=>{
+  const c=safeCards.value.find(c=>c.items.some(i=>i.id===actVacuumId.value && i.vacuum))
+  return c?vacuumAreas(c):[]
 })
 
 const applianceGroups = computed(() => groupByRoom(applianceOptions.value))
@@ -514,6 +418,8 @@ const displayGroups = computed(() => autoGroups.value.map(group => {
 }))
 
 interface NumericSensorOption {
+  attribute?:string
+  source?:string
   id: string
   label: string
   unit: string
@@ -548,6 +454,22 @@ const numericSensorOptions = computed<NumericSensorOption[]>(() => {
     }
   }
   for(const s of sensors.value) out.push({id:s.id,label:lookupEntityName(s.id)+'照度',unit:'lx',defaultDir:'below',defaultVal:50})
+  for(const c of safeCards.value)for(const i of c.items){
+    const add=(attribute:string,label:string,unit:string,defaultVal:number)=>out.push({
+      id:i.id+'#'+attribute,source:i.id,attribute,label:lookupEntityName(i.id)+' · '+label,unit,defaultVal,defaultDir:'below'
+    })
+    if(i.climate?.currentTemp!=null||i.waterHeater?.currentTemp!=null)add('current_temperature','当前温度','°C',25)
+    if(i.humidifier?.currentHumidity!=null)add('current_humidity','当前湿度','%',40)
+    if(i.fan?.percentage!=null)add('percentage','风速','%',30)
+    if(i.media?.volume!=null)add('volume_level','音量比例（0–1）','',0.5)
+  }
+  const seen=new Set(out.map(x=>x.id))
+  for(const c of safeCards.value) for(const i of c.items){
+    if(seen.has(i.id)||!i.id.startsWith('sensor.')||/阈值|校准|报警|复位|童锁|密码|固件/.test(i.name))continue
+    if(!i.unit && !/pm25|power|energy|temperature|humidity|battery|duration/.test(i.deviceClass) && !/剩余时间|时间小时|时间分钟|remainingtime|滤芯寿命|pm2.?5/i.test(i.id+i.name))continue
+    if(i.value && !['unknown','unavailable'].includes(i.value) && !Number.isFinite(Number(i.value)))continue
+    out.push({id:i.id,label:lookupEntityName(i.id)+' · '+i.name.replace(c.name,'').trim()+' ('+i.unit+')',unit:i.unit,defaultVal:0,defaultDir:'below'})
+  }
   return out
 })
 
@@ -555,7 +477,8 @@ interface StateDeviceOption {
   id: string
   room: string
   label: string
-  kind: 'vacuum' | 'switch'
+  states?:string[]
+  kind: 'vacuum' | 'switch' | 'attribute'
 }
 
 const stateDeviceGroups = computed<{group: string, options: StateDeviceOption[]}[]>(() => {
@@ -576,6 +499,15 @@ const stateDeviceGroups = computed<{group: string, options: StateDeviceOption[]}
     if (s.entityIds.length === 1) {
       byRoomItems.push({id: s.entityIds[0]!, room: s.room, label: s.label, kind: 'switch'})
     }
+  }
+  for(const c of safeCards.value)for(const i of c.items){
+    if(i.presence || /童锁|复位|恢复出厂|报警|校准|密码|物理锁/.test(i.name))continue
+    const attr=automationState(i.id)?.attributes.options
+    const values=i.id.startsWith('binary_sensor.')||i.fan||i.humidifier||i.priority>=5?['on','off']:
+      i.climate?.hvacModes??i.waterHeater?.modes??(i.id.startsWith('select.')&&i.choices.length?i.choices:
+      /^(sensor|select)\./.test(i.id)&&Array.isArray(attr)?attr.filter((v):v is string=>typeof v==='string'):[])
+    if(!values.length||byRoomItems.some(x=>x.id===i.id))continue
+    byRoomItems.push({id:i.id,room:roomLabelOf(c),label:lookupEntityName(i.id)+' · '+i.name.replace(c.name,'').trim(),states:values,kind:'attribute'})
   }
   groups.push(...groupByRoom(byRoomItems))
   return groups
@@ -604,6 +536,9 @@ const editName = ref('')
 const editTriggers = ref<SmartTrigger[]>([])
 const editWindow = ref<SmartConditionWindow>(defaultConditionWindow())
 const editActions = ref<SmartAction[]>([])
+const cooldown=ref(0)
+const dailyMax=ref(0)
+const counter=ref('')
 const matchAll = ref(false)
 const recover = ref(true)
 const slots = ref<Slot[]>([])
@@ -646,6 +581,9 @@ function removeSlot(){
   selectedSlot.value=-1
 }
 function loadOptions(d:RuleOptions){
+  cooldown.value=d.cooldown??0
+  dailyMax.value=d.daily?.max??0
+  counter.value=d.daily?.id??''
   matchAll.value=!!d.matchAll
   recover.value=d.recover??true
   pauseUntil.value=d.pauseUntil
@@ -658,6 +596,18 @@ const sensors = computed(() => lightSensors(safeCards.value))
 const luxSource = computed(() => sensors.value.find(s => s.id === editWindow.value.lux?.id))
 const copying = ref(false)
 const paired = ref(false)
+const reverseEnabled=ref(false)
+const reverseThreshold=ref<number>()
+const reversible=computed(()=>{
+  const t=editTriggers.value[0],a=editActions.value[0]
+  if(editEntityId.value||slots.value.length||editTriggers.value.length!==1||editActions.value.length!==1||t?.type!=='numeric'||t.upper!==undefined||!a)return
+  if(a.type==='appliance' && ['turn_on','turn_off'].includes(a.service)){
+    const service=a.service==='turn_on'?'turn_off':'turn_on'
+    if(applianceOptions.value.some(o=>o.entityId===a.entityId&&o.actions.some(x=>x.service===service)))
+      return {t,reverse:{...a,service,summary:service==='turn_off'?'关闭':'开启'}}
+  }
+  if(a.type==='light'||a.type==='switch')return {t,reverse:{...a,state:a.state==='on'?'off' as const:'on' as const,brightnessPct:undefined}}
+})
 const pairMinutes = ref(3)
 const warnings = ref<string[]>([])
 const decisions = ref<RuleDecision[]>([])
@@ -665,6 +615,7 @@ const checkedDraft = ref('')
 const editDescription = ref('')
 const draft = computed<SmartAutomationDraft>(() => ({
   configId: editConfigId.value, entityId: editEntityId.value, description: editDescription.value,
+  cooldown:cooldown.value||undefined,daily:dailyMax.value?{max:dailyMax.value,id:counter.value}:undefined,
   matchAll: matchAll.value && editTriggers.value.length>1, recover:recover.value,
   slots:slots.value, pauseUntil:pauseUntil.value,
   name: editName.value, triggers: editTriggers.value, actions: editActions.value, window: editWindow.value
@@ -672,6 +623,11 @@ const draft = computed<SmartAutomationDraft>(() => ({
 const pairing = computed(() => !slots.value.length && !editEntityId.value && editorKind.value === 'automation'
   ? presenceLight(editTriggers.value, editActions.value) : undefined)
 const companion = computed<SmartAutomationDraft | undefined>(() => {
+  if(reverseEnabled.value && reversible.value && Number.isFinite(reverseThreshold.value)){
+    const {t,reverse}=reversible.value
+    return {name:editName.value+' · 反向',window:editWindow.value,pauseUntil:pauseUntil.value,cooldown:cooldown.value,
+      triggers:[{...t,direction:t.direction==='above'?'below':'above',value:reverseThreshold.value!}],actions:[reverse]}
+  }
   const pair = pairing.value
   if (!paired.value || !pair) return
   const {t, a} = pair
@@ -697,8 +653,9 @@ const saveLabel = computed(() => {
 
 function copyRule() {
   const copy = JSON.parse(JSON.stringify(draft.value)) as SmartAutomationDraft
-  openNewAutomation({...copy, pauseUntil:undefined, name: (copy.name.slice(0, 27) + ' · 副本'), useDefaultMode: false})
+  openNewAutomation({...copy, daily:copy.daily?{id:'',max:copy.daily.max}:undefined,pauseUntil:undefined, name: (copy.name.slice(0, 27) + ' · 副本'), useDefaultMode: false})
   copying.value = true
+  if(copy.daily)editorError.value='请为副本选择独立计数器或将每日次数改为 0'
   editDescription.value = copy.description ?? ''
 }
 
@@ -749,11 +706,15 @@ const trigPresenceId = ref('')
 const trigPresenceOccupied = ref(true)
 const trigPresenceFor = ref(0)
 const trigNumId = ref('')
-const trigNumDir = ref<'above' | 'below'>('below')
+const numDuration=ref(0)
+const upper=ref<number>()
+const fromState=ref('')
+const trigNumDir = ref<'above' | 'below' | 'range'>('below')
 const trigNumVal = ref(35)
 const trigDevId = ref('')
 const trigDevState = ref<DeviceTriggerState>('on')
 const trigDevFor = ref(0)
+const deviceStates=computed(()=>selectedTrigDevice.value?.states??(selectedTrigDevice.value?.kind==='vacuum'?['cleaning','docked','returning','paused','error']:['on','off']))
 
 // Inline Action Adder / Editor State
 const addingAction = ref(false)
@@ -766,9 +727,18 @@ const actLightBright = ref(60)
 const actSwitchKey = ref('')
 const actSwitchState = ref<'on' | 'off'>('off')
 const actVacuumId = ref('')
-const actVacuumCmd = ref<'start' | 'return' | 'pause' | 'stop'>('start')
+const roomIds=ref<string[]>([])
+const actVacuumCmd = ref<'area' | 'start' | 'return' | 'pause' | 'stop'>('start')
 const actAppKey = ref('')
-const actAppIdx = ref(0)
+const actService=ref('')
+const actParam=ref('')
+function chooseAppliance(key:string,service?:string,data?:Record<string,unknown>){
+  actAppKey.value=key
+  const actions=applianceOptions.value.find(o=>o.key===key)?.actions??[]
+  actService.value=service??actions[0]?.service??''
+  const first=actions.find(a=>a.service===actService.value)
+  actParam.value=JSON.stringify(service?data??{}:first?.data??{})
+}
 const actNotifyTitle = ref('栖光提醒')
 const actNotifyBody = ref('')
 const actDelaySec = ref(60)
@@ -794,6 +764,8 @@ function resetEditorState() {
   useDefaultMode = false
   copying.value = false
   paired.value = false
+  reverseEnabled.value=false
+  reverseThreshold.value=undefined
   pairMinutes.value = 3
   warnings.value = []
   decisions.value = []
@@ -1163,11 +1135,45 @@ function initTriggerDefaults() {
   }
   if (!trigDevId.value && stateDeviceOptions.value.length) {
     trigDevId.value = stateDeviceOptions.value[0]!.id
-    trigDevState.value = stateDeviceOptions.value[0]!.kind === 'vacuum' ? 'cleaning' : 'on'
+    onSelectTrigDevice()
   }
 }
 
+onMounted(()=>{
+  const request=props.deviceRule
+  if(!request)return
+  emit('deviceConsumed')
+  if(request.rule){void openEditAutomation(request.rule);return}
+  const card=safeCards.value.find(c=>c.id===request.cardId)
+  if(!card)return
+  const owns=(v:{id:string})=>card.items.some(i=>i.id===v.id.split('#')[0])
+  const device=stateDeviceOptions.value.find(owns)
+  const numeric=numericSensorOptions.value.find(owns)
+  const presence=presenceSensorOptions.value.find(owns)
+  const app=applianceOptions.value.find(a=>card.items.some(i=>i.id===a.entityId))
+  openNewAutomation()
+  editName.value=card.name+'联动'
+  if(app){chooseAppliance(app.key);actTab.value='appliance'}
+  const lamp=lightTargetOptions.value.find(o=>o.key.startsWith('one:')&&o.entityIds.some(id=>owns({id})))
+  const sw=switchTargetOptions.value.find(o=>o.entityIds.length===1&&owns({id:o.entityIds[0]!}))
+  if(lamp){actLightKey.value=lamp.key;actTab.value='light'}
+  else if(sw){actSwitchKey.value=sw.key;actTab.value='switch'}
+  if(card.isVacuum && device){actVacuumId.value=device.id;actTab.value='vacuum'}
+  if(presence||device||numeric){
+    openTriggerAdder()
+    if(device){trigDevId.value=device.id;onSelectTrigDevice()}
+    if(numeric){trigNumId.value=numeric.id;onSelectNumericSensor()}
+    if(presence)trigPresenceId.value=presence.id
+    trigTab.value=presence?'presence':device?'device':'numeric'
+  }else if(app){openActionAdder();actTab.value='appliance'}
+  else editorError.value='此设备尚无可选的触发属性或控制动作'
+})
+
 function openTriggerAdder() {
+  numDuration.value=0
+  fromState.value=''
+  upper.value=undefined
+  if(trigNumDir.value==='range')trigNumDir.value='below'
   editingTriggerIdx.value = null
   addingTrigger.value = true
   addingAction.value = false
@@ -1207,12 +1213,15 @@ function openEditTrigger(idx: number) {
     trigPresenceFor.value = t.forMinutes
   } else if (t.type === 'numeric') {
     trigTab.value = 'numeric'
-    if (numericSensorOptions.value.some(n => n.id === t.entityId)) trigNumId.value = t.entityId
-    trigNumDir.value = t.direction
+    trigNumId.value = t.entityId+(t.attribute?'#'+t.attribute:'')
+    trigNumDir.value = t.upper!==undefined?'range':t.direction
+    upper.value=t.upper
+    numDuration.value=t.forMinutes??0
     trigNumVal.value = t.value
   } else {
     trigTab.value = 'device'
-    if (stateDeviceOptions.value.some(d => d.id === t.entityId)) trigDevId.value = t.entityId
+    trigDevId.value = t.entityId
+    fromState.value=t.from??''
     trigDevState.value = t.state
     trigDevFor.value = t.forMinutes
   }
@@ -1228,6 +1237,8 @@ function removeTrigger(idx: number) {
 function onSelectTrigDevice() {
   const dev = stateDeviceOptions.value.find(d => d.id === trigDevId.value)
   if (!dev) return
+  fromState.value=''
+  if(dev.states?.length){trigDevState.value=dev.states[0]!;return}
   if (dev.kind === 'vacuum') {
     if (!['cleaning', 'docked', 'returning', 'paused', 'error'].includes(trigDevState.value)) {
       trigDevState.value = 'cleaning'
@@ -1263,26 +1274,32 @@ function commitTrigger() {
   } else if (trigTab.value === 'numeric') {
     const opt = numericSensorOptions.value.find(x => x.id === trigNumId.value)
     if (!opt || !Number.isFinite(trigNumVal.value)) {editorError.value='请填写有效的数值';return}
+    if(trigNumDir.value==='range' && (!Number.isFinite(upper.value)||upper.value!<=trigNumVal.value)){editorError.value='区间上限须大于下限';return}
+    if(!Number.isSafeInteger(numDuration.value)||numDuration.value<0){editorError.value='请填写非负整数分钟';return}
     next = {
       type: 'numeric',
-      entityId: opt.id,
+      entityId: opt.source??opt.id,attribute:opt.attribute,
       label: opt.label,
-      direction: trigNumDir.value,
+      direction: trigNumDir.value==='range'?'above':trigNumDir.value,
+      upper:trigNumDir.value==='range'?upper.value:undefined,forMinutes:numDuration.value,
       value: Number(trigNumVal.value),
       unit: opt.unit
     }
   } else {
     const opt = stateDeviceOptions.value.find(x => x.id === trigDevId.value)
     if (!opt) return
+    if(!deviceStates.value.includes(trigDevState.value)||fromState.value===trigDevState.value || (fromState.value&&!deviceStates.value.includes(fromState.value))){editorError.value='请核对起始和目标状态';return}
+    if(!Number.isSafeInteger(trigDevFor.value)||trigDevFor.value<0){editorError.value='请填写非负整数分钟';return}
     next = {
       type: 'device_state',
       entityId: opt.id,
       label: opt.label,
-      state: trigDevState.value,
+      state: trigDevState.value,from:fromState.value||undefined,
       forMinutes: Math.max(0, Math.round(Number(trigDevFor.value) || 0))
     }
   }
   if (!next) return
+  editorError.value=''
   const previous = editTriggers.value[0]
   if (editingTriggerIdx.value !== null) {
     editTriggers.value[editingTriggerIdx.value] = next
@@ -1300,12 +1317,13 @@ function initActionDefaults() {
   if (!actSwitchKey.value && switchTargetOptions.value.length) actSwitchKey.value = switchTargetOptions.value[0]!.key
   if (!actVacuumId.value && vacuumOptions.value.length) actVacuumId.value = vacuumOptions.value[0]!.id
   if (!actAppKey.value && applianceOptions.value.length) {
-    actAppKey.value = applianceOptions.value[0]!.key
-    actAppIdx.value = 0
+    chooseAppliance(applianceOptions.value[0]!.key)
   }
 }
 
 function openActionAdder() {
+  roomIds.value=[]
+  if(actVacuumCmd.value==='area')actVacuumCmd.value='start'
   editingActionIdx.value = null
   addingAction.value = true
   addingTrigger.value = false
@@ -1366,15 +1384,14 @@ function openEditAction(idx: number) {
     actTab.value = 'vacuum'
     if (vacuumOptions.value.some(v => v.id === a.entityId)) actVacuumId.value = a.entityId
     actVacuumCmd.value = a.command
+  } else if(a.type==='appliance' && a.domain==='vacuum' && a.service==='send_command'){
+    actTab.value='vacuum'
+    actVacuumId.value=a.entityId
+    actVacuumCmd.value='area'
+    roomIds.value=areaIds(a.data)
   } else if (a.type === 'appliance') {
     actTab.value = 'appliance'
-    const appOpt = applianceOptions.value.find(o => o.entityId === a.entityId)
-    if (appOpt) {
-      actAppKey.value = appOpt.key
-      const dataStr = JSON.stringify(a.data ?? null)
-      const hitIdx = appOpt.actions.findIndex(act => act.service === a.service && JSON.stringify(act.data ?? null) === dataStr)
-      actAppIdx.value = hitIdx >= 0 ? hitIdx : 0
-    }
+    chooseAppliance(a.entityId,a.service,a.data)
   } else if (a.type === 'notify') {
     actTab.value = 'notify'
     actNotifyTitle.value = a.title
@@ -1395,6 +1412,14 @@ function removeAction(idx: number) {
 const selectedLightOpt = computed(() => lightTargetOptions.value.find(x => x.key === actLightKey.value))
 const selectedAppOpt = computed(() => applianceOptions.value.find(x => x.key === actAppKey.value))
 
+const serviceLabels:Record<string,string>={
+  set_temperature:'设定温度',set_humidity:'目标湿度',set_percentage:'风速',set_fan_speed:'吸力',
+  set_hvac_mode:'运行模式',set_mode:'模式',set_preset_mode:'预设模式',set_operation_mode:'工作模式',
+  volume_set:'设置音量',set_fan_mode:'风速模式',set_swing_mode:'扫风',select_option:'选择模式',
+  set_value:'设定数值',set_cover_position:'开度',oscillate:'摇头'
+}
+const availableServices=computed(()=>[...new Set(selectedAppOpt.value?.actions.map(a=>a.service))])
+const parameters=computed(()=>selectedAppOpt.value?.actions.filter(a=>a.service===actService.value)??[])
 function commitAction() {
   let next: SmartAction | null = null
   if (actTab.value === 'light') {
@@ -1414,11 +1439,15 @@ function commitAction() {
   } else if (actTab.value === 'vacuum') {
     const opt = vacuumOptions.value.find(x => x.id === actVacuumId.value)
     if (!opt) return
-    next = {type: 'vacuum', entityId: opt.id, label: opt.label, command: actVacuumCmd.value}
+    if(actVacuumCmd.value==='area'){
+      const rooms=roomIds.value.map(id=>vacuumRooms.value.find(r=>r.id===id))
+      if(!rooms.length||rooms.some(r=>!r)){editorError.value='请选择有效清扫区域';return}
+      next=areaAction(opt.id,opt.label+' · '+rooms.map(r=>r!.name).join('、'),roomIds.value)
+    } else next = {type: 'vacuum', entityId: opt.id, label: opt.label, command: actVacuumCmd.value}
   } else if (actTab.value === 'appliance') {
     const opt = selectedAppOpt.value
-    const act = opt?.actions[actAppIdx.value]
-    if (!opt || !act) return
+    const act = parameters.value.find(a=>JSON.stringify(a.data??{})===actParam.value)
+    if (!opt || !act) {editorError.value='请重新选择有效的家电动作';return}
     next = {
       type: 'appliance',
       domain: opt.domain,
@@ -1466,6 +1495,16 @@ async function submitEditor() {
   editorError.value = ''
   editorSaving.value = true
   try {
+    for(const a of allActions(draft.value)){
+      if(a.type!=='appliance')continue
+      if(a.domain==='vacuum' && a.service==='send_command'){
+        const c=safeCards.value.find(c=>c.items.some(i=>i.id===a.entityId && i.vacuum))
+        const ids=areaIds(a.data)
+        if(!c||!ids.length||!ids.every(id=>vacuumAreas(c).some(r=>r.id===id)))throw new Error('清扫地图或设备已变化，请重新选择区域')
+      }else if(!applianceOptions.value.some(o=>o.entityId===a.entityId && o.domain===a.domain && o.actions.some(x=>x.service===a.service && JSON.stringify(x.data??{})===JSON.stringify(a.data??{})))){
+        throw new Error(a.label+' 的动作或参数已不可用，请重新选择')
+      }
+    }
     if (editorKind.value === 'script') {
       await saveHaScript({
         slug: editSlug.value,
@@ -1473,6 +1512,11 @@ async function submitEditor() {
         actions: editActions.value
       })
     } else {
+      if(!Number.isSafeInteger(cooldown.value)||cooldown.value<0||!Number.isSafeInteger(dailyMax.value)||dailyMax.value<0)throw new Error('冷却和次数请填写非负整数')
+      if(dailyMax.value){
+        const selected=automationCounters.value.find(x=>x.id===counter.value)
+        if(!selected || Number(selected.min)>1 || (selected.max!=null && Number(selected.max)<dailyMax.value))throw new Error('请选择可记录 1 至每日上限的专用计数器')
+      }
       const primary = JSON.parse(JSON.stringify(draft.value)) as SmartAutomationDraft
       if(originalSource && primary.pauseUntil!==savedPause.value && initialSettings===withoutPause(primary)){
         await savePauseOnly(primary,originalSource)
@@ -1484,11 +1528,16 @@ async function submitEditor() {
       if (!primary.name.trim() || !primary.triggers.length || !allActions(primary).length) throw new Error('请填写名称并添加触发条件和执行动作')
       validateSlots(primary.slots??[])
       if(primary.pauseUntil && primary.pauseUntil<=Date.now()/1000) primary.pauseUntil=undefined
-      if(primary.matchAll && primary.triggers.filter(scheduled).length>1) throw new Error('全部满足时只能有一个定时或日出日落触发')
+      if(primary.matchAll && primary.triggers.filter(isEvent).length>1) throw new Error('全部满足时只能有一个时间、状态转换或持续数值事件')
       for (const a of allActions(primary)) {
         if (a.type === 'light' && a.entityIds.some(id => !safeCards.value.some(c => c.items.some(i => i.id === id && i.light)))) {
           throw new Error('灯光列表已变更，请重新选择可控的灯光')
         }
+      }
+      if(reverseEnabled.value){
+        const t=reversible.value?.t
+        const v=reverseThreshold.value
+        if(!t||!second||v===undefined||!(t.direction==='below'?v>t.value:v<t.value))throw new Error('双阈值需一高一低且不能重叠，请检查反向阈值')
       }
       if (paired.value && !second) throw new Error('成对创建需要一个人在触发和一个对应的灯光动作，请重新核对')
       if (second && pairing.value?.t.occupied && (!Number.isInteger(pairMinutes.value) || pairMinutes.value < 0 || pairMinutes.value > 1440)) {
@@ -1856,9 +1905,9 @@ async function removeInEditor() {
                 <button type="button" :class="{on:!matchAll}" @click="matchAll=false">任一满足</button>
                 <button type="button" :class="{on:matchAll}" @click="matchAll=true">全部满足</button>
               </div>
-              <small v-if="matchAll" class="ed-label">{{editTriggers.some(scheduled)?'仅在定时或日出日落时核对其他条件，最多选择一个时间事件。':'任一条件变为满足时，检查所有状态及各自持续时间。'}}</small>
+              <small v-if="matchAll" class="ed-label">{{editTriggers.some(isEvent)?'发生指定事件时再核对其余条件。时间、状态转换和持续数值触发合计最多一个。':'任一条件变为满足时，检查所有状态及各自持续时间。'}}</small>
             </template>
-            <p v-if="!editConfigId && !editEntityId && !(draft.matchAll && editTriggers.some(scheduled)) && editTriggers.some(t => t.type !== 'time' && t.type !== 'sun')" class="sheet-hint">
+            <p v-if="!editConfigId && !editEntityId && !(draft.matchAll && editTriggers.some(isEvent)) && editTriggers.some(t=>!isEvent(t))" class="sheet-hint">
               创建时会按当前组合和生效时段核对已有状态，满足时执行一次。
             </p>
             <div v-if="editTriggers.length" class="rule-list">
@@ -1955,9 +2004,14 @@ async function removeInEditor() {
                   <select v-model="trigNumDir" class="ed-select">
                     <option value="below">低于</option>
                     <option value="above">高于</option>
+                    <option value="range">区间内</option>
                   </select>
-                  <input v-model.number="trigNumVal" type="number" step="any" class="ed-select"/>
+                  <input v-model.number="trigNumVal" type="number" step="any" aria-label="阈值或下限" class="ed-select"/>
+                  <input v-if="trigNumDir==='range'" v-model.number="upper" placeholder="上限" aria-label="上限" type="number" step="any" class="ed-select"/>
                 </div>
+                <small v-if="trigNumDir==='range'" class="ed-label">不包含上下限</small>
+                <label class="inline-row">持续分钟<input v-model.number="numDuration" type="number" min="0" class="ed-input"/></label>
+                <small class="ed-label">0 为立即。持续数值需要等待真实越过阈值，创建时不补触发。</small>
               </div>
 
               <div v-else class="adder-fields">
@@ -1966,26 +2020,15 @@ async function removeInEditor() {
                     <option v-for="d in g.options" :key="d.id" :value="d.id">{{d.label}}</option>
                   </optgroup>
                 </select>
-                <select v-if="selectedTrigDevice?.kind === 'vacuum'" v-model="trigDevState" class="ed-select">
-                  <option value="cleaning">开始清扫</option>
-                  <option value="docked">回到基站（清扫完成）</option>
-                  <option value="returning">正在回充</option>
-                  <option value="paused">已暂停</option>
-                  <option value="error">发生异常</option>
+                <select v-model="fromState" class="ed-select" aria-label="起始状态">
+                  <option value="">任意起始状态</option>
+                  <option v-for="v in deviceStates" :key="v" :value="v">从 {{DEVICE_STATE_LABELS[v]??v}}</option>
                 </select>
-                <div v-else class="seg-pair">
-                  <button type="button" :class="{on: trigDevState === 'on'}" @click="trigDevState = 'on'">变为开启</button>
-                  <button type="button" :class="{on: trigDevState === 'off'}" @click="trigDevState = 'off'">变为关闭</button>
-                </div>
-                <select v-model.number="trigDevFor" class="ed-select">
-                  <option v-if="![0, 2, 3, 5, 15, 30].includes(trigDevFor)" :value="trigDevFor">持续 {{trigDevFor}} 分钟</option>
-                  <option :value="0">立即触发</option>
-                  <option :value="2">持续 2 分钟</option>
-                  <option :value="3">持续 3 分钟</option>
-                  <option :value="5">持续 5 分钟</option>
-                  <option :value="15">持续 15 分钟</option>
-                  <option :value="30">持续 30 分钟</option>
+                <select v-model="trigDevState" class="ed-select" aria-label="目标状态">
+                  <option v-for="v in deviceStates" :key="v" :value="v">变为 {{DEVICE_STATE_LABELS[v]??v}}</option>
                 </select>
+                <label class="inline-row">持续分钟<input v-model.number="trigDevFor" type="number" min="0" class="ed-input"/></label>
+                <small class="ed-label">指定起始状态后只响应实际变化。0 分钟为立即。</small>
               </div>
 
               <button type="button" class="adder-commit" @click="commitTrigger">{{editingTriggerIdx !== null ? '保存触发修改' : '确认添加触发'}}</button>
@@ -2156,25 +2199,33 @@ async function removeInEditor() {
               </div>
 
               <div v-else-if="actTab === 'vacuum'" class="adder-fields">
-                <select v-model="actVacuumId" class="ed-select">
+                <select v-model="actVacuumId" class="ed-select" @change="roomIds=[];actVacuumCmd='start'">
                   <option v-for="v in vacuumOptions" :key="v.id" :value="v.id">{{v.label}}</option>
                 </select>
                 <select v-model="actVacuumCmd" class="ed-select">
+                  <option v-if="vacuumRooms.length" value="area">选区清扫</option>
                   <option value="start">开始全屋清扫</option>
                   <option value="return">结束并返回基站</option>
                   <option value="pause">暂停清扫</option>
                   <option value="stop">停止清扫</option>
                 </select>
+                <template v-if="actVacuumCmd==='area'">
+                  <label v-for="r in vacuumRooms" :key="r.id" class="inline-row"><input v-model="roomIds" type="checkbox" :value="r.id"/>{{r.name}}</label>
+                </template>
+                <small class="ed-label">如需指定吸力、清扫模式或次数，请在清扫前添加对应家电动作。</small>
               </div>
 
               <div v-else-if="actTab === 'appliance'" class="adder-fields">
-                <select v-model="actAppKey" class="ed-select" @change="actAppIdx = 0">
+                <select v-model="actAppKey" class="ed-select" @change="chooseAppliance(actAppKey)">
                   <optgroup v-for="g in applianceGroups" :key="g.group" :label="g.group">
                     <option v-for="a in g.options" :key="a.key" :value="a.key">{{a.label}}</option>
                   </optgroup>
                 </select>
-                <select v-if="selectedAppOpt" v-model.number="actAppIdx" class="ed-select">
-                  <option v-for="(act, idx) in selectedAppOpt.actions" :key="idx" :value="idx">{{act.summary}}</option>
+                <select v-if="selectedAppOpt" v-model="actService" class="ed-select" aria-label="家电动作" @change="actParam=JSON.stringify(parameters[0]?.data??{})">
+                  <option v-for="service in availableServices" :key="service" :value="service">{{serviceLabels[service]??selectedAppOpt.actions.find(a=>a.service===service)?.summary}}</option>
+                </select>
+                <select v-if="parameters.some(a=>a.data)" v-model="actParam" class="ed-select" aria-label="动作参数">
+                  <option v-for="a in parameters" :key="JSON.stringify(a.data)" :value="JSON.stringify(a.data??{})">{{a.summary}}</option>
                 </select>
               </div>
 
@@ -2241,6 +2292,26 @@ async function removeInEditor() {
           </div>
 
           <template v-if="editorKind==='automation' && !editorUnsupported">
+            <div v-if="reversible || reverseEnabled" class="ed-card">
+              <label class="inline-row"><input v-model="reverseEnabled" type="checkbox"/>双阈值控制 · 同时创建反向规则</label>
+              <template v-if="reverseEnabled && reversible">
+                <label class="inline-row">{{reversible.t.direction==='below'?'高于':'低于'}}<input v-model.number="reverseThreshold" class="ed-input" type="number" step="any"/>{{reversible.t.unit}}</label>
+                <small class="ed-label">{{describeAction(reversible.reverse)}} · 沿用时段、持续时间和冷却，保存后两条规则可独立调整。</small>
+              </template>
+            </div>
+            <details class="ed-card" :open="!!cooldown || !!dailyMax">
+              <summary>执行频率 · {{cooldown?cooldown+' 分钟冷却':'无冷却'}} · {{dailyMax?'每日 '+dailyMax+' 次':'不限次'}}</summary>
+              <label class="inline-row">冷却分钟<input v-model.number="cooldown" class="ed-input" min="0" type="number"/></label>
+              <label class="inline-row">每日次数<input v-model.number="dailyMax" class="ed-input" min="0" type="number"/></label>
+              <small class="ed-label">0 表示不限。按规则启动次数计算，失败或跳过动作也计入。成对规则请分别设置。</small>
+              <template v-if="dailyMax">
+                <select v-model="counter" aria-label="专用计数器" class="ed-select">
+                  <option value="">选择专用计数器</option>
+                  <option v-for="c in automationCounters" :key="c.id" :value="c.id">{{c.name}}</option>
+                </select>
+                <small class="ed-label">请在 HA 辅助元素中新建独立计数器并启用恢复。此规则会写入计数值，请勿与其他用途共用。</small>
+              </template>
+            </details>
             <details class="ed-card" :open="!!fmtPause(pauseUntil)">
               <summary>临时暂停{{fmtPause(pauseUntil)?' · '+fmtPause(pauseUntil):''}}</summary>
               <p class="sheet-hint">选择后点顶部保存。暂停期间阻止新动作，到期后自动接受后续触发，不中断已开始的动作。</p>

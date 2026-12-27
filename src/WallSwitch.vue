@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import DeviceRules from './DeviceRules.vue'
 import {computed, onMounted, ref, watch} from 'vue'
 import {Lightbulb, Power, PowerOff, Radio, ChevronDown, Search, Zap} from 'lucide-vue-next'
 import {
@@ -207,6 +208,7 @@ const filteredItems = computed(() => {
       </div>
 
       <!-- Slim Collapsible All Raw Entities -->
+      <DeviceRules :card="card"/>
       <details class="all-entities">
         <summary>全部状态 ({{card.items.length}})<ChevronDown :size="13"/></summary>
         <label v-if="card.items.length > 8" class="entity-search" data-no-sheet-dismiss>

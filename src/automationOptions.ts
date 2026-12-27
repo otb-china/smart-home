@@ -1,24 +1,26 @@
+import type {Limits} from './ruleLimits'
 import type {SmartAutomationDraft, SmartAction, SmartTrigger} from './automationApi'
 import {sameConfig} from './automationLighting'
 
 export type Slot = {after:string,before:string,actions:SmartAction[]}
-export type RuleOptions = {matchAll?:boolean, slots?:Slot[], pauseUntil?:number, recover?:boolean}
+export type RuleOptions = Limits & {matchAll?:boolean, slots?:Slot[], pauseUntil?:number, recover?:boolean}
 type Block = Record<string,unknown>
 export const scheduled = (t:SmartTrigger)=>t.type==='time'||t.type==='sun'
+export const isEvent=(t:SmartTrigger)=>scheduled(t)||(t.type==='numeric'&&!!t.forMinutes)||(t.type==='device_state'&&!!t.from)
 export function allActions(d:SmartAutomationDraft) {
   return [...d.actions,...(d.slots??[]).flatMap(s=>s.actions)]
 }
 export function stateCheck(t:SmartTrigger):Block {
-  if(t.type==='numeric') return {condition:'numeric_state',entity_id:t.entityId,[t.direction]:t.value}
+  if(t.type==='numeric') return {condition:'numeric_state',entity_id:t.entityId,...(t.attribute?{attribute:t.attribute}:{}),[t.direction]:t.value,...(t.upper!==undefined?{below:t.upper}:{})}
   if(t.type==='presence'||t.type==='device_state') return {condition:'state',entity_id:t.entityId,
     state:t.type==='presence'?(t.occupied?'on':'off'):t.state,
     ...(t.forMinutes?{for:{minutes:t.forMinutes}}:{})}
   throw new Error('定时和日出日落只能作为触发事件')
 }
 export function allCheck(triggers:SmartTrigger[]) {
-  const events=triggers.filter(scheduled)
-  if(events.length>1) throw new Error('全部满足时最多选择一个定时或日出日落事件')
-  const conditions=triggers.filter(t=>!scheduled(t)).map(stateCheck)
+  const events=triggers.filter(isEvent)
+  if(events.length>1) throw new Error('全部满足时最多选择一个时间、状态转换或持续数值事件')
+  const conditions=triggers.filter(t=>!isEvent(t)).map(stateCheck)
   if(events.length) conditions.push({condition:'trigger',id:'qg_event'})
   return {alias:'栖光全部满足',condition:'and',conditions}
 }
@@ -57,7 +59,7 @@ export function readOptions(triggers:SmartTrigger[], rawTriggers:Block[], condit
       options.pauseUntil=until
     } else rest.push(c)
   }
-  if(rawTriggers.some((r,i)=>(r.id==='qg_event')!==!!(options.matchAll && triggers[i] && scheduled(triggers[i]!)))) throw new Error()
+  if(rawTriggers.some((r,i)=>(r.id==='qg_event')!==!!(options.matchAll && triggers[i] && isEvent(triggers[i]!)))) throw new Error()
   return {options,rest}
 }
 

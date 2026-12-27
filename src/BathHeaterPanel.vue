@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import DeviceRules from './DeviceRules.vue'
 import {computed, ref, type Component} from 'vue'
 import {
   Power, Flame, Droplets, Fan, Wind, Sparkles, Lightbulb, Moon,
@@ -481,6 +482,7 @@ const showRaw = ref(false)
       </section>
 
       <!-- Slim Collapsible All Raw Entities -->
+      <DeviceRules :card="card"/>
       <details class="all-entities" :open="showRaw" @toggle="showRaw = ($event.target as HTMLDetailsElement).open">
         <summary>全部状态 ({{card.items.length}})<ChevronDown :size="13"/></summary>
         <div class="raw-list">

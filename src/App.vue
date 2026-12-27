@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {ref,computed,watch,nextTick,onMounted,onBeforeUnmount} from 'vue'
+import {provide,ref,computed,watch,nextTick,onMounted,onBeforeUnmount} from 'vue'
 import {accountName,preferenceWarning} from './preferences'
 import HomeToolsSheet from './HomeToolsSheet.vue'
 import {homeIssues, homeOfflineDevices, lockState} from './homeTools'
@@ -40,6 +40,8 @@ import WeatherCard from './WeatherCard.vue'
 import EnergyCard from './EnergyCard.vue'
 import ReliabilityPanel from './ReliabilityPanel.vue'
 import {controlSamples} from './controlFeedback'
+import DeviceRules from './DeviceRules.vue'
+import type {HaAutomation} from './home'
 import SmartTab from './SmartTab.vue'
 import type {PendingSmartDraft} from './smartDraft'
 import {vSheetDismiss} from './sheetDismiss'
@@ -274,6 +276,13 @@ const managing=ref(false)
 const managingDisplay=ref(false)
 const managingSmart=ref(false)
 const inVoice=ref(false)
+const deviceRule=ref<{cardId:string,rule?:HaAutomation}>()
+provide('deviceRules',(cardId:string,rule?:HaAutomation)=>{
+  closeDetail()
+  deviceRule.value={cardId,rule}
+  managingSmart.value=true
+  switchTab('me')
+})
 const pendingSmartDraft=ref<PendingSmartDraft | null>(null)
 const pendingDraftChoices=ref<PendingSmartDraft[]>()
 function openSmartDraft(draft: PendingSmartDraft, choices?: PendingSmartDraft[]){
@@ -1504,6 +1513,8 @@ function choose(event:Event,id:string,current:string) {
         :rooms="rooms"
         :online="online"
         :incoming-draft="pendingSmartDraft"
+        :device-rule="deviceRule"
+        @device-consumed="deviceRule=undefined"
         :incoming-choices="pendingDraftChoices"
         @back="managingSmart=false"
         @draft-consumed="pendingSmartDraft = null; pendingDraftChoices = undefined"
@@ -2308,6 +2319,7 @@ function choose(event:Event,id:string,current:string) {
           </fieldset>
         </div>
 
+        <DeviceRules :card="detailCard"/>
         <details v-if="detailLamp" class="more-entities">
           <summary>全部状态 ({{detailCard.items.length}})<ChevronDown :size="13"/></summary>
           <div class="entity-list">

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import DeviceRules from './DeviceRules.vue'
 import {computed, onMounted, ref, watch, type Component} from 'vue'
 import {ChevronDown, Search, RefreshCw, Sun, Battery, BatteryWarning} from 'lucide-vue-next'
 import DeviceGlyph from './DeviceGlyph.vue'
@@ -290,6 +291,7 @@ const filteredItems = computed(() => {
       </section>
 
       <!-- Collapsible All Raw Entities -->
+      <DeviceRules :card="card"/>
       <details class="all-entities">
         <summary>全部状态 ({{card.items.length}})<ChevronDown :size="13"/></summary>
         <label v-if="card.items.length > 8" class="entity-search" data-no-sheet-dismiss>

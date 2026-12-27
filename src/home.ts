@@ -542,6 +542,9 @@ export function automationState(id: string) {
   return status.value === '已连接' ? states.value[id] : undefined
 }
 
+export const automationCounters=computed(()=>Object.values(states.value).filter(s=>s.entity_id.startsWith('counter.')).map(s=>({
+  id:s.entity_id,name:s.attributes.friendly_name||s.entity_id,max:s.attributes.maximum,min:s.attributes.minimum
+})))
 export const haAutomations = computed<HaAutomation[]>(() => {
   const disabled = new Set(entities.value.filter(e => !!e.disabled_by && e.entity_id.startsWith('automation.')).map(e => e.entity_id))
   const list: HaAutomation[] = []
@@ -2827,7 +2830,7 @@ export async function enableVacuumEntities(entityIds:string[]):Promise<boolean> 
   } finally { busy.value='' }
 }
 
-const ECOVACS_V2_FREECLEAN_MODEL = /(?:^|\b)(?:X[2-9]|X1\d|T[2-9]0|N[2-9]0|YIKO)/i
+export const ECOVACS_V2_FREECLEAN_MODEL = /(?:^|\b)(?:X[2-9]|X1\d|T[2-9]0|N[2-9]0|YIKO)/i
 
 export async function cleanVacuumRooms(id:string, roomIds:string[], cleanings=1):Promise<boolean> {
   const card = cards.value.find(c=>c.items.some(i=>i.id===id))

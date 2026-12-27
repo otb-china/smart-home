@@ -176,6 +176,7 @@ async function copyAutomation(text:string,cards:Cards):Promise<VoiceReply>{
     const ids=d.actions.flatMap(a=>'entityIds' in a?a.entityIds:[])
     const all=(oldLights.length>1 || newLights.length===1) && ids.length===oldLights.length && oldLights.every(l=>ids.includes(l.id))
     const notes:string[]=[]
+    if(d.daily)notes.push('请为副本选择独立计数器或将每日次数改为 0')
     const actions:SmartAction[]=[]
     const pct=first.type==='light'?first.brightnessPct:undefined
     if(d.actions.length>1 && d.actions.some(a=>a.type==='light' && a.brightnessPct!==pct)) continue
@@ -204,7 +205,7 @@ async function copyAutomation(text:string,cards:Cards):Promise<VoiceReply>{
       if(!window.lux.id) notes.push('请指定目标照度传感器或重新选择生效时段')
     }
     const name=d.name.includes(source)?d.name.split(source).join(target):target+(t.type==='presence'?t.occupied?'有人':'无人':describeTrigger(t))+(first.state==='on'?'开灯':'关灯')
-    drafts.push({kind:'automation',draft:{name,triggers,actions,window},useDefaultMode:false,notes,viaAi:false,
+    drafts.push({kind:'automation',draft:{name,triggers,actions,window,cooldown:d.cooldown,recover:d.recover,daily:d.daily?{id:'',max:d.daily.max}:undefined},useDefaultMode:false,notes,viaAi:false,
       summary:'从「'+d.name+'」复制到'+target+'，'+[...triggers.map(describeTrigger),...actions.map(describeAction),...notes].join('，')})
   }
   if(!drafts.length) return warn('未找到可复制的'+source+'灯光规则。支持已启用的单个人在、定时或日出日落触发，且灯光都在原房间。'+(incomplete?'部分规则无法解析。':''))

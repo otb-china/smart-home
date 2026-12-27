@@ -5,7 +5,7 @@ import {describeTrigger, loadHaAutomation, toHaConditions, type SmartAutomationD
 function triggerKey(t: SmartTrigger) {
   if (t.type === 'time') return 'time:' + t.at
   if (t.type === 'sun') return t.event + ':' + t.offsetMinutes
-  if (t.type === 'numeric') return [t.entityId, t.direction, t.value].join(':')
+  if (t.type === 'numeric') return [t.entityId,t.attribute,t.direction,t.value,t.upper].join(':')
   return t.entityId + ':' + (t.type === 'presence' ? (t.occupied ? 'on' : 'off') : t.state)
 }
 
@@ -43,7 +43,7 @@ export interface RuleDecision {
 // 只允许对单个传感器的普通灯光规则提出覆盖，不把提醒、延时或其他动作一起抹掉。
 function presenceSignature(d: SmartAutomationDraft, isLamp: (id: string) => boolean) {
   const t = d.triggers[0]
-  if (d.slots?.length || d.pauseUntil && d.pauseUntil>Date.now()/1000 || d.triggers.length !== 1 || t?.type !== 'presence' || !d.actions.length) return
+  if (d.cooldown || d.daily || d.slots?.length || d.pauseUntil && d.pauseUntil>Date.now()/1000 || d.triggers.length !== 1 || t?.type !== 'presence' || !d.actions.length) return
   const lamps: string[] = []
   for (const a of d.actions) {
     if ((a.type !== 'light' && a.type !== 'switch') || !a.entityIds.length || !a.entityIds.every(isLamp)) return
@@ -67,6 +67,7 @@ export async function checkConflicts(drafts: SmartAutomationDraft[], isLamp: (id
       try {
         const {draft, unsupported, source} = await loadHaAutomation(rule.id, rule.configId, rule.name, id => id)
         if (unsupported) skipped++
+        if(draft.daily && drafts.some(d=>d.daily?.id===draft.daily?.id)) throw new Error('counter_conflict')
         const keys = new Set(allActions(draft).flatMap(actionKeys))
         const existing = !unsupported && presenceSignature(draft, isLamp)
         for (const decision of decisions) {
@@ -83,7 +84,7 @@ export async function checkConflicts(drafts: SmartAutomationDraft[], isLamp: (id
             if (tag) warnings.add('「' + d.name + '」与「' + rule.name + '」' + tag + (rule.enabled ? '' : '（已停用）'))
           }
         }
-      } catch { skipped++ }
+      } catch(e) { if(e instanceof Error && e.message==='counter_conflict')throw new Error('计数器已用于「'+rule.name+'」，请为本规则选择独立计数器'); skipped++ }
     }
   }
   await Promise.all([scan(), scan(), scan()])
@@ -187,17 +188,20 @@ export async function windowStatus(w: SmartAutomationDraft['window']) {
   return messages
 }
 
-type Snapshot = {state: string, last_changed: string, context: {user_id: string | null, parent_id: string | null}}
+type Snapshot = {attributes?:Record<string,unknown>,state: string, last_changed: string, context: {user_id: string | null, parent_id: string | null}}
 export function triggerStatus(t: SmartTrigger, read: (id: string) => Snapshot | undefined, now: number) {
   if (t.type === 'time' || t.type === 'sun') return '等待' + describeTrigger(t)
   const s = read(t.entityId)
   const title = describeTrigger(t)
   if (!s || ['unknown', 'unavailable', ''].includes(s.state)) return title + ' · 状态不可用'
   if (t.type === 'numeric') {
-    const n = Number(s.state)
-    const ok = t.direction === 'above' ? n > t.value : n < t.value
-    return title + ' · 当前 ' + s.state + (ok ? '，已满足' : '，未满足')
+    const raw=t.attribute?s.attributes?.[t.attribute]:s.state
+    const n = Number(raw)
+    if(raw==null||!Number.isFinite(n))return title+' · 数值未知'
+    const ok = t.direction === 'above' ? n > t.value && (t.upper===undefined||n<t.upper) : n < t.value
+    return title + ' · 当前 ' + n + (ok ? t.forMinutes?'，数值符合，持续时间以中枢为准':'，已满足' : '，未满足')
   }
+  if(t.type==='device_state' && t.from)return title+' · 当前 '+s.state+'，等待实际转换'
   const target = t.type === 'presence' ? t.occupied ? 'on' : 'off' : t.state
   if (s.state !== target) return title + ' · 当前' + (t.type === 'presence' ? s.state === 'on' ? '有人' : '无人' : s.state)
   const left = Math.ceil((Date.parse(s.last_changed) + t.forMinutes * 60000 - now) / 1000)

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import DeviceRules from './DeviceRules.vue'
 import {computed, ref, watch} from 'vue'
 import {
   Play, Pause, Square, Home, Volume2, Check, MapPin, Pencil, RotateCcw,
@@ -1550,6 +1551,7 @@ function chooseOption(event: Event, id: string, current: string) {
       </section>
 
       <!-- Collapsible Raw Entities & Diagnostics -->
+      <DeviceRules :card="card"/>
       <details class="all-entities">
         <summary>全部状态 ({{card.items.length}})<ChevronDown :size="13"/></summary>
         <div v-if="vacuum && cap" class="diag-box">

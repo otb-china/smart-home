@@ -323,14 +323,20 @@ onBeforeUnmount(cancelOverviewHold)
 .overview.presence.wide .entry-copy {
   left: 60px;
   right: 54px;
-  top: 50%;
-  transform: translateY(-50%);
+  top: 0;
+  bottom: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: stretch;
 }
 
 .overview.presence.wide .more-badge,
 .overview.presence.wide .overview-tick {
-  top: 50%;
-  transform: translateY(-50%);
+  top: 0;
+  bottom: 0;
+  margin: auto 0;
 }
 
 .overview.presence.square .entry-copy small {
@@ -373,6 +379,7 @@ onBeforeUnmount(cancelOverviewHold)
 .entry-copy b,
 .entry-copy small {
   display: block;
+  width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -395,8 +402,13 @@ onBeforeUnmount(cancelOverviewHold)
 .overview.mini .entry-copy {
   left: 48px;
   right: 48px;
-  top: 50%;
-  transform: translateY(-50%);
+  top: 0;
+  bottom: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: stretch;
 }
 
 .overview.mini.editing .entry-copy {
@@ -545,8 +557,9 @@ small.lit {
 }
 
 .overview.mini .overview-tick {
-  top: 50%;
-  transform: translateY(-50%);
+  top: 0;
+  bottom: 0;
+  margin: auto 0;
   right: 10px;
 }
 
@@ -570,6 +583,10 @@ small.lit {
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.1);
   touch-action: none;
   cursor: nwse-resize;
+  transform: rotate(45deg);
+}
+
+.overview .handle:active:not(:disabled) {
   transform: rotate(45deg);
 }
 

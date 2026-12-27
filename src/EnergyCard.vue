@@ -308,11 +308,11 @@ function onCardClick() {
       <Check v-if="cardSelected" :size="13" :stroke-width="3"/>
     </button>
 
-    <template v-else-if="cardSize === 'wide'">
-      <span class="more-badge" aria-hidden="true">
-        <ChevronRight :size="15" :stroke-width="2.2"/>
-      </span>
+    <span v-else-if="cardSize === 'wide'" class="more-badge" aria-hidden="true">
+      <ChevronRight :size="15" :stroke-width="2.2"/>
+    </span>
 
+    <template v-if="cardSize === 'wide'">
       <div v-if="accounts.length > 1" class="meter-strip" @click.stop>
         <button
           v-for="(acc, idx) in accounts"
@@ -338,11 +338,11 @@ function onCardClick() {
       </div>
     </template>
 
-    <template v-else-if="cardSize === 'square'">
+    <template v-else-if="!cardEditing && cardSize === 'square'">
       <span v-if="squarePill" class="square-pill" :class="{warn: squarePill.warn}">{{squarePill.text}}</span>
     </template>
 
-    <template v-else>
+    <template v-else-if="!cardEditing">
       <span v-if="squarePill" class="mini-val" :class="{warn: squarePill.warn}">{{squarePill.text}}</span>
     </template>
 
@@ -709,6 +709,11 @@ function onCardClick() {
   display: none;
 }
 
+.energy-card.editing .meter-strip {
+  opacity: 0.45;
+  pointer-events: none;
+}
+
 .meter-col {
   position: relative;
   flex: 1 1 0;
@@ -824,6 +829,10 @@ function onCardClick() {
   transform: translateY(-50%);
 }
 
+.energy-card.mini.editing .copy {
+  right: 38px;
+}
+
 .energy-card.mini .copy b {
   font-size: 13.5px;
 }
@@ -856,6 +865,13 @@ function onCardClick() {
   background: #eceef0;
 }
 
+.energy-card.mini .tick {
+  top: 0;
+  bottom: 0;
+  margin: auto 0;
+  right: 10px;
+}
+
 .energy-card.editing.selected .tick {
   background: var(--teal-700);
   color: #ffffff;
@@ -876,6 +892,10 @@ function onCardClick() {
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.1);
   touch-action: none;
   cursor: nwse-resize;
+  transform: rotate(45deg);
+}
+
+.energy-card .handle:active:not(:disabled) {
   transform: rotate(45deg);
 }
 

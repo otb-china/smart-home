@@ -1148,8 +1148,13 @@ onBeforeUnmount(clearHold)
 
 .env-card.card-mode.wide:not(.has-tags) .tick,
 .env-card.card-mode.mini .tick {
-  top: 50%;
-  transform: translateY(-50%);
+  top: 0;
+  bottom: 0;
+  margin: auto 0;
+}
+
+.env-card.card-mode .tick:active:not(:disabled) {
+  transform: none;
 }
 
 .env-card.card-mode.editing.selected .tick {
@@ -1172,6 +1177,10 @@ onBeforeUnmount(clearHold)
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.1);
   touch-action: none;
   cursor: nwse-resize;
+  transform: rotate(45deg);
+}
+
+.env-card.card-mode .handle:active:not(:disabled) {
   transform: rotate(45deg);
 }
 

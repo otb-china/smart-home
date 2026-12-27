@@ -607,8 +607,13 @@ function onCardClick() {
 
 .weather-card.wide .tick,
 .weather-card.mini .tick {
-  top: 50%;
-  transform: translateY(-50%);
+  top: 0;
+  bottom: 0;
+  margin: auto 0;
+}
+
+.weather-card button:active:not(:disabled) {
+  transform: none;
 }
 
 .weather-card.editing.selected .tick {
@@ -631,6 +636,10 @@ function onCardClick() {
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.1);
   touch-action: none;
   cursor: nwse-resize;
+  transform: rotate(45deg);
+}
+
+.weather-card .handle:active:not(:disabled) {
   transform: rotate(45deg);
 }
 

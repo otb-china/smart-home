@@ -876,8 +876,9 @@ function splitChip(text:string){
 }
 
 .mini .tick {
-  top: 50%;
-  transform: translateY(-50%);
+  top: 0;
+  bottom: 0;
+  margin: auto 0;
   right: 10px;
 }
 
@@ -901,6 +902,10 @@ function splitChip(text:string){
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.1);
   touch-action: none;
   cursor: nwse-resize;
+  transform: rotate(45deg);
+}
+
+.dcard .handle:active:not(:disabled) {
   transform: rotate(45deg);
 }
 /* Wall Switch DeviceCard styling */

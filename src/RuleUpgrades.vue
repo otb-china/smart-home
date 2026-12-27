@@ -1,14 +1,14 @@
 <script setup lang="ts">
 import {ref,shallowRef,onBeforeUnmount,watch} from 'vue'
-import {haAutomations,type HaAutomation} from './home'
+import {notice,type HaAutomation} from './home'
 import {loadHaAutomation,upgradePayload,upgradeRule,describeTrigger,describeAction} from './automationApi'
 
-const props=defineProps<{online:boolean,lookup:(id:string)=>string}>()
+const props=defineProps<{rules:HaAutomation[],online:boolean,lookup:(id:string)=>string}>()
 const emit=defineEmits<{updated:[]}>()
 type Candidate={rule:HaAutomation,source:string,summary:string}
 const choices=shallowRef<Candidate[]>([])
 const ids=ref<string[]>([])
-const phase=ref<'closed'|'loading'|'select'|'confirm'|'saving'|'done'>('closed')
+const phase=ref<'closed'|'loading'|'select'|'confirm'|'saving'>('closed')
 const message=ref('')
 let version=0
 function close(){
@@ -25,7 +25,7 @@ async function scan(){
   phase.value='loading'
   const rows:Candidate[]=[]
   let skipped=0
-  for(const rule of haAutomations.value.filter(r=>r.isQiguang)) {
+  for(const rule of props.rules) {
     if(version!==key) return
     try {
       const res=await loadHaAutomation(rule.id,rule.configId,rule.name,props.lookup)
@@ -35,8 +35,14 @@ async function scan(){
     } catch {skipped++}
   }
   if(version!==key) return
+  if(!rows.length){
+    close()
+    emit('updated')
+    if(skipped) notice.value='未能核对规则，正在刷新列表'
+    return
+  }
   choices.value=rows
-  message.value=(rows.length?'请选择要升级的规则。':'没有可直接升级的规则。')+(skipped?'已跳过 '+skipped+' 条不适用或无法核对的规则。':'')
+  message.value='请选择要升级的规则。'+(skipped?'已跳过 '+skipped+' 条不适用或无法核对的规则。':'')
   phase.value='select'
 }
 async function apply(){
@@ -50,21 +56,21 @@ async function apply(){
     try {await upgradeRule(rule,source);done++} catch {failed.push(rule.name)}
   }
   if(key!==version) return
-  message.value='已升级 '+done+' 条。'+(failed.length?'以下规则未确认成功，请重新检查：'+failed.join('、'):'')
-  phase.value='done'
-  if(done) emit('updated')
+  notice.value='已升级 '+done+' 条。'+(failed.length?'以下规则未确认成功，请重新检查：'+failed.join('、'):'')
+  close()
+  emit('updated')
 }
 </script>
 <template>
-  <button v-if="phase==='closed'" class="upgrade" :disabled="!online" @click="scan">升级旧规则</button>
-  <div v-else class="panel">
+  <button v-if="phase==='closed' && rules.length" class="upgrade" :disabled="!online" @click="scan">升级旧规则（{{rules.length}}）</button>
+  <div v-else-if="phase!=='closed'" class="panel">
     <strong>升级人在灯光规则</strong>
     <p v-if="phase==='loading'">正在读取原配置…</p>
     <p v-else-if="phase==='saving'">正在逐条核对并升级…</p>
     <template v-else>
       <p>{{phase==='confirm'?'请确认以下 '+ids.length+' 条规则':message}}</p>
-      <template v-if="phase!=='done' && choices.length">
-        <p>增加重启复查、无人补关和手动操作保护。保留原设备、时段和启停设置。</p>
+      <template v-if="choices.length">
+        <p>将开启恢复检查。中枢重启后会复查，持续无人时每两分钟检查漏关的灯。保留原设备、时段和启停设置。</p>
         <label v-for="c in choices.filter(c=>phase==='select'||ids.includes(c.rule.id))" :key="c.rule.id">
           <input v-model="ids" type="checkbox" :disabled="phase==='confirm'" :value="c.rule.id"/>
           <span>{{c.rule.name}}{{c.rule.enabled?'':'（已停用）'}}<small>{{c.summary}}</small></span>

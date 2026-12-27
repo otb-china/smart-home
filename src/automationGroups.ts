@@ -1,7 +1,7 @@
 import {allActions} from './automationOptions'
 import {computed, ref, shallowRef, watch} from 'vue'
 import {haAutomations, electricityAccounts, type HaAutomation, type ApplianceType} from './home'
-import {loadHaAutomation, type SmartAutomationDraft} from './automationApi'
+import {loadHaAutomation, upgradePayload, type SmartAutomationDraft} from './automationApi'
 import type {VoiceCard} from './voice'
 
 const applianceLabels: Record<ApplianceType, string> = {
@@ -24,7 +24,7 @@ function category(c: VoiceCard) {
   return c.name
 }
 
-type Links = {pause?:number, sources: string[], targets: string[], presence?: SmartAutomationDraft}
+type Links = {canUpgrade?:boolean, pause?:number, sources: string[], targets: string[], presence?: SmartAutomationDraft}
 function links(draft: SmartAutomationDraft, unsupported = false): Links {
   return {
     pause:draft.pauseUntil,
@@ -60,10 +60,12 @@ export function useAutomationGroups(online: () => boolean, cards: () => readonly
         const a = queue.shift()!
         try {
           const result = await loadHaAutomation(a.id, a.configId, a.name, id => id)
-          next.set(key(a), links(result.draft, result.unsupported))
+          const entry = links(result.draft, result.unsupported)
+          next.set(key(a), entry)
+          if (entry.presence && a.isQiguang) entry.canUpgrade = !!upgradePayload(a, result)
         } catch {
           // 无配置读取权限的规则也保留在列表里。
-          next.set(key(a), {sources: [], targets: []})
+          if (!next.has(key(a))) next.set(key(a), {sources: [], targets: []})
         }
       }
     }
@@ -123,5 +125,8 @@ export function useAutomationGroups(online: () => boolean, cards: () => readonly
   }
   function reload(){refs.value=new Map();revision.value++}
   const pauseTime=(rule:HaAutomation)=>refs.value.get(key(rule))?.pause
-  return {view, groups, saved, loading, presenceRule, pauseTime, reload}
+  const upgradeable = computed(() => online() && !loading.value
+    ? haAutomations.value.filter(a => a.isQiguang && refs.value.get(key(a))?.canUpgrade)
+    : [])
+  return {view, groups, upgradeable, saved, loading, presenceRule, pauseTime, reload}
 }

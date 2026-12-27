@@ -150,7 +150,7 @@ function roomLabelOf(c: VoiceCard): string {
   return shortRoom(props.rooms.get(c.roomKey) || c.room)
 }
 
-const {view: groupView, groups: autoGroups, saved: updateGroup, pauseTime, reload, loading: grouping, presenceRule} =
+const {view: groupView, groups: autoGroups, upgradeable, saved: updateGroup, pauseTime, reload, loading: grouping, presenceRule} =
   useAutomationGroups(() => props.online, () => safeCards.value, roomLabelOf)
 
 const collapsed = ref(new Set<string>())
@@ -1737,7 +1737,7 @@ async function removeInEditor() {
     <section class="smart-section">
       <div class="sec-head automation-heading">
         <h2>条件自动化</h2>
-        <RuleUpgrades v-if="haAutomations.some(r=>r.isQiguang)" :lookup="lookupEntityName" :online="online" @updated="reload"/>
+        <RuleUpgrades :rules="upgradeable" :lookup="lookupEntityName" :online="online" @updated="reload"/>
         <button type="button" class="ed-add-btn" :disabled="!online" @click="openNewAutomation()"><Plus :size="14"/>新建</button>
       </div>
 

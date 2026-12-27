@@ -40,7 +40,7 @@ import HomeStatusStrip from './HomeStatusStrip.vue'
 import WeatherCard from './WeatherCard.vue'
 import EnergyCard from './EnergyCard.vue'
 import ReliabilityPanel from './ReliabilityPanel.vue'
-import {controlSamples} from './controlFeedback'
+import {useRuleHealth} from './ruleHealth'
 import DeviceRules from './DeviceRules.vue'
 import type {HaAutomation} from './home'
 import SmartTab from './SmartTab.vue'
@@ -50,7 +50,7 @@ import {useBackLayer} from './backStack'
 import {useCardLayout,ISSUES_CARD_ID,OFFLINE_CARD_ID,PLUGS_CARD_ID,PRESENCE_CARD_ID,SWITCHES_CARD_ID,LIGHTING_CARD_ID,ENV_CARD_ID,WEATHER_CARD_ID,ENERGY_CARD_ID,type Size} from './cardLayout'
 import logo from './assets/qiguang.png?inline'
 import {
-  Activity, Moon, Monitor, PlugZap, Radar, Radio, LayoutGrid, AudioLines, Volume2, LogOut, ChevronRight, Power, ChevronDown,
+  Moon, Monitor, PlugZap, Radar, Radio, LayoutGrid, AudioLines, Volume2, LogOut, ChevronRight, Power, ChevronDown,
   Bot, Layers, LampDesk, Refrigerator,
   WashingMachine, Wind, Flame, Fan, AlertTriangle, Info, ExternalLink,
   RefreshCw, X, Check, CheckSquare,
@@ -101,15 +101,29 @@ async function syncDevSnapshot(){
 const editing=ref(false)
 const address=ref(home)
 const addressError=ref('')
-const controlErrors=computed(()=>controlSamples.value.filter(s=>['调用失败','连接中断','未确认'].includes(s.result)).length)
-const diagnosticsOpen=ref(false)
+const developerOpen=ref(false)
+let taps=0
+let lastTap=0
+function tapVersion(){
+  const now=Date.now()
+  taps=now-lastTap<1000 ? taps+1 : 1
+  lastTap=now
+  if(taps<5) return
+  taps=0
+  developerOpen.value=true
+  nextTick(()=>document.getElementById('developer-tools')?.scrollIntoView({block:'nearest'}))
+}
+function closeDeveloper(){
+  taps=0
+  developerOpen.value=false
+}
 const brandsOpen=ref(false)
 const tab=ref<'home'|'me'>('home')
 const tool=ref<'issues'|'offline'|null>(null)
 let homeScroll=0
 function switchTab(next:typeof tab.value){
   if(tab.value===next) return
-  diagnosticsOpen.value=false
+  closeDeveloper()
   if(cardEditing.value) exitCardEdit()
   closeDetail()
   tool.value=null
@@ -1289,6 +1303,7 @@ watch(room,()=>{
 watch(hasSession, active=>{
   editing.value=false
   if(active) return
+  closeDeveloper()
   if(cardEditing.value) exitCardEdit()
   closeDetail()
   tool.value=null
@@ -1301,7 +1316,9 @@ const quickScenes=computed(()=>[
   ...haScripts.value.map(s=>({id:s.id,name:s.name})),
   ...haScenes.value
 ])
+const health=useRuleHealth(()=>tab.value==='me')
 const smartSummary=computed(()=>{
+  if(health.report.issues.size) return health.report.issues.size+' 条异常'
   const sc=quickScenes.value.length
   const au=haAutomations.value.length
   if(!sc && !au) return '未配置'
@@ -1515,6 +1532,7 @@ function choose(event:Event,id:string,current:string) {
       />
       <SmartTab
         v-else-if="managingSmart"
+        :health="health"
         :cards="viewCards"
         :rooms="rooms"
         :online="online"
@@ -1600,17 +1618,9 @@ function choose(event:Event,id:string,current:string) {
           <button class="setting-row" :disabled="!online" @click="managingSmart=true">
             <span class="setting-icon"><Sparkles :size="17" :stroke-width="1.9"/></span>
             <span class="setting-title">智能</span>
-            <span class="setting-meta">{{smartSummary}}</span>
+            <span class="setting-meta" :class="{'has-issues':health.report.issues.size}" aria-live="polite">{{smartSummary}}</span>
             <ChevronRight :size="16" class="chevron"/>
           </button>
-
-          <button class="setting-row" :aria-expanded="diagnosticsOpen" @click="diagnosticsOpen=!diagnosticsOpen">
-            <span class="setting-icon"><Activity :size="17"/></span>
-            <span class="setting-title">运行诊断</span>
-            <span class="setting-meta">{{!online ? '等待同步' : controlErrors ? controlErrors+' 次控制待核对' : '自动化与控制耗时'}}</span>
-            <ChevronDown :size="16" class="chevron" :class="{expanded:diagnosticsOpen}"/>
-          </button>
-          <ReliabilityPanel v-if="diagnosticsOpen"/>
 
           <button class="setting-row" :disabled="!online || !accountName" @click="managingDisplay=true">
             <span class="setting-icon"><SlidersHorizontal :size="17" :stroke-width="1.9"/></span>
@@ -1702,19 +1712,23 @@ function choose(event:Event,id:string,current:string) {
           <LogOut :size="16" :stroke-width="2"/>退出登录
         </button>
 
-        <p class="app-version">栖光 v{{appVersion}}</p>
+        <button type="button" class="app-version" @click="tapVersion">栖光 v{{appVersion}}</button>
+        <section v-if="developerOpen" id="developer-tools" class="developer-tools">
+          <header><strong>开发者工具</strong><button type="button" @click="closeDeveloper">收起</button></header>
+          <ReliabilityPanel :health="health"/>
 
-        <div v-if="isDev" class="dev-tools-bar">
-          <button
-            type="button"
-            class="dev-tool-btn"
-            :disabled="!online || exportingSnapshot"
-            @click="syncDevSnapshot"
-          >
-            <Download :size="13"/>
-            <span>{{exportingSnapshot ? '正在导出设备结构…' : '导出设备结构（开发用）'}}</span>
-          </button>
-        </div>
+          <div v-if="isDev" class="dev-tools-bar">
+            <button
+              type="button"
+              class="dev-tool-btn"
+              :disabled="!online || exportingSnapshot"
+              @click="syncDevSnapshot"
+            >
+              <Download :size="13"/>
+              <span>{{exportingSnapshot ? '正在导出设备结构…' : '导出设备结构（开发用）'}}</span>
+            </button>
+          </div>
+        </section>
       </template>
     </div>
 
@@ -3092,8 +3106,16 @@ button.setting-row:active:not(:disabled) {
   transform: scale(0.99);
 }
 
+.setting-meta.has-issues { color: var(--danger-text); }
+.developer-tools { padding: 16px; background: var(--surface-soft); border-radius: 18px; }
+.developer-tools header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+.developer-tools header button { color: var(--teal-700); padding: 6px; }
 .app-version {
-  margin: 14px 0 0;
+  display: block;
+  margin: 4px auto 0;
+  padding: 10px 18px;
+  touch-action: manipulation;
+  user-select: none;
   text-align: center;
   font-size: 11.5px;
   font-weight: 500;

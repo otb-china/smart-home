@@ -34,7 +34,9 @@ import {checkConflicts, resolveDecisions, type RuleDecision} from './automationR
 import {lightSensors, presenceLight, suggestLightWindow} from './automationLighting'
 import {vSheetDismiss} from './sheetDismiss'
 
+import type {RuleHealth} from './ruleHealth'
 const props = defineProps<{
+  health: RuleHealth
   cards: readonly VoiceCard[]
   rooms: Map<string, string>
   online: boolean
@@ -151,7 +153,7 @@ function roomLabelOf(c: VoiceCard): string {
 }
 
 const {view: groupView, groups: autoGroups, upgradeable, saved: updateGroup, pauseTime, reload, loading: grouping, presenceRule} =
-  useAutomationGroups(() => props.online, () => safeCards.value, roomLabelOf)
+  useAutomationGroups(() => props.online, () => safeCards.value, roomLabelOf, props.health)
 
 const collapsed = ref(new Set<string>())
 function toggleGroup(key: string) {
@@ -1770,6 +1772,7 @@ async function removeInEditor() {
               >
                 <span class="auto-copy">
                   <b>{{summary || auto.name}}</b>
+                  <small v-if="health.report.issues.has(auto.id)" class="rule-warning">{{health.report.issues.get(auto.id)}}</small>
                   <small>{{windowLabel ? windowLabel + ' · ' : ''}}{{auto.enabled ? fmtPause(pauseTime(auto)) || fmtRelativeTime(auto.lastTriggered) : '已停用'}}</small>
                 </span>
               </button>
@@ -2748,6 +2751,8 @@ async function removeInEditor() {
   color: var(--ink-muted);
   font-variant-numeric: tabular-nums;
 }
+
+.auto-copy .rule-warning { color: var(--danger-text); white-space: normal; overflow-wrap: anywhere; }
 
 .switch-input {
   appearance: none;

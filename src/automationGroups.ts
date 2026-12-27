@@ -1,7 +1,8 @@
 import {allActions} from './automationOptions'
 import {computed, ref, shallowRef, watch} from 'vue'
 import {haAutomations, electricityAccounts, type HaAutomation, type ApplianceType} from './home'
-import {loadHaAutomation, upgradePayload, type SmartAutomationDraft} from './automationApi'
+import type {RuleHealth} from './ruleHealth'
+import {upgradePayload, type SmartAutomationDraft} from './automationApi'
 import type {VoiceCard} from './voice'
 
 const applianceLabels: Record<ApplianceType, string> = {
@@ -36,7 +37,7 @@ function links(draft: SmartAutomationDraft, unsupported = false): Links {
 
 export const groupViews = ['按房间', '按设备', '全部'] as const
 
-export function useAutomationGroups(online: () => boolean, cards: () => readonly VoiceCard[], roomOf: (c: VoiceCard) => string) {
+export function useAutomationGroups(online: () => boolean, cards: () => readonly VoiceCard[], roomOf: (c: VoiceCard) => string, health: RuleHealth) {
   const view = ref<typeof groupViews[number]>('按房间')
   const refs = shallowRef(new Map<string, Links>())
   const loading = ref(false)
@@ -59,7 +60,7 @@ export function useAutomationGroups(online: () => boolean, cards: () => readonly
       while (active && queue.length) {
         const a = queue.shift()!
         try {
-          const result = await loadHaAutomation(a.id, a.configId, a.name, id => id)
+          const result = await health.read(a)
           const entry = links(result.draft, result.unsupported)
           next.set(key(a), entry)
           if (entry.presence && a.isQiguang) entry.canUpgrade = !!upgradePayload(a, result)
@@ -77,6 +78,7 @@ export function useAutomationGroups(online: () => boolean, cards: () => readonly
   }, {immediate: true})
 
   function saved(draft: SmartAutomationDraft) {
+    health.refresh()
     const current = haAutomations.value.find(a => a.id === draft.entityId)
     if (!current) return
     refs.value = new Map(refs.value).set(key(current), links(draft))
@@ -123,7 +125,7 @@ export function useAutomationGroups(online: () => boolean, cards: () => readonly
   function presenceRule(rule: HaAutomation) {
     return refs.value.get(key(rule))?.presence
   }
-  function reload(){refs.value=new Map();revision.value++}
+  function reload(){health.refresh();refs.value=new Map();revision.value++}
   const pauseTime=(rule:HaAutomation)=>refs.value.get(key(rule))?.pause
   const upgradeable = computed(() => online() && !loading.value
     ? haAutomations.value.filter(a => a.isQiguang && refs.value.get(key(a))?.canUpgrade)

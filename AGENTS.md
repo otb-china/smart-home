@@ -1,14 +1,19 @@
 # AGENTS.md
 
-## 强制收尾流程（每次改动必须执行）
+## 强制收尾流程（日常自动本地提交，确认后统一发布）
 
-> **用户已明确长期授权：每次代码/文档改动完成后，必须自动递增版本号、`git commit` 并 `git push origin master`，无需再询问是否提交或推送。**
+> **用户已明确授权：每次代码/文档改动完成后，自动完成校验与本地 `git commit`（默认不递增版本号、不自动 `git push`）；待一轮调试满意、用户明确说“发布/推送上线”时，再统一递增版本号并 `git push origin master`。**
 
-在回复用户“已完成”之前，按顺序执行以下 4 步（不要跳过，也不要只停在本地未提交状态）：
+### 一、日常改动收尾（每次改动必须执行）
+在回复用户“已完成”之前，按顺序执行以下 3 步（不要跳过，也不要停在未提交状态）：
 1. **类型校验（严禁本地构建）**：运行 `npx vue-tsc --noEmit -p tsconfig.app.json`（若修改 `server/`、`vite.config.ts` 或 `worker/`，同时运行 `npx tsc --noEmit -p tsconfig.node.json` 与 `node --check worker/cloudflare-dashboard-worker.js`）。禁止运行 `pnpm build` / `npm run build` / `vite build`。
-2. **递增版本号**：将 `package.json` 的 `version` 修订号（patch）加 1（如 `1.0.7 -> 1.0.8`），供「我的」页底部核对线上部署生效。
-3. **自动提交并推送**：仅 `git add` 本次涉及的源码与文档（**严禁**纳入 `.env*`、密钥文件或 `.dev-ha-snapshot.local.json`），执行 `git commit -m "v<新版本号>: <简短中文说明>"` 与 `git push origin master` 触发 GitHub Pages 自动部署。若沙箱拦截 `.git/index.lock` 或网络推送，直接请求提权执行，不得静默省略。
-4. **回报结果**：在最终回复中写明新版本号（如 `v1.0.8`）和提交短哈希。
+2. **仅做本地提交**：仅 `git add` 本次涉及的源码与文档（**严禁**纳入 `.env*`、密钥文件或 `.dev-ha-snapshot.local.json`），执行 `git commit -m "<简短中文说明>"` 保留本地回退点。若沙箱拦截 `.git/index.lock`，直接请求提权执行，不得静默省略。**不要递增 `package.json` 版本号，也不要 `git push`。**
+3. **回报结果**：在最终回复中写明本地提交短哈希（说明尚未推送线上）。
+
+### 二、正式发布上线（仅当用户明确要求发布/推送时执行）
+1. **递增版本号**：将 `package.json` 的 `version` 修订号（patch）加 1（如 `1.0.11 -> 1.0.12`），供「我的」页底部核对线上部署生效，并提交 `git commit -m "v<新版本号>: <本轮发布摘要>"`。
+2. **推送部署**：执行 `git push origin master` 触发 GitHub Pages 自动部署（若沙箱拦截网络，直接请求提权执行）。
+3. **回报结果**：写明新版本号（如 `v1.0.12`）与提交短哈希。
 
 ## 项目定位
 
@@ -94,7 +99,7 @@
 
 - 不要在本地运行 `pnpm build`、`npm run build`、`vite build` 或任何会生成 `docs/`、`dist/` 的构建命令。
 - 由 GitHub Actions（`.github/workflows/deploy-pages.yml`）在推送到 `master` 后自动构建并部署。
-- 验证、递增 `package.json` 版本号、自动 `git commit` 与 `git push origin master` 严格执行顶部「强制收尾流程」。
+- 校验、日常本地 `git commit` 与统一升版本 `git push origin master` 严格执行顶部「强制收尾流程」。
 - 需要本地预览时，提示用户自行运行 `pnpm dev`。
 
 ## 数据存储与运维

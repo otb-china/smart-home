@@ -1426,6 +1426,7 @@ function choose(event:Event,id:string,current:string) {
       <span class="brand-title">
         <strong>{{tab==='home'?'栖光':'我的'}}</strong>
         <span v-if="tab==='home'" class="brand-pinyin" aria-hidden="true">Qīguāng</span>
+        <button v-else type="button" class="brand-version" aria-label="版本号" @click="tapVersion">v{{appVersion}}</button>
       </span>
     </div>
     <NetworkBadge/>
@@ -1724,7 +1725,6 @@ function choose(event:Event,id:string,current:string) {
           <LogOut :size="15" :stroke-width="2"/>退出登录
         </button>
 
-        <button type="button" class="app-version" @click="tapVersion">栖光 v{{appVersion}}</button>
         <section v-if="developerOpen" id="developer-tools" class="developer-tools">
           <header><strong>开发者工具</strong><button type="button" @click="closeDeveloper">收起</button></header>
           <ReliabilityPanel :health="health"/>
@@ -2497,6 +2497,24 @@ function choose(event:Event,id:string,current:string) {
   white-space: nowrap;
 }
 
+.brand-version {
+  padding: 4px 2px;
+  margin: -4px -2px;
+  font-size: 11.5px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  line-height: 1;
+  color: var(--ink-muted);
+  opacity: 0.78;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  touch-action: manipulation;
+}
+
+.brand-version:active {
+  transform: none;
+}
+
 /* Global floating toast styles live in theme.css */
 
 /* Reconnect bar */
@@ -3232,23 +3250,9 @@ button.setting-row:active:not(:disabled) {
 }
 
 .setting-meta.has-issues { color: var(--danger-text); }
-.developer-tools { padding: 16px; background: var(--surface-soft); border-radius: 18px; }
+.developer-tools { margin-top: 12px; padding: 16px; background: var(--surface-soft); border-radius: 18px; }
 .developer-tools header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
 .developer-tools header button { color: var(--teal-700); padding: 6px; }
-.app-version {
-  display: block;
-  margin: 4px auto 0;
-  padding: 10px 18px;
-  touch-action: manipulation;
-  user-select: none;
-  text-align: center;
-  font-size: 11.5px;
-  font-weight: 500;
-  letter-spacing: 0.02em;
-  color: var(--ink-muted);
-  opacity: 0.72;
-  font-variant-numeric: tabular-nums;
-}
 
 .dev-tools-bar {
   display: flex;

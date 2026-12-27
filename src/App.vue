@@ -334,6 +334,23 @@ const appearanceOptions = [
 const appearanceLabel=computed(()=>appearanceOptions.find(o=>o.id===appearance.value)?.label ?? '跟随系统')
 const themeOpen=ref(false)
 const reminderOpen=ref(false)
+const accountSheetOpen=ref(false)
+async function switchAccount(){
+  accountSheetOpen.value=false
+  await logout()
+  if(home) void login(home)
+}
+async function switchHubAddress(){
+  accountSheetOpen.value=false
+  await logout()
+  address.value=home
+  addressError.value=''
+  editing.value=true
+}
+async function doLogout(){
+  accountSheetOpen.value=false
+  await logout()
+}
 const reminderLabel=computed(()=>{
   const s=reminderSettings.value
   if(s.mode==='phone') return '仅手机'
@@ -1386,6 +1403,7 @@ watch(tab, next=>{
   if(next!=='me'){
     themeOpen.value=false
     reminderOpen.value=false
+    accountSheetOpen.value=false
     if(voiceOpen.value){
       voiceOpen.value=false
       stopSpeaking()
@@ -1574,13 +1592,21 @@ function choose(event:Event,id:string,current:string) {
         @draft-consumed="pendingSmartDraft = null; pendingDraftChoices = undefined"
       />
       <template v-else>
-        <section class="house-hero">
+        <section
+          class="house-hero"
+          role="button"
+          tabindex="0"
+          aria-label="我的家，点击管理账号或退出登录"
+          @click="accountSheetOpen=true"
+          @keydown.enter.prevent="accountSheetOpen=true"
+          @keydown.space.prevent="accountSheetOpen=true"
+        >
           <div class="house-head">
             <span class="house-badge" aria-hidden="true">
               <Home :size="20" :stroke-width="2"/>
             </span>
             <div class="house-copy">
-              <h1>我的家</h1>
+              <h1>我的家<ChevronRight :size="15" :stroke-width="2.2" class="house-chevron" aria-hidden="true"/></h1>
               <p class="house-meta">
                 <span>{{accountName || 'Home Assistant'}}</span>
                 <template v-if="brandCounts.length">
@@ -1599,6 +1625,7 @@ function choose(event:Event,id:string,current:string) {
               :href="home+'/config/integrations'"
               target="_blank"
               rel="noopener noreferrer"
+              @click.stop
             >
               <span>管理 HA</span>
               <ExternalLink :size="11.5"/>
@@ -1760,10 +1787,6 @@ function choose(event:Event,id:string,current:string) {
             </span>
           </div>
         </div>
-
-        <button class="signout-card" :disabled="status==='连接中' || status==='退出中'" @click="logout">
-          <LogOut :size="15" :stroke-width="2"/>退出登录
-        </button>
 
         <section v-if="developerOpen" id="developer-tools" class="developer-tools">
           <header><strong>开发者工具</strong><button type="button" @click="closeDeveloper">收起</button></header>
@@ -2113,6 +2136,79 @@ function choose(event:Event,id:string,current:string) {
         <span>完成</span>
       </button>
     </div>
+
+    <Teleport to="body">
+      <div v-if="accountSheetOpen" class="acc-mask device-sheet-mask" @click.self="accountSheetOpen=false">
+        <section
+          v-sheet-dismiss="() => { accountSheetOpen = false }"
+          class="acc-sheet"
+          role="dialog"
+          aria-modal="true"
+          aria-label="账号与中枢"
+        >
+          <div class="sheet-sticky-top">
+            <div class="sheet-grabber" aria-hidden="true"></div>
+            <div class="sheet-head">
+              <b>账号与中枢</b>
+            </div>
+          </div>
+
+          <div class="acc-info-card">
+            <span class="acc-avatar" aria-hidden="true">
+              <Home :size="19" :stroke-width="2"/>
+            </span>
+            <div class="acc-info-copy">
+              <b>{{accountName || 'Home Assistant'}}</b>
+              <small v-if="home">{{home}}</small>
+            </div>
+          </div>
+
+          <div class="acc-actions-card">
+            <button
+              type="button"
+              class="acc-row"
+              :disabled="status==='连接中' || status==='退出中'"
+              @click="switchAccount"
+            >
+              <span class="setting-icon tone-teal"><RefreshCw :size="16" :stroke-width="2"/></span>
+              <span class="acc-row-copy">
+                <b>切换账号</b>
+                <small>重新使用其他 HA 账号授权登录</small>
+              </span>
+              <ChevronRight :size="16" class="chevron"/>
+            </button>
+
+            <button
+              type="button"
+              class="acc-row"
+              :disabled="status==='连接中' || status==='退出中'"
+              @click="switchHubAddress"
+            >
+              <span class="setting-icon tone-sky"><Router :size="16" :stroke-width="2"/></span>
+              <span class="acc-row-copy">
+                <b>更换中枢地址</b>
+                <small>切换本地或远程 Home Assistant 地址</small>
+              </span>
+              <ChevronRight :size="16" class="chevron"/>
+            </button>
+
+            <button
+              type="button"
+              class="acc-row danger"
+              :disabled="status==='连接中' || status==='退出中'"
+              @click="doLogout"
+            >
+              <span class="setting-icon tone-danger"><LogOut :size="16" :stroke-width="2"/></span>
+              <span class="acc-row-copy">
+                <b>退出登录</b>
+                <small>清除当前设备的授权会话</small>
+              </span>
+              <ChevronRight :size="16" class="chevron"/>
+            </button>
+          </div>
+        </section>
+      </div>
+    </Teleport>
 
     <!-- Floating Centered Symmetric Dock: 栖光 · 居中语音光环 · 我的 -->
     <div v-else-if="!managing && !managingDisplay && !managingSmart && !inLights" class="bottom-dock">
@@ -2796,6 +2892,12 @@ function choose(event:Event,id:string,current:string) {
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 10px 24px rgba(17, 68, 66, 0.18);
   color: #ffffff;
   overflow: hidden;
+  cursor: pointer;
+  transition: transform 140ms var(--ease-out);
+}
+
+.house-hero:active {
+  transform: scale(0.992);
 }
 
 .house-head {
@@ -2823,12 +2925,20 @@ function choose(event:Event,id:string,current:string) {
 }
 
 .house-copy h1 {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
   margin: 0;
   font-size: 18.5px;
   font-weight: 700;
   letter-spacing: -0.02em;
   line-height: 1.25;
   color: #ffffff;
+}
+
+.house-chevron {
+  opacity: 0.65;
+  flex: none;
 }
 
 .house-meta {
@@ -3104,6 +3214,11 @@ button.setting-row:active:not(:disabled) {
   color: #996926;
 }
 
+.setting-icon.tone-danger {
+  background: var(--danger-bg);
+  color: var(--danger-text);
+}
+
 .spinning {
   animation: sync-spin 1.1s linear infinite;
 }
@@ -3291,30 +3406,150 @@ button.setting-row:active:not(:disabled) {
   transform: translateX(18px);
 }
 
-.signout-card {
+/* Account & Hub Action Sheet */
+.acc-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 25;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.34);
+  animation: acc-fade 160ms ease;
+}
+
+.acc-sheet {
+  width: min(100%, 600px);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  background: #f3f6f6;
+  border-radius: 26px 26px 0 0;
+  padding: 0 16px calc(22px + env(safe-area-inset-bottom));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  animation: acc-rise 220ms var(--ease-out);
+}
+
+.acc-sheet .sheet-sticky-top {
+  background: rgba(243, 246, 246, 0.92);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+}
+
+.acc-sheet .sheet-head b {
+  font-size: 16.5px;
+  font-weight: 700;
+  color: var(--ink-primary);
+}
+
+.acc-info-card {
   display: flex;
   align-items: center;
-  justify-content: center;
-  gap: 6px;
+  gap: 12px;
+  padding: 13px 14px;
+  border-radius: 18px;
+  background: #ffffff;
+  box-shadow: var(--card-ring), var(--shadow-sm);
+}
+
+.acc-avatar {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  background: linear-gradient(142deg, #185855, #1e6e68);
+  color: #ffffff;
+  flex: none;
+}
+
+.acc-info-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.acc-info-copy b {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ink-primary);
+}
+
+.acc-info-copy small {
+  font-size: 12px;
+  color: var(--ink-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.acc-actions-card {
+  border-radius: 18px;
+  background: #ffffff;
+  box-shadow: var(--card-ring), var(--shadow-sm);
+  overflow: hidden;
+}
+
+.acc-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
   width: 100%;
-  height: 44px;
-  margin-top: 16px;
-  padding: 0 18px;
-  border-radius: 16px;
-  background: rgba(255, 255, 255, 0.72);
-  box-shadow: var(--card-ring);
+  padding: 13px 14px;
+  text-align: left;
+  transition: background-color 140ms ease;
+}
+
+.acc-row + .acc-row::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 58px;
+  right: 14px;
+  height: 1px;
+  background: var(--border-subtle);
+}
+
+.acc-row:active:not(:disabled) {
+  background: var(--surface-soft);
+  transform: none;
+}
+
+.acc-row-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.acc-row-copy b {
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--ink-primary);
+}
+
+.acc-row.danger .acc-row-copy b {
   color: var(--danger-text);
-  font-size: 13.5px;
-  font-weight: 500;
-  transition: background-color 140ms ease, transform 100ms ease;
 }
 
-.signout-card:hover:not(:disabled) {
-  background: #fdf2f2;
+.acc-row-copy small {
+  font-size: 12px;
+  color: var(--ink-muted);
 }
 
-.signout-card:active:not(:disabled) {
-  transform: scale(0.99);
+@keyframes acc-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes acc-rise {
+  from { transform: translateY(28px); opacity: 0.7; }
+  to { transform: translateY(0); opacity: 1; }
 }
 
 .setting-meta.has-issues { color: var(--danger-text); }

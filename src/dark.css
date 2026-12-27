@@ -42,7 +42,7 @@ html[data-theme="dark"] body :is(
   .dcard,.overview,.lamp,.env-card,.weather-card,.energy-card,.smart-feature-card,.settings-card,.signout-card,
   .list-card,.group-card,.panel-card,.single-card,.scene-card,.auto-card,.ai-composer-card,.ed-card,.review,
   .room-tab.selected,.scene-pill:not(.running),.connection,.switch-card,.wireless-card,.empty-state,
-  .sheet-box,.sheet,.w-sheet,.energy-sheet,.env-sheet,.smart-sheet,.upg-sheet,.upg-list,.upg-secondary,.sheet-sticky-top,.sheet-card,.batch-card,.block-card,
+  .sheet-box,.sheet,.w-sheet,.energy-sheet,.env-sheet,.smart-sheet,.upg-sheet,.upg-list,.upg-secondary,.acc-sheet,.acc-info-card,.acc-actions-card,.sheet-sticky-top,.sheet-card,.batch-card,.block-card,
   .h-card,.w-card,.g-card,.ht-card,.d-card,.c-card,.k-card,.ws-card,.s-card,.p-card,.bh-card,.f-card,
   .pl-power-card,.hum-power-card,.pur-power-card,.hum-card,.map-card,.params-card,.stats-strip,
   .anchor-pill,.batch-btn:not(.on),.back-icon,.head-action,.upg-trigger,.voice-bar,.head-btn,.bot .bubble,.edit-dock,.tabbar,.voice-option:not(.on),.row-icon

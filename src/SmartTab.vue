@@ -16,12 +16,16 @@ import {
   loadHaAutomation, saveHaAutomation, deleteHaAutomation,
   loadHaScript, saveHaScript, deleteHaScript,
   describeTrigger, describeAction,
-  type SmartTrigger, type SmartAction, type SmartConditionWindow, type WeekdayKey, type DeviceTriggerState
+  type SmartAutomationDraft, type SmartTrigger, type SmartAction, type SmartConditionWindow, type WeekdayKey, type DeviceTriggerState
 } from './automationApi'
 import {parseSmartVoiceDraft, type PendingSmartDraft} from './smartDraft'
 import {getSpeechEngineInfo, hasNativeSpeech, hasWebSpeech, startSpeechSession, type SpeechSession} from './nativeSpeech'
 import VoiceWave from './VoiceWave.vue'
 import type {VoiceCard} from './voice'
+import AutomationReview from './AutomationReview.vue'
+import {groupViews, useAutomationGroups} from './automationGroups'
+import {checkConflicts, resolveDecisions, type RuleDecision} from './automationReview'
+import {lightSensors, presenceLight, suggestLightWindow} from './automationLighting'
 import {vSheetDismiss} from './sheetDismiss'
 
 const props = defineProps<{
@@ -131,6 +135,15 @@ function shortRoom(raw: string): string {
 
 function roomLabelOf(c: VoiceCard): string {
   return shortRoom(props.rooms.get(c.roomKey) || c.room)
+}
+
+const {view: groupView, groups: autoGroups, saved: updateGroup, loading: grouping, presenceRule} =
+  useAutomationGroups(() => props.online, () => safeCards.value, roomLabelOf)
+
+const collapsed = ref(new Set<string>())
+function toggleGroup(key: string) {
+  if (collapsed.value.has(key)) collapsed.value.delete(key)
+  else collapsed.value.add(key)
 }
 
 function qualifiedLampName(c: VoiceCard, item: LightItem): string {
@@ -412,15 +425,83 @@ const applianceGroups = computed(() => groupByRoom(applianceOptions.value))
 const presenceSensorOptions = computed(() => {
   const list = safeCards.value.filter(c => !!c.presence)
   return list.flatMap(c => {
-    const bin = c.items.find(i => i.id.startsWith('binary_sensor.') && /有人|无人|存在|presence|occupancy/i.test(i.id + ' ' + i.name))
+    const bin = c.items.find(i => i.presence) ?? c.items.find(i => i.id.startsWith('binary_sensor.') && /有人|无人|存在|presence|occupancy/i.test(i.id + ' ' + i.name))
       ?? c.items.find(i => i.id.startsWith('binary_sensor.'))
     if (!bin) return []
     const shared = list.some(other => other !== c && other.roomKey === c.roomKey)
     const room = roomLabelOf(c)
     const base = shared ? (c.name.replace(/人在传感器$/, '').trim() || c.name) : room
-    return [{id: bin.id, label: base.endsWith('人在传感器') ? base : `${base}人在传感器`}]
+    return [{id: bin.id, room, label: base.endsWith('人在传感器') ? base : `${base}人在传感器`}]
   })
 })
+
+// 用实际灯光实体集合判断作用范围，避免把「餐厅全部灯」显示成全屋。
+const lampTargets = computed(() => {
+  const names = new Map<string, string>()
+  for (const option of lightTargetOptions.value) {
+    const key = sortedIdKey(option.entityIds)
+    if (option.key === 'all') names.set(key, '全屋所有灯')
+    else if (option.key.startsWith('room:')) names.set(key, option.room + '全部灯')
+    else names.set(key, option.label)
+  }
+  return names
+})
+
+function presenceSummary(rule: SmartAutomationDraft) {
+  const t = rule.triggers[0]
+  if (t?.type !== 'presence') return rule.name
+  const when = (t.occupied ? '有人' : '无人') + (t.forMinutes ? t.forMinutes + ' 分钟后' : '')
+  // 旧配置会将同一组灯拆为 light 和 switch 两个服务。
+  const first = rule.actions[0]
+  const combined = first && (first.type === 'light' || first.type === 'switch') && rule.actions.length > 1 &&
+    rule.actions.every(a => (a.type === 'light' || a.type === 'switch') && a.state === first.state &&
+      (a.type === 'switch' || a.brightnessPct === undefined) && a.entityIds.every(id => lampTargets.value.has(id)))
+  const steps: SmartAction[] = combined
+    ? [{type: 'light', label: '', state: first.state, entityIds: rule.actions.flatMap(a => 'entityIds' in a ? a.entityIds : [])}]
+    : rule.actions
+  const actions = steps.map(a => {
+    if (a.type === 'light' || a.type === 'switch') {
+      const targets = lampTargets.value
+      const lamps = targets.get(sortedIdKey(a.entityIds))
+      if (lamps || a.type === 'light') {
+        const name = lamps ?? a.entityIds.map(id => targets.get(id) ?? lookupEntityName(id)).join('、')
+        const brightness = a.type === 'light' && a.brightnessPct ? '（' + a.brightnessPct + '%）' : ''
+        return (a.state === 'on' ? '开' : '关') + name + brightness
+      }
+      return (a.state === 'on' ? '打开' : '关闭') + a.entityIds.map(lookupEntityName).join('、')
+    }
+    return a.type === 'notify' ? '发送手机提醒' : describeAction(a)
+  })
+  return actions.length ? when + ' · ' + actions.join('，') : rule.name
+}
+
+function ruleWindowLabel(w: SmartConditionWindow) {
+  const time = w.mode === 'lux' ? '低于 ' + w.lux?.below + ' lx' : w.mode === 'night' ? '仅夜间'
+    : w.mode === 'custom' ? w.after + '–' + w.before : '全天'
+  const weekdays = ALL_WEEKDAYS.filter(day => w.weekdays.includes(day.key))
+  return time + (weekdays.length && weekdays.length < 7 ? ' · ' + weekdays.map(d => d.label).join('、') : '')
+}
+
+const displayGroups = computed(() => autoGroups.value.map(group => {
+  type Row = {auto: HaAutomation, summary?: string, window?: string, occupied?: boolean}
+  const sections = new Map<string, {title: string, rows: Row[]}>()
+  for (const auto of group.items) {
+    const rule = groupView.value === '全部' ? undefined : presenceRule(auto)
+    const t = rule?.triggers[0]
+    const sensor = t?.type === 'presence' ? presenceSensorOptions.value.find(s => s.id === t.entityId) : undefined
+    const key = sensor?.id ?? ''
+    const section = sections.get(key) ?? {title: sensor?.label ?? '', rows: [] as Row[]}
+    section.rows.push(rule && sensor && t?.type === 'presence'
+      ? {auto, summary: presenceSummary(rule), window: ruleWindowLabel(rule.window), occupied: t.occupied}
+      : {auto})
+    sections.set(key, section)
+  }
+  for (const section of sections.values()) {
+    if (section.title) section.rows.sort((a,b) => Number(b.occupied) - Number(a.occupied))
+    else if (sections.size > 1) section.title = '其他规则'
+  }
+  return {...group, sections: [...sections].map(([id, section]) => ({id, ...section}))}
+}))
 
 interface NumericSensorOption {
   id: string
@@ -512,6 +593,88 @@ const editName = ref('')
 const editTriggers = ref<SmartTrigger[]>([])
 const editWindow = ref<SmartConditionWindow>(defaultConditionWindow())
 const editActions = ref<SmartAction[]>([])
+let useDefaultMode = false
+const sensors = computed(() => lightSensors(safeCards.value))
+const luxSource = computed(() => sensors.value.find(s => s.id === editWindow.value.lux?.id))
+const copying = ref(false)
+const paired = ref(false)
+const pairMinutes = ref(3)
+const warnings = ref<string[]>([])
+const decisions = ref<RuleDecision[]>([])
+const checkedDraft = ref('')
+const editDescription = ref('')
+const draft = computed<SmartAutomationDraft>(() => ({
+  configId: editConfigId.value, entityId: editEntityId.value, description: editDescription.value,
+  name: editName.value, triggers: editTriggers.value, actions: editActions.value, window: editWindow.value
+}))
+const pairing = computed(() => !editEntityId.value && editorKind.value === 'automation'
+  ? presenceLight(editTriggers.value, editActions.value) : undefined)
+const companion = computed<SmartAutomationDraft | undefined>(() => {
+  const pair = pairing.value
+  if (!paired.value || !pair) return
+  const {t, a} = pair
+  const occupied = !t.occupied
+  const triggers = [{...t, occupied, forMinutes: occupied ? 0 : pairMinutes.value}]
+  const actions: SmartAction[] = [{...a, state: occupied ? 'on' : 'off', brightnessPct: undefined}]
+  const window = defaultConditionWindow()
+  window.weekdays = [...editWindow.value.weekdays]
+  suggestLightWindow(window, triggers, actions, sensors.value)
+  return {name: t.label.replace(/人在传感器$/, '') + (occupied ? '有人开灯' : '无人关灯'), triggers, actions, window}
+})
+const draftKey = computed(() => JSON.stringify([draft.value, companion.value]))
+watch(draftKey, () => { checkedDraft.value = '' })
+const confirmConflict = computed(() => (warnings.value.length > 0 || decisions.value.length > 0) && checkedDraft.value === draftKey.value)
+const saveLabel = computed(() => {
+  if (editorSaving.value) return '处理中…'
+  if (!confirmConflict.value) return companion.value ? '保存两条' : '保存'
+  if (decisions.value.some(d => !d.choice)) return '请先选择'
+  if (decisions.value.some(d => d.choice.startsWith('automation.'))) return '确认覆盖'
+  if (decisions.value.filter(d => d.choice === 'skip').length === (companion.value ? 2 : 1)) return '保留原规则'
+  return decisions.value.length ? '确认保存' : '仍然保存'
+})
+
+function copyRule() {
+  const copy = JSON.parse(JSON.stringify(draft.value)) as SmartAutomationDraft
+  openNewAutomation({...copy, name: (copy.name.slice(0, 27) + ' · 副本'), useDefaultMode: false})
+  copying.value = true
+  editDescription.value = copy.description ?? ''
+}
+
+function changeCopyRoom(event: Event) {
+  const select = event.target as HTMLSelectElement
+  const sensor = presenceSensorOptions.value.find(s => s.id === select.value)
+  const target = lightTargetGroups.value.find(g => g.group === sensor?.room && g.group !== '全屋')?.options[0]
+  const pair = pairing.value
+  select.value = ''
+  if (!sensor || !pair || !target) return
+  closeActionAdder()
+  closeTriggerAdder()
+  editTriggers.value = [{...pair.t, entityId: sensor.id, label: sensor.label}]
+  editActions.value = [{...pair.a, label: target.label, entityIds: target.entityIds,
+    brightnessPct: target.dimmable ? pair.a.brightnessPct : undefined}]
+  editName.value = sensor.label.replace(/人在传感器$/, '') + (pair.t.occupied ? '有人开灯' : '无人关灯')
+  if (editWindow.value.mode === 'lux') syncLuxSource()
+}
+
+function syncLuxSource() {
+  const t = editTriggers.value[0]
+  const options = t?.type === 'presence' ? sensors.value.filter(s => s.occupancy === t.entityId) : []
+  const sensor = options.length === 1 ? options[0] : undefined
+  editWindow.value.lux = {id: sensor?.id ?? '', below: editWindow.value.lux?.below ?? 50}
+}
+
+
+function selectWindowMode(mode: SmartConditionWindow['mode']) {
+  useDefaultMode = false
+  if (mode === 'lux' && !editWindow.value.lux) syncLuxSource()
+  editWindow.value.mode = mode
+}
+
+function updateDefaultMode() {
+  if (useDefaultMode && editorKind.value === 'automation' && !editEntityId.value && !editConfigId.value) {
+    suggestLightWindow(editWindow.value, editTriggers.value, editActions.value, sensors.value)
+  }
+}
 
 // Inline Trigger Adder / Editor State
 const addingTrigger = ref(false)
@@ -559,6 +722,14 @@ const isEditingExisting = computed(() =>
 )
 
 function resetEditorState() {
+  editDescription.value = ''
+  useDefaultMode = false
+  copying.value = false
+  paired.value = false
+  pairMinutes.value = 3
+  warnings.value = []
+  decisions.value = []
+  checkedDraft.value = ''
   editorError.value = ''
   editorUnsupported.value = false
   editorNotes.value = []
@@ -582,7 +753,7 @@ function openNewScript(preset?: {name: string, actions: SmartAction[]}) {
   editorOpen.value = true
 }
 
-function openNewAutomation(preset?: {name: string, triggers: SmartTrigger[], window?: SmartConditionWindow, actions: SmartAction[]}) {
+function openNewAutomation(preset?: {name: string, triggers: SmartTrigger[], window?: SmartConditionWindow, actions: SmartAction[], useDefaultMode: boolean}) {
   resetEditorState()
   editorKind.value = 'automation'
   editSlug.value = undefined
@@ -590,7 +761,8 @@ function openNewAutomation(preset?: {name: string, triggers: SmartTrigger[], win
   editEntityId.value = undefined
   editName.value = preset?.name ?? ''
   editTriggers.value = preset ? [...preset.triggers] : []
-  editWindow.value = preset?.window ? {...preset.window} : defaultConditionWindow()
+  useDefaultMode = preset?.useDefaultMode ?? true
+  editWindow.value = preset?.window ? {...preset.window} : defaultConditionWindow(preset?.actions)
   editActions.value = preset ? [...preset.actions] : []
   editorOpen.value = true
 }
@@ -603,8 +775,13 @@ function openPendingDraft(pending: PendingSmartDraft) {
       name: pending.draft.name,
       triggers: pending.draft.triggers,
       window: pending.draft.window,
+      useDefaultMode: pending.useDefaultMode,
       actions: pending.draft.actions
     })
+  }
+  if (pending.kind === 'automation' && pending.pairMinutes !== undefined) {
+    pairMinutes.value = pending.pairMinutes
+    paired.value = true
   }
   if (pending.notes.length) {
     editorError.value = `部分内容未自动匹配：${pending.notes.join('；')}，可在下方补选。`
@@ -636,6 +813,7 @@ let aiPressY = 0
 let aiTapStopping = false
 
 const aiVoiceExamples = [
+  '玄关有人开灯，无人三分钟关灯',
   '门口有人时给我发手机提醒',
   '小科开始扫地时通知我',
   '每天晚上十一点半自动关全屋灯',
@@ -874,11 +1052,16 @@ async function openEditAutomation(auto: HaAutomation) {
   editorOpen.value = true
   try {
     const res = await loadHaAutomation(auto.id, auto.configId, auto.name, lookupEntityName)
+    if (editEntityId.value !== auto.id) return
+    editDescription.value = res.draft.description ?? ''
     editConfigId.value = res.draft.configId || auto.configId
     editName.value = res.draft.name
     editTriggers.value = res.draft.triggers
     editWindow.value = res.draft.window
-    editActions.value = res.draft.actions
+    editActions.value = res.draft.actions.map(a => {
+      if (a.type !== 'switch' || !a.entityIds.every(id => safeCards.value.some(c => c.items.some(i => i.id === id && i.light)))) return a
+      return {...a, type: 'light' as const}
+    })
     editorUnsupported.value = res.unsupported
     editorNotes.value = res.notes
   } catch (err) {
@@ -956,6 +1139,7 @@ function openEditTrigger(idx: number) {
 
 function removeTrigger(idx: number) {
   editTriggers.value.splice(idx, 1)
+  updateDefaultMode()
   if (editingTriggerIdx.value === idx) closeTriggerAdder()
   else if (editingTriggerIdx.value !== null && editingTriggerIdx.value > idx) editingTriggerIdx.value -= 1
 }
@@ -1018,16 +1202,20 @@ function commitTrigger() {
     }
   }
   if (!next) return
+  const previous = editTriggers.value[0]
   if (editingTriggerIdx.value !== null) {
     editTriggers.value[editingTriggerIdx.value] = next
   } else {
     editTriggers.value.push(next)
   }
+  updateDefaultMode()
+  if (!useDefaultMode && editWindow.value.mode === 'lux' && next.type === 'presence' &&
+      previous?.type === 'presence' && previous.entityId !== next.entityId && editTriggers.value.length === 1) syncLuxSource()
   closeTriggerAdder()
 }
 
 function initActionDefaults() {
-  if (!actLightKey.value && lightTargetOptions.value.length) actLightKey.value = lightTargetOptions.value[0]!.key
+  if (!actLightKey.value && lightTargetOptions.value.length) actLightKey.value = lightTargetOptions.value.find(o => o.key.startsWith('one:'))?.key ?? ''
   if (!actSwitchKey.value && switchTargetOptions.value.length) actSwitchKey.value = switchTargetOptions.value[0]!.key
   if (!actVacuumId.value && vacuumOptions.value.length) actVacuumId.value = vacuumOptions.value[0]!.id
   if (!actAppKey.value && applianceOptions.value.length) {
@@ -1042,6 +1230,17 @@ function openActionAdder() {
   addingTrigger.value = false
   editingTriggerIdx.value = null
   initActionDefaults()
+  const t = editTriggers.value[0]
+  if (editorKind.value === 'automation' && t?.type === 'presence' && !editActions.value.length) {
+    const room = presenceSensorOptions.value.find(s => s.id === t.entityId)?.room
+    const light = lightTargetGroups.value.find(g => g.group === room && room !== '全屋')?.options[0]
+    if (light) {
+      actTab.value = 'light'
+      actLightKey.value = light.key
+      actLightState.value = t.occupied ? 'on' : 'off'
+      actLightUseBright.value = false
+    }
+  }
 }
 
 function closeActionAdder() {
@@ -1107,6 +1306,7 @@ function openEditAction(idx: number) {
 
 function removeAction(idx: number) {
   editActions.value.splice(idx, 1)
+  updateDefaultMode()
   if (editingActionIdx.value === idx) closeActionAdder()
   else if (editingActionIdx.value !== null && editingActionIdx.value > idx) editingActionIdx.value -= 1
 }
@@ -1161,6 +1361,7 @@ function commitAction() {
   } else {
     editActions.value.push(next)
   }
+  updateDefaultMode()
   closeActionAdder()
 }
 
@@ -1173,6 +1374,10 @@ function toggleWeekday(k: WeekdayKey) {
 
 async function submitEditor() {
   if (editorSaving.value || editorUnsupported.value) return
+  if (editorKind.value === 'automation' && (addingAction.value || addingTrigger.value)) {
+    editorError.value = '请先确认正在编辑的触发或动作，或收起后再保存'
+    return
+  }
   editorError.value = ''
   editorSaving.value = true
   try {
@@ -1183,14 +1388,49 @@ async function submitEditor() {
         actions: editActions.value
       })
     } else {
-      await saveHaAutomation({
-        configId: editConfigId.value,
-        entityId: editEntityId.value,
-        name: editName.value,
-        triggers: editTriggers.value,
-        window: editWindow.value,
-        actions: editActions.value
-      })
+      const primary = JSON.parse(JSON.stringify(draft.value)) as SmartAutomationDraft
+      const second = companion.value ? JSON.parse(JSON.stringify(companion.value)) as SmartAutomationDraft : undefined
+      if (!primary.name.trim() || !primary.triggers.length || !primary.actions.length) throw new Error('请填写名称并添加触发条件和执行动作')
+      for (const a of primary.actions) {
+        if (a.type === 'light' && a.entityIds.some(id => !safeCards.value.some(c => c.items.some(i => i.id === id && i.light)))) {
+          throw new Error('灯光列表已变更，请重新选择可控的灯光')
+        }
+      }
+      if (paired.value && !second) throw new Error('成对创建需要一个人在触发和一个对应的灯光动作，请重新核对')
+      if (second && pairing.value?.t.occupied && (!Number.isInteger(pairMinutes.value) || pairMinutes.value < 0 || pairMinutes.value > 1440)) {
+        throw new Error('无人持续时间应为 0 至 1440 分钟的整数')
+      }
+      if (primary.window.mode === 'lux' && !luxSource.value) throw new Error('请重新选择有效的照度传感器')
+      const key = draftKey.value
+      const drafts = second ? [primary, second] : [primary]
+      if (!confirmConflict.value) {
+        const report = await checkConflicts(drafts, id => lampTargets.value.has(id))
+        if (draftKey.value !== key || !editorOpen.value) return
+        warnings.value = report.warnings
+        decisions.value = report.choices
+        checkedDraft.value = key
+        if (confirmConflict.value) return
+      }
+      let pending: SmartAutomationDraft[]
+      try {
+        pending = await resolveDecisions(drafts, decisions.value)
+      } catch (error) {
+        checkedDraft.value = ''
+        throw error
+      }
+      if (draftKey.value !== key || !editorOpen.value) return
+      for (const [index, item] of pending.entries()) {
+        try {
+          await saveHaAutomation(item)
+          updateGroup(item)
+        } catch (error) {
+          checkedDraft.value = ''
+          if (index === 0) throw error
+          openNewAutomation({...item, useDefaultMode: false})
+          editorError.value = '第一条已保存，第二条未确认保存成功。请核对列表后再保存当前草稿。'
+          return
+        }
+      }
     }
     editorOpen.value = false
   } catch (err) {
@@ -1240,7 +1480,7 @@ async function removeInEditor() {
       <button type="button" class="back-icon" aria-label="返回我的" @click="emit('back')">
         <ChevronLeft :size="20" :stroke-width="2.1"/>
       </button>
-      <h2>智能场景与自动化</h2>
+      <h2>智能</h2>
     </div>
 
     <!-- AI Voice Rule Creator Card -->
@@ -1339,38 +1579,56 @@ async function removeInEditor() {
       </div>
     </section>
 
-    <!-- Section 2: Conditional Automations (shown only when non-empty) -->
-    <section v-if="haAutomations.length" class="smart-section">
+    <!-- 条件自动化 -->
+    <section class="smart-section">
       <div class="sec-head">
         <h2>条件自动化</h2>
+        <button type="button" class="ed-add-btn" :disabled="!online" @click="openNewAutomation()"><Plus :size="14"/>新建</button>
       </div>
 
-      <div class="auto-card">
-        <div
-          v-for="auto in haAutomations"
-          :key="auto.id"
-          class="auto-row"
-          :class="{off: !auto.enabled}"
-        >
-          <button
-            type="button"
-            class="auto-main"
-            @click="openEditAutomation(auto)"
-          >
-            <span class="auto-copy">
-              <b>{{auto.name}}</b>
-              <small>{{auto.enabled ? fmtRelativeTime(auto.lastTriggered) : '已停用'}}</small>
-            </span>
-          </button>
-          <input
-            type="checkbox"
-            role="switch"
-            class="switch-input"
-            :checked="auto.enabled"
-            :disabled="!online || togglingAuto.has(auto.id)"
-            :aria-label="(auto.enabled ? '停用' : '启用') + auto.name"
-            @change="onToggleAutomation(auto, ($event.target as HTMLInputElement).checked)"
-          />
+      <div v-if="haAutomations.length" class="seg-triple group-views" role="group" aria-label="自动化分类">
+        <button v-for="mode in groupViews" :key="mode" type="button" :class="{on: groupView === mode}"
+          :aria-pressed="groupView === mode" @click="groupView = mode">{{mode}}</button>
+      </div>
+      <small v-if="grouping && groupView !== '全部'" class="group-note" role="status">正在读取规则分类…</small>
+      <div v-for="group in displayGroups" :key="groupView + group.name" class="auto-card">
+        <button v-if="group.name" type="button" class="group-heading"
+          :aria-expanded="!collapsed.has(groupView + group.name)"
+          @click="toggleGroup(groupView + group.name)">
+          <span>{{group.name}}</span>
+          <small>{{group.items.length}} 条</small>
+          <ChevronLeft :size="16" aria-hidden="true"/>
+        </button>
+        <div v-show="!collapsed.has(groupView + group.name)">
+          <div v-for="section in group.sections" :key="section.id" class="auto-section">
+            <h3 v-if="section.title" class="sensor-heading"><Radar :size="15"/>{{section.title}}</h3>
+            <div
+              v-for="{auto, summary, window: windowLabel} in section.rows"
+              :key="auto.id"
+              class="auto-row"
+              :class="{off: !auto.enabled, compact: summary}"
+            >
+              <button
+                type="button"
+                class="auto-main"
+                @click="openEditAutomation(auto)"
+              >
+                <span class="auto-copy">
+                  <b>{{summary || auto.name}}</b>
+                  <small>{{windowLabel ? windowLabel + ' · ' : ''}}{{auto.enabled ? fmtRelativeTime(auto.lastTriggered) : '已停用'}}</small>
+                </span>
+              </button>
+              <input
+                type="checkbox"
+                role="switch"
+                class="switch-input"
+                :checked="auto.enabled"
+                :disabled="!online || togglingAuto.has(auto.id)"
+                :aria-label="(auto.enabled ? '停用' : '启用') + auto.name"
+                @change="onToggleAutomation(auto, ($event.target as HTMLInputElement).checked)"
+              />
+            </div>
+          </div>
         </div>
       </div>
     </section>
@@ -1385,9 +1643,9 @@ async function removeInEditor() {
 
   <!-- Visual Automation / Scene Confirmation & Editor Bottom Sheet -->
   <Teleport to="body">
-    <div v-if="editorOpen" class="smart-mask device-sheet-mask" @click.self="editorOpen = false">
+    <div v-if="editorOpen" class="smart-mask device-sheet-mask" @click.self="!editorSaving && (editorOpen = false)">
       <section
-        v-sheet-dismiss="() => { editorOpen = false }"
+        v-sheet-dismiss="() => { if (!editorSaving) editorOpen = false }"
         class="smart-sheet"
         role="dialog"
         aria-modal="true"
@@ -1403,21 +1661,41 @@ async function removeInEditor() {
               v-if="!editorUnsupported"
               type="button"
               class="save-btn"
-              :disabled="editorSaving || editorLoading || !online"
+              :disabled="editorSaving || editorLoading || !online || (confirmConflict && decisions.some(d => !d.choice))"
               @click="submitEditor"
             >
-              {{editorSaving ? '保存中…' : '保存'}}
+              {{saveLabel}}
             </button>
           </div>
+          <div v-if="confirmConflict" class="conflict-note" role="region" aria-label="已有规则检查">
+            <div v-for="decision in decisions" :key="decision.index" class="rule-decision">
+              <b>{{decision.matches.some(m => m.exact) ? '已存在相同规则' : '同一传感器已有相似规则'}}</b>
+              <p>新建 · {{presenceSummary(decision.incoming)}} · {{ruleWindowLabel(decision.incoming.window)}}</p>
+              <p v-for="(m,i) in decision.matches" :key="m.draft.entityId">
+                原有 {{i+1}} · {{m.draft.name}}{{m.enabled ? '' : '（已停用）'}}{{m.exact ? '（相同）' : ''}} · {{presenceSummary(m.draft)}} · {{ruleWindowLabel(m.draft.window)}}
+              </p>
+              <select v-model="decision.choice" class="ed-select" :disabled="editorSaving" :aria-label="decision.incoming.name + '的处理方式'">
+                <option disabled value="">请选择处理方式</option>
+                <option value="skip">保留原规则，跳过这条</option>
+                <option value="new">保留原规则，另建一条</option>
+                <option v-for="(m,i) in decision.matches" :key="m.draft.entityId" :value="m.draft.entityId">
+                  覆盖第 {{i+1}} 条 · {{m.draft.name}}
+                </option>
+              </select>
+            </div>
+            <p v-for="message in warnings" :key="message">{{message}}</p>
+            <button type="button" class="ed-add-btn" :disabled="editorSaving" @click="checkedDraft = ''">返回修改</button>
+          </div>
+          <div v-if="editorError" class="sheet-alert warn"><AlertTriangle :size="15"/>{{editorError}}</div>
         </div>
 
         <p v-if="editorLoading" class="sheet-hint">正在从 HA 读取配置…</p>
 
         <template v-else>
-          <div v-if="editorError" class="sheet-alert warn">
-            <AlertTriangle :size="15"/>
-            <span>{{editorError}}</span>
-          </div>
+          <template v-if="editorKind === 'automation'">
+            <button v-if="editEntityId && !editorUnsupported" class="ed-add-btn" type="button" :disabled="editorSaving" @click="copyRule">复制为新规则</button>
+            <AutomationReview v-if="editTriggers.length || editEntityId" :draft="draft" :lookup="lookupEntityName" :unsupported="editorUnsupported"/>
+          </template>
 
           <div v-if="editorUnsupported" class="sheet-alert info">
             <AlertTriangle :size="15"/>
@@ -1438,6 +1716,18 @@ async function removeInEditor() {
               :disabled="editorUnsupported"
               :placeholder="editorKind === 'script' ? '如：晚安关灯、出门模式' : '如：夜间玄关有人开灯'"
             />
+          </div>
+
+          <div v-if="copying && pairing" class="ed-card">
+            <label class="ed-label" for="copy-room">快速更换人在传感器和同房间全部灯光</label>
+            <select id="copy-room" class="ed-select" @change="changeCopyRoom">
+              <option value="">选择目标房间</option>
+              <option v-for="s in presenceSensorOptions" :key="s.id" :value="s.id"
+                :disabled="s.room === '全屋' || !lightTargetGroups.some(g => g.group === s.room)">
+                {{s.label}} · {{s.room}}
+              </option>
+            </select>
+            <small class="ed-label">保存前请核对下方灯光，尤其是合并过的房间。</small>
           </div>
 
           <!-- Triggers Card (Automation only) -->
@@ -1534,9 +1824,10 @@ async function removeInEditor() {
                   <button type="button" :class="{on: !trigPresenceOccupied}" @click="trigPresenceOccupied = false">变为无人</button>
                 </div>
                 <select v-model.number="trigPresenceFor" class="ed-select">
-                  <option v-if="![0, 2, 5, 15, 30].includes(trigPresenceFor)" :value="trigPresenceFor">持续 {{trigPresenceFor}} 分钟</option>
+                  <option v-if="![0, 2, 3, 5, 15, 30].includes(trigPresenceFor)" :value="trigPresenceFor">持续 {{trigPresenceFor}} 分钟</option>
                   <option :value="0">立即触发</option>
                   <option :value="2">持续 2 分钟</option>
+                  <option :value="3">持续 3 分钟</option>
                   <option :value="5">持续 5 分钟</option>
                   <option :value="15">持续 15 分钟</option>
                   <option :value="30">持续 30 分钟</option>
@@ -1574,9 +1865,10 @@ async function removeInEditor() {
                   <button type="button" :class="{on: trigDevState === 'off'}" @click="trigDevState = 'off'">变为关闭</button>
                 </div>
                 <select v-model.number="trigDevFor" class="ed-select">
-                  <option v-if="![0, 2, 5, 15, 30].includes(trigDevFor)" :value="trigDevFor">持续 {{trigDevFor}} 分钟</option>
+                  <option v-if="![0, 2, 3, 5, 15, 30].includes(trigDevFor)" :value="trigDevFor">持续 {{trigDevFor}} 分钟</option>
                   <option :value="0">立即触发</option>
                   <option :value="2">持续 2 分钟</option>
+                  <option :value="3">持续 3 分钟</option>
                   <option :value="5">持续 5 分钟</option>
                   <option :value="15">持续 15 分钟</option>
                   <option :value="30">持续 30 分钟</option>
@@ -1591,13 +1883,28 @@ async function removeInEditor() {
           <div v-if="editorKind === 'automation' && !editorUnsupported" class="ed-card">
             <div class="ed-head">
               <b>生效时段</b>
-              <small>{{editWindow.mode === 'always' ? '全天' : editWindow.mode === 'night' ? '日落至日出' : `${editWindow.after}–${editWindow.before}`}}</small>
+              <small>{{editWindow.mode === 'always' ? '全天' : editWindow.mode === 'night' ? '日落至日出' : editWindow.mode === 'lux' ? '低于 ' + editWindow.lux?.below + ' lx' : `${editWindow.after}–${editWindow.before}`}}</small>
             </div>
-            <div class="seg-triple">
-              <button type="button" :class="{on: editWindow.mode === 'always'}" @click="editWindow.mode = 'always'">全天</button>
-              <button type="button" :class="{on: editWindow.mode === 'night'}" @click="editWindow.mode = 'night'">仅夜间</button>
-              <button type="button" :class="{on: editWindow.mode === 'custom'}" @click="editWindow.mode = 'custom'">自定义</button>
+            <div class="seg-triple" :class="{'has-lux': sensors.length || editWindow.mode === 'lux'}">
+              <button type="button" :class="{on: editWindow.mode === 'always'}" @click="selectWindowMode('always')">全天</button>
+              <button type="button" :class="{on: editWindow.mode === 'night'}" @click="selectWindowMode('night')">仅夜间</button>
+              <button v-if="sensors.length || editWindow.mode === 'lux'" type="button" :class="{on: editWindow.mode === 'lux'}" @click="selectWindowMode('lux')">按光照</button>
+              <button type="button" :class="{on: editWindow.mode === 'custom'}" @click="selectWindowMode('custom')">自定义</button>
             </div>
+            <small v-if="editWindow.mode === 'night' && pairing?.t.occupied && !sensors.some(s => s.occupancy === pairing?.t.entityId && s.value.trim() && Number.isFinite(Number(s.value)))" class="ed-label">
+              该人在传感器暂无可用照度读数，当前按日落至日出生效。
+            </small>
+            <template v-if="editWindow.mode === 'lux' && editWindow.lux">
+              <select v-model="editWindow.lux.id" class="ed-select" aria-label="照度传感器">
+                <option v-if="!luxSource" :value="editWindow.lux.id">请选择照度传感器</option>
+                <option v-for="s in sensors" :key="s.id" :value="s.id">{{s.label}} · {{s.value}} lx</option>
+              </select>
+              <label class="inline-row"><span class="time-sep">光照低于</span>
+                <input v-model.number="editWindow.lux.below" class="ed-input" type="number" min="1" inputmode="decimal"/>
+                <span class="time-sep">lx 时生效</span>
+              </label>
+              <small class="ed-label">读数不可用时不执行。单个有人触发还会在光线变暗时重新检查。</small>
+            </template>
             <div v-if="editWindow.mode === 'custom'" class="inline-row">
               <input v-model="editWindow.after" type="time" class="ed-select" aria-label="开始时间"/>
               <span class="time-sep">至</span>
@@ -1778,6 +2085,22 @@ async function removeInEditor() {
 
               <button type="button" class="adder-commit" @click="commitAction">{{editingActionIdx !== null ? '保存动作修改' : '确认添加动作'}}</button>
             </div>
+          </div>
+
+          <div v-if="editorKind === 'automation' && !editorUnsupported && (paired || editActions.some(a => a.type === 'light'))" class="ed-card">
+            <small class="ed-label">保存后逐灯跳过已达目标的操作。HA 能识别的手动关灯会暂停自动开灯 5 分钟。</small>
+            <label v-if="pairing || paired" class="inline-row">
+              <input v-model="paired" type="checkbox"/>
+              同时创建{{pairing?.t.occupied ? '无人关灯' : '有人开灯'}}规则
+            </label>
+            <template v-if="companion">
+              <label v-if="pairing?.t.occupied" class="inline-row">
+                <span class="time-sep">无人持续</span>
+                <input v-model.number="pairMinutes" class="ed-input" type="number" inputmode="numeric" min="0" max="1440"/>
+                <span class="time-sep">分钟后关灯</span>
+              </label>
+              <small class="ed-label">{{companion.name}} · {{companion.window.mode === 'lux' ? '低于 50 lx' : companion.window.mode === 'night' ? '仅夜间' : '全天'}} · 同一组灯和星期</small>
+            </template>
           </div>
 
           <!-- Existing Item Footer Actions -->
@@ -2107,12 +2430,46 @@ async function removeInEditor() {
   color: var(--ink-muted);
 }
 
+.group-views button { min-height: 36px; }
+.group-heading {
+  display: flex;
+  width: 100%;
+  min-height: 44px;
+  align-items: center;
+  gap: 8px;
+  padding: 0 15px;
+  background: rgba(20, 99, 89, 0.045);
+  color: #17635b;
+  font-size: 14px;
+  font-weight: 650;
+  text-align: left;
+}
+.group-heading span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.group-heading small, .group-note { color: var(--ink-muted); font-size: 12px; font-weight: 500; }
+.group-heading svg { transform: rotate(-90deg); transition: transform 160ms ease; }
+.group-heading[aria-expanded="false"] svg { transform: rotate(180deg); }
+
 .auto-card {
   border-radius: 20px;
   background: #ffffff;
   box-shadow: var(--card-ring), var(--shadow-sm);
   overflow: hidden;
 }
+
+.auto-section + .auto-section { border-top: 1px solid rgba(18, 42, 46, .08); }
+.sensor-heading {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0;
+  padding: 14px 15px 4px;
+  font-size: 14px;
+  font-weight: 650;
+  color: #17635b;
+}
+.compact .auto-main { padding: 9px 4px 10px 36px; }
+.compact .auto-copy b { font-size: 14px; white-space: normal; overflow-wrap: anywhere; }
+.auto-row.compact::before { left: 36px; }
 
 .auto-row {
   position: relative;
@@ -2539,6 +2896,23 @@ async function removeInEditor() {
 }
 
 .seg-pair { grid-template-columns: repeat(2, 1fr); }
+.seg-triple.has-lux { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.seg-triple.has-lux button { padding: 0; font-size: 13px; }
+.conflict-note {
+  max-height: 42dvh;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 12px;
+  border-radius: 14px;
+  background: #fff6e6;
+  color: #79521a;
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.conflict-note p { margin: 4px 0; }
+.rule-decision { margin-bottom: 10px; }
+.rule-decision select { margin-top: 4px; }
 .seg-triple { grid-template-columns: repeat(3, 1fr); }
 
 .seg-pair button,

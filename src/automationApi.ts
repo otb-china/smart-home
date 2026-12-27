@@ -1,3 +1,4 @@
+import {guardedLight, readGuardedLight, sameConfig} from './automationLighting'
 import {haAutomations, haCallHaService, haRequestConfig, haSendWsMessage, notice} from './home'
 
 export type WeekdayKey = 'mon' | 'tue' | 'wed' | 'thu' | 'fri' | 'sat' | 'sun'
@@ -34,7 +35,8 @@ export type SmartTrigger =
   | {type: 'device_state', entityId: string, label: string, state: DeviceTriggerState, forMinutes: number}
 
 export interface SmartConditionWindow {
-  mode: 'always' | 'night' | 'custom'
+  mode: 'always' | 'night' | 'custom' | 'lux'
+  lux?: {id: string, below: number}
   after: string
   before: string
   weekdays: WeekdayKey[]
@@ -66,6 +68,7 @@ export interface SmartAutomationDraft {
 }
 
 export interface LoadedConfigResult<T> {
+  source?: string
   draft: T
   unsupported: boolean
   notes: string[]
@@ -81,9 +84,10 @@ function assertSafeEntityIds(ids: string[]) {
   }
 }
 
-export function defaultConditionWindow(): SmartConditionWindow {
+export function defaultConditionWindow(actions: readonly SmartAction[] = []): SmartConditionWindow {
+  const firstLight = actions.find(action => action.type === 'light')
   return {
-    mode: 'always',
+    mode: firstLight?.state === 'on' ? 'night' : 'always',
     after: '18:00',
     before: '23:30',
     weekdays: []
@@ -169,9 +173,14 @@ function toHaTrigger(t: SmartTrigger): Record<string, unknown> {
   return out
 }
 
-function toHaConditions(w: SmartConditionWindow): Record<string, unknown>[] {
+export function toHaConditions(w: SmartConditionWindow): Record<string, unknown>[] {
   const list: Record<string, unknown>[] = []
-  if (w.mode === 'night') {
+  if (w.mode === 'lux') {
+    if (!w.lux || !/^sensor\.[a-z0-9_]+$/.test(w.lux.id) || !Number.isFinite(w.lux.below) || w.lux.below <= 0) {
+      throw new Error('请选择光照传感器并填写大于 0 的照度')
+    }
+    list.push({condition: 'numeric_state', entity_id: w.lux.id, below: w.lux.below, above: -1, alias: '栖光光照'})
+  } else if (w.mode === 'night') {
     list.push({
       condition: 'or',
       conditions: [
@@ -195,7 +204,7 @@ function toHaConditions(w: SmartConditionWindow): Record<string, unknown>[] {
   return list
 }
 
-function toHaActions(actions: SmartAction[]): Record<string, unknown>[] {
+function toHaActions(actions: SmartAction[], automation = false): Record<string, unknown>[] {
   const out: Record<string, unknown>[] = []
   for (const act of actions) {
     if (act.type === 'delay') {
@@ -207,6 +216,12 @@ function toHaActions(actions: SmartAction[]): Record<string, unknown>[] {
     if (act.type === 'light') {
       assertSafeEntityIds(act.entityIds)
       if (!act.entityIds.length) continue
+      if (automation) {
+        if (act.entityIds.some(id => !/^(light|switch)\.[a-z0-9_]+$/.test(id))) throw new Error('灯光实体无效')
+        if (act.brightnessPct !== undefined && (!Number.isFinite(act.brightnessPct) || act.brightnessPct < 1 || act.brightnessPct > 100)) throw new Error('亮度应为 1 至 100')
+        out.push(guardedLight(act))
+        continue
+      }
       const lightIds = act.entityIds.filter(id => id.startsWith('light.'))
       const switchIds = act.entityIds.filter(id => id.startsWith('switch.'))
       if (lightIds.length) {
@@ -312,6 +327,11 @@ function parseHaActions(
     const item = list[i]
     if (!item || typeof item !== 'object') continue
 
+    const light = readGuardedLight(item)
+    if (light) {
+      actions.push(light)
+      continue
+    }
     if (item.delay !== undefined) {
       const secs = parseDurationSeconds(item.delay)
       if (secs > 0) actions.push({type: 'delay', seconds: secs})
@@ -493,6 +513,12 @@ function parseHaConditions(rawConditions: unknown): {window: SmartConditionWindo
   for (const item of list) {
     if (!item || typeof item !== 'object') continue
     const kind = String(item.condition ?? '').trim()
+    if (kind === 'numeric_state' && item.alias === '栖光光照' && typeof item.entity_id === 'string' &&
+        typeof item.below === 'number' && item.above === -1 && Object.keys(item).length === 5) {
+      window.mode = 'lux'
+      window.lux = {id: item.entity_id, below: item.below}
+      continue
+    }
     if (kind === 'or') {
       const sub = asArray<Record<string, unknown>>(item.conditions)
       const isNight = sub.length === 2 &&
@@ -568,10 +594,21 @@ export async function loadHaAutomation(
     throw new Error('无法读取该自动化配置（可能为 YAML 手写规则，仅支持在 HA 中编辑）')
   }
 
-  const trig = parseHaTriggers(raw.triggers ?? raw.trigger, entityNameLookup)
-  const cond = parseHaConditions(raw.conditions ?? raw.condition)
+  const triggers = asArray<Record<string, unknown>>(raw.triggers ?? raw.trigger)
+  const conditions = asArray<Record<string, unknown>>(raw.conditions ?? raw.condition)
+  const extra = triggers.find(t => t.id === 'qg_dark')
+  const guard = conditions.find(c => c.alias === '栖光持续有人')
+  const trig = parseHaTriggers(triggers.filter(t => t !== extra), entityNameLookup)
+  const cond = parseHaConditions(conditions.filter(c => c !== guard))
+  const expected = darkTrigger(trig.triggers, cond.window)
+  const mismatch = (extra || guard) && (!expected || !sameConfig(extra, expected.trigger) || !sameConfig(guard, expected.condition))
+  if (mismatch) {
+    trig.unsupported = true
+    trig.notes.push('光照联动已在 HA 中修改')
+  }
   const act = parseHaActions(raw.actions ?? raw.action, entityNameLookup)
   return {
+    source: JSON.stringify(raw),
     draft: {
       configId: String(raw.id ?? configId),
       entityId,
@@ -583,6 +620,17 @@ export async function loadHaAutomation(
     },
     unsupported: trig.unsupported || cond.unsupported || act.unsupported,
     notes: [...trig.notes, ...cond.notes, ...act.notes]
+  }
+}
+
+// 有人期间光线变暗也重新判断，必须同时满足原有的持续时间。
+function darkTrigger(triggers: SmartTrigger[], w: SmartConditionWindow) {
+  const t = triggers[0]
+  if (w.mode !== 'lux' || !w.lux || triggers.length !== 1 || t?.type !== 'presence' || !t.occupied) return
+  const state = toHaTrigger(t)
+  return {
+    trigger: {trigger: 'numeric_state', id: 'qg_dark', entity_id: [w.lux.id], below: w.lux.below},
+    condition: {condition: 'state', alias: '栖光持续有人', entity_id: t.entityId, state: 'on', ...(state.for ? {for: state.for} : {})}
   }
 }
 
@@ -625,14 +673,18 @@ export async function saveHaAutomation(draft: SmartAutomationDraft): Promise<str
   if (!draft.triggers.length) throw new Error('请至少添加 1 个触发条件')
   if (!draft.actions.length) throw new Error('请至少添加 1 个执行动作')
 
-  const id = draft.configId?.trim() || `qg_${Date.now().toString(36)}`
+  const id = draft.configId?.trim() || `qg_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`
+  const extra = darkTrigger(draft.triggers, draft.window)
+  const triggers = draft.triggers.map(toHaTrigger)
+  const conditions = toHaConditions(draft.window)
+  if (extra) conditions.push(extra.condition)
   const payload = {
     id,
     alias: name,
     description: draft.description?.trim() ?? '',
-    triggers: draft.triggers.map(toHaTrigger),
-    conditions: toHaConditions(draft.window),
-    actions: toHaActions(draft.actions),
+    triggers: extra ? [...triggers, extra.trigger] : triggers,
+    conditions,
+    actions: toHaActions(draft.actions, true),
     mode: 'single'
   }
   await haRequestConfig(`/api/config/automation/config/${encodeURIComponent(id)}`, {
@@ -640,7 +692,7 @@ export async function saveHaAutomation(draft: SmartAutomationDraft): Promise<str
     body: JSON.stringify(payload)
   })
   if (!draft.configId?.trim() && !draft.entityId) {
-    void checkNewAutomation(id, payload.triggers).catch(() => {
+    void checkNewAutomation(id, triggers).catch(() => {
       notice.value = '自动化已保存，未能确认首次执行结果，请查看触发记录'
     })
   }

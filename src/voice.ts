@@ -1890,6 +1890,7 @@ function resolveAiLightTargets(
 
 async function executeValidatedAiAction(
   action: AiAction,
+  query: string,
   viewCards: readonly VoiceCard[],
   rooms: Map<string, string>
 ): Promise<LocalVoiceReply> {
@@ -2039,7 +2040,7 @@ async function executeValidatedAiAction(
   }
 
   if (action.type === 'create_scene' || action.type === 'create_automation') {
-    const compiled = compileAiRuleDraft(action, viewCards, rooms, true)
+    const compiled = compileAiRuleDraft(action, viewCards, rooms, true, query)
     if (!compiled) {
       return {text: '识别到了规则意图，但未匹配到对应的家庭设备，请前往「智能」页手动选择。', tone: 'warn'}
     }
@@ -2170,10 +2171,10 @@ export async function runVoiceCommand(
     const results = sameLightAdjust
       ? await actions.reduce<Promise<LocalVoiceReply[]>>(async (accP, act) => {
           const acc = await accP
-          acc.push(await executeValidatedAiAction(act, viewCards, rooms))
+          acc.push(await executeValidatedAiAction(act, baseText, viewCards, rooms))
           return acc
         }, Promise.resolve([]))
-      : await Promise.all(actions.map(act => executeValidatedAiAction(act, viewCards, rooms)))
+      : await Promise.all(actions.map(act => executeValidatedAiAction(act, baseText, viewCards, rooms)))
     return {...summarizeActionReplies(results), viaAi: true}
   }
 

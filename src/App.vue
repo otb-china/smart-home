@@ -1476,7 +1476,7 @@ function choose(event:Event,id:string,current:string) {
           <template v-if="extraPlatforms.length">
             <button class="setting-row" :disabled="!online || !accountName" :aria-expanded="brandsOpen" @click="brandsOpen=!brandsOpen">
               <span class="setting-icon"><Layers :size="17" :stroke-width="1.9"/></span>
-              <span class="setting-title">扩展品牌</span>
+              <span class="setting-title">品牌</span>
               <span class="setting-meta">{{extraPlatforms.length}} 个新集成</span>
               <ChevronDown :size="16" class="chevron" :class="{expanded:brandsOpen}"/>
             </button>
@@ -1505,29 +1505,29 @@ function choose(event:Event,id:string,current:string) {
 
           <button class="setting-row" :disabled="!online" @click="managingSmart=true">
             <span class="setting-icon"><Sparkles :size="17" :stroke-width="1.9"/></span>
-            <span class="setting-title">智能场景与自动化</span>
+            <span class="setting-title">智能</span>
             <span class="setting-meta">{{smartSummary}}</span>
             <ChevronRight :size="16" class="chevron"/>
           </button>
 
           <button class="setting-row" :disabled="!online || !accountName" @click="managingDisplay=true">
             <span class="setting-icon"><SlidersHorizontal :size="17" :stroke-width="1.9"/></span>
-            <span class="setting-title">首页展示</span>
+            <span class="setting-title">首页</span>
             <span class="setting-meta">{{hiddenAggregateCount ? '已隐藏 '+hiddenAggregateCount+' 项' : '全部开启'}}</span>
             <ChevronRight :size="16" class="chevron"/>
           </button>
 
           <button class="setting-row" :disabled="!online || !accountName" @click="managing=true">
             <span class="setting-icon"><LayoutGrid :size="17" :stroke-width="1.9"/></span>
-            <span class="setting-title">合并房间</span>
-            <span class="setting-meta" v-if="groups.length">{{groups.length}} 组</span>
+            <span class="setting-title">房间</span>
+            <span class="setting-meta" v-if="rooms.size > 1">{{rooms.size - 1}} 个</span>
             <ChevronRight :size="16" class="chevron"/>
           </button>
 
           <template v-if="ttsVoiceOptions.length > 1">
             <button class="setting-row" :aria-expanded="voiceOpen" @click="voiceOpen=!voiceOpen">
               <span class="setting-icon"><Volume2 :size="17" :stroke-width="1.9"/></span>
-              <span class="setting-title">播报音色</span>
+              <span class="setting-title">音色</span>
               <span class="setting-meta">{{ttsVoiceLabel}}</span>
               <ChevronDown :size="16" class="chevron" :class="{expanded:voiceOpen}"/>
             </button>
@@ -1554,7 +1554,7 @@ function choose(event:Event,id:string,current:string) {
 
           <div class="setting-row setting-toggle" :class="{disabled:!online || !accountName}">
             <span class="setting-icon"><AudioLines :size="17" :stroke-width="1.9"/></span>
-            <span class="setting-title">AI 对话光环</span>
+            <span class="setting-title">光环</span>
             <span class="switch-wrap">
               <input
                 class="switch-input"

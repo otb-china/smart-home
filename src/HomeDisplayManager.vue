@@ -33,7 +33,7 @@ const hiddenCount=computed(()=>props.aggregates.filter(a=>!a.visible).length)
       <button type="button" class="back-icon" aria-label="返回我的" @click="emit('back')">
         <ChevronLeft :size="20" :stroke-width="2.1"/>
       </button>
-      <h2>首页展示</h2>
+      <h2>首页</h2>
       <button
         v-if="hiddenCount>0"
         type="button"

@@ -1,145 +1,588 @@
 <script setup lang="ts">
-import {computed,onBeforeUnmount,ref,watch} from 'vue'
-import {ChevronLeft, Plus, Combine, Check, Trash2} from 'lucide-vue-next'
-import type {Group,Source} from './rooms'
+import {computed, onBeforeUnmount, ref, watch} from 'vue'
+import {ChevronLeft, Plus, Check, Trash2, GripVertical, Pencil} from 'lucide-vue-next'
+import type {Group, Source} from './rooms'
 
-const props=defineProps<{groups:Group[], sources:Map<string,Source & {count:number}>}>()
-const emit=defineEmits<{save:[groups:Group[]], back:[]}>()
-const editing=ref<number|null>(null)
-const name=ref('')
-const selected=ref<string[]>([])
-const confirming=ref('')
-let confirmTimer:number|undefined
+type SourceEntry = Source & {count: number}
 
-const others=computed(()=>props.groups.filter((_,i)=>i!==editing.value))
-const options=computed(()=>{
-  const list=new Map<string,Source>(props.sources)
-  const current=props.groups[editing.value ?? -1]
+type DragPayload =
+  | {kind: 'source', key: string, source: Source, count: number, fromGroup?: string}
+  | {kind: 'group', groupName: string, count: number, memberCount: number}
+
+type DropTarget =
+  | {kind: 'group', groupName: string}
+  | {kind: 'source', key: string, name: string}
+  | {kind: 'detach'}
+
+const props = defineProps<{groups: Group[], sources: Map<string, SourceEntry>}>()
+const emit = defineEmits<{save: [groups: Group[]], back: []}>()
+
+const editing = ref<number | null>(null)
+const name = ref('')
+const selected = ref<string[]>([])
+const confirming = ref('')
+const feedback = ref('')
+let confirmTimer: number | undefined
+let feedbackTimer: number | undefined
+
+const groupedKeys = computed(() => new Set(props.groups.flatMap(g => g.members.map(m => m.key))))
+const unmergedSources = computed(() =>
+  [...props.sources.values()].filter(s => !groupedKeys.value.has(s.key))
+)
+
+const others = computed(() => props.groups.filter((_, i) => i !== editing.value))
+const options = computed(() => {
+  const list = new Map<string, Source>(props.sources)
+  const current = props.groups[editing.value ?? -1]
   for (const member of current?.members ?? []) {
-    if (!list.has(member.key)) list.set(member.key,member)
+    if (!list.has(member.key)) list.set(member.key, member)
   }
-  return [...list.values()].map(source=>({
-    ...source, owner:others.value.find(g=>g.members.some(m=>m.key===source.key))?.name
+  return [...list.values()].map(source => ({
+    ...source,
+    owner: others.value.find(g => g.members.some(m => m.key === source.key))?.name
   }))
 })
-const problem=computed(()=>{
-  if(changed.value) return '房间分组已更新，请返回后重新编辑'
-  const label=name.value.trim()
+
+const problem = computed(() => {
+  if (changed.value) return '房间分组已更新，请返回后重新编辑'
+  const label = name.value.trim()
   if (!label) return '请输入房间名称'
-  if (label==='全屋' || others.value.some(g=>g.name===label)) return '名称已使用'
-  if (selected.value.length<2) return '请至少选择 2 个来源'
-  if (selected.value.some(key=>!options.value.some(s=>s.key===key && !s.owner))) return '来源已变化，请重选'
+  if (label === '全屋' || others.value.some(g => g.name === label)) return '名称已使用'
+  if (selected.value.length < 2) return '请至少选择 2 个来源'
+  if (selected.value.some(key => !options.value.some(s => s.key === key && !s.owner))) return '来源已变化，请重选'
   return ''
 })
 
 // A remote change can reorder the array while the editor holds an index.
-const changed=ref(false)
-watch(()=>JSON.stringify(props.groups),()=>{
-  if(editing.value!==null) changed.value=true
+const changed = ref(false)
+watch(() => JSON.stringify(props.groups), () => {
+  if (editing.value !== null) changed.value = true
 })
 
-function totalCount(group:Group){
-  return group.members.reduce((sum,m)=>sum+(props.sources.get(m.key)?.count ?? 0),0)
+function totalCount(group: Group) {
+  return group.members.reduce((sum, m) => sum + (props.sources.get(m.key)?.count ?? 0), 0)
 }
 
-function edit(index:number) {
-  confirming.value=''
-  changed.value=false
-  const group=props.groups[index]
-  name.value=group?.name ?? ''
-  selected.value=group?.members.map(m=>m.key) ?? []
-  editing.value=index
+function shortRoomName(raw: string): string {
+  const trimmed = raw.trim()
+  return trimmed.split(/\s+/).pop() || trimmed || '合并房间'
+}
+
+function uniqueGroupName(raw: string, existing: Group[]): string {
+  const base = shortRoomName(raw).slice(0, 26)
+  const used = new Set(existing.map(g => g.name))
+  if (base && base !== '全屋' && !used.has(base)) return base
+  const stem = !base || base === '全屋' ? '房间' : base
+  let n = 2
+  while (used.has(`${stem} ${n}`)) n++
+  return `${stem} ${n}`
+}
+
+function flashFeedback(msg: string) {
+  feedback.value = msg
+  window.clearTimeout(feedbackTimer)
+  feedbackTimer = window.setTimeout(() => { feedback.value = '' }, 2200)
+}
+
+function edit(index: number, preselectSource?: SourceEntry) {
+  if (Date.now() < suppressClickUntil) return
+  confirming.value = ''
+  changed.value = false
+  const group = props.groups[index]
+  if (group) {
+    name.value = group.name
+    selected.value = group.members.map(m => m.key)
+  } else if (preselectSource) {
+    name.value = uniqueGroupName(preselectSource.name, props.groups)
+    selected.value = [preselectSource.key]
+  } else {
+    name.value = ''
+    selected.value = []
+  }
+  editing.value = index
 }
 
 function submit() {
-  if (problem.value || editing.value===null) return
-  const members=options.value.filter(s=>selected.value.includes(s.key)).map(({key,name,brand})=>({key,name,brand}))
-  const next=props.groups.slice()
-  next[editing.value]={name:name.value.trim(),members}
-  emit('save',next)
-  editing.value=null
+  if (problem.value || editing.value === null) return
+  const members = options.value
+    .filter(s => selected.value.includes(s.key))
+    .map(({key, name, brand}) => ({key, name, brand}))
+  const next = props.groups.slice()
+  next[editing.value] = {name: name.value.trim(), members}
+  emit('save', next)
+  editing.value = null
 }
 
-function split(group:Group) {
-  if (confirming.value!==group.name) {
-    confirming.value=group.name
+function split(group: Group) {
+  if (confirming.value !== group.name) {
+    confirming.value = group.name
     window.clearTimeout(confirmTimer)
-    confirmTimer=window.setTimeout(()=>{confirming.value=''},3000)
+    confirmTimer = window.setTimeout(() => { confirming.value = '' }, 3000)
     return
   }
   window.clearTimeout(confirmTimer)
-  confirming.value=''
-  emit('save',props.groups.filter(g=>g!==group))
+  confirming.value = ''
+  emit('save', props.groups.filter(g => g !== group))
+  flashFeedback(`已解除「${group.name}」合并`)
 }
 
-onBeforeUnmount(()=>window.clearTimeout(confirmTimer))
+// ── Unified Pointer Drag-to-Merge & Drag-out-to-Split ──
+const activeDrag = ref<DragPayload | null>(null)
+const dragX = ref(0)
+const dragY = ref(0)
+const hoverTarget = ref<DropTarget | null>(null)
+
+let pending: {
+  payload: DragPayload
+  pointerId: number
+  pointerType: string
+  startX: number
+  startY: number
+  immediate: boolean
+} | null = null
+let holdTimer: number | undefined
+let scrollRaf = 0
+let suppressClickUntil = 0
+
+function clearHoldTimer() {
+  if (holdTimer !== undefined) {
+    window.clearTimeout(holdTimer)
+    holdTimer = undefined
+  }
+}
+
+function stopAutoScroll() {
+  if (scrollRaf) {
+    window.cancelAnimationFrame(scrollRaf)
+    scrollRaf = 0
+  }
+}
+
+function canDropOn(drag: DragPayload, target: DropTarget): boolean {
+  if (target.kind === 'detach') {
+    return drag.kind === 'source' && !!drag.fromGroup
+  }
+  if (target.kind === 'group') {
+    if (drag.kind === 'group') return drag.groupName !== target.groupName
+    return drag.fromGroup !== target.groupName
+  }
+  // target.kind === 'source'
+  if (drag.kind === 'source') return drag.key !== target.key
+  return true
+}
+
+function hitTestTarget(x: number, y: number, drag: DragPayload): DropTarget | null {
+  const els = document.elementsFromPoint(x, y)
+  for (const el of els) {
+    const node = (el as HTMLElement).closest?.('[data-drop-kind]') as HTMLElement | null
+    if (!node) continue
+    const kind = node.dataset.dropKind
+    if (kind === 'group' && node.dataset.dropId) {
+      const t: DropTarget = {kind: 'group', groupName: node.dataset.dropId}
+      if (canDropOn(drag, t)) return t
+    } else if (kind === 'source' && node.dataset.dropId) {
+      const t: DropTarget = {kind: 'source', key: node.dataset.dropId, name: node.dataset.dropName || ''}
+      if (canDropOn(drag, t)) return t
+    } else if (kind === 'detach') {
+      const t: DropTarget = {kind: 'detach'}
+      if (canDropOn(drag, t)) return t
+    }
+  }
+  return null
+}
+
+function removeMemberFromGroups(list: Group[], key: string): Group[] {
+  const out: Group[] = []
+  for (const g of list) {
+    const members = g.members.filter(m => m.key !== key)
+    if (members.length >= 2) out.push({name: g.name, members})
+  }
+  return out
+}
+
+function applyDrop(drag: DragPayload, target: DropTarget) {
+  if (!canDropOn(drag, target)) return
+
+  if (drag.kind === 'source') {
+    const member: Source = {key: drag.source.key, name: drag.source.name, brand: drag.source.brand}
+    if (target.kind === 'detach') {
+      const next = removeMemberFromGroups(props.groups, drag.key)
+      emit('save', next)
+      flashFeedback(`已将「${drag.source.name}」移出分组`)
+      return
+    }
+    const cleaned = removeMemberFromGroups(props.groups, drag.key)
+    if (target.kind === 'group') {
+      const next = cleaned.map(g =>
+        g.name === target.groupName && !g.members.some(m => m.key === member.key)
+          ? {name: g.name, members: [...g.members, member]}
+          : g
+      )
+      emit('save', next)
+      flashFeedback(`已加入「${target.groupName}」`)
+      return
+    }
+    // Merge source onto unmerged source
+    const targetSrc = props.sources.get(target.key)
+    if (!targetSrc) return
+    const targetMember: Source = {key: targetSrc.key, name: targetSrc.name, brand: targetSrc.brand}
+    const newName = uniqueGroupName(targetSrc.name, cleaned)
+    emit('save', [...cleaned, {name: newName, members: [targetMember, member]}])
+    flashFeedback(`已合并为「${newName}」`)
+    return
+  }
+
+  // drag.kind === 'group'
+  const srcGroup = props.groups.find(g => g.name === drag.groupName)
+  if (!srcGroup) return
+
+  if (target.kind === 'group') {
+    const next = props.groups
+      .filter(g => g.name !== drag.groupName)
+      .map(g => {
+        if (g.name !== target.groupName) return g
+        const existingKeys = new Set(g.members.map(m => m.key))
+        const added = srcGroup.members.filter(m => !existingKeys.has(m.key))
+        return {name: g.name, members: [...g.members, ...added]}
+      })
+    emit('save', next)
+    flashFeedback(`已合并至「${target.groupName}」`)
+    return
+  }
+
+  if (target.kind === 'source') {
+    const targetSrc = props.sources.get(target.key)
+    if (!targetSrc) return
+    const targetMember: Source = {key: targetSrc.key, name: targetSrc.name, brand: targetSrc.brand}
+    const next = props.groups.map(g =>
+      g.name === drag.groupName && !g.members.some(m => m.key === targetMember.key)
+        ? {name: g.name, members: [...g.members, targetMember]}
+        : g
+    )
+    emit('save', next)
+    flashFeedback(`已将「${targetSrc.name}」加入「${drag.groupName}」`)
+  }
+}
+
+function tickAutoScroll() {
+  scrollRaf = 0
+  if (!activeDrag.value) return
+  const edge = 68
+  const vh = window.innerHeight
+  let dy = 0
+  if (dragY.value < edge) dy = -Math.ceil(((edge - dragY.value) / edge) * 10)
+  else if (dragY.value > vh - edge) dy = Math.ceil(((dragY.value - (vh - edge)) / edge) * 10)
+  if (dy !== 0) {
+    window.scrollBy(0, dy)
+    hoverTarget.value = hitTestTarget(dragX.value, dragY.value, activeDrag.value)
+  }
+  scrollRaf = window.requestAnimationFrame(tickAutoScroll)
+}
+
+function engageDrag(payload: DragPayload, x: number, y: number) {
+  confirming.value = ''
+  activeDrag.value = payload
+  dragX.value = x
+  dragY.value = y
+  hoverTarget.value = hitTestTarget(x, y, payload)
+  try { navigator.vibrate?.(12) } catch { /* ignore */ }
+  if (!scrollRaf) scrollRaf = window.requestAnimationFrame(tickAutoScroll)
+}
+
+function onWindowPointerMove(event: PointerEvent) {
+  if (!pending || event.pointerId !== pending.pointerId) return
+  const dx = event.clientX - pending.startX
+  const dy = event.clientY - pending.startY
+  const dist = Math.hypot(dx, dy)
+
+  if (!activeDrag.value) {
+    if (pending.pointerType === 'mouse' || pending.immediate) {
+      if (dist >= 6) {
+        clearHoldTimer()
+        engageDrag(pending.payload, event.clientX, event.clientY)
+      }
+    } else if (dist > 9) {
+      // Touch scroll gesture: cancel long-press cleanly so scrolling never feels sticky.
+      endDrag(true)
+    }
+    return
+  }
+
+  dragX.value = event.clientX
+  dragY.value = event.clientY
+  hoverTarget.value = hitTestTarget(event.clientX, event.clientY, activeDrag.value)
+}
+
+function onWindowTouchMove(event: TouchEvent) {
+  if (activeDrag.value || pending?.immediate) {
+    event.preventDefault()
+  }
+}
+
+function onWindowPointerUp(event: PointerEvent) {
+  if (!pending || event.pointerId !== pending.pointerId) return
+  endDrag(false)
+}
+
+function onWindowPointerCancel(event: PointerEvent) {
+  if (!pending || event.pointerId !== pending.pointerId) return
+  endDrag(true)
+}
+
+function detachWindowListeners() {
+  window.removeEventListener('pointermove', onWindowPointerMove)
+  window.removeEventListener('pointerup', onWindowPointerUp)
+  window.removeEventListener('pointercancel', onWindowPointerCancel)
+  window.removeEventListener('touchmove', onWindowTouchMove)
+}
+
+function endDrag(cancelled: boolean) {
+  clearHoldTimer()
+  stopAutoScroll()
+  detachWindowListeners()
+  const drag = activeDrag.value
+  const target = hoverTarget.value
+  pending = null
+  activeDrag.value = null
+  hoverTarget.value = null
+  if (drag) {
+    suppressClickUntil = Date.now() + 260
+    if (!cancelled && target) {
+      try { navigator.vibrate?.(16) } catch { /* ignore */ }
+      applyDrop(drag, target)
+    }
+  }
+}
+
+function startPointerDrag(event: PointerEvent, payload: DragPayload, immediate = false) {
+  if (editing.value !== null || !event.isPrimary || event.button !== 0) return
+  if (immediate) event.preventDefault()
+  clearHoldTimer()
+  detachWindowListeners()
+  pending = {
+    payload,
+    pointerId: event.pointerId,
+    pointerType: event.pointerType,
+    startX: event.clientX,
+    startY: event.clientY,
+    immediate
+  }
+  window.addEventListener('pointermove', onWindowPointerMove, {passive: true})
+  window.addEventListener('pointerup', onWindowPointerUp)
+  window.addEventListener('pointercancel', onWindowPointerCancel)
+  window.addEventListener('touchmove', onWindowTouchMove, {passive: false})
+
+  if (event.pointerType !== 'mouse' && !immediate) {
+    const startX = event.clientX
+    const startY = event.clientY
+    holdTimer = window.setTimeout(() => {
+      holdTimer = undefined
+      if (pending && !activeDrag.value) {
+        engageDrag(pending.payload, startX, startY)
+      }
+    }, 210)
+  }
+}
+
+function isDraggingSource(key: string): boolean {
+  return activeDrag.value?.kind === 'source' && activeDrag.value.key === key
+}
+
+function isDraggingGroup(groupName: string): boolean {
+  return activeDrag.value?.kind === 'group' && activeDrag.value.groupName === groupName
+}
+
+function isDropGroup(groupName: string): boolean {
+  return hoverTarget.value?.kind === 'group' && hoverTarget.value.groupName === groupName
+}
+
+function isDropSource(key: string): boolean {
+  return hoverTarget.value?.kind === 'source' && hoverTarget.value.key === key
+}
+
+const showDetachZone = computed(() =>
+  activeDrag.value?.kind === 'source' && !!activeDrag.value.fromGroup
+)
+
+const dragGuideText = computed(() => {
+  if (!activeDrag.value) return '拖动或长按房间叠放即可合并，点击可编辑'
+  if (hoverTarget.value?.kind === 'detach') return '松手移出分组，恢复为独立房间'
+  if (hoverTarget.value?.kind === 'group') return `松手加入「${hoverTarget.value.groupName}」`
+  if (hoverTarget.value?.kind === 'source') return `松手与「${hoverTarget.value.name}」合并分组`
+  if (showDetachZone.value) return '拖到其他房间合并，或拖入下方独立房间移出'
+  return '拖到任意房间上方松手合并'
+})
+
+onBeforeUnmount(() => {
+  window.clearTimeout(confirmTimer)
+  window.clearTimeout(feedbackTimer)
+  endDrag(true)
+})
 </script>
 
 <template>
-  <div class="manager">
+  <div class="manager" :class="{'is-dragging': !!activeDrag}">
     <!-- Compact 1-row header -->
     <div class="head-bar">
-      <button type="button" class="back-icon" :aria-label="editing===null?'返回我的':'返回列表'" @click="editing===null ? emit('back') : editing=null">
+      <button
+        type="button"
+        class="back-icon"
+        :aria-label="editing === null ? '返回我的' : '返回房间列表'"
+        @click="editing === null ? emit('back') : (editing = null)"
+      >
         <ChevronLeft :size="20" :stroke-width="2.1"/>
       </button>
-      <h2>{{editing===null ? '合并房间' : editing===groups.length ? '新建合并' : '编辑合并'}}</h2>
-      <button v-if="editing===null" type="button" class="head-action" @click="edit(groups.length)">
-        <Plus :size="15" :stroke-width="2.4"/>新建
+      <h2>{{editing === null ? '房间' : editing === groups.length ? '新建合并' : '编辑分组'}}</h2>
+      <button v-if="editing === null" type="button" class="head-action" @click="edit(groups.length)">
+        <Plus :size="15" :stroke-width="2.4"/>合并
       </button>
       <button v-else type="button" class="head-action" :disabled="!!problem" @click="submit">
         保存
       </button>
     </div>
 
-    <template v-if="editing===null">
-      <div v-if="!groups.length" class="empty-card">
-        <span class="empty-icon"><Combine :size="22"/></span>
-        <p>暂无合并房间</p>
-        <button type="button" class="btn-primary compact-btn" @click="edit(groups.length)">
-          <Plus :size="15"/>新建合并
-        </button>
+    <template v-if="editing === null">
+      <div class="guide-strip" :class="{active: !!activeDrag, ok: !!feedback && !activeDrag}">
+        <span>{{activeDrag ? dragGuideText : (feedback || dragGuideText)}}</span>
       </div>
 
-      <div v-else class="list-card">
-        <div
-          v-for="(group,index) in groups"
-          :key="group.name"
-          class="group-item"
-          role="button"
-          tabindex="0"
-          @click="edit(index)"
-          @keydown.enter.prevent="edit(index)"
-        >
-          <div class="group-top">
-            <div class="group-title">
-              <b>{{group.name}}</b>
-              <small v-if="totalCount(group)">{{totalCount(group)}} 台</small>
-            </div>
-            <div class="row-actions" @click.stop>
-              <button
-                type="button"
-                class="split-btn"
-                :class="{confirm:confirming===group.name}"
-                :aria-label="confirming===group.name ? '确认解除'+group.name : '解除'+group.name+'合并'"
-                @click="split(group)"
-              >
-                <template v-if="confirming===group.name">确认解除</template>
-                <Trash2 v-else :size="15" :stroke-width="1.9"/>
-              </button>
-            </div>
-          </div>
+      <!-- Merged Room Groups -->
+      <section v-if="groups.length" class="room-section">
+        <div class="sec-head">
+          <h3>已合并</h3>
+          <small>{{groups.length}} 组</small>
+        </div>
 
-          <div class="source-tags">
-            <span v-for="m in group.members" :key="m.key" class="source-tag" :class="{missing:!sources.has(m.key)}">
-              <em>{{sources.get(m.key)?.brand ?? m.brand}}</em>
-              <span>{{sources.get(m.key)?.name ?? m.name}}</span>
-              <small v-if="sources.has(m.key)">{{sources.get(m.key)?.count}}</small>
-            </span>
+        <div class="group-stack">
+          <div
+            v-for="(group, index) in groups"
+            :key="group.name"
+            class="group-card"
+            :class="{
+              dragging: isDraggingGroup(group.name),
+              'drop-over': isDropGroup(group.name)
+            }"
+            data-drop-kind="group"
+            :data-drop-id="group.name"
+            role="button"
+            tabindex="0"
+            @pointerdown="startPointerDrag($event, {kind: 'group', groupName: group.name, count: totalCount(group), memberCount: group.members.length}, false)"
+            @click="edit(index)"
+            @keydown.enter.prevent="edit(index)"
+            @contextmenu.prevent
+          >
+            <div class="group-top">
+              <span
+                class="drag-handle"
+                aria-hidden="true"
+                @pointerdown.stop="startPointerDrag($event, {kind: 'group', groupName: group.name, count: totalCount(group), memberCount: group.members.length}, true)"
+              >
+                <GripVertical :size="15" :stroke-width="2"/>
+              </span>
+              <div class="group-title">
+                <b>{{group.name}}</b>
+                <small v-if="totalCount(group)">{{totalCount(group)}} 台</small>
+              </div>
+              <span v-if="isDropGroup(group.name)" class="drop-pill">松手加入</span>
+              <div v-else class="row-actions" @click.stop @pointerdown.stop>
+                <button
+                  type="button"
+                  class="icon-btn"
+                  :aria-label="'编辑' + group.name"
+                  @click="edit(index)"
+                >
+                  <Pencil :size="14" :stroke-width="2"/>
+                </button>
+                <button
+                  type="button"
+                  class="split-btn"
+                  :class="{confirm: confirming === group.name}"
+                  :aria-label="confirming === group.name ? '确认解除' + group.name : '解除' + group.name + '合并'"
+                  @click="split(group)"
+                >
+                  <template v-if="confirming === group.name">确认解除</template>
+                  <Trash2 v-else :size="14" :stroke-width="2"/>
+                </button>
+              </div>
+            </div>
+
+            <div class="source-tags">
+              <span
+                v-for="m in group.members"
+                :key="m.key"
+                class="source-tag draggable-tag"
+                :class="{missing: !sources.has(m.key), dragging: isDraggingSource(m.key)}"
+                @pointerdown.stop="startPointerDrag($event, {kind: 'source', key: m.key, source: {key: m.key, name: sources.get(m.key)?.name ?? m.name, brand: sources.get(m.key)?.brand ?? m.brand}, count: sources.get(m.key)?.count ?? 0, fromGroup: group.name}, false)"
+                @contextmenu.prevent
+              >
+                <em>{{sources.get(m.key)?.brand ?? m.brand}}</em>
+                <span>{{sources.get(m.key)?.name ?? m.name}}</span>
+                <small v-if="sources.has(m.key)">{{sources.get(m.key)?.count}}</small>
+              </span>
+            </div>
           </div>
         </div>
-      </div>
+      </section>
+
+      <!-- Independent / Unmerged Rooms -->
+      <section
+        class="room-section detach-zone"
+        :class="{
+          'detach-ready': showDetachZone,
+          'detach-over': hoverTarget?.kind === 'detach'
+        }"
+        data-drop-kind="detach"
+      >
+        <div class="sec-head">
+          <h3>独立房间</h3>
+          <small>{{unmergedSources.length}} 个</small>
+        </div>
+
+        <div v-if="showDetachZone" class="detach-banner">
+          {{hoverTarget?.kind === 'detach' ? '松手移出当前分组' : '拖到此处可移出分组'}}
+        </div>
+
+        <div v-if="unmergedSources.length" class="single-grid">
+          <div
+            v-for="s in unmergedSources"
+            :key="s.key"
+            class="single-card"
+            :class="{
+              dragging: isDraggingSource(s.key),
+              'drop-over': isDropSource(s.key)
+            }"
+            data-drop-kind="source"
+            :data-drop-id="s.key"
+            :data-drop-name="s.name"
+            role="button"
+            tabindex="0"
+            @pointerdown="startPointerDrag($event, {kind: 'source', key: s.key, source: {key: s.key, name: s.name, brand: s.brand}, count: s.count}, false)"
+            @click="edit(groups.length, s)"
+            @keydown.enter.prevent="edit(groups.length, s)"
+            @contextmenu.prevent
+          >
+            <div class="single-top">
+              <b>{{s.name}}</b>
+              <span
+                class="drag-handle compact"
+                aria-hidden="true"
+                @pointerdown.stop="startPointerDrag($event, {kind: 'source', key: s.key, source: {key: s.key, name: s.name, brand: s.brand}, count: s.count}, true)"
+              >
+                <GripVertical :size="14" :stroke-width="2"/>
+              </span>
+            </div>
+            <div class="single-foot">
+              <span class="brand-chip">{{s.brand}}</span>
+              <small>{{s.count}} 台</small>
+            </div>
+            <span v-if="isDropSource(s.key)" class="single-drop-badge">松手合并</span>
+          </div>
+        </div>
+        <p v-else-if="!showDetachZone" class="all-merged-hint">全部来源房间已合并</p>
+      </section>
     </template>
 
+    <!-- Checkbox & Rename Editor -->
     <form v-else class="editor" @submit.prevent="submit">
       <div class="panel-card">
         <label class="field">
@@ -151,14 +594,14 @@ onBeforeUnmount(()=>window.clearTimeout(confirmTimer))
       <div class="panel-card">
         <div class="section-head">
           <span>选择来源房间</span>
-          <small :class="{ready:selected.length>=2}">已选 {{selected.length}}</small>
+          <small :class="{ready: selected.length >= 2}">已选 {{selected.length}}</small>
         </div>
         <div class="option-list">
           <label
             v-for="s in options"
             :key="s.key"
             class="option-row"
-            :class="{taken:!!s.owner, checked:selected.includes(s.key)}"
+            :class="{taken: !!s.owner, checked: selected.includes(s.key)}"
           >
             <input class="sr-check" type="checkbox" v-model="selected" :value="s.key" :disabled="!!s.owner">
             <span class="check-dot" aria-hidden="true">
@@ -167,7 +610,7 @@ onBeforeUnmount(()=>window.clearTimeout(confirmTimer))
             <span class="option-brand">{{s.brand}}</span>
             <span class="option-name">{{s.name}}</span>
             <small class="option-meta">
-              {{s.owner ? '已合并至 '+s.owner : sources.has(s.key) ? sources.get(s.key)?.count+' 台' : '未找到'}}
+              {{s.owner ? '已合并至 ' + s.owner : sources.has(s.key) ? sources.get(s.key)?.count + ' 台' : '未找到'}}
             </small>
           </label>
         </div>
@@ -175,6 +618,27 @@ onBeforeUnmount(()=>window.clearTimeout(confirmTimer))
 
       <p v-if="problem" class="form-hint">{{problem}}</p>
     </form>
+
+    <!-- Floating Drag Ghost -->
+    <Teleport to="body">
+      <div
+        v-if="activeDrag"
+        class="drag-ghost"
+        :style="{transform: `translate3d(${dragX}px, ${dragY}px, 0) translate(-50%, -50%) scale(1.04)`}"
+        aria-hidden="true"
+      >
+        <template v-if="activeDrag.kind === 'source'">
+          <em>{{activeDrag.source.brand}}</em>
+          <b>{{activeDrag.source.name}}</b>
+          <small v-if="activeDrag.count">{{activeDrag.count}} 台</small>
+        </template>
+        <template v-else>
+          <em>分组</em>
+          <b>{{activeDrag.groupName}}</b>
+          <small>{{activeDrag.memberCount}} 项 · {{activeDrag.count}} 台</small>
+        </template>
+      </div>
+    </Teleport>
   </div>
 </template>
 
@@ -183,13 +647,19 @@ onBeforeUnmount(()=>window.clearTimeout(confirmTimer))
   margin: 6px auto 0;
   max-width: 640px;
   overflow-wrap: anywhere;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.manager.is-dragging {
+  cursor: grabbing;
 }
 
 .head-bar {
   display: flex;
   align-items: center;
   gap: 10px;
-  margin-bottom: 12px;
+  margin-bottom: 10px;
 }
 
 .back-icon {
@@ -198,7 +668,8 @@ onBeforeUnmount(()=>window.clearTimeout(confirmTimer))
   width: 34px;
   height: 34px;
   border-radius: 50%;
-  background: rgba(255, 255, 255, 0.72);
+  background: rgba(255, 255, 255, 0.85);
+  box-shadow: var(--card-ring), var(--shadow-xs);
   color: var(--ink-primary);
   flex: none;
 }
@@ -231,83 +702,115 @@ onBeforeUnmount(()=>window.clearTimeout(confirmTimer))
   opacity: 0.75;
 }
 
-.empty-card {
+.guide-strip {
+  margin-bottom: 12px;
+  padding: 7px 12px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.65);
+  font-size: 12px;
+  color: var(--ink-muted);
   text-align: center;
-  padding: 32px 20px;
-  border-radius: 20px;
-  background: #ffffff;
-  box-shadow: var(--card-ring), var(--shadow-sm);
+  transition: background-color 150ms ease, color 150ms ease;
 }
 
-.empty-icon {
-  display: inline-grid;
-  place-items: center;
-  width: 44px;
-  height: 44px;
-  border-radius: 14px;
-  background: var(--teal-100);
+.guide-strip.active {
+  background: #e6f3f1;
+  color: var(--teal-800);
+  font-weight: 500;
+}
+
+.guide-strip.ok {
+  background: #e8f5f1;
   color: var(--teal-700);
-  margin-bottom: 10px;
+  font-weight: 500;
 }
 
-.empty-card p {
-  margin: 0 auto 16px;
+.room-section {
+  margin-bottom: 16px;
+}
+
+.sec-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  padding: 0 4px 8px;
+}
+
+.sec-head h3 {
+  margin: 0;
   font-size: 13px;
+  font-weight: 600;
   color: var(--ink-secondary);
 }
 
-.compact-btn {
-  padding: 9px 18px;
-  font-size: 13.5px;
+.sec-head small {
+  font-size: 12px;
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
 }
 
-.list-card,
-.panel-card {
+.group-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.group-card {
+  position: relative;
+  padding: 13px 14px;
   border-radius: 20px;
   background: #ffffff;
   box-shadow: var(--card-ring), var(--shadow-sm);
-  overflow: hidden;
-  margin-bottom: 10px;
-}
-
-.group-item {
-  position: relative;
-  padding: 14px 16px;
   cursor: pointer;
-  transition: background-color 140ms ease;
+  transition: transform 150ms var(--ease-out), box-shadow 150ms ease, opacity 150ms ease, background-color 150ms ease;
 }
 
-.group-item + .group-item::before {
-  content: '';
-  position: absolute;
-  top: 0;
-  left: 16px;
-  right: 16px;
-  height: 1px;
-  background: rgba(20, 56, 60, 0.065);
+.group-card.dragging {
+  opacity: 0.36;
+  transform: scale(0.98);
+  box-shadow: inset 0 0 0 1.5px rgba(25, 94, 90, 0.28);
 }
 
-.group-item:hover {
-  background: rgba(18, 60, 64, 0.03);
-}
-
-.group-item:active {
-  background: rgba(18, 60, 64, 0.055);
+.group-card.drop-over {
+  background: #f2faf8;
+  transform: scale(1.015);
+  box-shadow: inset 0 0 0 2px var(--teal-600), 0 8px 22px rgba(25, 134, 120, 0.14);
 }
 
 .group-top {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  margin-bottom: 9px;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.drag-handle {
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 26px;
+  margin-left: -4px;
+  border-radius: 7px;
+  color: var(--ink-muted);
+  opacity: 0.55;
+  cursor: grab;
+  touch-action: none;
+  flex: none;
+}
+
+.drag-handle.compact {
+  width: 20px;
+  height: 22px;
+  margin-left: 0;
+  margin-right: -4px;
 }
 
 .group-title {
+  flex: 1;
+  min-width: 0;
   display: inline-flex;
   align-items: baseline;
   gap: 7px;
-  min-width: 0;
 }
 
 .group-title b {
@@ -320,26 +823,44 @@ onBeforeUnmount(()=>window.clearTimeout(confirmTimer))
   font-size: 12px;
   font-weight: 500;
   color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.drop-pill {
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--teal-700);
+  color: #ffffff;
+  font-size: 11.5px;
+  font-weight: 600;
+  flex: none;
 }
 
 .row-actions {
   display: inline-flex;
   align-items: center;
+  gap: 2px;
   flex: none;
 }
 
+.icon-btn,
 .split-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 30px;
+  min-width: 28px;
   height: 28px;
-  padding: 0 7px;
+  padding: 0 6px;
   border-radius: var(--radius-pill);
   color: var(--ink-muted);
   font-size: 12px;
   font-weight: 600;
   transition: background-color var(--t-fast) ease, color var(--t-fast) ease;
+}
+
+.icon-btn:hover {
+  background: #eef4f3;
+  color: var(--teal-700);
 }
 
 .split-btn:hover {
@@ -356,19 +877,29 @@ onBeforeUnmount(()=>window.clearTimeout(confirmTimer))
 .source-tags {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 7px;
 }
 
 .source-tag {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 4px 9px;
-  border-radius: 9px;
-  background: rgba(235, 241, 242, 0.78);
+  padding: 5px 10px;
+  border-radius: 10px;
+  background: #f0f5f4;
   font-size: 12.5px;
   line-height: 1.3;
   color: var(--ink-primary);
+  transition: opacity 140ms ease, transform 140ms ease, background-color 140ms ease;
+}
+
+.source-tag.draggable-tag {
+  cursor: grab;
+}
+
+.source-tag.dragging {
+  opacity: 0.3;
+  transform: scale(0.95);
 }
 
 .source-tag em {
@@ -382,20 +913,185 @@ onBeforeUnmount(()=>window.clearTimeout(confirmTimer))
   font-size: 11px;
   font-weight: 600;
   color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
 }
 
 .source-tag.missing {
   opacity: 0.6;
 }
 
-.form-hint {
-  margin: 8px 4px 0;
+/* Detach Zone & Independent Rooms 2-Column Grid */
+.detach-zone {
+  border-radius: 22px;
+  border: 1.5px solid transparent;
+  transition: background-color 160ms ease, border-color 160ms ease, padding 160ms ease;
+}
+
+.detach-zone.detach-ready {
+  padding: 10px;
+  background: rgba(236, 245, 243, 0.55);
+  border: 1.5px dashed rgba(25, 134, 120, 0.42);
+}
+
+.detach-zone.detach-over {
+  background: rgba(226, 244, 240, 0.92);
+  border: 1.5px solid var(--teal-600);
+}
+
+.detach-banner {
+  margin-bottom: 10px;
+  padding: 7px 10px;
+  border-radius: 11px;
+  background: rgba(255, 255, 255, 0.85);
+  color: var(--teal-800);
+  font-size: 12px;
+  font-weight: 600;
+  text-align: center;
+}
+
+.single-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.single-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  min-height: 82px;
+  padding: 12px 13px;
+  border-radius: 18px;
+  background: #ffffff;
+  box-shadow: var(--card-ring), var(--shadow-sm);
+  cursor: pointer;
+  transition: transform 150ms var(--ease-out), box-shadow 150ms ease, opacity 150ms ease, background-color 150ms ease;
+}
+
+.single-card:active:not(.dragging) {
+  transform: scale(0.985);
+}
+
+.single-card.dragging {
+  opacity: 0.34;
+  transform: scale(0.96);
+  box-shadow: inset 0 0 0 1.5px rgba(25, 94, 90, 0.28);
+}
+
+.single-card.drop-over {
+  background: #f2faf8;
+  transform: scale(1.025);
+  box-shadow: inset 0 0 0 2px var(--teal-600), 0 8px 20px rgba(25, 134, 120, 0.16);
+}
+
+.single-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.single-top b {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ink-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.single-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.brand-chip {
+  padding: 2px 7px;
+  border-radius: 7px;
+  background: #edf4f3;
+  color: var(--teal-700);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.single-foot small {
+  font-size: 12px;
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.single-drop-badge {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--teal-700);
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.all-merged-hint {
+  margin: 4px 0;
+  padding: 16px;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.65);
+  text-align: center;
+  font-size: 12.5px;
+  color: var(--ink-muted);
+}
+
+/* Floating Drag Ghost */
+.drag-ghost {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 60;
+  pointer-events: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 9px 14px;
+  border-radius: 14px;
+  background: #ffffff;
+  box-shadow: inset 0 0 0 1.5px rgba(25, 134, 120, 0.4), 0 14px 32px rgba(18, 42, 46, 0.18);
+  font-size: 14px;
+  color: var(--ink-primary);
+  white-space: nowrap;
+  will-change: transform;
+}
+
+.drag-ghost em {
+  font-style: normal;
+  padding: 2px 7px;
+  border-radius: 7px;
+  background: #edf4f3;
+  color: var(--teal-700);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.drag-ghost b {
+  font-weight: 600;
+}
+
+.drag-ghost small {
   font-size: 12px;
   color: var(--ink-muted);
 }
 
 /* Editor */
 .panel-card {
+  border-radius: 20px;
+  background: #ffffff;
+  box-shadow: var(--card-ring), var(--shadow-sm);
+  overflow: hidden;
+  margin-bottom: 10px;
   padding: 14px 16px;
 }
 
@@ -420,6 +1116,8 @@ onBeforeUnmount(()=>window.clearTimeout(confirmTimer))
   background: var(--surface-soft);
   font-size: 15px;
   color: var(--ink-primary);
+  user-select: text;
+  -webkit-user-select: text;
 }
 
 .name-input:focus {
@@ -518,5 +1216,11 @@ onBeforeUnmount(()=>window.clearTimeout(confirmTimer))
   font-size: 12px;
   color: var(--ink-muted);
   flex: none;
+}
+
+.form-hint {
+  margin: 8px 4px 0;
+  font-size: 12px;
+  color: var(--ink-muted);
 }
 </style>

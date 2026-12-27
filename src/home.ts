@@ -537,6 +537,10 @@ export interface HaAutomation {
   isQiguang: boolean
 }
 
+export function automationState(id: string) {
+  return status.value === '已连接' ? states.value[id] : undefined
+}
+
 export const haAutomations = computed<HaAutomation[]>(() => {
   const disabled = new Set(entities.value.filter(e => !!e.disabled_by && e.entity_id.startsWith('automation.')).map(e => e.entity_id))
   const list: HaAutomation[] = []

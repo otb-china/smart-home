@@ -1,3 +1,4 @@
+import {lightSensors, suggestLightWindow, presenceLight} from './automationLighting'
 import {electricityAccounts, lampDisplayName, type cards, type LightItem} from './home'
 import {buildAiCatalog, requestAiIntent, type AiAction} from './aiIntent'
 import {cleanSpeechTranscript} from './nativeSpeech'
@@ -25,6 +26,8 @@ export type PendingSmartDraft =
   | {
     kind: 'automation'
     draft: SmartAutomationDraft
+    useDefaultMode: boolean
+    pairMinutes?: number
     summary: string
     notes: string[]
     viaAi: boolean
@@ -40,9 +43,12 @@ type CardLike = (typeof cards.value)[number] & {roomKey: string}
 
 const FORBIDDEN_RE = /(门锁|智能锁|开门|开锁|解锁|反锁|报警|复位|恢复出厂|童锁|物理锁)/
 
+const pairRequest = /(?:有人|人来|进门).{0,18}(?:(?:开|点亮).{0,8}灯|灯亮).{0,12}(?:无人|没人|人走|离开).{0,18}(?:(?:关|熄).{0,8}灯|灯灭)/
+
 export function isSmartCreationRequest(raw: string): boolean {
   const text = cleanSpeechTranscript(raw)
   if (!text) return false
+  if (pairRequest.test(text)) return true
   if (/(?:创建|新建|添加|建一个|建个|加一个|加个|设一个|设置一个|做个|做一个|新增).{0,18}(?:场景|自动化|联动|规则|定时|提醒|通知)/.test(text)) {
     return true
   }
@@ -452,7 +458,8 @@ export function compileAiRuleDraft(
   action: Extract<AiAction, {type: 'create_scene' | 'create_automation'}>,
   viewCards: readonly CardLike[],
   rooms: Map<string, string>,
-  viaAi = true
+  viaAi = true,
+  query?: string
 ): PendingSmartDraft | null {
   const safeCards = toSafeCards(viewCards)
   const notes: string[] = []
@@ -509,11 +516,21 @@ export function compileAiRuleDraft(
   if (!triggers.length) return null
 
   const window = resolveWindow(action.window)
-  const winTag = window.mode === 'night' ? '（仅夜间）' : window.mode === 'custom' ? `（${window.after}–${window.before}）` : ''
+  // 模型可能在未指定时段时补出 always，星期限制仍单独保留。
+  const allDay = /全天|整天|不分昼夜|不分白天黑夜|任何时间|不限时段|24小时|二十四小时/.test(query ?? '')
+  if (allDay && window.mode !== 'custom') window.mode = 'always'
+  const inferredNight = window.mode === 'night' && query !== undefined && !/夜|晚|天黑|日落|日出|天亮|傍晚|黄昏/.test(query) &&
+    triggers.length === 1 && triggers[0]?.type === 'presence' && triggers[0].occupied && actions.some(a => a.type === 'light' && a.state === 'on')
+  const useDefaultMode = !allDay && (inferredNight || (window.mode === 'always' && (!action.window || query !== undefined)))
+  if (useDefaultMode) suggestLightWindow(window, triggers, actions, lightSensors(safeCards))
+  const luxLimit = query?.match(/(?:低于|小于|不足)\s*(\d+(?:\.\d+)?)\s*(?:lx|lux|勒克斯)/i)
+  if (window.mode === 'lux' && window.lux && luxLimit && Number(luxLimit[1]) > 0) window.lux.below = Number(luxLimit[1])
+  const winTag = window.mode === 'lux' ? `（光照低于 ${window.lux?.below} lx）` : window.mode === 'night' ? '（仅夜间）' : window.mode === 'custom' ? `（${window.after}–${window.before}）` : ''
   const summary = `自动化「${action.name}」：${triggers.map(describeTrigger).join(' / ')}${winTag} → ${actions.map(describeAction).join('、')}`
   return {
     kind: 'automation',
     draft: {name: action.name, triggers, window, actions},
+    useDefaultMode: useDefaultMode && !luxLimit,
     summary,
     notes,
     viaAi
@@ -754,7 +771,7 @@ export function parseLocalRuleDraft(
             ? `定时${s0.type === 'light_power' && s0.state === 'off' ? '关灯' : '执行'}`
             : '智能联动'
     )
-    const compiled = compileAiRuleDraft({type: 'create_automation', name: autoName, triggers, window, steps}, viewCards, rooms, false)
+    const compiled = compileAiRuleDraft({type: 'create_automation', name: autoName, triggers, window, steps}, viewCards, rooms, false, text)
     if (!compiled) diag?.push(`未匹配到对应设备或传感器（触发:${t0.type}，动作:${s0.type}）`)
     return compiled
   }
@@ -781,6 +798,21 @@ export async function parseSmartVoiceDraft(
     return {error: '家庭设备列表仍在同步中，请稍候 2 秒再试。'}
   }
 
+  // 同一句的两个方向绝不能折叠成一条先开再关的规则。
+  if (pairRequest.test(query)) {
+    const [first, rest] = query.split(/(?:无人|没人|人走|离开)/)
+    const delay = rest?.match(/([零一二两三四五六七八九十\d]+)\s*分/)
+    const minutes = delay ? parseZhSmallNum(delay[1]!) : /立即|马上/.test(rest ?? '') ? 0 : 3
+    const parsed = parseLocalRuleDraft((first ?? '').replace(/人来|进门/, '有人').replace('灯亮', '开灯'), viewCards, rooms)
+    if (parsed?.kind === 'automation' && presenceLight(parsed.draft.triggers, parsed.draft.actions)?.t.occupied &&
+        Number.isInteger(minutes) && minutes >= 0 && minutes <= 1440) {
+      parsed.pairMinutes = minutes
+      parsed.summary += `，并创建同一组灯无人${minutes ? minutes + ' 分钟后' : '立即'}关灯（全天）`
+      return {draft: parsed, viaAi: false}
+    }
+    return {error: '请指定一个房间，例如“玄关有人开灯，无人三分钟关灯”。'}
+  }
+
   const catalog = buildAiCatalog(viewCards, rooms)
   const promptQuery = forceCreation && !/^(?:请帮我)?(?:创建|新建|添加|设置)/.test(query)
     ? `请帮我创建一个条件自动化或一键场景：${query}`
@@ -795,7 +827,7 @@ export async function parseSmartVoiceDraft(
         a.type === 'create_scene' || a.type === 'create_automation'
     )
     if (rule) {
-      const compiled = compileAiRuleDraft(rule, viewCards, rooms, true)
+      const compiled = compileAiRuleDraft(rule, viewCards, rooms, true, query)
       if (compiled) return {draft: compiled, viaAi: true}
       aiRuleUnmatched = true
     } else if (clarify) {

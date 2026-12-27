@@ -1,56 +1,301 @@
 <script setup lang="ts">
 import {computed} from 'vue'
-import {ChevronRight, X} from 'lucide-vue-next'
+import {ChevronRight, ShieldCheck, Wifi, X} from 'lucide-vue-next'
+import DeviceGlyph from './DeviceGlyph.vue'
 import {vSheetDismiss} from './sheetDismiss'
 import type {DeviceRow} from './homeTools'
 
-const props=defineProps<{tool:'issues'|'offline', rows:DeviceRow[], ready:boolean}>()
-const emit=defineEmits<{close:[], open:[id:string]}>()
-const title=computed(()=>props.tool==='offline' ? '离线设备' : '异常设备')
-const subtitle=computed(()=>props.tool==='offline' ? '中枢回报状态不可用的设备' : '电量 ≤ 20%、耗材余量 ≤ 15%、设备故障等')
-const emptyText=computed(()=>({issues:'当前未发现异常',offline:'当前设备均在线'})[props.tool])
-const groups=computed(()=>{
-  const map=new Map<string,DeviceRow[]>()
-  for(const r of props.rows){
-    const list=map.get(r.group) ?? []
-    list.push(r)
-    map.set(r.group,list)
-  }
-  return [...map]
+const props = defineProps<{tool: 'issues' | 'offline', rows: DeviceRow[], ready: boolean}>()
+const emit = defineEmits<{close: [], open: [id: string]}>()
+
+const isOffline = computed(() => props.tool === 'offline')
+const title = computed(() => isOffline.value ? '离线设备' : '异常设备')
+const headerSub = computed(() => {
+  if (!props.ready) return '正在等待中枢同步状态…'
+  if (!props.rows.length) return isOffline.value ? '全部设备连接正常' : '低电量、耗材与故障检查通过'
+  return isOffline.value
+    ? `${props.rows.length} 台离线 · 状态不可用`
+    : `${props.rows.length} 台需关注 · 低电量、耗材或故障`
 })
 </script>
+
 <template>
   <div class="sheet-mask device-sheet-mask" @click.self="emit('close')">
-    <section v-sheet-dismiss="() => emit('close')" class="sheet-box" role="dialog" aria-modal="true" :aria-label="title">
-      <div class="tool-head">
-        <div class="sheet-grabber"></div>
-        <div class="title"><b>{{title}}</b><button aria-label="关闭" @click="emit('close')"><X :size="18"/></button></div>
-        <small v-if="ready">{{subtitle}}</small>
+    <section
+      v-sheet-dismiss="() => emit('close')"
+      class="sheet-box"
+      role="dialog"
+      aria-modal="true"
+      :aria-label="title"
+    >
+      <div class="sheet-sticky-top">
+        <div class="sheet-grabber" aria-hidden="true"></div>
+        <div class="sheet-head">
+          <div class="sheet-title-group">
+            <b>{{title}}</b>
+            <small>{{headerSub}}</small>
+          </div>
+          <button type="button" class="close-btn" aria-label="关闭" @click="emit('close')">
+            <X :size="16" :stroke-width="2.2"/>
+          </button>
+        </div>
       </div>
-      <p v-if="!ready">暂时无法检查，等待中枢同步设备状态。</p>
-      <p v-else-if="!rows.length">{{emptyText}}</p>
-      <div v-for="[group,items] in groups" :key="group">
-        <h3>{{group}} · {{items.length}}</h3>
-        <button class="result" v-for="r in items" :key="r.id" @click="emit('open',r.id)">
-          <span>{{r.name}}<small>{{r.room}} · {{r.message}}</small></span>
-          <ChevronRight :size="16"/>
+
+      <div v-if="!ready" class="empty-box">
+        <span class="empty-ico" aria-hidden="true">
+          <Wifi v-if="isOffline" :size="20" :stroke-width="2"/>
+          <ShieldCheck v-else :size="20" :stroke-width="2"/>
+        </span>
+        <b>等待同步</b>
+        <small>暂时无法检查，请稍候中枢同步完成</small>
+      </div>
+
+      <div v-else-if="!rows.length" class="empty-box ok">
+        <span class="empty-ico ok" aria-hidden="true">
+          <Wifi v-if="isOffline" :size="20" :stroke-width="2"/>
+          <ShieldCheck v-else :size="20" :stroke-width="2"/>
+        </span>
+        <b>{{isOffline ? '所有设备均在线' : '设备状态良好'}}</b>
+        <small>{{isOffline ? '当前中枢内全部设备连接正常' : '未检测到低电量、耗材不足或设备故障'}}</small>
+      </div>
+
+      <div v-else class="issue-list">
+        <button
+          v-for="r in rows"
+          :key="r.id"
+          type="button"
+          class="issue-row"
+          :class="isOffline ? 'offline' : 'warn'"
+          @click="emit('open', r.id)"
+        >
+          <span class="row-icon" aria-hidden="true">
+            <DeviceGlyph :kind="r.glyph" :active="false"/>
+          </span>
+          <span class="row-copy">
+            <b>{{r.name}}</b>
+            <small>{{r.room}} · {{r.message}}</small>
+          </span>
+          <span class="status-pill" :class="isOffline ? 'danger' : 'warn'">{{r.badge}}</span>
+          <ChevronRight :size="15" :stroke-width="2.1" class="row-arrow"/>
         </button>
       </div>
     </section>
   </div>
 </template>
+
 <style scoped>
-.sheet-mask {position:fixed;inset:0;z-index:22;background:rgba(0,0,0,.38);display:flex;align-items:end;justify-content:center}
-.sheet-box {width:min(100%,600px);max-height:86dvh;overflow-y:auto;overscroll-behavior:contain;padding:0 18px calc(20px + env(safe-area-inset-bottom));border-radius:24px 24px 0 0;background:var(--surface)}
-.tool-head {position:sticky;top:0;background:var(--surface);padding:10px 0}
-.sheet-grabber {width:38px;height:4px;border-radius:4px;background:var(--border-default);margin:auto}
-.title,.result {display:flex;align-items:center;justify-content:space-between;gap:10px}
-.title {font-size:17px}
-.title button {width:38px;height:38px;color:var(--ink-secondary)}
-h3 {font-size:13px;color:var(--ok-text);margin:14px 0 2px}
-.result {width:100%;text-align:left;padding:12px 0;font-weight:550}
-.result + .result {border-top:1px solid var(--border-subtle)}
-.result span {overflow-wrap:anywhere;flex:1}
-small,p {display:block;font-size:13px;font-weight:400;color:var(--ink-secondary);margin-top:3px}
-p {text-align:center;padding:24px 0}
+.sheet-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 22;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.34);
+  animation: fade-in 160ms ease;
+}
+
+.sheet-box {
+  width: min(100%, 600px);
+  max-height: 82dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-radius: 24px 24px 0 0;
+  padding: 0 16px calc(22px + env(safe-area-inset-bottom));
+  background: var(--surface);
+  animation: slide-up 220ms var(--ease-out);
+}
+
+.sheet-sticky-top {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  margin: 0 -16px 10px;
+  padding: 10px 16px 10px;
+  background: rgba(255, 255, 255, 0.92);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.sheet-grabber {
+  width: 36px;
+  height: 4px;
+  border-radius: 4px;
+  background: rgba(18, 42, 46, 0.14);
+  margin: 0 auto;
+}
+
+.sheet-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.sheet-title-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.sheet-title-group b {
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--ink-primary);
+}
+
+.sheet-title-group small {
+  font-size: 12.5px;
+  color: var(--ink-muted);
+}
+
+.close-btn {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: #f2f5f5;
+  color: var(--ink-secondary);
+  flex: none;
+}
+
+.issue-list {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.issue-row {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  width: 100%;
+  padding: 12px 13px;
+  border-radius: 16px;
+  background: #f6f8f8;
+  text-align: left;
+  transition: background-color 150ms ease, transform 140ms var(--ease-out);
+}
+
+.issue-row:active {
+  transform: scale(0.99);
+}
+
+.issue-row.warn {
+  background: #fdf9f1;
+}
+
+.issue-row.offline {
+  background: #fdf6f6;
+}
+
+.row-icon {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  padding: 3px;
+  border-radius: 12px;
+  background: #ffffff;
+  box-shadow: inset 0 0 0 1px rgba(18, 42, 46, 0.05);
+  flex: none;
+}
+
+.row-copy {
+  flex: 1;
+  min-width: 0;
+}
+
+.row-copy b {
+  display: block;
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--ink-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.row-copy small {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--ink-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.status-pill {
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.status-pill.warn {
+  background: #fef1d4;
+  color: #a86209;
+}
+
+.status-pill.danger {
+  background: #fce6e5;
+  color: #c4473f;
+}
+
+.row-arrow {
+  color: #a0aab0;
+  flex: none;
+}
+
+.empty-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 28px 18px 24px;
+  border-radius: 18px;
+  background: #f5f8f8;
+  text-align: center;
+}
+
+.empty-ico {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  margin-bottom: 4px;
+  border-radius: 14px;
+  background: #eaf4f2;
+  color: var(--teal-700);
+}
+
+.empty-box b {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ink-primary);
+}
+
+.empty-box small {
+  font-size: 12.5px;
+  color: var(--ink-muted);
+}
+
+@keyframes fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes slide-up {
+  from { transform: translateY(20px); opacity: 0.7; }
+  to { transform: translateY(0); opacity: 1; }
+}
 </style>

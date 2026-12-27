@@ -1,10 +1,29 @@
 import type {cards} from './home'
+import {resolveDeviceGlyph, type DeviceGlyphKind} from './deviceGlyph'
 
 type Card = (typeof cards.value)[number]
 type Item = Card['items'][number]
-export type DeviceRow = {id:string, name:string, room:string, message:string, group:string}
-function row(c:Card, group:string, message:string):DeviceRow {
-  return {id:c.id, name:c.name, room:c.room, group, message}
+export type DeviceRow = {
+  id:string
+  name:string
+  room:string
+  message:string
+  badge:string
+  group:string
+  glyph:DeviceGlyphKind
+}
+function row(c:Card, group:string, message:string, badge:string):DeviceRow {
+  return {id:c.id, name:c.name, room:c.room, group, message, badge, glyph:resolveDeviceGlyph(c)}
+}
+function cleanMetricLabel(raw:string, fallback:string):string {
+  const parts=raw.trim().split(/\s+/).filter(Boolean)
+  const deduped:string[]=[]
+  for(const p of parts) {
+    if(deduped.some(prev=>prev===p || prev.includes(p))) continue
+    if(deduped.length && p.includes(deduped[deduped.length-1]!)) deduped[deduped.length-1]=p
+    else deduped.push(p)
+  }
+  return deduped.join(' ').trim() || fallback
 }
 const valid = (i:Item) => !!i.value && !['unknown','unavailable'].includes(i.value)
 export function consumableReading(i:Item) {
@@ -27,24 +46,39 @@ function isDeviceOffline(c:Card) {
   return readings.some(i=>i.lastChanged) && readings.every(i=>i.value==='unavailable')
 }
 
-function deviceIssues(c:Card) {
+function deviceIssues(c:Card):{messages:string[], badge:string} {
   const readings=readableItems(c)
-  if(readings.some(i=>i.lastChanged) && readings.every(i=>i.value==='unavailable')) return []
+  if(readings.some(i=>i.lastChanged) && readings.every(i=>i.value==='unavailable')) return {messages:[], badge:''}
   const messages=new Set<string>()
+  let badge=''
   for(const i of readings) {
     if(!valid(i)) continue
-    const label=i.name.replace(c.name,'').trim()
-    if(i.id.startsWith('binary_sensor.') && i.value==='on' && (i.deviceClass==='battery'||/低电量|电量低/.test(label))) messages.add('电量低')
-    if(i.id.startsWith('sensor.') && (i.battery || /电池电量|电池百分比|锂电池|干电池|猫眼电量/.test(label)) &&
-        !/阈值|电压|低电量|电量低/.test(label) && (!i.unit || i.unit==='%')) {
+    const rawLabel=i.name.replace(c.name,'').trim()
+    if(i.id.startsWith('binary_sensor.') && i.value==='on' && (i.deviceClass==='battery'||/低电量|电量低/.test(rawLabel))) {
+      messages.add('电量低')
+      if(!badge) badge='低电量'
+    }
+    if(i.id.startsWith('sensor.') && (i.battery || /电池电量|电池百分比|锂电池|干电池|猫眼电量/.test(rawLabel)) &&
+        !/阈值|电压|低电量|电量低/.test(rawLabel) && (!i.unit || i.unit==='%')) {
       const n=Number(i.value)
-      if(n>=0 && n<=20) messages.add((/锂|猫眼/.test(label)?'锂电池':/干电池/.test(label)?'干电池':'电量')+' '+n+'%')
+      if(n>=0 && n<=20) {
+        const prefix=/锂|猫眼/.test(rawLabel)?'锂电池':/干电池/.test(rawLabel)?'干电池':'电量'
+        messages.add(`${prefix} ${n}%`)
+        if(!badge) badge=`电量 ${n}%`
+      }
     }
     const supply=consumableReading(i)
-    if(supply?.warn) messages.add((label||'耗材')+' '+supply.display)
+    if(supply?.warn) {
+      const label=cleanMetricLabel(rawLabel,'耗材')
+      messages.add(`${label} ${supply.display}`)
+      if(!badge) badge=supply.display==='需更换' ? '需更换' : `余量 ${supply.display}`
+    }
   }
-  if(c.isVacuum && c.items.some(i=>i.id.startsWith('vacuum.') && i.value==='error')) messages.add('扫地机异常')
-  return [...messages]
+  if(c.isVacuum && c.items.some(i=>i.id.startsWith('vacuum.') && i.value==='error')) {
+    messages.add('扫地机异常')
+    if(!badge) badge='异常'
+  }
+  return {messages:[...messages], badge:badge || '需关注'}
 }
 
 export function lockState(c:Card) {
@@ -61,8 +95,8 @@ export function lockState(c:Card) {
 export function homeIssues(list:readonly Card[]) {
   const issues:DeviceRow[]=[]
   for(const c of list) {
-    const notes=deviceIssues(c)
-    if(notes.length) issues.push(row(c,'需要关注',notes.join(' · ')))
+    const {messages, badge}=deviceIssues(c)
+    if(messages.length) issues.push(row(c,'需要关注',messages.join(' · '),badge))
   }
   return issues
 }
@@ -70,7 +104,7 @@ export function homeIssues(list:readonly Card[]) {
 export function homeOfflineDevices(list:readonly Card[]) {
   const offline:DeviceRow[]=[]
   for(const c of list) {
-    if(isDeviceOffline(c)) offline.push(row(c,'离线或不可用','离线或不可用'))
+    if(isDeviceOffline(c)) offline.push(row(c,'离线或不可用','连接中断或状态不可用','离线'))
   }
   return offline
 }

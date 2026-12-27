@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import {computed, nextTick, onBeforeUnmount, ref, watch} from 'vue'
-import {ChevronLeft, Plus, Check, X, Trash2, GripVertical, Pencil} from 'lucide-vue-next'
+import {ChevronLeft, Plus, Check, X, Unlink, GripVertical} from 'lucide-vue-next'
 import type {Group, Source} from './rooms'
 
 type SourceEntry = Source & {count: number}
@@ -549,21 +549,14 @@ onBeforeUnmount(() => {
                 <div v-else class="row-actions" @click.stop @pointerdown.stop>
                   <button
                     type="button"
-                    class="icon-btn"
-                    :aria-label="'重命名' + group.name"
-                    @click="startRename(group)"
-                  >
-                    <Pencil :size="14" :stroke-width="2"/>
-                  </button>
-                  <button
-                    type="button"
                     class="split-btn"
                     :class="{confirm: confirming === group.name}"
                     :aria-label="confirming === group.name ? '确认解除' + group.name : '解除' + group.name + '合并'"
+                    title="解除合并"
                     @click="split(group)"
                   >
                     <template v-if="confirming === group.name">确认解除</template>
-                    <Trash2 v-else :size="14" :stroke-width="2"/>
+                    <Unlink v-else :size="15" :stroke-width="2"/>
                   </button>
                 </div>
               </template>
@@ -946,7 +939,6 @@ onBeforeUnmount(() => {
   flex: none;
 }
 
-.icon-btn,
 .split-btn {
   display: inline-flex;
   align-items: center;
@@ -961,20 +953,15 @@ onBeforeUnmount(() => {
   transition: background-color var(--t-fast) ease, color var(--t-fast) ease;
 }
 
-.icon-btn:hover {
-  background: #eef4f3;
-  color: var(--teal-700);
-}
-
 .split-btn:hover {
-  background: var(--danger-bg);
-  color: var(--danger-text);
+  background: var(--warn-bg);
+  color: var(--warn-text);
 }
 
 .split-btn.confirm {
   padding: 0 10px;
-  background: var(--danger-bg);
-  color: var(--danger-text);
+  background: var(--warn-bg);
+  color: var(--warn-text);
 }
 
 .source-tags {

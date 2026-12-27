@@ -3,6 +3,8 @@ import {provide,ref,computed,watch,nextTick,onMounted,onBeforeUnmount} from 'vue
 import {accountName,preferenceWarning} from './preferences'
 import HomeToolsSheet from './HomeToolsSheet.vue'
 import {homeIssues, homeOfflineDevices, lockState} from './homeTools'
+import ReminderOptions from './ReminderOptions.vue'
+import {reminderSettings,saveReminder} from './reminders'
 import NetworkBadge from './NetworkBadge.vue'
 import RoomManager from "./RoomManager.vue"
 import HomeDisplayManager, {type AggregateOption} from './HomeDisplayManager.vue'
@@ -33,7 +35,7 @@ import DryerPanel from './DryerPanel.vue'
 import WasherPanel from './WasherPanel.vue'
 import SpeakerPanel from './SpeakerPanel.vue'
 import AppliancePanel from './AppliancePanel.vue'
-import {timerFinished} from './voiceTimer'
+import {timerFinished, dismissTimer, snoozeTimer, timerSpeechText} from './voiceTimer'
 import VoiceAssistant from './VoiceAssistant.vue'
 import SiriOrb from './SiriOrb.vue'
 import HomeStatusStrip from './HomeStatusStrip.vue'
@@ -290,6 +292,7 @@ const roomStageStyle=computed(()=>{
 const managing=ref(false)
 const managingDisplay=ref(false)
 const managingSmart=ref(false)
+const inSubpage=computed(()=>inLights.value || (tab.value==='me' && (managing.value || managingDisplay.value || managingSmart.value)))
 const inVoice=ref(false)
 const deviceRule=ref<{cardId:string,rule?:HaAutomation}>()
 provide('deviceRules',(cardId:string,rule?:HaAutomation)=>{
@@ -1391,11 +1394,14 @@ watch(alerts, list=>{
 const activeAlerts=computed(()=>alerts.value.filter(m=>!dismissedAlerts.value.has(m)))
 function dismissAlert(msg:string){dismissedAlerts.value.add(msg)}
 
-watch(timerFinished,text=>{
-  if(!text)return
-  if(!inVoice.value)notice.value=text
-  if(ttsEnabled.value && document.visibilityState==='visible')speakText(text,ttsVoice.value)
+watch(timerFinished,()=>{
+  const text=timerSpeechText()
+  if(text && ttsEnabled.value && document.visibilityState==='visible')speakText(text,ttsVoice.value)
 })
+async function postpone(){
+  const reply=await snoozeTimer()
+  if(reply)notice.value=reply.text
+}
 let noticeTimer:number|undefined
 function dismissNotice(){
   window.clearTimeout(noticeTimer)
@@ -1419,8 +1425,8 @@ function choose(event:Event,id:string,current:string) {
 </script>
 
 <template>
-<main class="shell" :inert="inSwitches && !detailCard" :class="{'card-editing':cardEditing,'card-dragging':!!draggingCardId,'card-resizing':!!previewCardSize}">
-  <header v-if="!inLights" class="topbar" :class="{'edit-dim':cardEditing}">
+<main class="shell" :inert="inSwitches && !detailCard" :class="{'card-editing':cardEditing,'card-dragging':!!draggingCardId,'card-resizing':!!previewCardSize,'in-subpage':inSubpage}">
+  <header v-if="!inSubpage" class="topbar" :class="{'edit-dim':cardEditing}">
     <div class="brand-mark">
       <img class="brand-logo" :src="logo" alt="" width="28" height="28">
       <span class="brand-title">
@@ -1433,6 +1439,13 @@ function choose(event:Event,id:string,current:string) {
   </header>
 
   <Teleport to="body">
+    <section v-if="timerFinished" class="timer-alert" role="alert">
+      <strong>{{timerFinished}}</strong>
+      <div>
+        <button @click="stopSpeaking();postpone()">5 分钟后再提醒</button>
+        <button @click="stopSpeaking();dismissTimer()">知道了</button>
+      </div>
+    </section>
     <div v-if="activeAlerts.length || notice" class="toast-stack" aria-live="polite">
       <div v-for="msg in activeAlerts" :key="msg" role="alert" class="toast toast-warn">
         <AlertTriangle :size="16" class="toast-icon"/>
@@ -1676,33 +1689,33 @@ function choose(event:Event,id:string,current:string) {
             </div>
           </div>
 
-          <template v-if="ttsVoiceOptions.length > 1">
-            <button class="setting-row" :aria-expanded="voiceOpen" @click="toggleVoicePanel">
-              <span class="setting-icon tone-cyan"><Volume2 :size="17" :stroke-width="1.9"/></span>
-              <span class="setting-title">音色</span>
-              <span class="setting-meta">{{ttsVoiceLabel}}</span>
-              <ChevronDown :size="16" class="chevron" :class="{expanded:voiceOpen}"/>
-            </button>
+          <button class="setting-row" :aria-expanded="voiceOpen" @click="toggleVoicePanel">
+            <span class="setting-icon tone-cyan"><Volume2 :size="17" :stroke-width="1.9"/></span>
+            <span class="setting-title">语音与提醒</span>
+            <span class="setting-meta">{{ttsVoiceLabel}}</span>
+            <ChevronDown :size="16" class="chevron" :class="{expanded:voiceOpen}"/>
+          </button>
 
-            <div v-if="voiceOpen" class="voice-panel" role="radiogroup" aria-label="播报音色">
-              <div class="voice-grid">
-                <button
-                  v-for="v in ttsVoiceOptions"
-                  :key="v.id"
-                  type="button"
-                  role="radio"
-                  class="voice-option"
-                  :class="{on:ttsVoice===v.id}"
-                  :aria-checked="ttsVoice===v.id"
-                  @click="pickTtsVoice(v.id)"
-                >
-                  <span>{{v.label}}</span>
-                  <Check v-if="ttsVoice===v.id" :size="14" :stroke-width="2.4"/>
-                </button>
-              </div>
-              <small class="voice-panel-hint">点选即可试听并保存</small>
+          <div v-if="voiceOpen" class="voice-panel">
+            <div v-if="ttsVoiceOptions.length>1" class="voice-grid" role="radiogroup" aria-label="播报音色">
+              <button
+                v-for="v in ttsVoiceOptions"
+                :key="v.id"
+                type="button"
+                role="radio"
+                class="voice-option"
+                :class="{on:ttsVoice===v.id}"
+                :aria-checked="ttsVoice===v.id"
+                @click="pickTtsVoice(v.id)"
+              >
+                <span>{{v.label}}</span>
+                <Check v-if="ttsVoice===v.id" :size="14" :stroke-width="2.4"/>
+              </button>
             </div>
-          </template>
+            <small v-if="ttsVoiceOptions.length>1" class="voice-panel-hint">点选即可试听并保存</small>
+            <ReminderOptions :model-value="reminderSettings" @update:model-value="saveReminder"/>
+            <small class="voice-panel-hint">用于新计时和新增提醒动作。已保存的自动化保持原设置。</small>
+          </div>
 
           <div class="setting-row setting-toggle" :class="{disabled:!online || !accountName}">
             <span class="setting-icon tone-sand"><AudioLines :size="17" :stroke-width="1.9"/></span>
@@ -2423,6 +2436,25 @@ function choose(event:Event,id:string,current:string) {
 </template>
 
 <style scoped>
+.timer-alert {
+  position: fixed;
+  z-index: 120;
+  top: calc(env(safe-area-inset-top, 0px) + 14px);
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(360px, 92vw);
+  padding: 16px;
+  border-radius: 20px;
+  background: var(--surface-soft);
+  color: var(--ink-primary);
+  box-shadow: 0 8px 36px #0003;
+  overflow-wrap: anywhere;
+  font-size: 15px;
+}
+.timer-alert div { display: flex; gap: 8px; margin-top: 12px; }
+.timer-alert button { padding: 10px; flex: 1; border-radius: 14px; font-size: 13px; color: var(--teal-700); }
+.timer-alert button:last-child { background: var(--teal-700); color: white; }
+
 :global(body:has(.device-sheet-mask)) {
   overflow: hidden;
 }
@@ -2435,6 +2467,10 @@ function choose(event:Event,id:string,current:string) {
 
 .shell.card-editing {
   padding-bottom: calc(96px + env(safe-area-inset-bottom));
+}
+
+.shell.in-subpage {
+  padding-bottom: calc(28px + env(safe-area-inset-bottom));
 }
 
 .edit-dim {

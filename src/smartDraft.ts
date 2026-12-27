@@ -1,3 +1,4 @@
+import {makeRoute, reminderSettings} from './reminders'
 import {lightSensors, suggestLightWindow, presenceLight} from './automationLighting'
 import {electricityAccounts, lampDisplayName, type cards, type LightItem} from './home'
 import {buildAiCatalog, requestAiIntent, type AiAction} from './aiIntent'
@@ -472,7 +473,8 @@ export function compileAiRuleDraft(
     if (step.type === 'delay') {
       actions.push({type: 'delay', seconds: step.seconds})
     } else if (step.type === 'notify') {
-      actions.push({type: 'notify', title: step.title, body: step.body})
+      const route = /手机|推送/.test(query ?? '') ? undefined : makeRoute(reminderSettings.value)
+      actions.push({type: 'notify', title: step.title, body: step.body, route})
     } else if (step.type === 'light_power') {
       const resolved = resolveLightStep(step, safeCards, rooms)
       if (resolved) actions.push(resolved)

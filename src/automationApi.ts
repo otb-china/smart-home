@@ -1,3 +1,4 @@
+import {reminderStep, readRoute, routeLabel, type ReminderRoute} from './reminders'
 import {limitBlocks,readLimits} from './ruleLimits'
 import {areaIds,areaAction} from './applianceRules'
 import {allCheck, pauseCheck, readOptions, readSlots, isEvent, slotCheck, validateSlots, type RuleOptions} from './automationOptions'
@@ -50,7 +51,7 @@ export type SmartAction =
   | {type: 'switch', entityIds: string[], label: string, state: 'on' | 'off'}
   | {type: 'vacuum', entityId: string, label: string, command: 'start' | 'return' | 'pause' | 'stop'}
   | {type: 'appliance', domain: string, entityId: string, label: string, service: string, data?: Record<string, unknown>, summary: string}
-  | {type: 'notify', title: string, body: string, targetUrl?: string}
+  | {type: 'notify', title: string, body: string, targetUrl?: string, route?:ReminderRoute}
   | {type: 'delay', seconds: number}
 
 export interface SmartScriptDraft {
@@ -296,8 +297,10 @@ function toHaActions(actions: SmartAction[], automation = false, protect = false
       out.push({
         alias: `手机提醒 · ${title}`,
         action: 'rest_command.qiguang_push',
+        ...(act.route ? {continue_on_error:true} : {}),
         data
       })
+      if (act.route) out.push(reminderStep(act.route,body))
       continue
     }
     if (act.type === 'appliance') {
@@ -362,7 +365,10 @@ function parseHaActions(
       const title = typeof data.title === 'string' && data.title.trim() ? data.title.trim() : '栖光提醒'
       const body = typeof data.body === 'string' && data.body.trim() ? data.body.trim() : title
       const targetUrl = typeof data.target_url === 'string' && data.target_url.trim() ? data.target_url.trim() : undefined
-      actions.push({type: 'notify', title, body, ...(targetUrl ? {targetUrl} : {})})
+      const follow = list[i+1]
+      const route = follow?.alias==='栖光智能提醒' && item.continue_on_error===true ? readRoute(follow,body) : undefined
+      if (route) i++
+      actions.push({type: 'notify', title, body, ...(route ? {route} : {}), ...(targetUrl ? {targetUrl} : {})})
       continue
     }
 
@@ -933,7 +939,7 @@ export function describeAction(a: SmartAction): string {
       : `等待 ${a.seconds} 秒`
   }
   if (a.type === 'notify') {
-    return `手机提醒 · ${a.title}：${a.body}`
+    return `${routeLabel(a.route)} · ${a.title}：${a.body}`
   }
   if (a.type === 'light') {
     const verb = a.state === 'on' ? '打开' : '关闭'

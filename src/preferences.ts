@@ -6,7 +6,7 @@ import type {Group,Source} from './rooms'
 export type Size='wide'|'square'|'mini'
 export type VacuumRoomMeta={x?:number,y?:number,name?:string,poly?:number[],ar?:number}
 export type VacuumMaps=Record<string,Record<string,VacuumRoomMeta>>
-type Layout={sizes:Record<string,Size>,order:string[],homeSizes?:Record<string,Size>,homeOrder?:string[],hidden?:string[],pinned?:string[],theme?:'dark'|'light',voiceOrb?:boolean,ttsEnabled?:boolean,ttsVoice?:string,meterAliases?:Record<string,string>}
+type Layout={reminder?:import('./reminders').ReminderSettings,sizes:Record<string,Size>,order:string[],homeSizes?:Record<string,Size>,homeOrder?:string[],hidden?:string[],pinned?:string[],theme?:'dark'|'light',voiceOrb?:boolean,ttsEnabled?:boolean,ttsVoice?:string,meterAliases?:Record<string,string>}
 type Lamps={sizes:Record<string,Size>,order:string[],rooms:Record<string,string>,custom:Record<string,string>}
 type Values={cards:Layout,lamps:Lamps,rooms:Group[]|null,platforms:string[],vacuum:VacuumMaps}
 type Section=keyof Values

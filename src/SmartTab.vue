@@ -34,6 +34,8 @@ import {checkConflicts, resolveDecisions, type RuleDecision} from './automationR
 import {lightSensors, presenceLight, suggestLightWindow} from './automationLighting'
 import {vSheetDismiss} from './sheetDismiss'
 
+import ReminderOptions from './ReminderOptions.vue'
+import {reminderSettings, makeRoute, routeLabel, type ReminderSettings} from './reminders'
 import type {RuleHealth} from './ruleHealth'
 const props = defineProps<{
   health: RuleHealth
@@ -386,7 +388,7 @@ function presenceSummary(rule: SmartAutomationDraft) {
       }
       return (a.state === 'on' ? '打开' : '关闭') + a.entityIds.map(lookupEntityName).join('、')
     }
-    return a.type === 'notify' ? '发送手机提醒' : describeAction(a)
+    return a.type === 'notify' ? routeLabel(a.route) : describeAction(a)
   })
   return actions.length ? when + ' · ' + actions.join('，') : rule.name
 }
@@ -741,6 +743,7 @@ function chooseAppliance(key:string,service?:string,data?:Record<string,unknown>
   const first=actions.find(a=>a.service===actService.value)
   actParam.value=JSON.stringify(service?data??{}:first?.data??{})
 }
+const notifySettings = ref<ReminderSettings>({...reminderSettings.value})
 const actNotifyTitle = ref('栖光提醒')
 const actNotifyBody = ref('')
 const actDelaySec = ref(60)
@@ -1324,6 +1327,7 @@ function initActionDefaults() {
 }
 
 function openActionAdder() {
+  notifySettings.value = {...reminderSettings.value}
   roomIds.value=[]
   if(actVacuumCmd.value==='area')actVacuumCmd.value='start'
   editingActionIdx.value = null
@@ -1396,6 +1400,7 @@ function openEditAction(idx: number) {
     chooseAppliance(a.entityId,a.service,a.data)
   } else if (a.type === 'notify') {
     actTab.value = 'notify'
+    notifySettings.value = a.route ? {...a.route} : {...reminderSettings.value,mode:'phone'}
     actNotifyTitle.value = a.title
     actNotifyBody.value = a.body
   } else {
@@ -1462,7 +1467,8 @@ function commitAction() {
   } else if (actTab.value === 'notify') {
     const title = actNotifyTitle.value.trim() || '栖光提醒'
     const body = actNotifyBody.value.trim() || title
-    next = {type: 'notify', title, body}
+    const old = editingActionIdx.value === null ? undefined : activeActions.value[editingActionIdx.value]
+    next = {type: 'notify', title, body, route:makeRoute(notifySettings.value), targetUrl:old?.type==='notify'?old.targetUrl:undefined}
     actNotifyBody.value = ''
   } else {
     next = {type: 'delay', seconds: Math.max(1, Number(actDelaySec.value) || 60)}
@@ -2151,12 +2157,12 @@ async function removeInEditor() {
                 </button>
               </div>
             </div>
-            <p v-else-if="!addingAction" class="ed-empty">点右上角添加手机提醒、灯光、开关插座、扫地机、家电或延时动作</p>
+            <p v-else-if="!addingAction" class="ed-empty">点右上角添加提醒、灯光、开关插座、扫地机、家电或延时动作</p>
 
             <!-- Inline Action Builder -->
             <div v-if="addingAction" class="inline-adder">
               <div class="adder-tabs">
-                <button type="button" :class="{on: actTab === 'notify'}" @click="actTab = 'notify'">手机提醒</button>
+                <button type="button" :class="{on: actTab === 'notify'}" @click="actTab = 'notify'">提醒</button>
                 <button v-if="lightTargetOptions.length" type="button" :class="{on: actTab === 'light'}" @click="actTab = 'light'">灯光</button>
                 <button v-if="switchTargetOptions.length" type="button" :class="{on: actTab === 'switch'}" @click="actTab = 'switch'">开关插座</button>
                 <button v-if="vacuumOptions.length" type="button" :class="{on: actTab === 'vacuum'}" @click="actTab = 'vacuum'">扫地机</button>
@@ -2233,6 +2239,7 @@ async function removeInEditor() {
               </div>
 
               <div v-else-if="actTab === 'notify'" class="adder-fields">
+                <ReminderOptions v-model="notifySettings"/>
                 <input
                   v-model="actNotifyTitle"
                   type="text"

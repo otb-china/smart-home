@@ -635,6 +635,24 @@ export async function sendTestPhonePush(
   })
 }
 
+const recoveryOffAlias = '栖光 · 恢复检查已关闭'
+
+// 无行为变化的旧格式在读取时自动适配。保留原始 source 做并发核对，不触发 HA 重载。
+function compatibleTriggers(value: unknown) {
+  return asArray<Record<string, unknown>>(value).map(item => {
+    if (!item || typeof item !== 'object') return item
+    const trigger = {...item}
+    if (!('trigger' in trigger) && typeof trigger.platform === 'string') {
+      trigger.trigger = trigger.platform
+      delete trigger.platform
+    }
+    if (trigger.trigger === 'state' && typeof trigger.entity_id === 'string') {
+      trigger.entity_id = [trigger.entity_id]
+    }
+    return trigger
+  })
+}
+
 export async function loadHaAutomation(
   entityId: string,
   configId: string,
@@ -658,7 +676,7 @@ export async function loadHaAutomation(
     throw new Error('无法读取该自动化配置（可能为 YAML 手写规则，仅支持在 HA 中编辑）')
   }
 
-  const triggers = asArray<Record<string, unknown>>(raw.triggers ?? raw.trigger)
+  const triggers = compatibleTriggers(raw.triggers ?? raw.trigger)
   const conditions = asArray<Record<string, unknown>>(raw.conditions ?? raw.condition)
   const extra = triggers.find(t => t.id === 'qg_dark')
   const guard = conditions.find(c => c.alias === '栖光持续有人')
@@ -694,6 +712,11 @@ export async function loadHaAutomation(
   const plan = !options.slots && recoveryPlan(trig.triggers, act.actions)
   const recovery = !!(plan && sameConfig(restore, plan.sources) && sameConfig(restoreGuard, plan.guard)
     && sameConfig(asArray(raw.actions ?? raw.action).slice(options.daily?1:0), [guardedLight(act.actions[0] as Extract<SmartAction,{type:'light'}>,true)]))
+  const optedOut = primary.some(t => t.alias === recoveryOffAlias)
+  if (optedOut && recovery) {
+    trig.unsupported = true
+    trig.notes.push('恢复检查与已保存的关闭设置冲突，请在 HA 中核对')
+  }
   if ((restore.length || restoreGuard) && !recovery) {
     trig.unsupported = true
     trig.notes.push('恢复检查已在 HA 中修改')
@@ -780,6 +803,10 @@ export async function saveHaAutomation(draft: SmartAutomationDraft): Promise<str
   if (extra) conditions.push(extra.condition)
   const plan = verifiedRecovery(draft)
   if (!plan && draft.recover!==false && !draft.slots?.length && recoveryPlan(draft.triggers, draft.actions)) throw new Error('传感器或灯光绑定已变化，请重新选择设备')
+  // 用 HA 触发器的显示名称保留明确选择，不改变触发条件或用户描述。
+  if (draft.recover === false && !draft.slots?.length && recoveryPlan(draft.triggers, draft.actions)) {
+    triggers[0]!.alias = recoveryOffAlias
+  }
   if (plan) conditions.push(plan.guard)
   const limits=limitBlocks(draft)
   conditions.push(...limits.conditions)
@@ -940,7 +967,10 @@ export function upgradePayload(rule:HaAutomation, loaded:LoadedConfigResult<Smar
   const dark=darkTrigger(d.triggers,d.window)
   if(dark) {triggers.push(dark.trigger);conditions.push(dark.condition)}
   const previous=asArray<Record<string,unknown>>(raw.conditions)
-  if(!sameConfig(raw.triggers,triggers)||!sameConfig(previous.filter(c=>!String(c.alias).startsWith('栖光暂停至 ')),conditions)) return
+  // 增加触发或调整保护时间必须经用户确认。主动关闭的规则不进入候选列表。
+  const original = compatibleTriggers(raw.triggers)
+  if(original.some(t => t.alias === recoveryOffAlias)) return
+  if(!sameConfig(original,triggers)||!sameConfig(previous.filter(c=>!String(c.alias).startsWith('栖光暂停至 ')),conditions)) return
   if(!sameConfig(raw.actions,toHaActions([a],true)) && !sameConfig(raw.actions,toHaActions([a]))) return
   return {...raw,triggers:[...triggers,...plan.sources],conditions:[...previous,plan.guard],actions:toHaActions([light],true,true)}
 }

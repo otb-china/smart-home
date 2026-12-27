@@ -539,6 +539,10 @@ type DetailKind = 'all' | 'temp' | 'humidity' | 'air' | 'humidifier' | 'purifier
 const activeSheet = ref<DetailKind>(null)
 
 function openTile(kind: Exclude<DetailKind, null>) {
+  if (longPressed) {
+    longPressed = false
+    return
+  }
   if (props.cardEditing) {
     emit('select')
     return
@@ -613,12 +617,11 @@ function onCardClick() {
     longPressed = false
     return
   }
-  if (!props.cardMode) return
-  if (props.cardEditing) {
+  if (props.cardMode && props.cardEditing) {
     emit('select')
     return
   }
-  if (props.cardSize !== 'wide') {
+  if (hasIndoorMetrics.value || runningTotal.value > 0) {
     activeSheet.value = 'all'
   }
 }
@@ -692,8 +695,32 @@ onBeforeUnmount(clearHold)
       </div>
     </div>
 
-    <!-- Inset Indoor Metrics Tray -->
-    <div v-if="hasIndoorMetrics" class="env-metrics" :class="{'with-top': hasWeather}">
+    <!-- Indoor Metrics Row (clean white card with aligned left icon badge) -->
+    <div v-if="hasIndoorMetrics && !hasWeather" class="env-wide-row">
+      <span class="env-wide-badge" aria-hidden="true">
+        <Thermometer :size="19" :stroke-width="2"/>
+      </span>
+
+      <div class="env-metrics-inline">
+        <button v-if="avgTemp" type="button" class="metric-cell" @click.stop="openTile('temp')">
+          <strong class="m-val">{{avgTemp}}</strong>
+          <span class="m-label">室内温度</span>
+        </button>
+
+        <button v-if="avgHumidity" type="button" class="metric-cell hum" @click.stop="openTile('humidity')">
+          <strong class="m-val" :class="{warn: avgHumidity.warn}">{{avgHumidity.text}}</strong>
+          <span class="m-label">室内湿度</span>
+        </button>
+
+        <button v-if="worstAir" type="button" class="metric-cell air" @click.stop="openTile('air')">
+          <strong class="m-val" :class="worstAir.tone">{{worstAir.grade}}</strong>
+          <span class="m-label">空气质量</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- Fallback when combined with legacy weather hero -->
+    <div v-else-if="hasIndoorMetrics" class="env-metrics with-top">
       <button v-if="avgTemp" type="button" class="metric-cell" @click.stop="openTile('temp')">
         <strong class="m-val">{{avgTemp}}</strong>
         <span class="m-label">室内温度</span>
@@ -710,10 +737,13 @@ onBeforeUnmount(clearHold)
       </button>
     </div>
 
-    <div v-else-if="cardMode && !hasAlertsOrRunning" class="env-metrics">
-      <div class="metric-cell">
-        <strong class="m-val">—</strong>
-        <span class="m-label">室内环境</span>
+    <div v-else-if="cardMode" class="env-wide-row">
+      <span class="env-wide-badge" aria-hidden="true">
+        <Thermometer :size="19" :stroke-width="2"/>
+      </span>
+      <div class="env-wide-empty">
+        <b>{{runningTotal > 0 ? `${runningTotal} 项家电运行中` : '室内环境'}}</b>
+        <small>{{runningTotal > 0 ? '点击下方查看运行状态' : '暂无室内环境传感器'}}</small>
       </div>
     </div>
 
@@ -897,7 +927,8 @@ onBeforeUnmount(clearHold)
 }
 
 .env-card.indoor-only {
-  padding: 10px;
+  padding: 12px 14px;
+  cursor: pointer;
 }
 
 .env-card.card-mode {
@@ -913,24 +944,19 @@ onBeforeUnmount(clearHold)
 }
 
 .env-card.card-mode.wide {
-  padding: 7px 8px;
+  padding: 0 14px;
   display: flex;
   flex-direction: column;
   justify-content: center;
 }
 
 .env-card.card-mode.wide.has-tags {
-  padding: 11px 12px;
+  padding: 13px 14px;
   justify-content: space-between;
 }
 
-.env-card.card-mode.wide:not(.has-tags) .env-metrics {
-  height: 100%;
-  padding: 4px;
-}
-
-.env-card.card-mode.wide.editing .env-metrics {
-  padding-right: 34px;
+.env-card.card-mode.wide.editing .env-wide-row {
+  padding-right: 30px;
 }
 
 .env-card.card-mode.square,
@@ -943,6 +969,56 @@ onBeforeUnmount(clearHold)
   box-shadow: inset 0 0 0 2px var(--teal-600), 0 4px 16px rgba(25, 110, 102, 0.14);
 }
 
+.env-wide-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+}
+
+.env-card.card-mode.wide:not(.has-tags) .env-wide-row {
+  height: 100%;
+}
+
+.env-wide-badge {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 11px;
+  background: #f2f6f5;
+  color: var(--teal-700);
+  flex: none;
+}
+
+.env-wide-empty {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.env-wide-empty b {
+  font-size: 14.5px;
+  font-weight: 600;
+  line-height: 1.2;
+  color: var(--ink-primary);
+}
+
+.env-wide-empty small {
+  font-size: 11.5px;
+  line-height: 1.2;
+  color: var(--ink-muted);
+}
+
+.env-metrics-inline {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+}
+
 .env-sq-badge {
   position: absolute;
   top: 14px;
@@ -952,7 +1028,7 @@ onBeforeUnmount(clearHold)
   width: 38px;
   height: 38px;
   border-radius: 12px;
-  background: #edf5f3;
+  background: #f2f6f5;
   color: var(--teal-700);
 }
 
@@ -1021,7 +1097,7 @@ onBeforeUnmount(clearHold)
   width: 32px;
   height: 32px;
   border-radius: 10px;
-  background: #edf5f3;
+  background: #f2f6f5;
   color: var(--teal-700);
 }
 
@@ -1230,6 +1306,23 @@ onBeforeUnmount(clearHold)
   transition: background-color 140ms ease;
 }
 
+.env-metrics-inline .metric-cell {
+  align-items: flex-start;
+  padding: 5px 8px 5px 14px;
+}
+
+.env-metrics-inline .metric-cell.hum {
+  flex: 1.15;
+}
+
+.env-metrics-inline .metric-cell.air {
+  flex: 0.85;
+}
+
+.env-metrics-inline .metric-cell:first-child {
+  padding-left: 2px;
+}
+
 .metric-cell:active {
   background: rgba(18, 42, 46, 0.04);
 }
@@ -1241,15 +1334,16 @@ onBeforeUnmount(clearHold)
   top: 50%;
   transform: translateY(-50%);
   width: 1px;
-  height: 18px;
-  background: rgba(18, 42, 46, 0.075);
+  height: 20px;
+  background: var(--border-default);
+  opacity: 0.72;
 }
 
 .m-val {
-  font-size: 15.5px;
+  font-size: 16px;
   font-weight: 600;
   line-height: 1.2;
-  letter-spacing: -0.015em;
+  letter-spacing: -0.02em;
   color: var(--ink-primary);
   font-variant-numeric: tabular-nums;
 }
@@ -1266,7 +1360,7 @@ onBeforeUnmount(clearHold)
 }
 
 .m-val.warn {
-  color: var(--amber-600);
+  color: var(--warn-text);
 }
 
 .m-val.bad {
@@ -1277,9 +1371,17 @@ onBeforeUnmount(clearHold)
   display: flex;
   align-items: center;
   gap: 7px;
+  padding-right: 12px;
   overflow-x: auto;
   scrollbar-width: none;
   -webkit-overflow-scrolling: touch;
+  -webkit-mask-image: linear-gradient(90deg, #000 94%, transparent);
+  mask-image: linear-gradient(90deg, #000 94%, transparent);
+}
+
+.env-card.card-mode.editing .env-tags {
+  opacity: 0.45;
+  pointer-events: none;
 }
 
 .env-tags::-webkit-scrollbar {
@@ -1290,17 +1392,21 @@ onBeforeUnmount(clearHold)
   margin-top: 10px;
 }
 
+.env-card.card-mode.wide.has-tags .env-tags.with-top {
+  margin-top: 0;
+}
+
 .env-tag {
   flex: none;
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  height: 27px;
+  height: 29px;
   padding: 0 11px;
   border-radius: 999px;
   background: #f3f6f6;
   color: var(--ink-secondary);
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 500;
   white-space: nowrap;
   transition: transform 130ms var(--ease-out);

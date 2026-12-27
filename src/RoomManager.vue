@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import {computed, nextTick, onBeforeUnmount, ref, watch} from 'vue'
-import {ChevronLeft, Plus, Check, Unlink, GripVertical} from 'lucide-vue-next'
+import {ChevronLeft, Unlink, GripVertical} from 'lucide-vue-next'
 import type {Group, Source} from './rooms'
 
 type SourceEntry = Source & {count: number}
@@ -17,9 +17,6 @@ type DropTarget =
 const props = defineProps<{groups: Group[], sources: Map<string, SourceEntry>}>()
 const emit = defineEmits<{save: [groups: Group[]], back: []}>()
 
-const creating = ref(false)
-const name = ref('')
-const selected = ref<string[]>([])
 const renaming = ref<string | null>(null)
 const renameDraft = ref('')
 const renameInput = ref<HTMLInputElement | null>(null)
@@ -33,23 +30,6 @@ const unmergedSources = computed(() =>
   [...props.sources.values()].filter(s => !groupedKeys.value.has(s.key))
 )
 
-const options = computed(() =>
-  [...props.sources.values()].map(source => ({
-    ...source,
-    owner: props.groups.find(g => g.members.some(m => m.key === source.key))?.name
-  }))
-)
-
-const problem = computed(() => {
-  if (changed.value) return '房间分组已更新，请返回后重新操作'
-  const label = name.value.trim()
-  if (!label) return '请输入房间名称'
-  if (label === '全屋' || props.groups.some(g => g.name === label)) return '名称已使用'
-  if (selected.value.length < 2) return '请至少选择 2 个来源'
-  if (selected.value.some(key => !options.value.some(s => s.key === key && !s.owner))) return '来源已变化，请重选'
-  return ''
-})
-
 const renameProblem = computed(() => {
   if (!renaming.value) return ''
   const label = renameDraft.value.trim()
@@ -60,10 +40,7 @@ const renameProblem = computed(() => {
   return ''
 })
 
-// A remote change can update groups while the create form or inline rename is open.
-const changed = ref(false)
 watch(() => JSON.stringify(props.groups), () => {
-  if (creating.value) changed.value = true
   if (renaming.value && !props.groups.some(g => g.name === renaming.value)) renaming.value = null
 })
 
@@ -90,25 +67,6 @@ function flashFeedback(msg: string) {
   feedback.value = msg
   window.clearTimeout(feedbackTimer)
   feedbackTimer = window.setTimeout(() => { feedback.value = '' }, 2200)
-}
-
-function openCreate() {
-  if (Date.now() < suppressClickUntil) return
-  confirming.value = ''
-  renaming.value = null
-  changed.value = false
-  name.value = ''
-  selected.value = []
-  creating.value = true
-}
-
-function submit() {
-  if (problem.value || !creating.value) return
-  const members = options.value
-    .filter(s => selected.value.includes(s.key))
-    .map(({key, name, brand}) => ({key, name, brand}))
-  emit('save', [...props.groups, {name: name.value.trim(), members}])
-  creating.value = false
 }
 
 function startRename(group: Group) {
@@ -388,7 +346,7 @@ function endDrag(cancelled: boolean) {
 }
 
 function startPointerDrag(event: PointerEvent, payload: DragPayload, immediate = false) {
-  if (creating.value || renaming.value !== null || !event.isPrimary || event.button !== 0) return
+  if (renaming.value !== null || !event.isPrimary || event.button !== 0) return
   if (immediate) event.preventDefault()
   clearHoldTimer()
   detachWindowListeners()
@@ -459,24 +417,17 @@ onBeforeUnmount(() => {
       <button
         type="button"
         class="back-icon"
-        :aria-label="!creating ? '返回我的' : '返回房间列表'"
-        @click="!creating ? emit('back') : (creating = false)"
+        aria-label="返回我的"
+        @click="emit('back')"
       >
         <ChevronLeft :size="20" :stroke-width="2.1"/>
       </button>
-      <h2>{{!creating ? '房间' : '新建合并'}}</h2>
-      <button v-if="!creating" type="button" class="head-action" @click="openCreate">
-        <Plus :size="15" :stroke-width="2.4"/>合并
-      </button>
-      <button v-else type="button" class="head-action" :disabled="!!problem" @click="submit">
-        保存
-      </button>
+      <h2>房间</h2>
     </div>
 
-    <template v-if="!creating">
-      <div v-if="dragGuideText || feedback" class="guide-strip" :class="{active: !!dragGuideText, ok: !!feedback && !dragGuideText}">
-        <span>{{dragGuideText || feedback}}</span>
-      </div>
+    <div v-if="dragGuideText || feedback" class="guide-strip" :class="{active: !!dragGuideText, ok: !!feedback && !dragGuideText}">
+      <span>{{dragGuideText || feedback}}</span>
+    </div>
 
       <!-- Merged Room Groups -->
       <section v-if="groups.length" class="room-section">
@@ -619,44 +570,6 @@ onBeforeUnmount(() => {
         </div>
         <p v-else-if="!showDetachZone" class="all-merged-hint">全部来源房间已合并</p>
       </section>
-    </template>
-
-    <!-- Checkbox & Rename Editor -->
-    <form v-else class="editor" @submit.prevent="submit">
-      <div class="panel-card">
-        <label class="field">
-          <span class="field-title">房间名称</span>
-          <input class="name-input" v-model="name" maxlength="30" placeholder="例如：厨房">
-        </label>
-      </div>
-
-      <div class="panel-card">
-        <div class="section-head">
-          <span>选择来源房间</span>
-          <small :class="{ready: selected.length >= 2}">已选 {{selected.length}}</small>
-        </div>
-        <div class="option-list">
-          <label
-            v-for="s in options"
-            :key="s.key"
-            class="option-row"
-            :class="{taken: !!s.owner, checked: selected.includes(s.key)}"
-          >
-            <input class="sr-check" type="checkbox" v-model="selected" :value="s.key" :disabled="!!s.owner">
-            <span class="check-dot" aria-hidden="true">
-              <Check v-if="selected.includes(s.key)" :size="12" :stroke-width="3"/>
-            </span>
-            <span class="option-brand">{{s.brand}}</span>
-            <span class="option-name">{{s.name}}</span>
-            <small class="option-meta">
-              {{s.owner ? '已合并至 ' + s.owner : sources.has(s.key) ? sources.get(s.key)?.count + ' 台' : '未找到'}}
-            </small>
-          </label>
-        </div>
-      </div>
-
-      <p v-if="problem" class="form-hint">{{problem}}</p>
-    </form>
 
     <!-- Floating Drag Ghost -->
     <Teleport to="body">
@@ -720,25 +633,6 @@ onBeforeUnmount(() => {
   font-weight: 700;
   letter-spacing: -0.01em;
   color: var(--ink-primary);
-}
-
-.head-action {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 7px 14px;
-  border-radius: var(--radius-pill);
-  background: var(--teal-700);
-  color: #ffffff;
-  font-size: 13px;
-  font-weight: 600;
-  flex: none;
-}
-
-.head-action:disabled {
-  background: #cdd8da;
-  color: #ffffff;
-  opacity: 0.75;
 }
 
 .guide-strip {
@@ -1141,145 +1035,6 @@ onBeforeUnmount(() => {
 }
 
 .drag-ghost small {
-  font-size: 12px;
-  color: var(--ink-muted);
-}
-
-/* Editor */
-.panel-card {
-  border-radius: 20px;
-  background: #ffffff;
-  box-shadow: var(--card-ring), var(--shadow-sm);
-  overflow: hidden;
-  margin-bottom: 10px;
-  padding: 14px 16px;
-}
-
-.field {
-  display: block;
-}
-
-.field-title {
-  display: block;
-  font-size: 12.5px;
-  font-weight: 600;
-  color: var(--ink-secondary);
-  margin-bottom: 8px;
-}
-
-.name-input {
-  display: block;
-  width: 100%;
-  padding: 10px 12px;
-  border: 1px solid var(--border-default);
-  border-radius: 12px;
-  background: var(--surface-soft);
-  font-size: 15px;
-  color: var(--ink-primary);
-  user-select: text;
-  -webkit-user-select: text;
-}
-
-.name-input:focus {
-  outline: none;
-  background: #ffffff;
-  border-color: var(--teal-600);
-  box-shadow: 0 0 0 3px rgba(24, 134, 118, 0.12);
-}
-
-.section-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 8px;
-  font-size: 12.5px;
-  font-weight: 600;
-  color: var(--ink-secondary);
-}
-
-.section-head small {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--ink-muted);
-}
-
-.section-head small.ready {
-  color: var(--teal-700);
-}
-
-.option-list {
-  display: flex;
-  flex-direction: column;
-}
-
-.option-row {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  padding: 11px 2px;
-  cursor: pointer;
-}
-
-.option-row + .option-row {
-  border-top: 1px solid var(--border-subtle);
-}
-
-.option-row.taken {
-  opacity: 0.45;
-  cursor: default;
-}
-
-.sr-check {
-  position: absolute;
-  opacity: 0;
-  pointer-events: none;
-}
-
-.check-dot {
-  display: grid;
-  place-items: center;
-  width: 19px;
-  height: 19px;
-  border-radius: 50%;
-  border: 1.5px solid #c3d0d3;
-  background: #ffffff;
-  color: #ffffff;
-  flex: none;
-  transition: background-color var(--t-fast) ease, border-color var(--t-fast) ease;
-}
-
-.option-row.checked .check-dot {
-  background: var(--teal-600);
-  border-color: var(--teal-600);
-}
-
-.option-brand {
-  font-size: 11.5px;
-  font-weight: 600;
-  color: var(--teal-700);
-  flex: none;
-}
-
-.option-name {
-  font-size: 14px;
-  font-weight: 500;
-  color: var(--ink-primary);
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.option-meta {
-  font-size: 12px;
-  color: var(--ink-muted);
-  flex: none;
-}
-
-.form-hint {
-  margin: 8px 4px 0;
   font-size: 12px;
   color: var(--ink-muted);
 }

@@ -2,11 +2,11 @@
 import {computed, onMounted, onBeforeUnmount, ref, watch} from 'vue'
 import {
   Sparkles, Plus, Play, Pencil, Trash2, Clock, Sun, Radar,
-  Thermometer, Lightbulb, PlugZap, Bot, Layers, Timer, ExternalLink,
+  Thermometer, Lightbulb, PlugZap, Bot, Layers, Timer,
   AlertTriangle, Check, Mic, X, ChevronLeft, Bell
 } from 'lucide-vue-next'
 import {
-  home, haScenes, haScripts, haAutomations, electricityAccounts,
+  haScenes, haScripts, haAutomations, electricityAccounts,
   activateScene, lampDisplayName, notice,
   type LightItem, type HaAutomation
 } from './home'
@@ -29,7 +29,7 @@ import {appliances,areaAction,areaIds,vacuumAreas} from './applianceRules'
 import {automationCounters,automationState} from './home'
 import {allActions, isEvent, validateSlots, type Slot, type RuleOptions} from './automationOptions'
 import AutomationReview from './AutomationReview.vue'
-import {groupViews, useAutomationGroups} from './automationGroups'
+import {useAutomationGroups} from './automationGroups'
 import {checkConflicts, resolveDecisions, type RuleDecision} from './automationReview'
 import {lightSensors, presenceLight, suggestLightWindow} from './automationLighting'
 import {vSheetDismiss} from './sheetDismiss'
@@ -154,14 +154,8 @@ function roomLabelOf(c: VoiceCard): string {
   return shortRoom(props.rooms.get(c.roomKey) || c.room)
 }
 
-const {view: groupView, groups: autoGroups, upgradeable, saved: updateGroup, pauseTime, reload, loading: grouping, presenceRule} =
+const {groups: autoGroups, upgradeable, saved: updateGroup, pauseTime, reload, loading: grouping, presenceRule} =
   useAutomationGroups(() => props.online, () => safeCards.value, roomLabelOf, props.health)
-
-const collapsed = ref(new Set<string>())
-function toggleGroup(key: string) {
-  if (collapsed.value.has(key)) collapsed.value.delete(key)
-  else collapsed.value.add(key)
-}
 
 function qualifiedLampName(c: VoiceCard, item: LightItem): string {
   const room = roomLabelOf(c)
@@ -401,7 +395,7 @@ function ruleWindowLabel(w: SmartConditionWindow) {
 }
 
 const displayGroups = computed(() => autoGroups.value.map(group => {
-  type Row = {auto: HaAutomation, summary?: string, window?: string, occupied?: boolean}
+  type Row = {auto: HaAutomation, summary?: string, window?: string, occupied?: boolean, isPresence?: boolean}
   const sections = new Map<string, {title: string, rows: Row[]}>()
   for (const auto of group.items) {
     const rule = presenceRule(auto)
@@ -410,15 +404,21 @@ const displayGroups = computed(() => autoGroups.value.map(group => {
     const key = sensor?.id ?? ''
     const section = sections.get(key) ?? {title: sensor?.label ?? '', rows: [] as Row[]}
     section.rows.push(rule && sensor && t?.type === 'presence'
-      ? {auto, summary: presenceSummary(rule), window: ruleWindowLabel(rule.window), occupied: t.occupied}
+      ? {auto, summary: presenceSummary(rule), window: ruleWindowLabel(rule.window), occupied: t.occupied, isPresence: true}
       : {auto})
     sections.set(key, section)
   }
-  for (const section of sections.values()) {
-    if (section.title) section.rows.sort((a,b) => Number(b.occupied) - Number(a.occupied))
-    else if (sections.size > 1) section.title = '其他规则'
+  const sensorCount = [...sections.keys()].filter(Boolean).length
+  for (const [id, section] of sections) {
+    if (id) {
+      section.rows.sort((a,b) => Number(b.occupied) - Number(a.occupied))
+      if (sensorCount <= 1) section.title = ''
+    } else if (sensorCount > 1) {
+      section.title = '其他规则'
+    }
   }
-  return {...group, sections: [...sections].map(([id, section]) => ({id, ...section}))}
+  const label = group.name === '未分类' ? '其他' : group.name
+  return {...group, label, sections: [...sections].map(([id, section]) => ({id, ...section}))}
 }))
 
 interface NumericSensorOption {
@@ -1634,19 +1634,38 @@ async function removeInEditor() {
         <ChevronLeft :size="20" :stroke-width="2.1"/>
       </button>
       <h2>智能</h2>
+      <button type="button" class="head-action" :disabled="!online" @click="openNewAutomation()">
+        <Plus :size="15" :stroke-width="2.4"/>新建
+      </button>
     </div>
 
-    <!-- AI Voice Rule Creator Card -->
-    <div class="ai-composer-card">
-      <div class="ai-composer-head">
-        <span class="ai-create-ico" aria-hidden="true">
-          <Sparkles :size="17" :stroke-width="2"/>
+    <!-- Compact Single-Row AI Voice Bar -->
+    <div class="ai-composer-wrap">
+      <button
+        v-if="canUseAiVoice"
+        type="button"
+        class="ai-voice-bar"
+        :class="{active: aiListening && !aiCancelling, cancel: aiCancelling}"
+        :style="aiListening && !aiCancelling ? {'--vl': aiVoiceLevel.toFixed(3)} : undefined"
+        :disabled="!online || aiParsing || aiStopping"
+        @pointerdown="onAiBarDown"
+        @pointermove="onAiBarMove"
+        @pointerup="onAiBarUp"
+        @pointercancel="onAiBarCancel"
+        @contextmenu.prevent
+      >
+        <span v-if="aiListening && !aiCancelling" class="ai-voice-glow" aria-hidden="true"></span>
+        <span class="ai-bar-spark" aria-hidden="true">
+          <Sparkles :size="16" :stroke-width="2"/>
         </span>
-        <span class="ai-create-copy">
-          <b>AI 语音创建智能</b>
-          <small>可查询状态、诊断规则，也可创建或复制草稿</small>
+        <span class="ai-voice-text">{{aiBarLabel}}</span>
+        <span class="ai-bar-mic" aria-hidden="true">
+          <X v-if="aiCancelling" :size="16" :stroke-width="2.3"/>
+          <VoiceWave v-else-if="aiListening" :bars="aiVoiceBars" :height="18"/>
+          <Mic v-else :size="16" :stroke-width="2.1"/>
         </span>
-      </div>
+      </button>
+      <p v-else class="ai-unsupported">当前浏览器暂不支持语音识别，请在随手开或 Safari 中使用</p>
 
       <div v-if="aiTranscript" class="ai-spoken">“{{aiTranscript}}”</div>
 
@@ -1663,27 +1682,6 @@ async function removeInEditor() {
         <AlertTriangle :size="14"/>
         <span>{{aiError}}</span>
       </div>
-
-      <button
-        v-if="canUseAiVoice"
-        type="button"
-        class="ai-voice-bar"
-        :class="{active: aiListening && !aiCancelling, cancel: aiCancelling}"
-        :style="aiListening && !aiCancelling ? {'--vl': aiVoiceLevel.toFixed(3)} : undefined"
-        :disabled="!online || aiParsing || aiStopping"
-        @pointerdown="onAiBarDown"
-        @pointermove="onAiBarMove"
-        @pointerup="onAiBarUp"
-        @pointercancel="onAiBarCancel"
-        @contextmenu.prevent
-      >
-        <span v-if="aiListening && !aiCancelling" class="ai-voice-glow" aria-hidden="true"></span>
-        <X v-if="aiCancelling" :size="17" :stroke-width="2.2"/>
-        <VoiceWave v-else-if="aiListening" :bars="aiVoiceBars" :height="20"/>
-        <Mic v-else :size="17" :stroke-width="2.1"/>
-        <span class="ai-voice-text">{{aiBarLabel}}</span>
-      </button>
-      <p v-else class="ai-unsupported">当前浏览器暂不支持语音识别，请在随手开或 Safari 中使用</p>
     </div>
 
     <!-- Empty State when no scenes & no automations exist yet -->
@@ -1741,41 +1739,40 @@ async function removeInEditor() {
       </div>
     </section>
 
-    <!-- 条件自动化 -->
-    <section class="smart-section">
-      <div class="sec-head automation-heading">
-        <h2>条件自动化</h2>
+    <!-- Room-Grouped Automations -->
+    <section v-if="haAutomations.length" class="smart-section">
+      <div v-if="upgradeable.length || grouping" class="upgrade-bar">
         <RuleUpgrades :rules="upgradeable" :lookup="lookupEntityName" :online="online" @updated="reload"/>
-        <button type="button" class="ed-add-btn" :disabled="!online" @click="openNewAutomation()"><Plus :size="14"/>新建</button>
+        <small v-if="grouping" class="group-note" role="status">正在读取规则…</small>
       </div>
 
-      <div v-if="haAutomations.length" class="seg-triple group-views" role="group" aria-label="自动化分类">
-        <button v-for="mode in groupViews" :key="mode" type="button" :class="{on: groupView === mode}"
-          :aria-pressed="groupView === mode" @click="groupView = mode">{{mode}}</button>
-      </div>
-      <small v-if="grouping && groupView !== '全部'" class="group-note" role="status">正在读取规则分类…</small>
-      <div v-for="group in displayGroups" :key="groupView + group.name" class="auto-card">
-        <button v-if="group.name" type="button" class="group-heading"
-          :aria-expanded="!collapsed.has(groupView + group.name)"
-          @click="toggleGroup(groupView + group.name)">
-          <span>{{group.name}}</span>
+      <div v-for="group in displayGroups" :key="group.name" class="room-group">
+        <div v-if="group.label" class="room-sec-head">
+          <h3>{{group.label}}</h3>
           <small>{{group.items.length}} 条</small>
-          <ChevronLeft :size="16" aria-hidden="true"/>
-        </button>
-        <div v-show="!collapsed.has(groupView + group.name)">
+        </div>
+        <div class="auto-card">
           <div v-for="section in group.sections" :key="section.id" class="auto-section">
-            <h3 v-if="section.title" class="sensor-heading"><Radar :size="15"/>{{section.title}}</h3>
+            <h4 v-if="section.title" class="sensor-heading"><Radar :size="13.5"/>{{section.title}}</h4>
             <div
-              v-for="{auto, summary, window: windowLabel} in section.rows"
+              v-for="{auto, summary, window: windowLabel, occupied, isPresence} in section.rows"
               :key="auto.id"
               class="auto-row"
-              :class="{off: !auto.enabled, compact: summary}"
+              :class="{off: !auto.enabled}"
             >
               <button
                 type="button"
                 class="auto-main"
                 @click="openEditAutomation(auto)"
               >
+                <span
+                  class="auto-row-ico"
+                  :class="isPresence ? (occupied ? 'warm' : 'cool') : 'neutral'"
+                  aria-hidden="true"
+                >
+                  <Radar v-if="isPresence" :size="16" :stroke-width="2"/>
+                  <Sparkles v-else :size="15" :stroke-width="2"/>
+                </span>
                 <span class="auto-copy">
                   <b>{{summary || auto.name}}</b>
                   <small v-if="health.report.issues.has(auto.id)" class="rule-warning">{{health.report.issues.get(auto.id)}}</small>
@@ -1796,13 +1793,6 @@ async function removeInEditor() {
         </div>
       </div>
     </section>
-
-    <div v-if="home" class="smart-foot">
-      <a :href="home + '/config/automation/dashboard'" target="_blank" rel="noopener noreferrer">
-        <span>在 Home Assistant 中管理高级规则</span>
-        <ExternalLink :size="12" :stroke-width="2"/>
-      </a>
-    </div>
   </div>
 
   <!-- Visual Automation / Scene Confirmation & Editor Bottom Sheet -->
@@ -2371,7 +2361,7 @@ async function removeInEditor() {
   max-width: 640px;
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 14px;
 }
 
 .head-bar {
@@ -2401,53 +2391,24 @@ async function removeInEditor() {
   color: var(--ink-primary);
 }
 
-.ai-composer-card {
-  display: flex;
-  flex-direction: column;
-  gap: 11px;
-  padding: 13px;
-  border-radius: 20px;
-  background: #ffffff;
-  box-shadow: var(--card-ring), var(--shadow-sm);
-}
-
-.ai-composer-head {
-  display: flex;
+.head-action {
+  display: inline-flex;
   align-items: center;
-  gap: 11px;
-}
-
-.ai-create-ico {
-  display: grid;
-  place-items: center;
-  width: 38px;
-  height: 38px;
-  border-radius: 12px;
-  background: #ecf4f2;
+  gap: 4px;
+  padding: 6px 13px;
+  border-radius: var(--radius-pill);
+  background: rgba(255, 255, 255, 0.86);
+  box-shadow: var(--card-ring), var(--shadow-xs);
   color: var(--teal-700);
+  font-size: 13px;
+  font-weight: 600;
   flex: none;
 }
 
-.ai-create-copy {
-  flex: 1;
-  min-width: 0;
+.ai-composer-wrap {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-}
-
-.ai-create-copy b {
-  font-size: 14.5px;
-  font-weight: 600;
-  color: var(--ink-primary);
-}
-
-.ai-create-copy small {
-  font-size: 11.5px;
-  color: var(--ink-muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  gap: 8px;
 }
 
 .ai-unsupported {
@@ -2515,18 +2476,19 @@ async function removeInEditor() {
   position: relative;
   display: flex;
   align-items: center;
-  justify-content: center;
-  gap: 9px;
+  gap: 10px;
   width: 100%;
-  height: 48px;
-  border-radius: 999px;
-  background: var(--teal-700);
-  color: #ffffff;
-  font-size: 14.5px;
+  height: 52px;
+  padding: 0 8px 0 9px;
+  border-radius: 18px;
+  background: #ffffff;
+  box-shadow: var(--card-ring), var(--shadow-sm);
+  color: var(--ink-primary);
+  font-size: 14px;
   font-weight: 600;
+  text-align: left;
   touch-action: none;
-  box-shadow: 0 6px 18px rgba(25, 94, 90, 0.22);
-  transition: background-color 180ms ease, box-shadow 90ms linear, transform 140ms var(--ease-out);
+  transition: background-color 180ms ease, color 180ms ease, box-shadow 90ms linear, transform 140ms var(--ease-out);
 }
 
 .ai-voice-bar > * {
@@ -2534,11 +2496,48 @@ async function removeInEditor() {
   z-index: 1;
 }
 
+.ai-bar-spark {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 11px;
+  background: linear-gradient(145deg, #fdf0d5 0%, #f6dca6 100%);
+  color: #9e5d10;
+  flex: none;
+  transition: background 180ms ease, color 180ms ease;
+}
+
+.ai-bar-mic {
+  display: inline-grid;
+  place-items: center;
+  min-width: 36px;
+  height: 36px;
+  padding: 0 6px;
+  border-radius: 12px;
+  background: var(--teal-700);
+  color: #ffffff;
+  flex: none;
+  transition: background-color 180ms ease;
+}
+
 .ai-voice-bar.active {
   background: linear-gradient(135deg, #134a48, var(--teal-700));
+  color: #ffffff;
   box-shadow:
     0 0 0 calc(3px + var(--vl, 0) * 10px) rgba(38, 174, 155, calc(0.14 + var(--vl, 0) * 0.22)),
     0 6px 20px rgba(19, 74, 72, 0.26);
+}
+
+.ai-voice-bar.active .ai-bar-spark,
+.ai-voice-bar.cancel .ai-bar-spark {
+  background: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+}
+
+.ai-voice-bar.active .ai-bar-mic,
+.ai-voice-bar.cancel .ai-bar-mic {
+  background: rgba(255, 255, 255, 0.16);
 }
 
 .ai-voice-glow {
@@ -2556,11 +2555,17 @@ async function removeInEditor() {
 }
 
 .ai-voice-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   letter-spacing: 0.01em;
 }
 
 .ai-voice-bar.cancel {
   background: var(--danger-text);
+  color: #ffffff;
   box-shadow: 0 0 0 5px rgba(190, 58, 50, 0.16);
 }
 
@@ -2664,24 +2669,44 @@ async function removeInEditor() {
   color: var(--ink-muted);
 }
 
-.group-views button { min-height: 36px; }
-.group-heading {
+.upgrade-bar {
   display: flex;
-  width: 100%;
-  min-height: 44px;
   align-items: center;
+  justify-content: space-between;
   gap: 8px;
-  padding: 0 15px;
-  background: rgba(20, 99, 89, 0.045);
-  color: #17635b;
-  font-size: 14px;
-  font-weight: 650;
-  text-align: left;
+  padding: 0 2px;
 }
-.group-heading span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.group-heading small, .group-note { color: var(--ink-muted); font-size: 12px; font-weight: 500; }
-.group-heading svg { transform: rotate(-90deg); transition: transform 160ms ease; }
-.group-heading[aria-expanded="false"] svg { transform: rotate(180deg); }
+
+.group-note {
+  color: var(--ink-muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.room-group {
+  display: flex;
+  flex-direction: column;
+}
+
+.room-sec-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  padding: 2px 4px 8px;
+}
+
+.room-sec-head h3 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+}
+
+.room-sec-head small {
+  font-size: 12px;
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+}
 
 .auto-card {
   border-radius: 20px;
@@ -2690,26 +2715,26 @@ async function removeInEditor() {
   overflow: hidden;
 }
 
-.auto-section + .auto-section { border-top: 1px solid rgba(18, 42, 46, .08); }
+.auto-section + .auto-section {
+  border-top: 1px solid rgba(18, 42, 46, 0.06);
+}
+
 .sensor-heading {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 6px;
   margin: 0;
-  padding: 14px 15px 4px;
-  font-size: 14px;
-  font-weight: 650;
-  color: #17635b;
+  padding: 11px 15px 2px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--teal-700);
 }
-.compact .auto-main { padding: 9px 4px 10px 36px; }
-.compact .auto-copy b { font-size: 14px; white-space: normal; overflow-wrap: anywhere; }
-.auto-row.compact::before { left: 36px; }
 
 .auto-row {
   position: relative;
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   padding: 0 15px 0 0;
   transition: opacity 160ms ease;
 }
@@ -2718,14 +2743,14 @@ async function removeInEditor() {
   content: '';
   position: absolute;
   top: 0;
-  left: 15px;
+  left: 60px;
   right: 15px;
   height: 1px;
   background: rgba(18, 42, 46, 0.055);
 }
 
 .auto-row.off {
-  opacity: 0.68;
+  opacity: 0.62;
 }
 
 .auto-main {
@@ -2733,8 +2758,37 @@ async function removeInEditor() {
   min-width: 0;
   display: flex;
   align-items: center;
-  padding: 14px 4px 14px 15px;
+  gap: 11px;
+  padding: 12px 4px 12px 14px;
   text-align: left;
+}
+
+.auto-main:active {
+  transform: none;
+}
+
+.auto-row-ico {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  flex: none;
+}
+
+.auto-row-ico.warm {
+  background: #fdf3e1;
+  color: #b06914;
+}
+
+.auto-row-ico.cool {
+  background: #eaf5f3;
+  color: var(--teal-700);
+}
+
+.auto-row-ico.neutral {
+  background: #eef3f5;
+  color: var(--ink-secondary);
 }
 
 .auto-copy {
@@ -2748,9 +2802,8 @@ async function removeInEditor() {
   font-size: 14.5px;
   font-weight: 600;
   color: var(--ink-primary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .auto-copy small {
@@ -2793,20 +2846,6 @@ async function removeInEditor() {
 
 .switch-input:checked::after {
   transform: translateX(18px);
-}
-
-.smart-foot {
-  display: flex;
-  justify-content: center;
-  padding-top: 2px;
-}
-
-.smart-foot a {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 12px;
-  color: var(--ink-muted);
 }
 
 /* Editor Bottom Sheet */

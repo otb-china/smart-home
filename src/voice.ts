@@ -1,3 +1,4 @@
+import {timerCommand} from './voiceTimer'
 import {voiceHomeRequest} from './voiceHome'
 import {
   status, conditions, outdoorWeather, electricityAccounts, fetchWeatherForecast, haScenes, haScripts, activateScene, toggleRoomLights, adjustLight, lampDisplayName,
@@ -2122,6 +2123,9 @@ export async function runVoiceCommand(
 ): Promise<VoiceReply> {
   const baseText = normalize(rawInput)
   if (!baseText) return {text: '请说出一条指令，例如“打开客厅灯”或“哪些房间亮着灯”。', tone: 'info'}
+
+  const timerReply=await timerCommand(rawInput)
+  if(timerReply)return timerReply
 
   if (status.value !== '已连接') {
     return {text: `当前中枢状态为「${status.value}」，暂时无法查询实时状态或执行控制。`, tone: 'warn'}

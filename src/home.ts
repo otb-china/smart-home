@@ -3225,6 +3225,22 @@ export async function haRequestConfig<T = unknown>(path: string, init: RequestIn
   }
 }
 
+// 短暂监听一次性任务的回执，避免把请求发出误当作中枢已开始计时。
+export async function waitForTimerEvent(event:string,send:()=>Promise<unknown>) {
+  const c=connection
+  if(!c||!c.connected||status.value!=='已连接') throw new Error('offline')
+  let done!:()=>void
+  const ack=new Promise<void>(resolve=>{done=resolve})
+  const subscription=c.subscribeEvents(()=>done(),event)
+  try {
+    await withTimeout(subscription,3000)
+    if(connection!==c||!c.connected) throw new Error('offline')
+    await withTimeout(Promise.race([ack,send().then(()=>ack)]),4000)
+  } finally {
+    void subscription.then(unsub=>unsub()).catch(()=>{})
+  }
+}
+
 export async function haSendWsMessage<T = unknown>(payload: Record<string, unknown>, timeoutMs = 10000): Promise<T> {
   const c = connection
   if (!c || status.value !== '已连接') throw new Error('中枢未连接')

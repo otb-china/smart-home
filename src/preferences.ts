@@ -28,6 +28,7 @@ export const syncLabel=ref('等待连接')
 export const vacuumPrefsReady=ref(false)
 const syncWarning=ref('')
 export const accountName=ref('')
+export const timerOwner=ref('')
 const cacheFailed=ref(false)
 export const preferenceWarning=computed(()=>syncWarning.value || (cacheFailed.value?'无法使用浏览器缓存，未同步的修改可能丢失。':''))
 
@@ -252,6 +253,7 @@ export function clearPreferences(forgetUser=false){
   fallbackTimer=undefined
   values.value=defaults()
   vacuumPrefsReady.value=false
+  timerOwner.value=''
   accountName.value=syncWarning.value=''
   cacheFailed.value=false
   syncLabel.value='等待连接'
@@ -287,6 +289,7 @@ export function connectPreferences(c:Connection):Promise<boolean>{
         dirty:new Set(),migrate:new Set(),writing:new Set(),ready:new Set(),failed:new Set(),
         version:{cards:0,lamps:0,rooms:0,platforms:0,vacuum:0}}
       session=s
+      timerOwner.value=s.cache+'voiceTimer'
       let migrate=false
       try{
         if(!localStorage.getItem(ownerKey)) localStorage.setItem(ownerKey,user.id)

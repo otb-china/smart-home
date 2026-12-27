@@ -33,6 +33,7 @@ import DryerPanel from './DryerPanel.vue'
 import WasherPanel from './WasherPanel.vue'
 import SpeakerPanel from './SpeakerPanel.vue'
 import AppliancePanel from './AppliancePanel.vue'
+import {timerFinished} from './voiceTimer'
 import VoiceAssistant from './VoiceAssistant.vue'
 import SiriOrb from './SiriOrb.vue'
 import HomeStatusStrip from './HomeStatusStrip.vue'
@@ -1373,6 +1374,11 @@ watch(alerts, list=>{
 const activeAlerts=computed(()=>alerts.value.filter(m=>!dismissedAlerts.value.has(m)))
 function dismissAlert(msg:string){dismissedAlerts.value.add(msg)}
 
+watch(timerFinished,text=>{
+  if(!text)return
+  if(!inVoice.value)notice.value=text
+  if(ttsEnabled.value && document.visibilityState==='visible')speakText(text,ttsVoice.value)
+})
 let noticeTimer:number|undefined
 function dismissNotice(){
   window.clearTimeout(noticeTimer)

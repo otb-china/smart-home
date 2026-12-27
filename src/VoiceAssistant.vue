@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import {computed,nextTick,onBeforeUnmount,onMounted,ref,watch} from 'vue'
-import {Mic,Trash2,Volume2,VolumeX,X,Sparkles,ChevronRight} from 'lucide-vue-next'
+import {activeTimer,remaining,timerFinished} from './voiceTimer'
+import {Timer,Mic,Trash2,Volume2,VolumeX,X,Sparkles,ChevronRight} from 'lucide-vue-next'
 import SiriOrb from './SiriOrb.vue'
 import VoiceWave from './VoiceWave.vue'
 import {runVoiceCommand,type VoiceCard,type VoiceContext,type VoiceReply,type VoiceSuggestion} from './voice'
@@ -91,7 +92,15 @@ let pressStartTime=0
 let pressStartY=0
 let tapStopping=false
 
+const countdown=computed(()=>[Math.floor(remaining.value/3600),Math.floor(remaining.value%3600/60),remaining.value%60]
+  .slice(remaining.value>=3600?0:1).map(n=>String(n).padStart(2,'0')).join(':'))
+watch(timerFinished,text=>{
+  if(!text)return
+  messages.value.push({id:++msgSeq,role:'bot',text,tone:'ok'})
+  scrollToBottom()
+})
 const quickPrompts: VoiceSuggestion[] = [
+  {label:'计时 25 分钟',command:'计时25分钟'},
   {label: '家里还有哪些灯没关？', command: '家里还有哪些灯没关'},
   {label: '今天家里有什么异常？', command: '今天家里有什么异常'},
   {label: '现在哪有人？', command: '现在哪有人'},
@@ -428,6 +437,14 @@ onBeforeUnmount(() => {
         </button>
       </div>
 
+      <div v-if="activeTimer" class="countdown-row">
+        <Timer :size="19"/>
+        <div>
+          <strong>{{countdown}}</strong>
+          <small>{{activeTimer.mode==='remote'?'到点手机推送':activeTimer.mode==='local'?'仅页面提醒':activeTimer.mode==='pending'?'正在连接中枢':'后台提醒未确认'}}</small>
+        </div>
+        <button type="button" :disabled="running || listening || (!online && activeTimer.mode!=='local')" @click="submit('取消计时')">取消计时</button>
+      </div>
       <!-- Conversation Feed -->
       <div ref="feedEl" class="feed">
         <div v-if="!messages.length" class="welcome">
@@ -508,6 +525,11 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.countdown-row{display:flex;align-items:center;gap:12px;padding:10px 14px;border-radius:16px;background:var(--surface-soft);color:var(--teal-700);flex:none}
+.countdown-row strong{font-size:22px;line-height:1.2;font-variant-numeric:tabular-nums}
+.countdown-row small{display:block;font-size:12px;color:var(--ink-muted)}
+.countdown-row button{margin-left:auto;padding:10px 4px;color:inherit;font-weight:600;font-size:13px}
+.countdown-row button:disabled{opacity:.5}
 .sheet-mask {
   position: fixed;
   inset: 0;

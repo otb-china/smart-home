@@ -2,7 +2,7 @@
 import {computed, onMounted, onBeforeUnmount, ref, watch} from 'vue'
 import {
   Sparkles, Plus, Play, Pencil, Trash2, Clock, Sun, Radar,
-  Thermometer, Lightbulb, PlugZap, Bot, Layers, Timer,
+  Thermometer, Lightbulb, LightbulbOff, ArrowRight, PlugZap, Bot, Layers, Timer,
   AlertTriangle, Check, Mic, X, ChevronLeft, Bell
 } from 'lucide-vue-next'
 import {
@@ -104,6 +104,13 @@ function fmtRelativeTime(iso?: string): string {
   return `${d.getMonth() + 1}/${d.getDate()} ${hhmm}`
 }
 
+function fmtLastRun(iso?: string): string {
+  const rel = fmtRelativeTime(iso)
+  if (rel === '尚未触发') return '尚未触发'
+  if (rel === '刚刚执行') return '刚刚触发'
+  return `${rel}触发`
+}
+
 async function runSceneTile(tile: SceneTile) {
   if (!props.online || runningId.value) return
   runningId.value = tile.id
@@ -154,7 +161,7 @@ function roomLabelOf(c: VoiceCard): string {
   return shortRoom(props.rooms.get(c.roomKey) || c.room)
 }
 
-const {groups: autoGroups, upgradeable, saved: updateGroup, pauseTime, reload, loading: grouping, presenceRule} =
+const {groups: autoGroups, upgradeable, saved: updateGroup, pauseTime, reload, loading: grouping, presenceRule, ruleDraft} =
   useAutomationGroups(() => props.online, () => safeCards.value, roomLabelOf, props.health)
 
 function qualifiedLampName(c: VoiceCard, item: LightItem): string {
@@ -394,18 +401,149 @@ function ruleWindowLabel(w: SmartConditionWindow) {
   return time + (weekdays.length && weekdays.length < 7 ? ' · ' + weekdays.map(d => d.label).join('、') : '')
 }
 
+function stripRoomFromLabel(text: string, roomLabel: string): string {
+  if (!roomLabel || roomLabel === '全屋' || roomLabel === '多房间' || roomLabel === '其他' || roomLabel === '未分类') {
+    return text.replace(/\s*·\s*/g, '')
+  }
+  let cleaned = text.replace(new RegExp(`${roomLabel}\\s*·\\s*`, 'g'), '')
+  if (cleaned.startsWith(roomLabel)) {
+    const rest = cleaned.slice(roomLabel.length).trim()
+    if (rest.length >= 2) cleaned = rest
+  }
+  return cleaned.replace(/\s*·\s*/g, '')
+}
+
+function formatRuleActions(rule: SmartAutomationDraft, roomLabel: string): {text: string, iconKind: RuleIconKind, iconTone: RuleIconTone} {
+  if (rule.slots?.length) {
+    return {text: `分时动作（${rule.slots.length} 段）`, iconKind: 'time', iconTone: 'sky'}
+  }
+  const first = rule.actions[0]
+  const combined = first && (first.type === 'light' || first.type === 'switch') && rule.actions.length > 1 &&
+    rule.actions.every(a => (a.type === 'light' || a.type === 'switch') && a.state === first.state &&
+      (a.type === 'switch' || a.brightnessPct === undefined) && a.entityIds.every(id => lampTargets.value.has(id)))
+  const steps: SmartAction[] = combined
+    ? [{type: 'light', label: '', state: first.state, entityIds: rule.actions.flatMap(a => 'entityIds' in a ? a.entityIds : [])}]
+    : rule.actions
+
+  let iconKind: RuleIconKind = 'generic'
+  let iconTone: RuleIconTone = 'teal'
+  const lead = steps[0]
+  if (lead) {
+    if (lead.type === 'light' || (lead.type === 'switch' && lead.entityIds.every(id => lampTargets.value.has(id)))) {
+      iconKind = lead.state === 'on' ? 'light-on' : 'light-off'
+      iconTone = lead.state === 'on' ? 'amber' : 'slate'
+    } else if (lead.type === 'notify') {
+      iconKind = 'notify'
+      iconTone = 'coral'
+    } else if (lead.type === 'switch') {
+      iconKind = 'plug'
+      iconTone = lead.state === 'on' ? 'teal' : 'slate'
+    } else if (lead.type === 'vacuum') {
+      iconKind = 'vacuum'
+      iconTone = 'teal'
+    }
+  }
+
+  const parts = steps.map(a => {
+    if (a.type === 'light' || a.type === 'switch') {
+      const targets = lampTargets.value
+      const lamps = targets.get(sortedIdKey(a.entityIds))
+      if (lamps || a.type === 'light') {
+        const rawName = lamps ?? a.entityIds.map(id => targets.get(id) ?? lookupEntityName(id)).join('、')
+        const cleanName = stripRoomFromLabel(rawName, roomLabel)
+        const brightness = a.type === 'light' && a.brightnessPct ? ` ${a.brightnessPct}%` : ''
+        return (a.state === 'on' ? '开' : '关') + cleanName + brightness
+      }
+      const rawName = a.entityIds.map(lookupEntityName).join('、')
+      return (a.state === 'on' ? '打开' : '关闭') + stripRoomFromLabel(rawName, roomLabel)
+    }
+    if (a.type === 'notify') return routeLabel(a.route)
+    return stripRoomFromLabel(describeAction(a), roomLabel)
+  })
+
+  return {text: parts.join('，'), iconKind, iconTone}
+}
+
+function formatRuleTrigger(rule: SmartAutomationDraft, roomLabel: string): string {
+  const t = rule.triggers[0]
+  if (!t) return ''
+  let head = ''
+  if (t.type === 'presence') {
+    head = (t.occupied ? '有人' : '无人') + (t.forMinutes ? ` ${t.forMinutes} 分钟` : '')
+  } else if (t.type === 'time') {
+    head = t.at
+  } else if (t.type === 'sun') {
+    const base = t.event === 'sunrise' ? '日出' : '日落'
+    head = t.offsetMinutes ? `${base}${t.offsetMinutes > 0 ? '后' : '前'} ${Math.abs(t.offsetMinutes)} 分` : base
+  } else if (t.type === 'numeric') {
+    const name = stripRoomFromLabel(t.label, roomLabel)
+    const unit = t.unit || ''
+    const cond = t.upper !== undefined
+      ? `${t.value}–${t.upper}${unit}`
+      : `${t.direction === 'below' ? '<' : '>'} ${t.value}${unit}`
+    head = `${name} ${cond}${t.forMinutes ? ` 满 ${t.forMinutes} 分` : ''}`
+  } else if (t.type === 'device_state') {
+    const name = stripRoomFromLabel(t.label, roomLabel)
+    const stateLabel = DEVICE_STATE_LABELS[t.state] || t.state
+    head = `${name}${stateLabel}${t.forMinutes ? ` ${t.forMinutes} 分` : ''}`
+  }
+  if (rule.triggers.length > 1) {
+    return head ? `${head} 等 ${rule.triggers.length} 项` : `${rule.triggers.length} 项条件`
+  }
+  return head
+}
+
+type RuleIconKind = 'light-on' | 'light-off' | 'notify' | 'plug' | 'vacuum' | 'time' | 'generic'
+type RuleIconTone = 'amber' | 'slate' | 'teal' | 'coral' | 'sky'
+type CondChipTone = 'warm' | 'indigo' | 'neutral' | 'muted'
+
+function formatCondChip(rule: SmartAutomationDraft): {text: string, tone: CondChipTone} | null {
+  const w = rule.window
+  const weekdays = ALL_WEEKDAYS.filter(day => w.weekdays.includes(day.key))
+  const daySuffix = weekdays.length && weekdays.length < 7 ? ' · ' + weekdays.map(d => d.label).join('、') : ''
+  if (w.mode === 'lux') return {text: `暗于 ${w.lux?.below} lx${daySuffix}`, tone: 'warm'}
+  if (w.mode === 'night') return {text: `仅夜间${daySuffix}`, tone: 'indigo'}
+  if (w.mode === 'custom') return {text: `${w.after}–${w.before}${daySuffix}`, tone: 'neutral'}
+  const isClockOnly = rule.triggers.length === 1 && (rule.triggers[0]?.type === 'time' || rule.triggers[0]?.type === 'sun')
+  if (isClockOnly && !daySuffix) return null
+  return {text: `全天${daySuffix}`, tone: 'muted'}
+}
+
 const displayGroups = computed(() => autoGroups.value.map(group => {
-  type Row = {auto: HaAutomation, summary?: string, window?: string, occupied?: boolean, isPresence?: boolean}
+  type Row = {
+    auto: HaAutomation
+    triggerText?: string
+    actionText?: string
+    condChip?: {text: string, tone: CondChipTone} | null
+    iconKind: RuleIconKind
+    iconTone: RuleIconTone
+    occupied?: boolean
+  }
+  const label = group.name === '未分类' ? '其他' : group.name
   const sections = new Map<string, {title: string, rows: Row[]}>()
   for (const auto of group.items) {
-    const rule = presenceRule(auto)
-    const t = rule?.triggers[0]
+    const pRule = presenceRule(auto)
+    const draft = pRule ?? ruleDraft(auto)
+    const t = pRule?.triggers[0]
     const sensor = t?.type === 'presence' ? presenceSensorOptions.value.find(s => s.id === t.entityId) : undefined
     const key = sensor?.id ?? ''
     const section = sections.get(key) ?? {title: sensor?.label ?? '', rows: [] as Row[]}
-    section.rows.push(rule && sensor && t?.type === 'presence'
-      ? {auto, summary: presenceSummary(rule), window: ruleWindowLabel(rule.window), occupied: t.occupied, isPresence: true}
-      : {auto})
+    if (draft) {
+      const trig = formatRuleTrigger(draft, label)
+      const act = formatRuleActions(draft, label)
+      const isClock = draft.triggers.length === 1 && (draft.triggers[0]?.type === 'time' || draft.triggers[0]?.type === 'sun')
+      section.rows.push({
+        auto,
+        triggerText: trig,
+        actionText: act.text || auto.name,
+        condChip: formatCondChip(draft),
+        iconKind: act.iconKind === 'generic' && isClock ? 'time' : act.iconKind,
+        iconTone: act.iconKind === 'generic' && isClock ? 'sky' : act.iconTone,
+        occupied: t?.type === 'presence' ? t.occupied : undefined
+      })
+    } else {
+      section.rows.push({auto, iconKind: 'generic', iconTone: 'teal'})
+    }
     sections.set(key, section)
   }
   const sensorCount = [...sections.keys()].filter(Boolean).length
@@ -417,7 +555,6 @@ const displayGroups = computed(() => autoGroups.value.map(group => {
       section.title = '其他规则'
     }
   }
-  const label = group.name === '未分类' ? '其他' : group.name
   return {...group, label, sections: [...sections].map(([id, section]) => ({id, ...section}))}
 }))
 
@@ -1712,38 +1849,49 @@ async function removeInEditor() {
           <div v-for="section in group.sections" :key="section.id" class="auto-section">
             <h4 v-if="section.title" class="sensor-heading"><Radar :size="13.5"/>{{section.title}}</h4>
             <div
-              v-for="{auto, summary, window: windowLabel, occupied, isPresence} in section.rows"
-              :key="auto.id"
+              v-for="row in section.rows"
+              :key="row.auto.id"
               class="auto-row"
-              :class="{off: !auto.enabled}"
+              :class="{off: !row.auto.enabled}"
             >
               <button
                 type="button"
                 class="auto-main"
-                @click="openEditAutomation(auto)"
+                @click="openEditAutomation(row.auto)"
               >
-                <span
-                  class="auto-row-ico"
-                  :class="isPresence ? (occupied ? 'warm' : 'cool') : 'neutral'"
-                  aria-hidden="true"
-                >
-                  <Radar v-if="isPresence" :size="16" :stroke-width="2"/>
+                <span class="auto-row-ico" :class="row.iconTone" aria-hidden="true">
+                  <Lightbulb v-if="row.iconKind === 'light-on'" :size="16.5" fill="currentColor" :stroke-width="1.8"/>
+                  <LightbulbOff v-else-if="row.iconKind === 'light-off'" :size="16" :stroke-width="2"/>
+                  <Bell v-else-if="row.iconKind === 'notify'" :size="15.5" :stroke-width="2"/>
+                  <PlugZap v-else-if="row.iconKind === 'plug'" :size="16" :stroke-width="2"/>
+                  <Bot v-else-if="row.iconKind === 'vacuum'" :size="16" :stroke-width="2"/>
+                  <Clock v-else-if="row.iconKind === 'time'" :size="15.5" :stroke-width="2"/>
                   <Sparkles v-else :size="15" :stroke-width="2"/>
                 </span>
                 <span class="auto-copy">
-                  <b>{{summary || auto.name}}</b>
-                  <small v-if="health.report.issues.has(auto.id)" class="rule-warning">{{health.report.issues.get(auto.id)}}</small>
-                  <small>{{windowLabel ? windowLabel + ' · ' : ''}}{{auto.enabled ? fmtPause(pauseTime(auto)) || fmtRelativeTime(auto.lastTriggered) : '已停用'}}</small>
+                  <span v-if="row.triggerText && row.actionText" class="rule-flow">
+                    <span class="rule-trig">{{row.triggerText}}</span>
+                    <ArrowRight :size="12.5" :stroke-width="2.2" class="rule-arrow" aria-hidden="true"/>
+                    <b class="rule-act">{{row.actionText}}</b>
+                  </span>
+                  <b v-else class="rule-act">{{row.auto.name}}</b>
+                  <small v-if="health.report.issues.has(row.auto.id)" class="rule-warning">{{health.report.issues.get(row.auto.id)}}</small>
+                  <span class="rule-meta-line">
+                    <span v-if="row.condChip" class="rule-cond-chip" :class="row.condChip.tone">{{row.condChip.text}}</span>
+                    <span class="rule-status-time" :class="{paused: row.auto.enabled && !!pauseTime(row.auto)}">
+                      {{row.auto.enabled ? fmtPause(pauseTime(row.auto)) || fmtLastRun(row.auto.lastTriggered) : '已停用'}}
+                    </span>
+                  </span>
                 </span>
               </button>
               <input
                 type="checkbox"
                 role="switch"
                 class="switch-input"
-                :checked="auto.enabled"
-                :disabled="!online || togglingAuto.has(auto.id)"
-                :aria-label="(auto.enabled ? '停用' : '启用') + auto.name"
-                @change="onToggleAutomation(auto, ($event.target as HTMLInputElement).checked)"
+                :checked="row.auto.enabled"
+                :disabled="!online || togglingAuto.has(row.auto.id)"
+                :aria-label="(row.auto.enabled ? '停用' : '启用') + row.auto.name"
+                @change="onToggleAutomation(row.auto, ($event.target as HTMLInputElement).checked)"
               />
             </div>
           </div>
@@ -2808,35 +2956,65 @@ async function removeInEditor() {
 .auto-row-ico {
   display: grid;
   place-items: center;
-  width: 34px;
-  height: 34px;
-  border-radius: 10px;
+  width: 36px;
+  height: 36px;
+  border-radius: 11px;
   flex: none;
 }
 
-.auto-row-ico.warm {
-  background: #fdf3e1;
-  color: #b06914;
+.auto-row-ico.amber {
+  background: linear-gradient(145deg, #fdf2d8, #f8e2b2);
+  color: #b5680d;
 }
 
-.auto-row-ico.cool {
+.auto-row-ico.slate {
+  background: #eff3f4;
+  color: #65787c;
+}
+
+.auto-row-ico.teal {
   background: #eaf5f3;
   color: var(--teal-700);
 }
 
-.auto-row-ico.neutral {
-  background: #eef3f5;
-  color: var(--ink-secondary);
+.auto-row-ico.coral {
+  background: #fdf2e6;
+  color: #b4651c;
+}
+
+.auto-row-ico.sky {
+  background: #edf4fb;
+  color: #2b6496;
 }
 
 .auto-copy {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 5px;
 }
 
-.auto-copy b {
+.rule-flow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  line-height: 1.25;
+}
+
+.rule-trig {
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--ink-secondary);
+}
+
+.rule-arrow {
+  color: var(--ink-muted);
+  opacity: 0.6;
+  flex: none;
+}
+
+.rule-act {
   font-size: 14.5px;
   font-weight: 600;
   color: var(--ink-primary);
@@ -2844,13 +3022,57 @@ async function removeInEditor() {
   overflow-wrap: anywhere;
 }
 
-.auto-copy small {
-  font-size: 12px;
+.rule-meta-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  line-height: 1.2;
+}
+
+.rule-cond-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.rule-cond-chip.warm {
+  background: #fbf3e4;
+  color: #9e6318;
+}
+
+.rule-cond-chip.indigo {
+  background: #eef1f9;
+  color: #4a578f;
+}
+
+.rule-cond-chip.neutral {
+  background: #eef4f3;
+  color: var(--teal-700);
+}
+
+.rule-cond-chip.muted {
+  background: #f2f5f5;
+  color: var(--ink-muted);
+}
+
+.rule-status-time {
+  font-size: 11.5px;
   color: var(--ink-muted);
   font-variant-numeric: tabular-nums;
 }
 
-.auto-copy .rule-warning { color: var(--danger-text); white-space: normal; overflow-wrap: anywhere; }
+.rule-status-time.paused {
+  color: var(--warn-text);
+  font-weight: 500;
+}
+
+.auto-copy .rule-warning { font-size: 12px; color: var(--danger-text); white-space: normal; overflow-wrap: anywhere; }
 
 .switch-input {
   appearance: none;

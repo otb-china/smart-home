@@ -25,10 +25,11 @@ function category(c: VoiceCard) {
   return c.name
 }
 
-type Links = {canUpgrade?:boolean, pause?:number, sources: string[], targets: string[], presence?: SmartAutomationDraft}
+type Links = {canUpgrade?:boolean, pause?:number, sources: string[], targets: string[], draft?: SmartAutomationDraft, presence?: SmartAutomationDraft}
 function links(draft: SmartAutomationDraft, unsupported = false): Links {
   return {
     pause:draft.pauseUntil,
+    draft: unsupported ? undefined : draft,
     presence: !unsupported && draft.triggers.length === 1 && draft.triggers[0]?.type === 'presence' ? draft : undefined,
     sources: draft.triggers.flatMap(t => 'entityId' in t ? [t.entityId] : []),
     targets: allActions(draft).flatMap(a => 'entityIds' in a ? a.entityIds : 'entityId' in a ? [a.entityId] : [])
@@ -125,10 +126,13 @@ export function useAutomationGroups(online: () => boolean, cards: () => readonly
   function presenceRule(rule: HaAutomation) {
     return refs.value.get(key(rule))?.presence
   }
+  function ruleDraft(rule: HaAutomation) {
+    return refs.value.get(key(rule))?.draft
+  }
   function reload(){health.refresh();refs.value=new Map();revision.value++}
   const pauseTime=(rule:HaAutomation)=>refs.value.get(key(rule))?.pause
   const upgradeable = computed(() => online() && !loading.value
     ? haAutomations.value.filter(a => a.isQiguang && refs.value.get(key(a))?.canUpgrade)
     : [])
-  return {view, groups, upgradeable, saved, loading, presenceRule, pauseTime, reload}
+  return {view, groups, upgradeable, saved, loading, presenceRule, ruleDraft, pauseTime, reload}
 }

@@ -29,7 +29,7 @@ async function scan(){
     if(version!==key) return
     try {
       const res=await loadHaAutomation(rule.id,rule.configId,rule.name,props.lookup)
-      if(res.recovery) continue
+      if(res.recovery && !res.needsPresenceGuard) continue
       if(!res.source||!upgradePayload(rule,res)){skipped++;continue}
       rows.push({rule,source:res.source,summary:describeTrigger(res.draft.triggers[0]!)+' · '+describeAction(res.draft.actions[0]!)})
     } catch {skipped++}
@@ -70,7 +70,7 @@ async function apply(){
     <template v-else>
       <p>{{phase==='confirm'?'请确认以下 '+ids.length+' 条规则':message}}</p>
       <template v-if="choices.length">
-        <p>升级会开启恢复检查。中枢重启后复查，持续无人时每两分钟检查漏关的灯，识别到手动操作后保护 5 分钟。</p>
+        <p>升级会开启恢复检查，感应复核组件报告冲突时暂停联动。中枢重启后复查，持续无人时每两分钟检查漏关的灯，识别到手动操作后保护 5 分钟。</p>
         <p>旧版未记录关闭原因。如果曾主动关闭恢复检查，请保留未选中状态。</p>
         <label v-for="c in choices.filter(c=>phase==='select'||ids.includes(c.rule.id))" :key="c.rule.id">
           <input v-model="ids" type="checkbox" :disabled="phase==='confirm'" :value="c.rule.id"/>

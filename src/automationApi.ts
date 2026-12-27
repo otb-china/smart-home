@@ -73,6 +73,7 @@ export interface SmartAutomationDraft extends RuleOptions {
 
 export interface LoadedConfigResult<T> {
   recovery?: boolean
+  needsPresenceGuard?: boolean
   source?: string
   draft: T
   unsupported: boolean
@@ -716,7 +717,8 @@ export async function loadHaAutomation(
     trig.notes.push('光照联动已在 HA 中修改')
   }
   const plan = !options.slots && recoveryPlan(trig.triggers, act.actions)
-  const recovery = !!(plan && sameConfig(restore, plan.sources) && sameConfig(restoreGuard, plan.guard)
+  const needsPresenceGuard = !!(plan && plan.guard !== plan.legacyGuard && sameConfig(restoreGuard, plan.legacyGuard))
+  const recovery = !!(plan && sameConfig(restore, plan.sources) && (needsPresenceGuard || sameConfig(restoreGuard, plan.guard))
     && sameConfig(asArray(raw.actions ?? raw.action).slice(options.daily?1:0), [guardedLight(act.actions[0] as Extract<SmartAction,{type:'light'}>,true)]))
   const optedOut = primary.some(t => t.alias === recoveryOffAlias)
   if (optedOut && recovery) {
@@ -728,7 +730,7 @@ export async function loadHaAutomation(
     trig.notes.push('恢复检查已在 HA 中修改')
   }
   return {
-    recovery,
+    recovery, needsPresenceGuard,
     source: JSON.stringify(raw),
     draft: {
       ...options, recover:recovery,
@@ -959,7 +961,7 @@ export function describeAction(a: SmartAction): string {
 // 批量升级只改可核对的触发、条件和灯光动作，保留原配置其余字段。
 export function upgradePayload(rule:HaAutomation, loaded:LoadedConfigResult<SmartAutomationDraft>) {
   const d=loaded.draft
-  if (!rule.isQiguang || !loaded.source || loaded.recovery || loaded.unsupported ||
+  if (!rule.isQiguang || !loaded.source || (loaded.recovery && !loaded.needsPresenceGuard) || loaded.unsupported ||
       d.configId!==rule.configId || d.slots?.length || d.actions.length!==1) return
   const a=d.actions[0]
   if (!a || (a.type!=='light' && a.type!=='switch')) return
@@ -968,6 +970,11 @@ export function upgradePayload(rule:HaAutomation, loaded:LoadedConfigResult<Smar
   if(!plan) return
   const raw=JSON.parse(loaded.source)
   if(raw.mode!=='single'||raw.trigger||raw.condition||raw.action||raw.id && raw.id!==rule.configId) return
+  if (loaded.recovery) {
+    const existing=asArray<Record<string,unknown>>(raw.conditions)
+    if (existing.filter(c=>sameConfig(c,plan.legacyGuard)).length!==1) return
+    return {...raw,conditions:existing.map(c=>sameConfig(c,plan.legacyGuard)?plan.guard:c)}
+  }
   const triggers=d.triggers.map(toHaTrigger)
   const conditions=toHaConditions(d.window)
   const dark=darkTrigger(d.triggers,d.window)

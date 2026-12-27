@@ -77,6 +77,13 @@
   - 已配置本机公钥免密登录、关闭密码登录、关闭「开机启动」、端口 `22/tcp -> 22`；
   - **平时保持「已停止」**，需要远程改 HA 配置时才手动点启动，改完立即停止。
 
+#### 人在感应复核
+
+- 将 `ha/custom_components/qiguang_presence/` 放在 HA 的 `/config/custom_components/` 下，`configuration.yaml` 顶层加入 `qiguang_presence:`。先备份配置并运行 `ha core check`，通过后重启 Core。首次部署的原配置保存在 HA 本机 `/config/.qg-presence-before/`，回退时比对后仅撤回相关改动，保留后续新增规则。
+- 启动后按设备注册表匹配 Xiaomi Home 的 `xiaomi.sensor_occupy.03` 及原始实体后缀。新增或改名后重启复核绑定。在 HA 开发者工具中查看 `sensor.qiguang_presence_guard`，`monitored` 为监听台数，状态值为冲突数，`conflicts` 保存有疑问的主实体及其当时的值。
+- 启动后只看新变化。较新的持续时长或最近 90 秒内的静止事件与主状态冲突时，等待 3 秒再请求读取属性 2/1078，仍有冲突再间隔 30、120 秒重试。使用小米集成内部 `request_refresh_prop`，升级集成后核对兼容性。仅请求读取，无法保证返回新值。主状态变化或更新的辅助信息与主状态一致时清除冲突。三次未恢复则保留标记，等待后续事件。重启不保留标记。没有任何辅助上报的漏报无法检测。
+- 开启恢复检查的栖光单传感器灯光规则通过模板跳过冲突值，主状态翻转后按原触发条件执行。组件缺失时保留原规则行为。首次部署已升级 7 条，其他旧规则经核对后可通过「升级旧规则」更新。组件不写人员状态、不直接控制灯。离线回放执行 `python3 -B -m unittest discover -s ha/tests`。
+
 ### 4. 纯血鸿蒙「随手开」
 - 包名：`com.hzq.harmonytoolbox`
 - 推送点击约定：`clickAction.action = "action.suishoukai.open_url"`，`data.targetUrl = "https://otb-china.github.io/smart-home/"`

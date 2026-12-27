@@ -116,5 +116,14 @@ export function recoveryPlan(triggers: SmartTrigger[], actions: SmartAction[]) {
     {condition:'template',value_template:"{{ trigger is not defined or trigger.id | default('') not in ['qg_restore','qg_restore_light','qg_recheck'] }}"},
     {condition:'and',conditions:[presence,{condition:'template',value_template:needsLight+"{{ ns.needed }}"}]}
   ]}
-  return {sources,guard,presence,needsLight:needsLight+"{{ ns.needed }}"}
+  // 只拦截尚未纠正的冲突值。主状态刚翻转时不依赖两个 HA 事件的到达顺序。
+  const checkedGuard = t.entityId.endsWith('_occupancy_status_p_2_1078') ? {
+    condition:'and', alias:guard.alias, conditions:[
+      {condition:'template',value_template:
+        "{% set conflicts = state_attr('sensor.qiguang_presence_guard', 'conflicts') or {} %}" +
+        "{{ conflicts.get('" + t.entityId + "') != states('" + t.entityId + "') }}"},
+      guard
+    ]
+  } : guard
+  return {sources,guard:checkedGuard,legacyGuard:guard,presence,needsLight:needsLight+"{{ ns.needed }}"}
 }

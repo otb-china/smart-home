@@ -1461,7 +1461,9 @@ export const cards = computed(() => devices.value.flatMap(device => {
   const occupancy=items.find(i=>i.presence)
   const isPresence=!!occupancy || (first.platform==='xiaomi_home' &&
     [device.name,device.name_by_user].some(name=>name?.includes('人在传感器')))
-  const presence=isPresence ? (!statesVisible.value ? '未知' : occupancy?.display ?? '未知') : undefined
+  const conflicts=states.value['sensor.qiguang_presence_guard']?.attributes.conflicts
+  const disputed=occupancy && conflicts?.[occupancy.id]===occupancy.value
+  const presence=isPresence ? (!statesVisible.value ? '未知' : disputed ? '待核实' : occupancy?.display ?? '未知') : undefined
   const rockers=items.filter(i=>i.rocker).sort((a,b)=>rockerOrder.indexOf(a.rocker!.label)-rockerOrder.indexOf(b.rocker!.label))
   const hasLamp=items.some(i=>i.light)
   const isLamp=!rockers.length && hasLamp

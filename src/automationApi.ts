@@ -1,3 +1,4 @@
+import {allCheck, pauseCheck, readOptions, readSlots, scheduled, slotCheck, validateSlots, type RuleOptions} from './automationOptions'
 import {recoveryPlan, guardedLight, readGuardedLight, sameConfig} from './automationLighting'
 import {automationState, cards, type HaAutomation, haAutomations, haCallHaService, haRequestConfig, haSendWsMessage, notice} from './home'
 
@@ -57,7 +58,7 @@ export interface SmartScriptDraft {
   actions: SmartAction[]
 }
 
-export interface SmartAutomationDraft {
+export interface SmartAutomationDraft extends RuleOptions {
   configId?: string
   entityId?: string
   name: string
@@ -554,6 +555,7 @@ export async function toggleHaAutomation(entityId: string, enabled: boolean): Pr
 }
 
 function verifiedRecovery(draft: SmartAutomationDraft) {
+  if (draft.slots?.length || draft.recover===false) return
   const t = draft.triggers[0]
   const a = draft.actions[0]
   if (t?.type !== 'presence' || a?.type !== 'light') return
@@ -636,16 +638,32 @@ export async function loadHaAutomation(
   const guard = conditions.find(c => c.alias === '栖光持续有人')
   const restore = triggers.filter(t => ['qg_restore','qg_restore_light','qg_recheck'].includes(String(t.id)))
   const restoreGuard = conditions.find(c => c.alias === '栖光恢复检查')
-  const trig = parseHaTriggers(triggers.filter(t => t !== extra && !restore.includes(t)), entityNameLookup)
-  const cond = parseHaConditions(conditions.filter(c => c !== guard && c !== restoreGuard))
+  const primary = triggers.filter(t => t !== extra && !restore.includes(t))
+  const trig = parseHaTriggers(primary, entityNameLookup)
+  let rest = conditions.filter(c => c !== guard && c !== restoreGuard)
+  let options:RuleOptions = {}
+  let act = parseHaActions(raw.actions ?? raw.action, entityNameLookup)
+  try {
+    const parsed = readOptions(trig.triggers,primary,rest)
+    rest = parsed.rest
+    options = parsed.options
+    const timed = readSlots(asArray(raw.actions ?? raw.action),value=>parseHaActions(value,entityNameLookup),actions=>toHaActions(actions,true))
+    if(timed) {
+      options.slots = timed.slots
+      act = {actions:timed.actions,unsupported:false,notes:[]}
+    }
+  } catch {
+    trig.unsupported=true
+    trig.notes.push('组合条件、暂停或分时动作已在 HA 中修改')
+  }
+  const cond = parseHaConditions(rest)
   const expected = darkTrigger(trig.triggers, cond.window)
   const mismatch = (extra || guard) && (!expected || !sameConfig(extra, expected.trigger) || !sameConfig(guard, expected.condition))
   if (mismatch) {
     trig.unsupported = true
     trig.notes.push('光照联动已在 HA 中修改')
   }
-  const act = parseHaActions(raw.actions ?? raw.action, entityNameLookup)
-  const plan = recoveryPlan(trig.triggers, act.actions)
+  const plan = !options.slots && recoveryPlan(trig.triggers, act.actions)
   const recovery = !!(plan && sameConfig(restore, plan.sources) && sameConfig(restoreGuard, plan.guard)
     && sameConfig(asArray(raw.actions ?? raw.action), [guardedLight(act.actions[0] as Extract<SmartAction,{type:'light'}>,true)]))
   if ((restore.length || restoreGuard) && !recovery) {
@@ -656,6 +674,7 @@ export async function loadHaAutomation(
     recovery,
     source: JSON.stringify(raw),
     draft: {
+      ...options, recover:recovery,
       configId: String(raw.id ?? configId),
       entityId,
       name: typeof raw.alias === 'string' && raw.alias.trim() ? raw.alias.trim() : fallbackName,
@@ -717,35 +736,63 @@ export async function saveHaAutomation(draft: SmartAutomationDraft): Promise<str
   const name = draft.name.trim()
   if (!name) throw new Error('请填写自动化名称')
   if (!draft.triggers.length) throw new Error('请至少添加 1 个触发条件')
-  if (!draft.actions.length) throw new Error('请至少添加 1 个执行动作')
+  if (!draft.actions.length && !draft.slots?.length) throw new Error('请至少添加 1 个执行动作')
+  validateSlots(draft.slots??[])
 
   const id = draft.configId?.trim() || `qg_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`
   const extra = darkTrigger(draft.triggers, draft.window)
-  const triggers = draft.triggers.map(toHaTrigger)
+  const all = draft.matchAll && draft.triggers.length>1
+  const eventOnly = all && draft.triggers.some(scheduled)
+  const triggers = draft.triggers.map(t => all && scheduled(t) ? {...toHaTrigger(t),id:'qg_event'} : toHaTrigger(t))
   const conditions = toHaConditions(draft.window)
+  if (draft.pauseUntil && draft.pauseUntil > Date.now()/1000) conditions.push(pauseCheck(draft.pauseUntil))
+  if (all) conditions.push(allCheck(draft.triggers))
   if (extra) conditions.push(extra.condition)
   const plan = verifiedRecovery(draft)
-  if (!plan && recoveryPlan(draft.triggers, draft.actions)) throw new Error('传感器或灯光绑定已变化，请重新选择设备')
+  if (!plan && draft.recover!==false && !draft.slots?.length && recoveryPlan(draft.triggers, draft.actions)) throw new Error('传感器或灯光绑定已变化，请重新选择设备')
   if (plan) conditions.push(plan.guard)
+  const base = toHaActions(draft.actions,true,!!plan)
+  const actions = draft.slots?.length ? [{
+    alias:'栖光分时动作',
+    choose:draft.slots.map(slot=>({conditions:[slotCheck(slot)],sequence:toHaActions(slot.actions,true)})),
+    ...(base.length?{default:base}:{})
+  }] : base
   const payload = {
     id,
     alias: name,
     description: draft.description?.trim() ?? '',
     triggers: [...triggers, ...(extra ? [extra.trigger] : []), ...(plan?.sources ?? [])],
     conditions,
-    actions: toHaActions(draft.actions, true, !!plan),
+    actions,
     mode: 'single'
   }
   await haRequestConfig(`/api/config/automation/config/${encodeURIComponent(id)}`, {
     method: 'POST',
     body: JSON.stringify(payload)
   })
-  if (!draft.configId?.trim() && !draft.entityId) {
+  if (!eventOnly && !draft.configId?.trim() && !draft.entityId) {
     void checkNewAutomation(id, triggers).catch(() => {
       notice.value = '自动化已保存，未能确认首次执行结果，请查看触发记录'
     })
   }
   return id
+}
+
+// 单独调整暂停时，保留 HA 中的动作、触发、运行模式和所有其他字段。
+export async function savePauseOnly(d:SmartAutomationDraft,source:string) {
+  if(!d.entityId || !d.configId) throw new Error('无法定位原规则')
+  const loaded=await loadHaAutomation(d.entityId,d.configId,d.name,id=>id)
+  if(loaded.unsupported || loaded.source!==source || loaded.draft.configId!==d.configId) throw new Error('原规则已变化，请重新打开')
+  const raw=JSON.parse(source)
+  const field=raw.conditions!==undefined || raw.condition===undefined ? 'conditions':'condition'
+  const conditions=asArray<Record<string,unknown>>(raw[field]).filter(c=>!String(c.alias).startsWith('栖光暂停至 '))
+  if(d.pauseUntil) {
+    if(d.pauseUntil<=Date.now()/1000) throw new Error('恢复时间已过，请重新选择')
+    conditions.push(pauseCheck(d.pauseUntil))
+  }
+  await haRequestConfig('/api/config/automation/config/'+encodeURIComponent(d.configId),{
+    method:'POST',body:JSON.stringify({...raw,[field]:conditions})
+  })
 }
 
 export async function deleteHaAutomation(configId: string): Promise<void> {
@@ -842,4 +889,37 @@ export function describeAction(a: SmartAction): string {
     return `${a.label} · ${map[a.command]}`
   }
   return `${a.label} · ${a.summary}`
+}
+
+// 批量升级只改可核对的触发、条件和灯光动作，保留原配置其余字段。
+export function upgradePayload(rule:HaAutomation, loaded:LoadedConfigResult<SmartAutomationDraft>) {
+  const d=loaded.draft
+  if (!rule.isQiguang || !loaded.source || loaded.recovery || loaded.unsupported ||
+      d.configId!==rule.configId || d.slots?.length || d.actions.length!==1) return
+  const a=d.actions[0]
+  if (!a || (a.type!=='light' && a.type!=='switch')) return
+  const light={...a,type:'light' as const}
+  const plan=verifiedRecovery({...d,actions:[light],recover:true})
+  if(!plan) return
+  const raw=JSON.parse(loaded.source)
+  if(raw.mode!=='single'||raw.trigger||raw.condition||raw.action||raw.id && raw.id!==rule.configId) return
+  const triggers=d.triggers.map(toHaTrigger)
+  const conditions=toHaConditions(d.window)
+  const dark=darkTrigger(d.triggers,d.window)
+  if(dark) {triggers.push(dark.trigger);conditions.push(dark.condition)}
+  const previous=asArray<Record<string,unknown>>(raw.conditions)
+  if(!sameConfig(raw.triggers,triggers)||!sameConfig(previous.filter(c=>!String(c.alias).startsWith('栖光暂停至 ')),conditions)) return
+  if(!sameConfig(raw.actions,toHaActions([a],true)) && !sameConfig(raw.actions,toHaActions([a]))) return
+  return {...raw,triggers:[...triggers,...plan.sources],conditions:[...previous,plan.guard],actions:toHaActions([light],true,true)}
+}
+
+export async function upgradeRule(rule:HaAutomation, source:string) {
+  const current=haAutomations.value.find(r=>r.id===rule.id && r.configId===rule.configId)
+  if(!current || current.running || current.enabled!==rule.enabled) throw new Error('规则状态变化或正在运行')
+  const latest=await loadHaAutomation(rule.id,rule.configId,rule.name,id=>id)
+  const payload=upgradePayload(current,latest)
+  if(!payload || latest.source!==source) throw new Error('原配置已变化，请重新检查')
+  await haRequestConfig('/api/config/automation/config/'+encodeURIComponent(rule.configId),{
+    method:'POST',body:JSON.stringify(payload)
+  })
 }

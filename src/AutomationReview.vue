@@ -57,6 +57,8 @@ const lines = computed(() => {
   const d = props.draft
   const out = d.triggers.map(t => triggerStatus(t, automationState, now.value))
   if (rule.value && !rule.value.enabled) out.unshift('规则已停用')
+  if(d.pauseUntil && d.pauseUntil>now.value/1000) out.unshift('暂停至 '+new Date(d.pauseUntil*1000).toLocaleString('zh-CN'))
+  if(d.triggers.length>1) out.unshift(d.matchAll?'需要全部满足':'满足任一即可')
   out.push(...times.value)
   const lux = d.window.lux
   if (d.window.mode === 'lux' && lux) {
@@ -64,6 +66,7 @@ const lines = computed(() => {
     out.push(!v || !Number.isFinite(Number(v)) || Number(v) < 0 ? '光照不可用，暂停触发'
       : '当前 ' + v + ' lx，' + (Number(v) < lux.below ? '光照条件满足' : '未低于 ' + lux.below + ' lx'))
   }
+  if(d.slots?.length) {out.push('分时动作请使用下方模拟核对');return out}
   for (const a of d.actions) {
     if (a.type !== 'light') continue
     let unchanged = 0, held = 0, missing = 0

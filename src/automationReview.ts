@@ -1,3 +1,4 @@
+import {allActions} from './automationOptions'
 import {haAutomations, haSendWsMessage} from './home'
 import {describeTrigger, loadHaAutomation, toHaConditions, type SmartAutomationDraft, type SmartTrigger, type SmartAction} from './automationApi'
 
@@ -42,7 +43,7 @@ export interface RuleDecision {
 // 只允许对单个传感器的普通灯光规则提出覆盖，不把提醒、延时或其他动作一起抹掉。
 function presenceSignature(d: SmartAutomationDraft, isLamp: (id: string) => boolean) {
   const t = d.triggers[0]
-  if (d.triggers.length !== 1 || t?.type !== 'presence' || !d.actions.length) return
+  if (d.slots?.length || d.pauseUntil && d.pauseUntil>Date.now()/1000 || d.triggers.length !== 1 || t?.type !== 'presence' || !d.actions.length) return
   const lamps: string[] = []
   for (const a of d.actions) {
     if ((a.type !== 'light' && a.type !== 'switch') || !a.entityIds.length || !a.entityIds.every(isLamp)) return
@@ -66,7 +67,7 @@ export async function checkConflicts(drafts: SmartAutomationDraft[], isLamp: (id
       try {
         const {draft, unsupported, source} = await loadHaAutomation(rule.id, rule.configId, rule.name, id => id)
         if (unsupported) skipped++
-        const keys = new Set(draft.actions.flatMap(actionKeys))
+        const keys = new Set(allActions(draft).flatMap(actionKeys))
         const existing = !unsupported && presenceSignature(draft, isLamp)
         for (const decision of decisions) {
           const d = decision.incoming
@@ -76,7 +77,7 @@ export async function checkConflicts(drafts: SmartAutomationDraft[], isLamp: (id
             decision.matches.push({draft, source, exact: signature === existing, enabled: rule.enabled})
             continue
           }
-          for (const key of d.actions.flatMap(actionKeys)) {
+          for (const key of allActions(d).flatMap(actionKeys)) {
             const opposite = key.replace(/:(on|off)$/, (_, v) => v === 'on' ? ':off' : ':on')
             const tag = opposite !== key && keys.has(opposite) ? '开关方向相反' : keys.has(key) ? '动作可能重复' : ''
             if (tag) warnings.add('「' + d.name + '」与「' + rule.name + '」' + tag + (rule.enabled ? '' : '（已停用）'))

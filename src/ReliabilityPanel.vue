@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {allActions} from './automationOptions'
 import {computed, ref, watch, onBeforeUnmount} from 'vue'
 import {automationState, cards, haAutomations, status, statesLoaded} from './home'
 import {controlSamples} from './controlFeedback'
@@ -44,7 +45,7 @@ async function scan() {
         }
         for(const t of d.triggers) if('entityId' in t) check(t.entityId,'触发设备')
         if(d.window.lux) check(d.window.lux.id,'照度传感器')
-        for(const a of d.actions) {
+        for(const a of allActions(d)) {
           if('entityId' in a) check(a.entityId,'目标')
           if('entityIds' in a) for(const id of a.entityIds) {
             check(id,'目标')
@@ -52,7 +53,7 @@ async function scan() {
           }
         }
         const actions=d.actions.map(a=>a.type==='switch' && a.entityIds.every(id=>lamps.has(id)) ? {...a,type:'light' as const} : a)
-        if(!unsupported && !recovery && presenceLight(d.triggers,actions)) problems.add('可在「智能」中打开并保存以启用恢复检查')
+        if(!unsupported && !recovery && !d.slots?.length && presenceLight(d.triggers,actions)) problems.add('可在「智能」中勾选恢复检查并保存')
       } catch { problems.add('配置读取失败') }
       if(key!==revision) return
       try {

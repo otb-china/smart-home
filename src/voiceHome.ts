@@ -1,3 +1,4 @@
+import {allActions} from './automationOptions'
 import {automationState, haAutomations, haSendWsMessage, lampDisplayName, statesLoaded, status, type LightItem} from './home'
 import {homeIssues, homeOfflineDevices} from './homeTools'
 import {loadHaAutomation, describeTrigger, describeAction, type SmartAutomationDraft, type SmartAction} from './automationApi'
@@ -111,12 +112,14 @@ async function diagnose(text:string, cards:Cards):Promise<VoiceReply>{
   if(!/关|熄|开|亮/.test(direction)) return warn('请说明要查自动开灯还是自动关灯。')
   const state=/关|熄/.test(direction)?'off':'on'
   const {rules,lookup,incomplete}=await readRules(cards)
-  const matches=rules.filter(({draft})=>draft.actions.some(a=>(a.type==='light'||a.type==='switch') &&
+  const matches=rules.filter(({draft})=>allActions(draft).some(a=>(a.type==='light'||a.type==='switch') &&
     a.state===state && a.entityIds.some(id=>ids.has(id))))
   if(!matches.length) return info('未找到控制'+room[0]+'灯光的自动'+(state==='off'?'关闭':'开启')+'规则。'+(incomplete?'部分规则无法解析。':''))
   const reports=await Promise.all(matches.slice(0,3).map(async ({draft:d,enabled})=>{
     const lines=[d.name+(enabled?'':'已停用')]
-    const targets=new Set(d.actions.flatMap(a=>(a.type==='light'||a.type==='switch') && a.state===state ? a.entityIds : []))
+    if(d.pauseUntil && d.pauseUntil>Date.now()/1000) lines.push('已暂停至'+new Date(d.pauseUntil*1000).toLocaleString('zh-CN'))
+    if(d.slots?.length) lines.push('配置了分时动作，请核对当前时段')
+    const targets=new Set(allActions(d).flatMap(a=>(a.type==='light'||a.type==='switch') && a.state===state ? a.entityIds : []))
     const states=lights.filter(l=>targets.has(l.id)).map(l=>{
       const value=l.item.powerBusy ? undefined : automationState(l.id)?.state
       return l.name+(value==='on'?'亮着':value==='off'?'已关':'状态未知')
@@ -163,7 +166,7 @@ async function copyAutomation(text:string,cards:Cards):Promise<VoiceReply>{
   const direction=/关灯|无人/.test(parts[0]!)?'off':/开灯|有人/.test(parts[0]!)?'on':undefined
   for(const {draft:d,enabled} of rules){
     const t=d.triggers[0]
-    if(!enabled || !t || d.triggers.length!==1 || !d.actions.length) continue
+    if(!enabled || d.slots?.length || !t || d.triggers.length!==1 || !d.actions.length) continue
     if(t.type==='presence' && !oldSensors.some(s=>s.id===t.entityId)) continue
     if(t.type!=='presence' && t.type!=='sun' && t.type!=='time') continue
     const first=d.actions[0]

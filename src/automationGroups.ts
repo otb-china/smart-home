@@ -1,3 +1,4 @@
+import {allActions} from './automationOptions'
 import {computed, ref, shallowRef, watch} from 'vue'
 import {haAutomations, electricityAccounts, type HaAutomation, type ApplianceType} from './home'
 import {loadHaAutomation, type SmartAutomationDraft} from './automationApi'
@@ -23,12 +24,13 @@ function category(c: VoiceCard) {
   return c.name
 }
 
-type Links = {sources: string[], targets: string[], presence?: SmartAutomationDraft}
+type Links = {pause?:number, sources: string[], targets: string[], presence?: SmartAutomationDraft}
 function links(draft: SmartAutomationDraft, unsupported = false): Links {
   return {
+    pause:draft.pauseUntil,
     presence: !unsupported && draft.triggers.length === 1 && draft.triggers[0]?.type === 'presence' ? draft : undefined,
     sources: draft.triggers.flatMap(t => 'entityId' in t ? [t.entityId] : []),
-    targets: draft.actions.flatMap(a => 'entityIds' in a ? a.entityIds : 'entityId' in a ? [a.entityId] : [])
+    targets: allActions(draft).flatMap(a => 'entityIds' in a ? a.entityIds : 'entityId' in a ? [a.entityId] : [])
   }
 }
 
@@ -119,5 +121,7 @@ export function useAutomationGroups(online: () => boolean, cards: () => readonly
   function presenceRule(rule: HaAutomation) {
     return refs.value.get(key(rule))?.presence
   }
-  return {view, groups, saved, loading, presenceRule}
+  function reload(){refs.value=new Map();revision.value++}
+  const pauseTime=(rule:HaAutomation)=>refs.value.get(key(rule))?.pause
+  return {view, groups, saved, loading, presenceRule, pauseTime, reload}
 }

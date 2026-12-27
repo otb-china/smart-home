@@ -13,7 +13,7 @@ import {
 import {
   ALL_WEEKDAYS, defaultConditionWindow,
   toggleHaAutomation, checkEnabledLights, triggerHaAutomation, runHaScript,
-  loadHaAutomation, saveHaAutomation, deleteHaAutomation,
+  loadHaAutomation, saveHaAutomation, savePauseOnly, deleteHaAutomation,
   loadHaScript, saveHaScript, deleteHaScript,
   describeTrigger, describeAction,
   type SmartAutomationDraft, type SmartTrigger, type SmartAction, type SmartConditionWindow, type WeekdayKey, type DeviceTriggerState
@@ -23,6 +23,9 @@ import {getSpeechEngineInfo, hasNativeSpeech, hasWebSpeech, startSpeechSession, 
 import VoiceWave from './VoiceWave.vue'
 import type {VoiceCard, VoiceReply} from './voice'
 import {voiceHomeRequest} from './voiceHome'
+import RuleUpgrades from './RuleUpgrades.vue'
+import RuleSimulation from './RuleSimulation.vue'
+import {allActions, scheduled, validateSlots, type Slot, type RuleOptions} from './automationOptions'
 import AutomationReview from './AutomationReview.vue'
 import {groupViews, useAutomationGroups} from './automationGroups'
 import {checkConflicts, resolveDecisions, type RuleDecision} from './automationReview'
@@ -143,7 +146,7 @@ function roomLabelOf(c: VoiceCard): string {
   return shortRoom(props.rooms.get(c.roomKey) || c.room)
 }
 
-const {view: groupView, groups: autoGroups, saved: updateGroup, loading: grouping, presenceRule} =
+const {view: groupView, groups: autoGroups, saved: updateGroup, pauseTime, reload, loading: grouping, presenceRule} =
   useAutomationGroups(() => props.online, () => safeCards.value, roomLabelOf)
 
 const collapsed = ref(new Set<string>())
@@ -456,6 +459,7 @@ const lampTargets = computed(() => {
 function presenceSummary(rule: SmartAutomationDraft) {
   const t = rule.triggers[0]
   if (t?.type !== 'presence') return rule.name
+  if(rule.slots?.length) return (t.occupied?'有人':'无人')+' · 分时动作（'+rule.slots.length+' 段）'
   const when = (t.occupied ? '有人' : '无人') + (t.forMinutes ? t.forMinutes + ' 分钟后' : '')
   // 旧配置会将同一组灯拆为 light 和 switch 两个服务。
   const first = rule.actions[0]
@@ -543,6 +547,7 @@ const numericSensorOptions = computed<NumericSensorOption[]>(() => {
       }
     }
   }
+  for(const s of sensors.value) out.push({id:s.id,label:lookupEntityName(s.id)+'照度',unit:'lx',defaultDir:'below',defaultVal:50})
   return out
 })
 
@@ -599,6 +604,55 @@ const editName = ref('')
 const editTriggers = ref<SmartTrigger[]>([])
 const editWindow = ref<SmartConditionWindow>(defaultConditionWindow())
 const editActions = ref<SmartAction[]>([])
+const matchAll = ref(false)
+const recover = ref(true)
+const slots = ref<Slot[]>([])
+const selectedSlot = ref(-1)
+const activeActions = computed(()=>slots.value[selectedSlot.value]?.actions ?? editActions.value)
+const pauseUntil = ref<number>()
+const pauseMinutes = ref<number>(60)
+const savedPause=ref<number>()
+let originalSource=''
+let initialSettings=''
+function withoutPause(d:SmartAutomationDraft) {
+  return JSON.stringify({...d,pauseUntil:undefined})
+}
+const resumeAt = ref('')
+const nowSeconds = ref(Math.floor(Date.now()/1000))
+const tick = window.setInterval(()=>{nowSeconds.value=Math.floor(Date.now()/1000)},10000)
+onBeforeUnmount(()=>window.clearInterval(tick))
+const fmtPause=(until?:number)=>until && until>nowSeconds.value?'暂停至 '+new Date(until*1000).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false}):''
+function applyPause(absolute:boolean){
+  const until=absolute?Math.floor(Date.parse(resumeAt.value)/1000):Math.ceil(Date.now()/1000)+pauseMinutes.value*60
+  if(!Number.isSafeInteger(until)||until<=Date.now()/1000 || (!absolute && !Number.isInteger(pauseMinutes.value))){
+    editorError.value='请填写正整数分钟或未来的恢复时间'
+    return
+  }
+  editorError.value=''
+  pauseUntil.value=until
+}
+function selectSlot(index:number) {
+  if(addingAction.value) {editorError.value='请先确认或收起当前动作';return}
+  selectedSlot.value=index
+}
+function addSlot(){
+  useDefaultMode=false
+  slots.value.push({after:'',before:'',actions:[]})
+  selectedSlot.value=slots.value.length-1
+}
+function removeSlot(){
+  if(selectedSlot.value<0) return
+  slots.value.splice(selectedSlot.value,1)
+  selectedSlot.value=-1
+}
+function loadOptions(d:RuleOptions){
+  matchAll.value=!!d.matchAll
+  recover.value=d.recover??true
+  pauseUntil.value=d.pauseUntil
+  slots.value=d.slots??[]
+  selectedSlot.value=-1
+}
+
 let useDefaultMode = false
 const sensors = computed(() => lightSensors(safeCards.value))
 const luxSource = computed(() => sensors.value.find(s => s.id === editWindow.value.lux?.id))
@@ -611,9 +665,11 @@ const checkedDraft = ref('')
 const editDescription = ref('')
 const draft = computed<SmartAutomationDraft>(() => ({
   configId: editConfigId.value, entityId: editEntityId.value, description: editDescription.value,
+  matchAll: matchAll.value && editTriggers.value.length>1, recover:recover.value,
+  slots:slots.value, pauseUntil:pauseUntil.value,
   name: editName.value, triggers: editTriggers.value, actions: editActions.value, window: editWindow.value
 }))
-const pairing = computed(() => !editEntityId.value && editorKind.value === 'automation'
+const pairing = computed(() => !slots.value.length && !editEntityId.value && editorKind.value === 'automation'
   ? presenceLight(editTriggers.value, editActions.value) : undefined)
 const companion = computed<SmartAutomationDraft | undefined>(() => {
   const pair = pairing.value
@@ -625,7 +681,7 @@ const companion = computed<SmartAutomationDraft | undefined>(() => {
   const window = defaultConditionWindow()
   window.weekdays = [...editWindow.value.weekdays]
   suggestLightWindow(window, triggers, actions, sensors.value)
-  return {name: t.label.replace(/人在传感器$/, '') + (occupied ? '有人开灯' : '无人关灯'), triggers, actions, window}
+  return {recover:recover.value, pauseUntil:pauseUntil.value,name: t.label.replace(/人在传感器$/, '') + (occupied ? '有人开灯' : '无人关灯'), triggers, actions, window}
 })
 const draftKey = computed(() => JSON.stringify([draft.value, companion.value]))
 watch(draftKey, () => { checkedDraft.value = '' })
@@ -641,7 +697,7 @@ const saveLabel = computed(() => {
 
 function copyRule() {
   const copy = JSON.parse(JSON.stringify(draft.value)) as SmartAutomationDraft
-  openNewAutomation({...copy, name: (copy.name.slice(0, 27) + ' · 副本'), useDefaultMode: false})
+  openNewAutomation({...copy, pauseUntil:undefined, name: (copy.name.slice(0, 27) + ' · 副本'), useDefaultMode: false})
   copying.value = true
   editDescription.value = copy.description ?? ''
 }
@@ -728,6 +784,12 @@ const isEditingExisting = computed(() =>
 )
 
 function resetEditorState() {
+  originalSource=''
+  initialSettings=''
+  savedPause.value=undefined
+  loadOptions({})
+  resumeAt.value=''
+  pauseMinutes.value=60
   editDescription.value = ''
   useDefaultMode = false
   copying.value = false
@@ -759,13 +821,14 @@ function openNewScript(preset?: {name: string, actions: SmartAction[]}) {
   editorOpen.value = true
 }
 
-function openNewAutomation(preset?: {name: string, triggers: SmartTrigger[], window?: SmartConditionWindow, actions: SmartAction[], useDefaultMode: boolean}) {
+function openNewAutomation(preset?: RuleOptions & {name: string, triggers: SmartTrigger[], window?: SmartConditionWindow, actions: SmartAction[], useDefaultMode: boolean}) {
   resetEditorState()
   editorKind.value = 'automation'
   editSlug.value = undefined
   editConfigId.value = undefined
   editEntityId.value = undefined
   editName.value = preset?.name ?? ''
+  loadOptions(preset??{})
   editTriggers.value = preset ? [...preset.triggers] : []
   useDefaultMode = preset?.useDefaultMode ?? true
   editWindow.value = preset?.window ? {...preset.window} : defaultConditionWindow(preset?.actions)
@@ -1070,12 +1133,16 @@ async function openEditAutomation(auto: HaAutomation) {
     editDescription.value = res.draft.description ?? ''
     editConfigId.value = res.draft.configId || auto.configId
     editName.value = res.draft.name
+    originalSource=res.source??''
+    savedPause.value=res.draft.pauseUntil
+    loadOptions(res.draft)
     editTriggers.value = res.draft.triggers
     editWindow.value = res.draft.window
     editActions.value = res.draft.actions.map(a => {
       if (a.type !== 'switch' || !a.entityIds.every(id => safeCards.value.some(c => c.items.some(i => i.id === id && i.light)))) return a
       return {...a, type: 'light' as const}
     })
+    initialSettings=withoutPause(draft.value)
     editorUnsupported.value = res.unsupported
     editorNotes.value = res.notes
   } catch (err) {
@@ -1195,7 +1262,7 @@ function commitTrigger() {
     }
   } else if (trigTab.value === 'numeric') {
     const opt = numericSensorOptions.value.find(x => x.id === trigNumId.value)
-    if (!opt || !Number.isFinite(Number(trigNumVal.value))) return
+    if (!opt || !Number.isFinite(trigNumVal.value)) {editorError.value='请填写有效的数值';return}
     next = {
       type: 'numeric',
       entityId: opt.id,
@@ -1245,7 +1312,7 @@ function openActionAdder() {
   editingTriggerIdx.value = null
   initActionDefaults()
   const t = editTriggers.value[0]
-  if (editorKind.value === 'automation' && t?.type === 'presence' && !editActions.value.length) {
+  if (editorKind.value === 'automation' && t?.type === 'presence' && !activeActions.value.length) {
     const room = presenceSensorOptions.value.find(s => s.id === t.entityId)?.room
     const light = lightTargetGroups.value.find(g => g.group === room && room !== '全屋')?.options[0]
     if (light) {
@@ -1272,7 +1339,7 @@ function openEditAction(idx: number) {
     closeActionAdder()
     return
   }
-  const a = editActions.value[idx]
+  const a = activeActions.value[idx]
   if (!a) return
   initActionDefaults()
   editingActionIdx.value = idx
@@ -1319,8 +1386,8 @@ function openEditAction(idx: number) {
 }
 
 function removeAction(idx: number) {
-  editActions.value.splice(idx, 1)
-  updateDefaultMode()
+  activeActions.value.splice(idx, 1)
+  if(selectedSlot.value<0) updateDefaultMode()
   if (editingActionIdx.value === idx) closeActionAdder()
   else if (editingActionIdx.value !== null && editingActionIdx.value > idx) editingActionIdx.value -= 1
 }
@@ -1371,11 +1438,11 @@ function commitAction() {
   }
   if (!next) return
   if (editingActionIdx.value !== null) {
-    editActions.value[editingActionIdx.value] = next
+    activeActions.value[editingActionIdx.value] = next
   } else {
-    editActions.value.push(next)
+    activeActions.value.push(next)
   }
-  updateDefaultMode()
+  if(selectedSlot.value<0) updateDefaultMode()
   closeActionAdder()
 }
 
@@ -1388,6 +1455,10 @@ function toggleWeekday(k: WeekdayKey) {
 
 async function submitEditor() {
   if (editorSaving.value || editorUnsupported.value) return
+  if (editorKind.value==='automation' && pauseUntil.value && pauseUntil.value!==savedPause.value && pauseUntil.value<=Date.now()/1000) {
+    editorError.value='选择的暂停已到期，请重新选择或取消暂停'
+    return
+  }
   if (editorKind.value === 'automation' && (addingAction.value || addingTrigger.value)) {
     editorError.value = '请先确认正在编辑的触发或动作，或收起后再保存'
     return
@@ -1403,9 +1474,18 @@ async function submitEditor() {
       })
     } else {
       const primary = JSON.parse(JSON.stringify(draft.value)) as SmartAutomationDraft
+      if(originalSource && primary.pauseUntil!==savedPause.value && initialSettings===withoutPause(primary)){
+        await savePauseOnly(primary,originalSource)
+        updateGroup(primary)
+        editorOpen.value=false
+        return
+      }
       const second = companion.value ? JSON.parse(JSON.stringify(companion.value)) as SmartAutomationDraft : undefined
-      if (!primary.name.trim() || !primary.triggers.length || !primary.actions.length) throw new Error('请填写名称并添加触发条件和执行动作')
-      for (const a of primary.actions) {
+      if (!primary.name.trim() || !primary.triggers.length || !allActions(primary).length) throw new Error('请填写名称并添加触发条件和执行动作')
+      validateSlots(primary.slots??[])
+      if(primary.pauseUntil && primary.pauseUntil<=Date.now()/1000) primary.pauseUntil=undefined
+      if(primary.matchAll && primary.triggers.filter(scheduled).length>1) throw new Error('全部满足时只能有一个定时或日出日落触发')
+      for (const a of allActions(primary)) {
         if (a.type === 'light' && a.entityIds.some(id => !safeCards.value.some(c => c.items.some(i => i.id === id && i.light)))) {
           throw new Error('灯光列表已变更，请重新选择可控的灯光')
         }
@@ -1456,13 +1536,15 @@ async function submitEditor() {
 
 async function testRunInEditor() {
   if (!editEntityId.value || editorSaving.value) return
+  if(savedPause.value && savedPause.value>Date.now()/1000) {editorError.value='当前已暂停，请先取消暂停并保存';return}
+  editorSaving.value=true
   try {
     if (editorKind.value === 'script') await runHaScript(editEntityId.value)
     else await triggerHaAutomation(editEntityId.value)
     notice.value = '已触发执行'
   } catch (err) {
     editorError.value = err instanceof Error ? err.message : '试运行失败'
-  }
+  } finally {editorSaving.value=false}
 }
 
 async function removeInEditor() {
@@ -1604,8 +1686,9 @@ async function removeInEditor() {
 
     <!-- 条件自动化 -->
     <section class="smart-section">
-      <div class="sec-head">
+      <div class="sec-head automation-heading">
         <h2>条件自动化</h2>
+        <RuleUpgrades v-if="haAutomations.some(r=>r.isQiguang)" :lookup="lookupEntityName" :online="online" @updated="reload"/>
         <button type="button" class="ed-add-btn" :disabled="!online" @click="openNewAutomation()"><Plus :size="14"/>新建</button>
       </div>
 
@@ -1638,7 +1721,7 @@ async function removeInEditor() {
               >
                 <span class="auto-copy">
                   <b>{{summary || auto.name}}</b>
-                  <small>{{windowLabel ? windowLabel + ' · ' : ''}}{{auto.enabled ? fmtRelativeTime(auto.lastTriggered) : '已停用'}}</small>
+                  <small>{{windowLabel ? windowLabel + ' · ' : ''}}{{auto.enabled ? fmtPause(pauseTime(auto)) || fmtRelativeTime(auto.lastTriggered) : '已停用'}}</small>
                 </span>
               </button>
               <input
@@ -1756,7 +1839,7 @@ async function removeInEditor() {
           <!-- Triggers Card (Automation only) -->
           <div v-if="editorKind === 'automation'" class="ed-card">
             <div class="ed-head">
-              <b>当满足任一触发</b>
+              <b>{{draft.matchAll?'当全部条件满足':'当满足任一触发'}}</b>
               <button
                 v-if="!editorUnsupported"
                 type="button"
@@ -1768,8 +1851,15 @@ async function removeInEditor() {
               </button>
             </div>
 
-            <p v-if="!editConfigId && !editEntityId && editTriggers.some(t => t.type !== 'time' && t.type !== 'sun')" class="sheet-hint">
-              创建时若已有状态或数值满足条件，且在生效时段内，将立即执行一次。
+            <template v-if="!editorUnsupported && editTriggers.length>1">
+              <div class="seg-triple two-options">
+                <button type="button" :class="{on:!matchAll}" @click="matchAll=false">任一满足</button>
+                <button type="button" :class="{on:matchAll}" @click="matchAll=true">全部满足</button>
+              </div>
+              <small v-if="matchAll" class="ed-label">{{editTriggers.some(scheduled)?'仅在定时或日出日落时核对其他条件，最多选择一个时间事件。':'任一条件变为满足时，检查所有状态及各自持续时间。'}}</small>
+            </template>
+            <p v-if="!editConfigId && !editEntityId && !(draft.matchAll && editTriggers.some(scheduled)) && editTriggers.some(t => t.type !== 'time' && t.type !== 'sun')" class="sheet-hint">
+              创建时会按当前组合和生效时段核对已有状态，满足时执行一次。
             </p>
             <div v-if="editTriggers.length" class="rule-list">
               <div
@@ -1945,10 +2035,30 @@ async function removeInEditor() {
             </div>
           </div>
 
+          <div v-if="editorKind==='automation' && !editorUnsupported" class="ed-card">
+            <div class="ed-head"><b>分时动作</b>
+              <button type="button" class="ed-add-btn" :disabled="addingAction || paired" @click="addSlot">＋ 添加时段</button>
+            </div>
+            <template v-if="slots.length">
+              <small class="ed-label">分时规则不启用单灯恢复检查。命中时段时只执行该段动作。其他时间执行默认动作，可留空。时间按中枢当地时间，可跨午夜。</small>
+              <div class="adder-tabs">
+                <button type="button" :class="{on:selectedSlot===-1}" @click="selectSlot(-1)">默认 · {{editActions.length}}</button>
+                <button v-for="(slot,i) in slots" :key="i" type="button" :class="{on:selectedSlot===i}" @click="selectSlot(i)">{{slot.after||'开始'}}–{{slot.before||'结束'}} · {{slot.actions.length}}</button>
+              </div>
+              <template v-for="(slot,i) in slots" :key="i">
+                <div v-if="selectedSlot===i" class="inline-row">
+                  <input v-model="slot.after" class="ed-select" type="time" aria-label="动作开始时间"/>至
+                  <input v-model="slot.before" class="ed-select" type="time" aria-label="动作结束时间"/>
+                  <button class="rule-del" type="button" aria-label="删除本时段和其中的动作" :disabled="addingAction" @click="removeSlot"><Trash2 :size="14"/></button>
+                </div>
+              </template>
+            </template>
+            <small v-else class="ed-label">{{paired?'成对创建时使用同一组灯。取消成对后可分别设置分时动作。':'可按时段分别设置设备、动作和参数。'}}</small>
+          </div>
           <!-- Actions Card (Both Scene & Automation) -->
           <div class="ed-card">
             <div class="ed-head">
-              <b>执行动作</b>
+              <b>{{slots.length ? selectedSlot<0?'默认动作':'时段 '+(selectedSlot+1)+' 的动作':'执行动作'}}</b>
               <button
                 v-if="!editorUnsupported"
                 type="button"
@@ -1960,9 +2070,9 @@ async function removeInEditor() {
               </button>
             </div>
 
-            <div v-if="editActions.length" class="rule-list">
+            <div v-if="activeActions.length" class="rule-list">
               <div
-                v-for="(a, idx) in editActions"
+                v-for="(a, idx) in activeActions"
                 :key="idx"
                 class="rule-item"
                 :class="{editing: editingActionIdx === idx}"
@@ -2110,8 +2220,11 @@ async function removeInEditor() {
             </div>
           </div>
 
-          <div v-if="editorKind === 'automation' && !editorUnsupported && (paired || editActions.some(a => a.type === 'light'))" class="ed-card">
-            <small v-if="presenceLight(editTriggers, editActions)" class="ed-label">保存后，中枢重启或设备恢复时会复查。无人关灯每两分钟检查遗漏，识别到手动操作后保留 5 分钟。</small>
+          <div v-if="editorKind === 'automation' && !editorUnsupported && !slots.length && (paired || editActions.some(a => a.type === 'light'))" class="ed-card">
+            <label v-if="presenceLight(editTriggers, editActions)" class="inline-row">
+              <input v-model="recover" type="checkbox"/>启用恢复检查
+            </label>
+            <small v-if="presenceLight(editTriggers, editActions) && recover" class="ed-label">中枢重启或设备恢复时复查。无人关灯每两分钟检查遗漏，识别到手动操作后保留 5 分钟。</small>
             <small v-else class="ed-label">保存后逐灯跳过已达目标的操作。HA 能识别的手动关灯会暂停自动开灯 5 分钟。</small>
             <label v-if="pairing || paired" class="inline-row">
               <input v-model="paired" type="checkbox"/>
@@ -2127,6 +2240,22 @@ async function removeInEditor() {
             </template>
           </div>
 
+          <template v-if="editorKind==='automation' && !editorUnsupported">
+            <details class="ed-card" :open="!!fmtPause(pauseUntil)">
+              <summary>临时暂停{{fmtPause(pauseUntil)?' · '+fmtPause(pauseUntil):''}}</summary>
+              <p class="sheet-hint">选择后点顶部保存。暂停期间阻止新动作，到期后自动接受后续触发，不中断已开始的动作。</p>
+              <div class="inline-row">
+                <input v-model.number="pauseMinutes" type="number" min="1" class="ed-input" aria-label="暂停分钟数"/>
+                <button type="button" class="ed-add-btn" @click="applyPause(false)">按分钟暂停</button>
+              </div>
+              <div class="inline-row">
+                <input v-model="resumeAt" class="ed-select" type="datetime-local" aria-label="恢复时间"/>
+                <button type="button" class="ed-add-btn" @click="applyPause(true)">暂停至此</button>
+              </div>
+              <button v-if="pauseUntil" type="button" class="ed-add-btn" @click="pauseUntil=undefined">取消暂停</button>
+            </details>
+            <RuleSimulation :draft="draft" :second="companion" :lookup="lookupEntityName" :disabled="!online || addingAction || addingTrigger || editorSaving"/>
+          </template>
           <!-- Existing Item Footer Actions -->
           <div v-if="isEditingExisting" class="ed-footer-actions">
             <button
@@ -2137,7 +2266,7 @@ async function removeInEditor() {
               @click="testRunInEditor"
             >
               <Play :size="14" :stroke-width="2.2"/>
-              <span>立即试运行</span>
+              <span>实际执行已保存动作</span>
             </button>
             <button
               type="button"
@@ -3032,4 +3161,12 @@ async function removeInEditor() {
   from { transform: translateY(28px); opacity: 0.7; }
   to { transform: translateY(0); opacity: 1; }
 }
+</style>
+
+<style scoped>
+.automation-heading{flex-wrap:wrap;row-gap:10px}
+.automation-heading :deep(.panel){order:3;width:100%;box-sizing:border-box}
+.seg-triple.two-options{grid-template-columns:repeat(2,1fr)}
+.ed-card summary{font-size:14px;font-weight:600;cursor:pointer}
+.ed-card .inline-row input{min-width:0}
 </style>

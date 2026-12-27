@@ -527,7 +527,7 @@ export function compileAiRuleDraft(
   if (useDefaultMode) suggestLightWindow(window, triggers, actions, lightSensors(safeCards))
   const luxLimit = query?.match(/(?:低于|小于|不足)\s*(\d+(?:\.\d+)?)\s*(?:lx|lux|勒克斯)/i)
   if (window.mode === 'lux' && window.lux && luxLimit && Number(luxLimit[1]) > 0) window.lux.below = Number(luxLimit[1])
-  const winTag = window.mode === 'lux' ? `（光照低于 ${window.lux?.below} lx）` : window.mode === 'night' ? '（仅夜间）' : window.mode === 'custom' ? `（${window.after}–${window.before}）` : ''
+  const winTag = window.mode === 'lux' ? `（夜间或暗于 ${window.lux?.below} lx）` : window.mode === 'night' ? '（仅夜间）' : window.mode === 'custom' ? `（${window.after}–${window.before}）` : ''
   const summary = `自动化「${action.name}」：${triggers.map(describeTrigger).join(' / ')}${winTag} → ${actions.map(describeAction).join('、')}`
   return {
     kind: 'automation',

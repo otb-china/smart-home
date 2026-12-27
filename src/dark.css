@@ -56,7 +56,7 @@ html[data-theme="dark"] body :is(
   .env-metrics,.env-row,.env-tag:not(.warn),.env-wide-badge,.env-sq-badge,.env-mini-badge,.env-sq-pill:not(.warn),.w-badge:not(.warn),.icon-well:not(.warn),.all-entities,.entity-search,.info-tile,.metric-tile,.sensor-tile,
   .slider-group,.lamp-slider-group,.pl-runtime,.bat-card,.life-item,.life-details,.step-btn,.dock-orb,.zone,
   .sheet-item,.sheet-back,.icon-btn,.name-input,.speech-hint,.prompt-chip,.sug-btn,.auto-chip,.msg-input,
-  .ai-spoken,.ed-input,.ed-select,.empty-chip,.inline-adder,.rule-item,.rule-ico,.seg-pair,.seg-triple,
+  .ai-spoken,.ed-input,.ed-select,.lux-toggle-row,.lux-sensor-chip:not(.on),.lux-num-input,.empty-chip,.inline-adder,.rule-item,.rule-ico,.seg-pair,.seg-triple,
   .adder-tabs,.seg-bar,.seg-track,.mode-seg,.pill-track,.hum-pill-track,.bh-pill-track,.full-select,
   .opt-chip:not(.active),.opt-pill:not(.on),.prog-chip:not(.on),.lamp-power-btn:not(.on),.plug-power:not(.on)
 ) { background-color: var(--surface-soft) !important; }

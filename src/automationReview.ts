@@ -183,6 +183,7 @@ export async function windowStatus(w: SmartAutomationDraft['window']) {
   for (const condition of checks) {
     const res = await haSendWsMessage<{result?: boolean}>({type: 'test_condition', condition})
     messages.push(res.result === true ? '时段满足' : res.result === false ?
+      condition.alias === '栖光暗光' ? '当前为白天且光线充足' :
       condition.condition === 'or' ? '当前不是夜间' : '当前星期或时间不在生效范围' : '时段未知')
   }
   return messages

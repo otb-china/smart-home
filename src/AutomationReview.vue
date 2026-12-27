@@ -63,8 +63,8 @@ const lines = computed(() => {
   const lux = d.window.lux
   if (d.window.mode === 'lux' && lux) {
     const v = automationState(lux.id)?.state
-    out.push(!v || !Number.isFinite(Number(v)) || Number(v) < 0 ? '光照不可用，暂停触发'
-      : '当前 ' + v + ' lx，' + (Number(v) < lux.below ? '光照条件满足' : '未低于 ' + lux.below + ' lx'))
+    out.push(!v || !Number.isFinite(Number(v)) || Number(v) < 0 ? '光照读数不可用（夜间仍按日出日落生效）'
+      : '当前光照 ' + v + ' lx（日落后必生效，白天低于 ' + lux.below + ' lx 生效）')
   }
   if(d.slots?.length) {out.push('分时动作请使用下方模拟核对');return out}
   for (const a of d.actions) {

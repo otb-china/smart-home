@@ -74,6 +74,7 @@ export interface SmartAutomationDraft extends RuleOptions {
 export interface LoadedConfigResult<T> {
   recovery?: boolean
   needsPresenceGuard?: boolean
+  legacyLux?: boolean
   source?: string
   draft: T
   unsupported: boolean
@@ -185,13 +186,29 @@ function toHaTrigger(t: SmartTrigger): Record<string, unknown> {
   return out
 }
 
-export function toHaConditions(w: SmartConditionWindow): Record<string, unknown>[] {
+function legacyLuxCondition(lux: NonNullable<SmartConditionWindow['lux']>): Record<string, unknown> {
+  return {condition: 'numeric_state', entity_id: lux.id, below: lux.below, above: -1, alias: '栖光光照'}
+}
+
+export function toHaConditions(w: SmartConditionWindow, legacyLux = false): Record<string, unknown>[] {
   const list: Record<string, unknown>[] = []
   if (w.mode === 'lux') {
     if (!w.lux || !/^sensor\.[a-z0-9_]+$/.test(w.lux.id) || !Number.isFinite(w.lux.below) || w.lux.below <= 0) {
       throw new Error('请选择光照传感器并填写大于 0 的照度')
     }
-    list.push({condition: 'numeric_state', entity_id: w.lux.id, below: w.lux.below, above: -1, alias: '栖光光照'})
+    if (legacyLux) {
+      list.push(legacyLuxCondition(w.lux))
+    } else {
+      list.push({
+        condition: 'or',
+        alias: '栖光暗光',
+        conditions: [
+          {condition: 'sun', after: 'sunset'},
+          {condition: 'sun', before: 'sunrise'},
+          legacyLuxCondition(w.lux)
+        ]
+      })
+    }
   } else if (w.mode === 'night') {
     list.push({
       condition: 'or',
@@ -538,28 +555,43 @@ function parseHaTriggers(
   return {triggers, unsupported, notes}
 }
 
-function parseHaConditions(rawConditions: unknown): {window: SmartConditionWindow, unsupported: boolean, notes: string[]} {
+function isLegacyLuxItem(item: Record<string, unknown>): item is {condition: 'numeric_state', alias: '栖光光照', entity_id: string, below: number, above: -1} {
+  return String(item.condition ?? '').trim() === 'numeric_state' &&
+    item.alias === '栖光光照' &&
+    typeof item.entity_id === 'string' &&
+    typeof item.below === 'number' &&
+    item.above === -1 &&
+    Object.keys(item).length === 5
+}
+
+function parseHaConditions(rawConditions: unknown): {window: SmartConditionWindow, legacyLux: boolean, unsupported: boolean, notes: string[]} {
   const list = asArray<Record<string, unknown>>(rawConditions)
   const window = defaultConditionWindow()
   const notes: string[] = []
   let unsupported = false
+  let legacyLux = false
 
   for (const item of list) {
     if (!item || typeof item !== 'object') continue
     const kind = String(item.condition ?? '').trim()
-    if (kind === 'numeric_state' && item.alias === '栖光光照' && typeof item.entity_id === 'string' &&
-        typeof item.below === 'number' && item.above === -1 && Object.keys(item).length === 5) {
+    if (isLegacyLuxItem(item)) {
       window.mode = 'lux'
       window.lux = {id: item.entity_id, below: item.below}
+      legacyLux = true
       continue
     }
     if (kind === 'or') {
       const sub = asArray<Record<string, unknown>>(item.conditions)
-      const isNight = sub.length === 2 &&
-        sub.some(s => s.condition === 'sun' && s.after === 'sunset') &&
-        sub.some(s => s.condition === 'sun' && s.before === 'sunrise')
-      if (isNight) {
+      const hasSunset = sub.some(s => s.condition === 'sun' && s.after === 'sunset')
+      const hasSunrise = sub.some(s => s.condition === 'sun' && s.before === 'sunrise')
+      if (sub.length === 2 && hasSunset && hasSunrise) {
         window.mode = 'night'
+        continue
+      }
+      const luxSub = sub.find(isLegacyLuxItem)
+      if (sub.length === 3 && item.alias === '栖光暗光' && hasSunset && hasSunrise && luxSub) {
+        window.mode = 'lux'
+        window.lux = {id: luxSub.entity_id, below: luxSub.below}
         continue
       }
     }
@@ -579,7 +611,7 @@ function parseHaConditions(rawConditions: unknown): {window: SmartConditionWindo
     notes.push(`含高级生效条件（${kind || '未知'}）`)
   }
 
-  return {window, unsupported, notes}
+  return {window, legacyLux, unsupported, notes}
 }
 
 export async function toggleHaAutomation(entityId: string, enabled: boolean): Promise<void> {
@@ -685,11 +717,11 @@ export async function loadHaAutomation(
 
   const triggers = compatibleTriggers(raw.triggers ?? raw.trigger)
   const conditions = asArray<Record<string, unknown>>(raw.conditions ?? raw.condition)
-  const extra = triggers.find(t => t.id === 'qg_dark')
+  const extra = triggers.filter(t => t.id === 'qg_dark' || t.id === 'qg_sunset')
   const guard = conditions.find(c => c.alias === '栖光持续有人')
   const restore = triggers.filter(t => ['qg_restore','qg_restore_light','qg_recheck'].includes(String(t.id)))
   const restoreGuard = conditions.find(c => c.alias === '栖光恢复检查')
-  const primary = triggers.filter(t => t !== extra && !restore.includes(t))
+  const primary = triggers.filter(t => !extra.includes(t) && !restore.includes(t))
   const trig = parseHaTriggers(primary, entityNameLookup)
   let rest = conditions.filter(c => c !== guard && c !== restoreGuard)
   let options:RuleOptions = {}
@@ -711,7 +743,10 @@ export async function loadHaAutomation(
   }
   const cond = parseHaConditions(rest)
   const expected = darkTrigger(trig.triggers, cond.window)
-  const mismatch = (extra || guard) && (!expected || !sameConfig(extra, expected.trigger) || !sameConfig(guard, expected.condition))
+  const extraMatches = !expected
+    ? extra.length === 0
+    : (sameConfig(extra, expected.triggers) || sameConfig(extra, [expected.legacyTrigger]))
+  const mismatch = (extra.length > 0 || !!guard) && (!expected || !extraMatches || !sameConfig(guard, expected.condition))
   if (mismatch) {
     trig.unsupported = true
     trig.notes.push('光照联动已在 HA 中修改')
@@ -730,7 +765,7 @@ export async function loadHaAutomation(
     trig.notes.push('恢复检查已在 HA 中修改')
   }
   return {
-    recovery, needsPresenceGuard,
+    recovery, needsPresenceGuard, legacyLux: cond.legacyLux,
     source: JSON.stringify(raw),
     draft: {
       ...options, recover:recovery,
@@ -747,13 +782,16 @@ export async function loadHaAutomation(
   }
 }
 
-// 有人期间光线变暗也重新判断，必须同时满足原有的持续时间。
+// 有人期间光线变暗或日落时也重新判断，必须同时满足原有的持续时间。
 function darkTrigger(triggers: SmartTrigger[], w: SmartConditionWindow) {
   const t = triggers[0]
   if (w.mode !== 'lux' || !w.lux || triggers.length !== 1 || t?.type !== 'presence' || !t.occupied) return
   const state = toHaTrigger(t)
+  const legacyTrigger = {trigger: 'numeric_state', id: 'qg_dark', entity_id: [w.lux.id], below: w.lux.below}
+  const sunsetTrigger = {trigger: 'sun', id: 'qg_sunset', event: 'sunset'}
   return {
-    trigger: {trigger: 'numeric_state', id: 'qg_dark', entity_id: [w.lux.id], below: w.lux.below},
+    legacyTrigger,
+    triggers: [legacyTrigger, sunsetTrigger],
     condition: {condition: 'state', alias: '栖光持续有人', entity_id: t.entityId, state: 'on', ...(state.for ? {for: state.for} : {})}
   }
 }
@@ -828,7 +866,7 @@ export async function saveHaAutomation(draft: SmartAutomationDraft): Promise<str
     id,
     alias: name,
     description: draft.description?.trim() ?? '',
-    triggers: [...triggers, ...(extra ? [extra.trigger] : []), ...(plan?.sources ?? [])],
+    triggers: [...triggers, ...(extra ? extra.triggers : []), ...(plan?.sources ?? [])],
     conditions,
     actions:[...limits.actions,...actions],
     mode: 'single'
@@ -961,7 +999,7 @@ export function describeAction(a: SmartAction): string {
 // 批量升级只改可核对的触发、条件和灯光动作，保留原配置其余字段。
 export function upgradePayload(rule:HaAutomation, loaded:LoadedConfigResult<SmartAutomationDraft>) {
   const d=loaded.draft
-  if (!rule.isQiguang || !loaded.source || (loaded.recovery && !loaded.needsPresenceGuard) || loaded.unsupported ||
+  if (!rule.isQiguang || !loaded.source || (loaded.recovery && !loaded.needsPresenceGuard && !loaded.legacyLux) || loaded.unsupported ||
       d.configId!==rule.configId || d.slots?.length || d.actions.length!==1) return
   const a=d.actions[0]
   if (!a || (a.type!=='light' && a.type!=='switch')) return
@@ -970,22 +1008,42 @@ export function upgradePayload(rule:HaAutomation, loaded:LoadedConfigResult<Smar
   if(!plan) return
   const raw=JSON.parse(loaded.source)
   if(raw.mode!=='single'||raw.trigger||raw.condition||raw.action||raw.id && raw.id!==rule.configId) return
-  if (loaded.recovery) {
-    const existing=asArray<Record<string,unknown>>(raw.conditions)
-    if (existing.filter(c=>sameConfig(c,plan.legacyGuard)).length!==1) return
-    return {...raw,conditions:existing.map(c=>sameConfig(c,plan.legacyGuard)?plan.guard:c)}
-  }
-  const triggers=d.triggers.map(toHaTrigger)
-  const conditions=toHaConditions(d.window)
   const dark=darkTrigger(d.triggers,d.window)
-  if(dark) {triggers.push(dark.trigger);conditions.push(dark.condition)}
+  const newWindowConds=toHaConditions(d.window)
+  if (loaded.recovery) {
+    let nextConditions=asArray<Record<string,unknown>>(raw.conditions)
+    let nextTriggers=compatibleTriggers(raw.triggers)
+    if (loaded.needsPresenceGuard) {
+      if (nextConditions.filter(c=>sameConfig(c,plan.legacyGuard)).length!==1) return
+      nextConditions=nextConditions.map(c=>sameConfig(c,plan.legacyGuard)?plan.guard:c)
+    }
+    if (loaded.legacyLux && d.window.lux) {
+      const oldLux=legacyLuxCondition(d.window.lux)
+      const newDark=newWindowConds[0]!
+      if (nextConditions.filter(c=>sameConfig(c,oldLux)).length!==1) return
+      nextConditions=nextConditions.map(c=>sameConfig(c,oldLux)?newDark:c)
+      if (dark && !nextTriggers.some(t=>t.id==='qg_sunset')) {
+        const idx=nextTriggers.findIndex(t=>t.id==='qg_dark')
+        const sunset=dark.triggers.find(t=>t.id==='qg_sunset')
+        if (idx>=0 && sunset) nextTriggers=[...nextTriggers.slice(0,idx+1),sunset,...nextTriggers.slice(idx+1)]
+      }
+    }
+    return {...raw,triggers:nextTriggers,conditions:nextConditions}
+  }
+  const baseTriggers=d.triggers.map(toHaTrigger)
+  const expectedTriggers=[...baseTriggers,...(dark ? [dark.legacyTrigger] : [])]
+  const upgradedTriggers=[...baseTriggers,...(dark ? dark.triggers : [])]
+  const expectedConds=[...toHaConditions(d.window, !!loaded.legacyLux),...(dark ? [dark.condition] : [])]
   const previous=asArray<Record<string,unknown>>(raw.conditions)
   // 增加触发或调整保护时间必须经用户确认。主动关闭的规则不进入候选列表。
   const original = compatibleTriggers(raw.triggers)
   if(original.some(t => t.alias === recoveryOffAlias)) return
-  if(!sameConfig(original,triggers)||!sameConfig(previous.filter(c=>!String(c.alias).startsWith('栖光暂停至 ')),conditions)) return
+  const triggerOk = sameConfig(original, expectedTriggers) || sameConfig(original, upgradedTriggers)
+  if(!triggerOk||!sameConfig(previous.filter(c=>!String(c.alias).startsWith('栖光暂停至 ')),expectedConds)) return
   if(!sameConfig(raw.actions,toHaActions([a],true)) && !sameConfig(raw.actions,toHaActions([a]))) return
-  return {...raw,triggers:[...triggers,...plan.sources],conditions:[...previous,plan.guard],actions:toHaActions([light],true,true)}
+  const pauseConds=previous.filter(c=>String(c.alias).startsWith('栖光暂停至 '))
+  const nextConds=[...newWindowConds,...pauseConds,...(dark ? [dark.condition] : []),plan.guard]
+  return {...raw,triggers:[...upgradedTriggers,...plan.sources],conditions:nextConds,actions:toHaActions([light],true,true)}
 }
 
 export async function upgradeRule(rule:HaAutomation, source:string) {

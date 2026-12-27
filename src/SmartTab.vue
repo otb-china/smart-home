@@ -395,7 +395,7 @@ function presenceSummary(rule: SmartAutomationDraft) {
 }
 
 function ruleWindowLabel(w: SmartConditionWindow) {
-  const time = w.mode === 'lux' ? '低于 ' + w.lux?.below + ' lx' : w.mode === 'night' ? '仅夜间'
+  const time = w.mode === 'lux' ? '夜间或暗于 ' + w.lux?.below + ' lx' : w.mode === 'night' ? '仅夜间'
     : w.mode === 'custom' ? w.after + '–' + w.before : '全天'
   const weekdays = ALL_WEEKDAYS.filter(day => w.weekdays.includes(day.key))
   return time + (weekdays.length && weekdays.length < 7 ? ' · ' + weekdays.map(d => d.label).join('、') : '')
@@ -501,7 +501,7 @@ function formatCondChip(rule: SmartAutomationDraft): {text: string, tone: CondCh
   const w = rule.window
   const weekdays = ALL_WEEKDAYS.filter(day => w.weekdays.includes(day.key))
   const daySuffix = weekdays.length && weekdays.length < 7 ? ' · ' + weekdays.map(d => d.label).join('、') : ''
-  if (w.mode === 'lux') return {text: `暗于 ${w.lux?.below} lx${daySuffix}`, tone: 'warm'}
+  if (w.mode === 'lux') return {text: `夜间 / < ${w.lux?.below} lx${daySuffix}`, tone: 'warm'}
   if (w.mode === 'night') return {text: `仅夜间${daySuffix}`, tone: 'indigo'}
   if (w.mode === 'custom') return {text: `${w.after}–${w.before}${daySuffix}`, tone: 'neutral'}
   const isClockOnly = rule.triggers.length === 1 && (rule.triggers[0]?.type === 'time' || rule.triggers[0]?.type === 'sun')
@@ -733,7 +733,24 @@ function loadOptions(d:RuleOptions){
 }
 
 let useDefaultMode = false
-const sensors = computed(() => lightSensors(safeCards.value))
+const sensors = computed(() => {
+  const list = lightSensors(safeCards.value).map(s => {
+    const card = safeCards.value.find(c => c.items.some(i => i.id === s.id))
+    const room = card ? roomLabelOf(card) : ''
+    return {...s, room: room && room !== '未分区' ? room : ''}
+  })
+  const counts = new Map<string, number>()
+  for (const s of list) {
+    if (s.room) counts.set(s.room, (counts.get(s.room) ?? 0) + 1)
+  }
+  return list.map(s => {
+    const shared = !!s.room && (counts.get(s.room) ?? 0) > 1
+    const base = shared
+      ? (s.label.replace(/小米人在传感器|人在传感器$/, '').trim() || s.label)
+      : (s.room || s.label)
+    return {...s, displayName: base}
+  })
+})
 const luxSource = computed(() => sensors.value.find(s => s.id === editWindow.value.lux?.id))
 const copying = ref(false)
 const paired = ref(false)
@@ -816,18 +833,44 @@ function changeCopyRoom(event: Event) {
   if (editWindow.value.mode === 'lux') syncLuxSource()
 }
 
-function syncLuxSource() {
+function syncLuxSource(fallbackAny = false) {
   const t = editTriggers.value[0]
   const options = t?.type === 'presence' ? sensors.value.filter(s => s.occupancy === t.entityId) : []
-  const sensor = options.length === 1 ? options[0] : undefined
+  const sensor = options.length === 1
+    ? options[0]
+    : (fallbackAny ? sensors.value.find(s => s.value.trim() && Number.isFinite(Number(s.value))) ?? sensors.value[0] : undefined)
   editWindow.value.lux = {id: sensor?.id ?? '', below: editWindow.value.lux?.below ?? 50}
 }
 
-
 function selectWindowMode(mode: SmartConditionWindow['mode']) {
   useDefaultMode = false
-  if (mode === 'lux' && !editWindow.value.lux) syncLuxSource()
+  if (mode === 'lux' && !editWindow.value.lux) syncLuxSource(true)
   editWindow.value.mode = mode
+}
+
+function selectDarkWindow() {
+  useDefaultMode = false
+  if (editWindow.value.mode === 'night' || editWindow.value.mode === 'lux') return
+  const t = editTriggers.value[0]
+  const matched = t?.type === 'presence'
+    ? sensors.value.filter(s => s.occupancy === t.entityId && s.value.trim() && Number.isFinite(Number(s.value)))
+    : []
+  if (matched.length === 1) {
+    editWindow.value.lux = {id: matched[0]!.id, below: editWindow.value.lux?.below ?? 50}
+    editWindow.value.mode = 'lux'
+  } else {
+    editWindow.value.mode = 'night'
+  }
+}
+
+function toggleDayLux(enabled: boolean) {
+  useDefaultMode = false
+  if (enabled) {
+    if (!editWindow.value.lux || !luxSource.value) syncLuxSource(true)
+    editWindow.value.mode = 'lux'
+  } else {
+    editWindow.value.mode = 'night'
+  }
 }
 
 function updateDefaultMode() {
@@ -2191,28 +2234,56 @@ async function removeInEditor() {
           <div v-if="editorKind === 'automation' && !editorUnsupported" class="ed-card">
             <div class="ed-head">
               <b>生效时段</b>
-              <small>{{editWindow.mode === 'always' ? '全天' : editWindow.mode === 'night' ? '日落至日出' : editWindow.mode === 'lux' ? '低于 ' + editWindow.lux?.below + ' lx' : `${editWindow.after}–${editWindow.before}`}}</small>
+              <small>{{editWindow.mode === 'always' ? '全天' : editWindow.mode === 'night' ? '仅夜间' : editWindow.mode === 'lux' ? '夜间或 < ' + editWindow.lux?.below + ' lx' : `${editWindow.after}–${editWindow.before}`}}</small>
             </div>
-            <div class="seg-triple" :class="{'has-lux': sensors.length || editWindow.mode === 'lux'}">
+            <div class="seg-triple">
               <button type="button" :class="{on: editWindow.mode === 'always'}" @click="selectWindowMode('always')">全天</button>
-              <button type="button" :class="{on: editWindow.mode === 'night'}" @click="selectWindowMode('night')">仅夜间</button>
-              <button v-if="sensors.length || editWindow.mode === 'lux'" type="button" :class="{on: editWindow.mode === 'lux'}" @click="selectWindowMode('lux')">按光照</button>
+              <button type="button" :class="{on: editWindow.mode === 'night' || editWindow.mode === 'lux'}" @click="selectDarkWindow()">夜间 / 暗光</button>
               <button type="button" :class="{on: editWindow.mode === 'custom'}" @click="selectWindowMode('custom')">自定义</button>
             </div>
-            <small v-if="editWindow.mode === 'night' && pairing?.t.occupied && !sensors.some(s => s.occupancy === pairing?.t.entityId && s.value.trim() && Number.isFinite(Number(s.value)))" class="ed-label">
-              该人在传感器暂无可用照度读数，当前按日落至日出生效。
-            </small>
-            <template v-if="editWindow.mode === 'lux' && editWindow.lux">
-              <select v-model="editWindow.lux.id" class="ed-select" aria-label="照度传感器">
-                <option v-if="!luxSource" :value="editWindow.lux.id">请选择照度传感器</option>
-                <option v-for="s in sensors" :key="s.id" :value="s.id">{{s.label}} · {{s.value}} lx</option>
-              </select>
-              <label class="inline-row"><span class="time-sep">光照低于</span>
-                <input v-model.number="editWindow.lux.below" class="ed-input" type="number" min="1" inputmode="decimal"/>
-                <span class="time-sep">lx 时生效</span>
-              </label>
-              <small class="ed-label">读数不可用时不执行。单个有人触发还会在光线变暗时重新检查。</small>
+
+            <template v-if="editWindow.mode === 'night' || editWindow.mode === 'lux'">
+              <div v-if="sensors.length || editWindow.mode === 'lux'" class="lux-toggle-row">
+                <span class="lux-toggle-copy">
+                  <b>白天暗光也开启</b>
+                  <small>日落后必生效，不受邻屋余光干扰</small>
+                </span>
+                <input
+                  type="checkbox"
+                  role="switch"
+                  class="switch-input sm"
+                  aria-label="白天暗光也开启"
+                  :checked="editWindow.mode === 'lux'"
+                  @change="toggleDayLux(($event.target as HTMLInputElement).checked)"
+                />
+              </div>
+              <small v-else class="ed-label">日落后至日出前自动生效。</small>
+
+              <template v-if="editWindow.mode === 'lux' && editWindow.lux">
+                <div class="lux-sensor-grid" role="radiogroup" aria-label="照度传感器">
+                  <button
+                    v-for="s in sensors"
+                    :key="s.id"
+                    type="button"
+                    role="radio"
+                    class="lux-sensor-chip"
+                    :class="{on: editWindow.lux.id === s.id}"
+                    :aria-checked="editWindow.lux.id === s.id"
+                    @click="editWindow.lux.id = s.id"
+                  >
+                    <span class="lux-s-name">{{s.displayName}}</span>
+                    <small class="lux-s-val">{{s.value}} lx</small>
+                    <Check v-if="editWindow.lux.id === s.id" :size="13" :stroke-width="2.6" class="lux-s-chk"/>
+                  </button>
+                </div>
+                <label class="lux-limit-row">
+                  <span class="time-sep">白天光照低于</span>
+                  <input v-model.number="editWindow.lux.below" class="lux-num-input" type="number" min="1" inputmode="decimal"/>
+                  <span class="time-sep">lx 时开启</span>
+                </label>
+              </template>
             </template>
+
             <div v-if="editWindow.mode === 'custom'" class="inline-row">
               <input v-model="editWindow.after" type="time" class="ed-select" aria-label="开始时间"/>
               <span class="time-sep">至</span>
@@ -2440,7 +2511,7 @@ async function removeInEditor() {
                 <input v-model.number="pairMinutes" class="ed-input" type="number" inputmode="numeric" min="0" max="1440"/>
                 <span class="time-sep">分钟后关灯</span>
               </label>
-              <small class="ed-label">{{companion.name}} · {{companion.window.mode === 'lux' ? '低于 50 lx' : companion.window.mode === 'night' ? '仅夜间' : '全天'}} · 同一组灯和星期</small>
+              <small class="ed-label">{{companion.name}} · {{companion.window.mode === 'lux' ? '夜间或暗于 50 lx' : companion.window.mode === 'night' ? '仅夜间' : '全天'}} · 同一组灯和星期</small>
             </template>
           </div>
 
@@ -3429,8 +3500,124 @@ async function removeInEditor() {
 }
 
 .seg-pair { grid-template-columns: repeat(2, 1fr); }
-.seg-triple.has-lux { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-.seg-triple.has-lux button { padding: 0; font-size: 13px; }
+.seg-triple { grid-template-columns: repeat(3, 1fr); }
+
+.lux-toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: 12px;
+  background: var(--surface-soft);
+}
+
+.lux-toggle-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.lux-toggle-copy b {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-primary);
+}
+
+.lux-toggle-copy small {
+  font-size: 11.5px;
+  color: var(--ink-muted);
+}
+
+.switch-input.sm {
+  width: 38px;
+  height: 22px;
+}
+
+.switch-input.sm::after {
+  top: 2.5px;
+  left: 2.5px;
+  width: 17px;
+  height: 17px;
+}
+
+.switch-input.sm:checked::after {
+  transform: translateX(16px);
+}
+
+.lux-sensor-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+}
+
+.lux-sensor-chip {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  height: 36px;
+  padding: 0 11px;
+  border-radius: 11px;
+  background: var(--surface-soft);
+  color: var(--ink-primary);
+  font-size: 12.5px;
+  font-weight: 500;
+  text-align: left;
+  transition: background-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
+}
+
+.lux-sensor-chip.on {
+  background: var(--ok-bg);
+  color: var(--ok-text);
+  font-weight: 600;
+  box-shadow: inset 0 0 0 1.5px rgba(25, 94, 90, 0.34);
+}
+
+.lux-s-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lux-s-val {
+  font-size: 11.5px;
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+  flex: none;
+}
+
+.lux-sensor-chip.on .lux-s-val {
+  color: inherit;
+  opacity: 0.8;
+}
+
+.lux-s-chk {
+  flex: none;
+}
+
+.lux-limit-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.lux-num-input {
+  width: 72px;
+  height: 34px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--surface-soft);
+  color: var(--teal-700);
+  font-size: 14px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
 .conflict-note {
   max-height: 42dvh;
   overflow: auto;
@@ -3446,7 +3633,6 @@ async function removeInEditor() {
 .conflict-note p { margin: 4px 0; }
 .rule-decision { margin-bottom: 10px; }
 .rule-decision select { margin-top: 4px; }
-.seg-triple { grid-template-columns: repeat(3, 1fr); }
 
 .seg-pair button,
 .seg-triple button {

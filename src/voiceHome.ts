@@ -129,7 +129,7 @@ async function diagnose(text:string, cards:Cards):Promise<VoiceReply>{
     const w=d.window
     if(w.mode==='lux' && w.lux){
       const value=automationState(w.lux.id)?.state
-      current.push(!value || !Number.isFinite(Number(value))?'照度不可用':'光照 '+value+' lx，需低于 '+w.lux.below+' lx')
+      current.push(!value || !Number.isFinite(Number(value))?'照度不可用（夜间仍按日出日落生效）':'光照 '+value+' lx（夜间或白天低于 '+w.lux.below+' lx 生效）')
     }
     try {current.push(...await windowStatus(w))} catch {current.push('生效时段无法核对')}
     lines.push('当前条件：'+current.join('，'))

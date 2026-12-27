@@ -42,7 +42,7 @@ async function preview(d:SmartAutomationDraft) {
   }
   if(events.length && (d.matchAll || !results.some(Boolean))) return [...out,'等待实际事件 · '+events.map(describeTrigger).join('、')]
   for(const c of toHaConditions(d.window)) {
-    if(!await test(c)) return [c.condition==='numeric_state'?'照度未满足或不可用':'当前不在生效时段或星期内']
+    if(!await test(c)) return [c.condition==='numeric_state'?'照度未满足或不可用':c.alias==='栖光暗光'?'当前为白天且光线充足':'当前不在生效时段或星期内']
   }
   let actions=d.actions
   if(d.slots?.length) {

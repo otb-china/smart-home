@@ -55,7 +55,7 @@ async function scan() {
     if (version !== key) return
     try {
       const res = await loadHaAutomation(rule.id, rule.configId, rule.name, props.lookup)
-      if (res.recovery && !res.needsPresenceGuard) continue
+      if (res.recovery && !res.needsPresenceGuard && !res.legacyLux) continue
       if (!res.source || !upgradePayload(rule, res)) { skipped++; continue }
       rows.push({
         rule,
@@ -144,7 +144,7 @@ async function apply() {
               确认升级以下 {{ids.length}} 条规则，升级后立即生效。
             </template>
             <template v-else>
-              开启冲突保护、重启复查、防漏关及手动 5 分钟保护{{skippedCount ? `（已跳过 ${skippedCount} 条）` : ''}}。
+              升级后启用夜间免邻屋余光干扰、冲突保护、防漏关及手动 5 分钟保护{{skippedCount ? `（已跳过 ${skippedCount} 条）` : ''}}。
             </template>
           </p>
 

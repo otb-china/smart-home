@@ -1,9 +1,11 @@
 <script setup lang="ts">
-import {computed,ref} from 'vue'
+import {computed, onBeforeUnmount, ref, watch} from 'vue'
 import {
   CloudSun, Sunrise, Sunset, Wind, ChevronRight, AlertTriangle,
-  Bot, WashingMachine, CookingPot, Flame, Fan, Droplets
+  Bot, WashingMachine, CookingPot, Flame, Fan, Droplets,
+  Thermometer, Check, ChevronsUpDown
 } from 'lucide-vue-next'
+import {ENV_CARD_ID, type Size} from './cardLayout'
 import {vSheetDismiss} from './sheetDismiss'
 import type {cards, OutdoorWeather} from './home'
 
@@ -17,13 +19,26 @@ const props = withDefaults(defineProps<{
   dimmed?: boolean
   weather?: WeatherInfo | null
   showIndoor?: boolean
+  cardMode?: boolean
+  cardSize?: Size
+  cardEditing?: boolean
+  cardSelected?: boolean
 }>(), {
   weather: null,
-  showIndoor: true
+  showIndoor: true,
+  cardMode: false,
+  cardSize: 'wide',
+  cardEditing: false,
+  cardSelected: false
 })
 
 const emit = defineEmits<{
   openDevice: [cardId: string]
+  edit: []
+  select: []
+  resize: []
+  drag: [event: PointerEvent, resize: boolean, el: HTMLElement]
+  runningChange: [running: boolean]
 }>()
 
 interface MetricReading {
@@ -492,14 +507,42 @@ const hasAlertsOrRunning = computed(() =>
   ))
 )
 
+const runningTotal = computed(() =>
+  runningHumidifiers.value.length + runningPurifiers.value.length + runningAppliances.value.length
+)
+
+watch(hasAlertsOrRunning, v => emit('runningChange', v), {immediate: true})
+
 const hasAnyContent = computed(() =>
   hasWeather.value || hasIndoorMetrics.value || hasAlertsOrRunning.value
 )
 
-type DetailKind = 'temp' | 'humidity' | 'air' | 'humidifier' | 'purifier' | 'warning' | null
+const compactPrimary = computed(() =>
+  avgTemp.value || avgHumidity.value?.text || worstAir.value?.grade || (runningTotal.value ? `${runningTotal.value} 项运行中` : '室内环境')
+)
+
+const compactSub = computed(() => {
+  const parts: string[] = []
+  if (avgTemp.value && avgHumidity.value) parts.push(`湿度 ${avgHumidity.value.text}`)
+  if (worstAir.value && compactPrimary.value !== worstAir.value.grade) parts.push(`空气${worstAir.value.grade}`)
+  if (runningTotal.value && !parts.length) parts.push(`${runningTotal.value} 项运行中`)
+  return parts.join(' · ') || '室内环境'
+})
+
+const compactPill = computed(() => {
+  if (runningTotal.value > 0) return `${runningTotal.value} 项运行中`
+  if (worstAir.value) return `空气${worstAir.value.grade}`
+  return ''
+})
+
+type DetailKind = 'all' | 'temp' | 'humidity' | 'air' | 'humidifier' | 'purifier' | 'warning' | null
 const activeSheet = ref<DetailKind>(null)
 
 function openTile(kind: Exclude<DetailKind, null>) {
+  if (props.cardEditing) {
+    emit('select')
+    return
+  }
   if (kind === 'humidifier' && runningHumidifiers.value.length === 1) {
     emit('openDevice', runningHumidifiers.value[0]!.cardId)
     return
@@ -517,6 +560,7 @@ function pickDevice(cardId: string) {
 }
 
 const sheetTitle = computed(() => {
+  if (activeSheet.value === 'all') return '室内环境'
   if (activeSheet.value === 'temp') return '室内温度'
   if (activeSheet.value === 'humidity') return '室内湿度'
   if (activeSheet.value === 'air') return '空气质量'
@@ -525,16 +569,108 @@ const sheetTitle = computed(() => {
   if (activeSheet.value === 'warning') return '气象预警'
   return ''
 })
+
+// Long-press to enter edit mode & drag/resize forwarding (matches OverviewCard / WeatherCard)
+let holdTimer: number | undefined
+let startX = 0
+let startY = 0
+let longPressed = false
+
+function clearHold() {
+  window.clearTimeout(holdTimer)
+  holdTimer = undefined
+}
+
+function onCardPointerDown(event: PointerEvent) {
+  if (!props.cardMode || !event.isPrimary || event.button !== 0) return
+  const target = event.target as HTMLElement | null
+  const isHandle = !!target?.closest('.handle')
+  const el = event.currentTarget as HTMLElement
+  if (props.cardEditing) {
+    if (target?.closest('.tick')) return
+    emit('drag', event, isHandle, el)
+    return
+  }
+  startX = event.clientX
+  startY = event.clientY
+  longPressed = false
+  clearHold()
+  holdTimer = window.setTimeout(() => {
+    longPressed = true
+    emit('edit')
+    emit('drag', event, false, el)
+  }, 500)
+}
+
+function onCardPointerMove(event: PointerEvent) {
+  if (!holdTimer) return
+  if (Math.hypot(event.clientX - startX, event.clientY - startY) > 10) clearHold()
+}
+
+function onCardClick() {
+  clearHold()
+  if (longPressed) {
+    longPressed = false
+    return
+  }
+  if (!props.cardMode) return
+  if (props.cardEditing) {
+    emit('select')
+    return
+  }
+  if (props.cardSize !== 'wide') {
+    activeSheet.value = 'all'
+  }
+}
+
+onBeforeUnmount(clearHold)
 </script>
 
 <template>
   <section
-    v-if="online && hasAnyContent"
+    v-if="online && (hasAnyContent || cardMode)"
     class="env-card"
-    :class="{'edit-dim': dimmed, 'indoor-only': !hasWeather}"
+    :class="[
+      cardMode ? ['card-mode', cardSize, {editing: cardEditing, selected: cardSelected, 'has-tags': hasAlertsOrRunning}] : '',
+      {'edit-dim': !cardMode && dimmed, 'indoor-only': !hasWeather}
+    ]"
+    :data-card="cardMode ? ENV_CARD_ID : undefined"
     data-no-room-swipe
     aria-label="居家环境与运行状态"
+    @pointerdown="onCardPointerDown"
+    @pointermove="onCardPointerMove"
+    @pointerup="clearHold"
+    @pointercancel="clearHold"
+    @click="onCardClick"
+    @contextmenu="cardMode && $event.preventDefault()"
   >
+    <!-- Half-Width Square Card Layout -->
+    <template v-if="cardMode && cardSize === 'square'">
+      <span class="env-sq-badge" aria-hidden="true">
+        <Thermometer :size="19" :stroke-width="2"/>
+      </span>
+      <span v-if="!cardEditing && compactPill" class="env-sq-pill" :class="{live: runningTotal > 0, good: !runningTotal && worstAir?.tone === 'good', warn: !runningTotal && worstAir?.warn}">
+        {{compactPill}}
+      </span>
+      <div class="env-sq-copy">
+        <b>{{compactPrimary}}</b>
+        <small>{{compactSub}}</small>
+      </div>
+    </template>
+
+    <!-- Half-Width Mini Card Layout -->
+    <template v-else-if="cardMode && cardSize === 'mini'">
+      <span class="env-mini-badge" aria-hidden="true">
+        <Thermometer :size="16" :stroke-width="2"/>
+      </span>
+      <div class="env-mini-copy">
+        <b>{{compactPrimary}}</b>
+        <small>{{compactSub}}</small>
+      </div>
+    </template>
+
+    <!-- Wide / Room Banner Layout -->
+    <template v-else>
     <!-- Outdoor Weather Hero Row (Whole-home only) -->
     <div v-if="hasWeather && weather" class="env-weather">
       <div v-if="weatherTempShort || weather.sky" class="w-main">
@@ -558,35 +694,42 @@ const sheetTitle = computed(() => {
 
     <!-- Inset Indoor Metrics Tray -->
     <div v-if="hasIndoorMetrics" class="env-metrics" :class="{'with-top': hasWeather}">
-      <button v-if="avgTemp" type="button" class="metric-cell" @click="openTile('temp')">
+      <button v-if="avgTemp" type="button" class="metric-cell" @click.stop="openTile('temp')">
         <strong class="m-val">{{avgTemp}}</strong>
         <span class="m-label">室内温度</span>
       </button>
 
-      <button v-if="avgHumidity" type="button" class="metric-cell" @click="openTile('humidity')">
+      <button v-if="avgHumidity" type="button" class="metric-cell" @click.stop="openTile('humidity')">
         <strong class="m-val" :class="{warn: avgHumidity.warn}">{{avgHumidity.text}}</strong>
         <span class="m-label">室内湿度</span>
       </button>
 
-      <button v-if="worstAir" type="button" class="metric-cell" @click="openTile('air')">
+      <button v-if="worstAir" type="button" class="metric-cell" @click.stop="openTile('air')">
         <strong class="m-val" :class="worstAir.tone">{{worstAir.grade}}</strong>
         <span class="m-label">空气质量</span>
       </button>
     </div>
 
+    <div v-else-if="cardMode && !hasAlertsOrRunning" class="env-metrics">
+      <div class="metric-cell">
+        <strong class="m-val">—</strong>
+        <span class="m-label">室内环境</span>
+      </div>
+    </div>
+
     <!-- Clean Single-Icon Actionable Tags -->
     <div v-if="hasAlertsOrRunning" class="env-tags" :class="{'with-top': hasWeather || hasIndoorMetrics}">
-      <button v-if="weather?.warning" type="button" class="env-tag warn" @click="activeSheet = 'warning'">
+      <button v-if="weather?.warning" type="button" class="env-tag warn" @click.stop="openTile('warning')">
         <AlertTriangle :size="12.5" :stroke-width="2" class="tag-ico"/>
         <span>{{weather.warning}}</span>
       </button>
 
-      <button v-if="showIndoor && runningHumidifiers.length" type="button" class="env-tag live" @click="openTile('humidifier')">
+      <button v-if="showIndoor && runningHumidifiers.length" type="button" class="env-tag live" @click.stop="openTile('humidifier')">
         <Droplets :size="12.5" :stroke-width="2" class="tag-ico"/>
         <span>{{runningHumidifiers.length > 1 ? runningHumidifiers.length + '台加湿' : '加湿中'}}</span>
       </button>
 
-      <button v-if="showIndoor && runningPurifiers.length" type="button" class="env-tag live" @click="openTile('purifier')">
+      <button v-if="showIndoor && runningPurifiers.length" type="button" class="env-tag live" @click.stop="openTile('purifier')">
         <Wind :size="12.5" :stroke-width="2" class="tag-ico"/>
         <span>{{runningPurifiers.length > 1 ? runningPurifiers.length + '台净化' : '净化中'}}</span>
       </button>
@@ -598,7 +741,7 @@ const sheetTitle = computed(() => {
         type="button"
         class="env-tag"
         :class="ap.tone"
-        @click="emit('openDevice', ap.cardId)"
+        @click.stop="cardEditing ? emit('select') : emit('openDevice', ap.cardId)"
       >
         <Bot v-if="ap.kind === 'vacuum'" :size="12.5" :stroke-width="2" class="tag-ico"/>
         <WashingMachine v-else-if="ap.kind === 'laundry'" :size="12.5" :stroke-width="2" class="tag-ico"/>
@@ -609,6 +752,28 @@ const sheetTitle = computed(() => {
       </button>
       </template>
     </div>
+    </template>
+
+    <button
+      v-if="cardMode && cardEditing"
+      type="button"
+      class="tick"
+      aria-label="选择环境状态条"
+      :aria-pressed="cardSelected"
+      @click.stop="emit('select')"
+    >
+      <Check v-if="cardSelected" :size="13" :stroke-width="3"/>
+    </button>
+
+    <button
+      v-if="cardMode && cardEditing"
+      type="button"
+      class="handle"
+      aria-label="调整环境状态条大小"
+      @click.stop="emit('resize')"
+    >
+      <ChevronsUpDown :size="13" :stroke-width="2.6"/>
+    </button>
   </section>
 
   <Teleport to="body">
@@ -622,7 +787,51 @@ const sheetTitle = computed(() => {
         </div>
 
         <div class="env-list">
-          <template v-if="activeSheet === 'temp'">
+          <template v-if="activeSheet === 'all'">
+            <template v-if="tempReadings.length">
+              <p class="env-sec-title">室内温度</p>
+              <button v-for="r in tempReadings" :key="'t:' + r.cardId" type="button" class="env-row" @click="pickDevice(r.cardId)">
+                <span class="row-copy"><b>{{r.room}}</b><small>{{r.device}}</small></span>
+                <strong class="row-val">{{r.display}}</strong>
+                <ChevronRight :size="15" class="row-arrow"/>
+              </button>
+            </template>
+            <template v-if="humidityReadings.length">
+              <p class="env-sec-title">室内湿度</p>
+              <button v-for="r in humidityReadings" :key="'h:' + r.cardId" type="button" class="env-row" @click="pickDevice(r.cardId)">
+                <span class="row-copy"><b>{{r.room}}</b><small>{{r.device}}</small></span>
+                <strong class="row-val" :class="{warn: r.warn}">{{r.display}}</strong>
+                <ChevronRight :size="15" class="row-arrow"/>
+              </button>
+            </template>
+            <template v-if="airReadings.length">
+              <p class="env-sec-title">空气质量</p>
+              <button v-for="r in airReadings" :key="'a:' + r.cardId" type="button" class="env-row" @click="pickDevice(r.cardId)">
+                <span class="row-copy"><b>{{r.room}}</b><small>{{r.device}}</small></span>
+                <strong class="row-val" :class="r.tone">{{r.display}}</strong>
+                <ChevronRight :size="15" class="row-arrow"/>
+              </button>
+            </template>
+            <template v-if="runningTotal > 0">
+              <p class="env-sec-title">运行中家电</p>
+              <button v-for="d in runningHumidifiers" :key="'hum:' + d.cardId" type="button" class="env-row" @click="pickDevice(d.cardId)">
+                <span class="row-copy"><b>{{d.device}}</b><small>{{d.room}}</small></span>
+                <strong class="row-val good">{{d.status}}</strong>
+                <ChevronRight :size="15" class="row-arrow"/>
+              </button>
+              <button v-for="d in runningPurifiers" :key="'pur:' + d.cardId" type="button" class="env-row" @click="pickDevice(d.cardId)">
+                <span class="row-copy"><b>{{d.device}}</b><small>{{d.room}}</small></span>
+                <strong class="row-val good">{{d.status}}</strong>
+                <ChevronRight :size="15" class="row-arrow"/>
+              </button>
+              <button v-for="ap in runningAppliances" :key="'ap:' + ap.cardId" type="button" class="env-row" @click="pickDevice(ap.cardId)">
+                <span class="row-copy"><b>{{ap.text}}</b></span>
+                <ChevronRight :size="15" class="row-arrow"/>
+              </button>
+            </template>
+          </template>
+
+          <template v-else-if="activeSheet === 'temp'">
             <button v-for="r in tempReadings" :key="r.cardId" type="button" class="env-row" @click="pickDevice(r.cardId)">
               <span class="row-copy"><b>{{r.room}}</b><small>{{r.device}}</small></span>
               <strong class="row-val">{{r.display}}</strong>
@@ -678,16 +887,226 @@ const sheetTitle = computed(() => {
 
 <style scoped>
 .env-card {
+  position: relative;
   margin-bottom: 10px;
   padding: 15px 15px 13px;
   border-radius: 20px;
   background: #ffffff;
   box-shadow: var(--card-ring), var(--shadow-sm);
-  transition: opacity 180ms ease;
+  transition: opacity 180ms ease, box-shadow 200ms ease;
 }
 
 .env-card.indoor-only {
   padding: 10px;
+}
+
+.env-card.card-mode {
+  margin-bottom: 0;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  touch-action: pan-y;
+  cursor: pointer;
+}
+
+.env-card.card-mode.wide {
+  padding: 7px 8px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+
+.env-card.card-mode.wide.has-tags {
+  padding: 11px 12px;
+  justify-content: space-between;
+}
+
+.env-card.card-mode.wide:not(.has-tags) .env-metrics {
+  height: 100%;
+  padding: 4px;
+}
+
+.env-card.card-mode.wide.editing .env-metrics {
+  padding-right: 34px;
+}
+
+.env-card.card-mode.square,
+.env-card.card-mode.mini {
+  padding: 0;
+}
+
+.env-card.card-mode.editing.selected {
+  touch-action: none;
+  box-shadow: inset 0 0 0 2px var(--teal-600), 0 4px 16px rgba(25, 110, 102, 0.14);
+}
+
+.env-sq-badge {
+  position: absolute;
+  top: 14px;
+  left: 14px;
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 12px;
+  background: #edf5f3;
+  color: var(--teal-700);
+}
+
+.env-sq-pill {
+  position: absolute;
+  top: 18px;
+  right: 14px;
+  max-width: calc(100% - 76px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: #f3f6f6;
+  color: var(--ink-secondary);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.env-sq-pill.good,
+.env-sq-pill.live {
+  background: #ebf4f2;
+  color: var(--teal-700);
+}
+
+.env-sq-pill.warn {
+  background: #fcf4e6;
+  color: var(--amber-600);
+}
+
+.env-sq-copy {
+  position: absolute;
+  left: 14px;
+  right: 14px;
+  bottom: 14px;
+  min-width: 0;
+}
+
+.env-sq-copy b {
+  display: block;
+  font-size: 21px;
+  font-weight: 600;
+  line-height: 1.15;
+  letter-spacing: -0.025em;
+  color: var(--ink-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.env-sq-copy small {
+  display: block;
+  margin-top: 3px;
+  font-size: 12px;
+  color: var(--ink-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.env-mini-badge {
+  position: absolute;
+  top: 50%;
+  left: 10px;
+  transform: translateY(-50%);
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  background: #edf5f3;
+  color: var(--teal-700);
+}
+
+.env-mini-copy {
+  position: absolute;
+  top: 50%;
+  left: 48px;
+  right: 12px;
+  transform: translateY(-50%);
+  min-width: 0;
+}
+
+.env-card.card-mode.mini.editing .env-mini-copy {
+  right: 38px;
+}
+
+.env-mini-copy b {
+  display: block;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.2;
+  color: var(--ink-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.env-mini-copy small {
+  display: block;
+  margin-top: 1px;
+  font-size: 11.5px;
+  color: var(--ink-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tick {
+  position: absolute;
+  top: 13px;
+  right: 13px;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: #eceef0;
+}
+
+.env-card.card-mode.wide:not(.has-tags) .tick,
+.env-card.card-mode.mini .tick {
+  top: 50%;
+  transform: translateY(-50%);
+}
+
+.env-card.card-mode.editing.selected .tick {
+  background: var(--teal-700);
+  color: #ffffff;
+}
+
+.handle {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: #ffffff;
+  border: 1px solid rgba(20, 56, 60, 0.12);
+  color: var(--teal-600);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.1);
+  touch-action: none;
+  cursor: nwse-resize;
+  transform: rotate(45deg);
+}
+
+.env-sec-title {
+  margin: 6px 2px 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-muted);
+}
+
+.env-sec-title:first-child {
+  margin-top: 0;
 }
 
 .edit-dim {

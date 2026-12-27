@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {computed, ref, watch} from 'vue'
+import {computed, onBeforeUnmount, ref, watch} from 'vue'
 import {
   CloudSun, Sunrise, Sunset, AlertTriangle, Check, ChevronsUpDown, Droplets
 } from 'lucide-vue-next'
@@ -116,6 +116,7 @@ function clearHold() {
 }
 
 function onPointerDown(event: PointerEvent) {
+  if (!event.isPrimary || event.button !== 0) return
   const target = event.target as HTMLElement | null
   const isHandle = !!target?.closest('.handle')
   const el = event.currentTarget as HTMLElement
@@ -132,8 +133,11 @@ function onPointerDown(event: PointerEvent) {
   holdTimer = window.setTimeout(() => {
     longPressed = true
     emit('edit')
-  }, 520)
+    emit('drag', event, false, el)
+  }, 500)
 }
+
+onBeforeUnmount(clearHold)
 
 function onPointerMove(event: PointerEvent) {
   if (!holdTimer) return
@@ -614,15 +618,20 @@ function onCardClick() {
 
 .handle {
   position: absolute;
-  right: 4px;
-  bottom: 4px;
+  right: -2px;
+  bottom: -2px;
   display: grid;
   place-items: center;
-  width: 28px;
-  height: 28px;
+  width: 26px;
+  height: 26px;
   border-radius: 50%;
-  color: #8a999c;
-  transform: rotate(-45deg);
+  background: #ffffff;
+  border: 1px solid rgba(20, 56, 60, 0.12);
+  color: var(--teal-600);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.1);
+  touch-action: none;
+  cursor: nwse-resize;
+  transform: rotate(45deg);
 }
 
 /* Detail Bottom Sheet */

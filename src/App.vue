@@ -752,6 +752,8 @@ const offlineSummary=computed(()=>{
 })
 const AGGREGATE_IDS=[ISSUES_CARD_ID,OFFLINE_CARD_ID,WEATHER_CARD_ID,ENV_CARD_ID,LIGHTING_CARD_ID,SWITCHES_CARD_ID,PRESENCE_CARD_ID,PLUGS_CARD_ID,ENERGY_CARD_ID] as const
 const showEnvStrip=computed(()=>!hiddenHomeIds.value.has(ENV_CARD_ID))
+const envHasRunning=ref(false)
+const showEnvCard=computed(()=>!room.value && statesVisible.value && registryLoaded.value && viewCards.value.length>0 && showEnvStrip.value)
 const showWeather=computed(()=>!room.value && !!weatherView.value && !hiddenHomeIds.value.has(WEATHER_CARD_ID))
 const showEnergy=computed(()=>!room.value && electricityAccounts.value.length>0 && !hiddenHomeIds.value.has(ENERGY_CARD_ID))
 const envCards=computed(()=>room.value ? viewCards.value.filter(c=>c.roomKey===room.value) : viewCards.value)
@@ -821,6 +823,7 @@ function isEntryOnHome(id:string){
 }
 
 type GridEntry =
+  | {kind:'env', id:string}
   | {kind:'issues', id:string}
   | {kind:'offline', id:string}
   | {kind:'weather', id:string}
@@ -840,6 +843,7 @@ const homeEntries=computed<GridEntry[]>(()=>{
     added.add(entry.id)
     list.push(entry)
   }
+  if(showEnvCard.value) push({kind:'env',id:ENV_CARD_ID})
   if(showWeather.value) push({kind:'weather',id:WEATHER_CARD_ID})
   if(showLighting.value) push({kind:'lighting',id:LIGHTING_CARD_ID})
   if(showSwitches.value) push({kind:'switches',id:SWITCHES_CARD_ID})
@@ -882,6 +886,7 @@ const homeEntries=computed<GridEntry[]>(()=>{
   const switchRank=rank.get(SWITCHES_CARD_ID) ?? (rank.get(LIGHTING_CARD_ID) ?? -1)+0.5
   const presenceRank=rank.get(PRESENCE_CARD_ID) ?? switchRank+0.25
   const priority=(entry:GridEntry)=>rank.get(entry.id) ?? (
+    entry.kind==='env' ? -3 :
     entry.kind==='weather' ? -2 :
     entry.kind==='lighting' ? -1 :
     entry.kind==='switches' ? switchRank : entry.kind==='presence' ? presenceRank :
@@ -1161,7 +1166,7 @@ function moveCardDrag(event:PointerEvent){
   cardLastY=event.clientY
   const width=d.resize ? Math.max(d.col,Math.min(d.col*2+CARD_GAP,d.rect.width+dx)) : d.rect.width
   const left=d.resize ? Math.min(d.rect.left,d.right-width) : d.rect.left+dx
-  const wideHeight=(d.id===PRESENCE_CARD_ID || d.id===WEATHER_CARD_ID) ? CARD_ROW_H : CARD_FULL_H
+  const wideHeight=(d.id===PRESENCE_CARD_ID || d.id===WEATHER_CARD_ID || d.id===ISSUES_CARD_ID || d.id===OFFLINE_CARD_ID || (d.id===ENV_CARD_ID && !envHasRunning.value)) ? CARD_ROW_H : CARD_FULL_H
   const height=d.resize
     ? (width>d.col*1.5 ? wideHeight : Math.max(CARD_ROW_H,Math.min(CARD_FULL_H,d.rect.height+dy)))
     : d.rect.height
@@ -1725,7 +1730,7 @@ function choose(event:Event,id:string,current:string) {
       <div class="room-stage" :class="[roomSlideAnim,{swiping:swipingRoom}]" :style="roomStageStyle">
       <template v-if="!inLights">
         <HomeStatusStrip
-          v-if="statesVisible && registryLoaded && (!room ? showEnvStrip : true)"
+          v-if="statesVisible && registryLoaded && !!room"
           :cards="envCards"
           :online="statesVisible"
           :dimmed="cardEditing"
@@ -1794,7 +1799,29 @@ function choose(event:Event,id:string,current:string) {
       <div v-if="homeEntries.length" class="home-grid">
         <template v-for="entry in homeEntries" :key="entry.id">
           <div
-            v-if="entry.kind==='weather' && !inLights && weatherView"
+            v-if="entry.kind==='env' && !inLights"
+            class="home-slot"
+            :class="[cardSizeOf(entry),{'compact-wide':cardSizeOf(entry)==='wide' && !envHasRunning, moving:draggingCardId===entry.id}]"
+          >
+            <HomeStatusStrip
+              :cards="envCards"
+              :online="statesVisible"
+              :weather="null"
+              :show-indoor="true"
+              card-mode
+              :card-size="draggingCardId===entry.id && previewCardSize ? previewCardSize : cardSizeOf(entry)"
+              :card-editing="cardEditing"
+              :card-selected="cardSelected.has(entry.id)"
+              @open-device="openDeviceDetail($event)"
+              @running-change="envHasRunning=$event"
+              @edit="enterCardEdit(entry.id)"
+              @select="toggleSelectCard(entry.id)"
+              @resize="openResizeSheet(entry.id)"
+              @drag="(event,resize,el)=>startCardDrag(event,resize,entry.id,el)"
+            />
+          </div>
+          <div
+            v-else-if="entry.kind==='weather' && !inLights && weatherView"
             class="home-slot"
             :class="[cardSizeOf(entry),{'compact-wide':cardSizeOf(entry)==='wide', moving:draggingCardId===entry.id}]"
           >
@@ -3350,7 +3377,8 @@ button.setting-row:active:not(:disabled) {
 .home-slot > :deep(.dcard),
 .home-slot > :deep(.lamp),
 .home-slot > :deep(.energy-card),
-.home-slot > :deep(.weather-card) {
+.home-slot > :deep(.weather-card),
+.home-slot > :deep(.env-card) {
   width: 100%;
   height: 100%;
 }

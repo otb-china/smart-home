@@ -2137,6 +2137,56 @@ function choose(event:Event,id:string,current:string) {
       </button>
     </div>
 
+    <!-- Floating Centered Symmetric Dock: 栖光 · 居中语音光环 · 我的 -->
+    <div v-else-if="!managing && !managingDisplay && !managingSmart && !inLights" class="bottom-dock">
+      <nav class="tabbar" :class="{'no-orb': !showVoiceOrb}" :data-tab="tab" aria-label="主导航">
+        <span class="tab-slider" aria-hidden="true"></span>
+        <button class="tab-btn" :aria-current="tab==='home'?'page':undefined" @click="switchTab('home')">
+          <svg class="tab-glyph" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path
+              d="M10.75 3.6a2.1 2.1 0 0 1 2.5 0l6.25 4.85c.68.53 1.08 1.34 1.08 2.2v7.25a2.7 2.7 0 0 1-2.7 2.7H6.12a2.7 2.7 0 0 1-2.7-2.7v-7.25c0-.86.4-1.67 1.08-2.2l6.25-4.85Z"
+              :fill="tab==='home' ? 'currentColor' : 'none'"
+              :stroke="tab==='home' ? 'none' : 'currentColor'"
+              stroke-width="1.85"
+              stroke-linejoin="round"
+            />
+            <circle cx="12" cy="14" r="2.5" :fill="tab==='home' ? '#df8e22' : 'none'" :stroke="tab==='home' ? 'none' : 'currentColor'" stroke-width="1.75"/>
+          </svg>
+          <span>栖光</span>
+        </button>
+        <div v-if="showVoiceOrb" class="orb-slot">
+          <button
+            type="button"
+            class="siri-btn"
+            :class="{active: inVoice}"
+            :disabled="!online"
+            aria-label="语音控制"
+            title="语音控制"
+            @click="openVoiceAssistant"
+          >
+            <SiriOrb :size="48" :active="inVoice" :disabled="!online"/>
+          </button>
+        </div>
+        <button class="tab-btn" :aria-current="tab==='me'?'page':undefined" @click="switchTab('me')">
+          <svg class="tab-glyph" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <circle
+              cx="12" cy="12" r="8.6"
+              :fill="tab==='me' ? 'currentColor' : 'none'"
+              :stroke="tab==='me' ? 'none' : 'currentColor'"
+              stroke-width="1.85"
+            />
+            <path
+              d="M8.7 13.4c.9 1.45 2.08 2.2 3.3 2.2s2.4-.75 3.3-2.2"
+              :stroke="tab==='me' ? '#ffffff' : 'currentColor'"
+              stroke-width="1.85"
+              stroke-linecap="round"
+            />
+          </svg>
+          <span>我的</span>
+        </button>
+      </nav>
+    </div>
+
     <Teleport to="body">
       <div v-if="accountSheetOpen" class="acc-mask device-sheet-mask" @click.self="accountSheetOpen=false">
         <section
@@ -2209,56 +2259,6 @@ function choose(event:Event,id:string,current:string) {
         </section>
       </div>
     </Teleport>
-
-    <!-- Floating Centered Symmetric Dock: 栖光 · 居中语音光环 · 我的 -->
-    <div v-else-if="!managing && !managingDisplay && !managingSmart && !inLights" class="bottom-dock">
-      <nav class="tabbar" :class="{'no-orb': !showVoiceOrb}" :data-tab="tab" aria-label="主导航">
-        <span class="tab-slider" aria-hidden="true"></span>
-        <button class="tab-btn" :aria-current="tab==='home'?'page':undefined" @click="switchTab('home')">
-          <svg class="tab-glyph" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-            <path
-              d="M10.75 3.6a2.1 2.1 0 0 1 2.5 0l6.25 4.85c.68.53 1.08 1.34 1.08 2.2v7.25a2.7 2.7 0 0 1-2.7 2.7H6.12a2.7 2.7 0 0 1-2.7-2.7v-7.25c0-.86.4-1.67 1.08-2.2l6.25-4.85Z"
-              :fill="tab==='home' ? 'currentColor' : 'none'"
-              :stroke="tab==='home' ? 'none' : 'currentColor'"
-              stroke-width="1.85"
-              stroke-linejoin="round"
-            />
-            <circle cx="12" cy="14" r="2.5" :fill="tab==='home' ? '#df8e22' : 'none'" :stroke="tab==='home' ? 'none' : 'currentColor'" stroke-width="1.75"/>
-          </svg>
-          <span>栖光</span>
-        </button>
-        <div v-if="showVoiceOrb" class="orb-slot">
-          <button
-            type="button"
-            class="siri-btn"
-            :class="{active: inVoice}"
-            :disabled="!online"
-            aria-label="语音控制"
-            title="语音控制"
-            @click="openVoiceAssistant"
-          >
-            <SiriOrb :size="48" :active="inVoice" :disabled="!online"/>
-          </button>
-        </div>
-        <button class="tab-btn" :aria-current="tab==='me'?'page':undefined" @click="switchTab('me')">
-          <svg class="tab-glyph" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-            <circle
-              cx="12" cy="12" r="8.6"
-              :fill="tab==='me' ? 'currentColor' : 'none'"
-              :stroke="tab==='me' ? 'none' : 'currentColor'"
-              stroke-width="1.85"
-            />
-            <path
-              d="M8.7 13.4c.9 1.45 2.08 2.2 3.3 2.2s2.4-.75 3.3-2.2"
-              :stroke="tab==='me' ? '#ffffff' : 'currentColor'"
-              stroke-width="1.85"
-              stroke-linecap="round"
-            />
-          </svg>
-          <span>我的</span>
-        </button>
-      </nav>
-    </div>
 
     <VoiceAssistant
       v-if="inVoice && !inLights"

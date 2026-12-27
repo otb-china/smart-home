@@ -877,7 +877,7 @@ const aiBarLabel = computed(() => {
   if (aiCancelling.value) return '松开取消'
   if (aiHolding.value && aiListening.value) return '松开生成 · 上滑取消'
   if (aiListening.value) return '正在聆听 · 轻点生成'
-  return '按住或轻点说出规则'
+  return '说出智能规则'
 })
 
 function clearAiTail() {
@@ -1639,50 +1639,7 @@ async function removeInEditor() {
       </button>
     </div>
 
-    <!-- Compact Single-Row AI Voice Bar -->
-    <div class="ai-composer-wrap">
-      <button
-        v-if="canUseAiVoice"
-        type="button"
-        class="ai-voice-bar"
-        :class="{active: aiListening && !aiCancelling, cancel: aiCancelling}"
-        :style="aiListening && !aiCancelling ? {'--vl': aiVoiceLevel.toFixed(3)} : undefined"
-        :disabled="!online || aiParsing || aiStopping"
-        @pointerdown="onAiBarDown"
-        @pointermove="onAiBarMove"
-        @pointerup="onAiBarUp"
-        @pointercancel="onAiBarCancel"
-        @contextmenu.prevent
-      >
-        <span v-if="aiListening && !aiCancelling" class="ai-voice-glow" aria-hidden="true"></span>
-        <span class="ai-bar-spark" aria-hidden="true">
-          <Sparkles :size="16" :stroke-width="2"/>
-        </span>
-        <span class="ai-voice-text">{{aiBarLabel}}</span>
-        <span class="ai-bar-mic" aria-hidden="true">
-          <X v-if="aiCancelling" :size="16" :stroke-width="2.3"/>
-          <VoiceWave v-else-if="aiListening" :bars="aiVoiceBars" :height="18"/>
-          <Mic v-else :size="16" :stroke-width="2.1"/>
-        </span>
-      </button>
-      <p v-else class="ai-unsupported">当前浏览器暂不支持语音识别，请在随手开或 Safari 中使用</p>
-
-      <div v-if="aiTranscript" class="ai-spoken">“{{aiTranscript}}”</div>
-
-      <div v-if="homeReply && !aiParsing && !aiListening" class="ai-spoken" role="status">
-        {{homeReply.text}}
-        <div v-if="homeReply.suggestions?.length || homeReply.drafts?.length" class="empty-chips">
-          <button v-for="s in homeReply.suggestions" :key="s.command" class="empty-chip" type="button"
-            @click="submitAiVoiceText(s.command)">{{s.label}}</button>
-          <button v-for="(item,i) in homeReply.drafts" :key="i" class="empty-chip" type="button"
-            @click="openPendingDraft(item)">查看草稿「{{item.draft.name}}」</button>
-        </div>
-      </div>
-      <div v-if="aiError" class="sheet-alert warn">
-        <AlertTriangle :size="14"/>
-        <span>{{aiError}}</span>
-      </div>
-    </div>
+    <p v-if="!canUseAiVoice" class="ai-unsupported">当前浏览器暂不支持语音识别，请在随手开或 Safari 中使用</p>
 
     <!-- Empty State when no scenes & no automations exist yet -->
     <div v-if="!sceneTiles.length && !haAutomations.length" class="smart-empty">
@@ -1793,6 +1750,56 @@ async function removeInEditor() {
         </div>
       </div>
     </section>
+
+    <!-- Bottom Centered Floating Voice Capsule -->
+    <div v-if="canUseAiVoice && !editorOpen" class="smart-voice-dock">
+      <div v-if="aiTranscript || (homeReply && !aiParsing && !aiListening) || aiError" class="ai-float-bubble">
+        <div v-if="aiTranscript" class="ai-float-spoken">“{{aiTranscript}}”</div>
+
+        <div v-if="homeReply && !aiParsing && !aiListening" class="ai-float-reply" role="status">
+          <div class="ai-float-head">
+            <span>{{homeReply.text}}</span>
+            <button type="button" class="ai-float-close" aria-label="关闭回复" @click="homeReply = undefined; aiTranscript = ''">
+              <X :size="14" :stroke-width="2.2"/>
+            </button>
+          </div>
+          <div v-if="homeReply.suggestions?.length || homeReply.drafts?.length" class="empty-chips">
+            <button v-for="s in homeReply.suggestions" :key="s.command" class="empty-chip" type="button"
+              @click="submitAiVoiceText(s.command)">{{s.label}}</button>
+            <button v-for="(item,i) in homeReply.drafts" :key="i" class="empty-chip" type="button"
+              @click="openPendingDraft(item)">查看草稿「{{item.draft.name}}」</button>
+          </div>
+        </div>
+
+        <div v-if="aiError" class="sheet-alert warn">
+          <AlertTriangle :size="14"/>
+          <span>{{aiError}}</span>
+          <button type="button" class="ai-float-close" aria-label="关闭提示" @click="aiError = ''">
+            <X :size="13" :stroke-width="2.2"/>
+          </button>
+        </div>
+      </div>
+
+      <button
+        type="button"
+        class="ai-voice-bar"
+        :class="{active: aiListening && !aiCancelling, cancel: aiCancelling}"
+        :style="aiListening && !aiCancelling ? {'--vl': aiVoiceLevel.toFixed(3)} : undefined"
+        :disabled="!online || aiParsing || aiStopping"
+        @pointerdown="onAiBarDown"
+        @pointermove="onAiBarMove"
+        @pointerup="onAiBarUp"
+        @pointercancel="onAiBarCancel"
+        @contextmenu.prevent
+      >
+        <span v-if="aiListening && !aiCancelling" class="ai-voice-glow" aria-hidden="true"></span>
+        <X v-if="aiCancelling" :size="16" :stroke-width="2.3"/>
+        <VoiceWave v-else-if="aiListening" :bars="aiVoiceBars" :height="18"/>
+        <Sparkles v-else :size="15.5" :stroke-width="2.1" class="ai-bar-spark-ico"/>
+        <span class="ai-voice-text">{{aiBarLabel}}</span>
+        <Mic v-if="!aiListening && !aiCancelling" :size="15.5" :stroke-width="2.1" class="ai-bar-mic-ico"/>
+      </button>
+    </div>
   </div>
 
   <!-- Visual Automation / Scene Confirmation & Editor Bottom Sheet -->
@@ -2362,6 +2369,7 @@ async function removeInEditor() {
   display: flex;
   flex-direction: column;
   gap: 14px;
+  padding-bottom: calc(82px + env(safe-area-inset-bottom));
 }
 
 .head-bar {
@@ -2405,10 +2413,64 @@ async function removeInEditor() {
   flex: none;
 }
 
-.ai-composer-wrap {
+.smart-voice-dock {
+  position: fixed;
+  left: 50%;
+  bottom: calc(20px + env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  z-index: 16;
+  width: min(360px, calc(100vw - 28px));
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  pointer-events: none;
+}
+
+.ai-float-bubble {
+  width: 100%;
   display: flex;
   flex-direction: column;
   gap: 8px;
+  padding: 12px 14px;
+  border-radius: 18px;
+  background: var(--surface-glass-strong);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  box-shadow: var(--card-ring), var(--shadow-lg);
+  pointer-events: auto;
+}
+
+.ai-float-spoken {
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--ink-primary);
+}
+
+.ai-float-reply {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 13.5px;
+  line-height: 1.45;
+  color: var(--ink-primary);
+}
+
+.ai-float-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ai-float-close {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  color: var(--ink-muted);
+  flex: none;
 }
 
 .ai-unsupported {
@@ -2474,20 +2536,25 @@ async function removeInEditor() {
 
 .ai-voice-bar {
   position: relative;
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 11px;
-  width: 100%;
-  height: 54px;
-  padding: 0 9px 0 10px;
-  border-radius: 18px;
+  justify-content: center;
+  gap: 9px;
+  min-width: 184px;
+  max-width: 100%;
+  height: 48px;
+  padding: 0 20px;
+  border-radius: 999px;
   background: linear-gradient(135deg, #185855 0%, #1f726b 55%, #134647 100%);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 8px 20px rgba(19, 72, 70, 0.22);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    0 10px 26px rgba(17, 66, 64, 0.28),
+    0 2px 6px rgba(17, 66, 64, 0.14);
   color: #ffffff;
-  font-size: 14.5px;
+  font-size: 14px;
   font-weight: 600;
-  text-align: left;
   touch-action: none;
+  pointer-events: auto;
   transition: background 180ms ease, box-shadow 90ms linear, transform 140ms var(--ease-out);
 }
 
@@ -2496,51 +2563,23 @@ async function removeInEditor() {
   z-index: 1;
 }
 
-.ai-bar-spark {
-  display: grid;
-  place-items: center;
-  width: 34px;
-  height: 34px;
-  border-radius: 11px;
-  background: rgba(255, 255, 255, 0.16);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2);
+.ai-bar-spark-ico {
   color: #fde3a7;
   flex: none;
-  transition: background 180ms ease, color 180ms ease;
 }
 
-.ai-bar-mic {
-  display: inline-grid;
-  place-items: center;
-  min-width: 36px;
-  height: 36px;
-  padding: 0 7px;
-  border-radius: 12px;
-  background: rgba(255, 255, 255, 0.16);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2);
-  color: #ffffff;
+.ai-bar-mic-ico {
+  opacity: 0.88;
   flex: none;
-  transition: background-color 180ms ease;
 }
 
 .ai-voice-bar.active {
   background: linear-gradient(135deg, #114544 0%, #1a6761 60%, #124b4a 100%);
   color: #ffffff;
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.2),
-    0 0 0 calc(3px + var(--vl, 0) * 10px) rgba(38, 174, 155, calc(0.16 + var(--vl, 0) * 0.24)),
-    0 8px 22px rgba(19, 74, 72, 0.28);
-}
-
-.ai-voice-bar.active .ai-bar-spark,
-.ai-voice-bar.cancel .ai-bar-spark {
-  background: rgba(255, 255, 255, 0.18);
-  color: #ffffff;
-}
-
-.ai-voice-bar.active .ai-bar-mic,
-.ai-voice-bar.cancel .ai-bar-mic {
-  background: rgba(255, 255, 255, 0.2);
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    0 0 0 calc(4px + var(--vl, 0) * 11px) rgba(38, 174, 155, calc(0.18 + var(--vl, 0) * 0.24)),
+    0 10px 26px rgba(17, 66, 64, 0.3);
 }
 
 .ai-voice-glow {
@@ -2558,18 +2597,14 @@ async function removeInEditor() {
 }
 
 .ai-voice-text {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
-  letter-spacing: 0.01em;
+  letter-spacing: 0.015em;
 }
 
 .ai-voice-bar.cancel {
   background: var(--danger-text);
   color: #ffffff;
-  box-shadow: 0 0 0 5px rgba(190, 58, 50, 0.16);
+  box-shadow: 0 0 0 5px rgba(190, 58, 50, 0.2), 0 10px 24px rgba(180, 70, 64, 0.26);
 }
 
 .smart-section {

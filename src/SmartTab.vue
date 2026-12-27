@@ -446,9 +446,9 @@ function stripRoomFromLabel(text: string, roomLabel: string): string {
   return cleaned.replace(/\s*·\s*/g, '')
 }
 
-function formatRuleActions(rule: SmartAutomationDraft, roomLabel: string): {text: string, iconKind: RuleIconKind, iconTone: RuleIconTone} {
+function formatRuleActions(rule: SmartAutomationDraft, roomLabel: string): {text: string, iconKind: RuleIconKind} {
   if (rule.slots?.length) {
-    return {text: `分时动作（${rule.slots.length} 段）`, iconKind: 'time', iconTone: 'sky'}
+    return {text: `分时动作（${rule.slots.length} 段）`, iconKind: 'time'}
   }
   const first = rule.actions[0]
   const combined = first && (first.type === 'light' || first.type === 'switch') && rule.actions.length > 1 &&
@@ -459,21 +459,16 @@ function formatRuleActions(rule: SmartAutomationDraft, roomLabel: string): {text
     : rule.actions
 
   let iconKind: RuleIconKind = 'generic'
-  let iconTone: RuleIconTone = 'teal'
   const lead = steps[0]
   if (lead) {
     if (lead.type === 'light' || (lead.type === 'switch' && lead.entityIds.every(id => lampTargets.value.has(id)))) {
       iconKind = lead.state === 'on' ? 'light-on' : 'light-off'
-      iconTone = lead.state === 'on' ? 'amber' : 'slate'
     } else if (lead.type === 'notify') {
       iconKind = 'notify'
-      iconTone = 'coral'
     } else if (lead.type === 'switch') {
       iconKind = 'plug'
-      iconTone = lead.state === 'on' ? 'teal' : 'slate'
     } else if (lead.type === 'vacuum') {
       iconKind = 'vacuum'
-      iconTone = 'teal'
     }
   }
 
@@ -494,7 +489,7 @@ function formatRuleActions(rule: SmartAutomationDraft, roomLabel: string): {text
     return stripRoomFromLabel(describeAction(a), roomLabel)
   })
 
-  return {text: parts.join('，'), iconKind, iconTone}
+  return {text: parts.join('，'), iconKind}
 }
 
 function formatRuleTrigger(rule: SmartAutomationDraft, roomLabel: string): string {
@@ -527,7 +522,6 @@ function formatRuleTrigger(rule: SmartAutomationDraft, roomLabel: string): strin
 }
 
 type RuleIconKind = 'light-on' | 'light-off' | 'notify' | 'plug' | 'vacuum' | 'time' | 'generic'
-type RuleIconTone = 'amber' | 'slate' | 'teal' | 'coral' | 'sky'
 
 function formatCondText(rule: SmartAutomationDraft): string {
   const w = rule.window
@@ -559,7 +553,6 @@ type DisplayRow = {
   standaloneSub: string
   condText: string
   iconKind: RuleIconKind
-  iconTone: RuleIconTone
   occupied?: boolean
 }
 
@@ -599,7 +592,6 @@ const displayGroups = computed(() => autoGroups.value.map(group => {
       const condText = formatCondText(draft)
       const isClock = draft.triggers.length === 1 && (draft.triggers[0]?.type === 'time' || draft.triggers[0]?.type === 'sun')
       const iconKind: RuleIconKind = act.iconKind === 'generic' && isClock ? 'time' : act.iconKind
-      const iconTone: RuleIconTone = act.iconKind === 'generic' && isClock ? 'sky' : act.iconTone
       const isNotify = draft.actions[0]?.type === 'notify'
       const standaloneTitle = isNotify ? auto.name : (act.text || auto.name)
       const subParts = [trig, condText && condText !== '全天' ? condText : ''].filter(Boolean)
@@ -612,7 +604,6 @@ const displayGroups = computed(() => autoGroups.value.map(group => {
         standaloneSub: subParts.join(' · ') || condText || fmtCompactRun(auto.lastTriggered),
         condText,
         iconKind,
-        iconTone,
         occupied: t?.type === 'presence' ? t.occupied : undefined
       }
     } else {
@@ -622,8 +613,7 @@ const displayGroups = computed(() => autoGroups.value.map(group => {
         standaloneTitle: auto.name,
         standaloneSub: auto.enabled ? fmtCompactRun(auto.lastTriggered) : '已停用',
         condText: '',
-        iconKind: 'generic',
-        iconTone: 'teal'
+        iconKind: 'generic'
       }
     }
 
@@ -2008,8 +1998,8 @@ async function removeInEditor() {
                   :aria-expanded="entry.rows.length > 1 ? expandedSensors.has(entry.key) : undefined"
                   @click="entry.rows.length === 1 ? openEditAutomation(entry.rows[0]!.auto) : toggleSensorExpand(entry.key)"
                 >
-                  <span class="auto-row-ico teal" aria-hidden="true">
-                    <Radar :size="17" :stroke-width="1.95"/>
+                  <span class="auto-row-ico" aria-hidden="true">
+                    <Radar :size="17" :stroke-width="1.9"/>
                   </span>
                   <span class="auto-copy">
                     <span class="auto-title-line">
@@ -2053,14 +2043,14 @@ async function removeInEditor() {
                   :class="{off: !row.auto.enabled}"
                 >
                   <button type="button" class="auto-sub-main" @click="openEditAutomation(row.auto)">
-                    <span class="auto-sub-ico" :class="row.iconTone" aria-hidden="true">
-                      <Lightbulb v-if="row.iconKind === 'light-on'" :size="13.5" fill="currentColor" :stroke-width="1.8"/>
-                      <LightbulbOff v-else-if="row.iconKind === 'light-off'" :size="13" :stroke-width="2"/>
-                      <Bell v-else-if="row.iconKind === 'notify'" :size="13" :stroke-width="2"/>
-                      <PlugZap v-else-if="row.iconKind === 'plug'" :size="13" :stroke-width="2"/>
-                      <Bot v-else-if="row.iconKind === 'vacuum'" :size="13" :stroke-width="2"/>
-                      <Clock v-else-if="row.iconKind === 'time'" :size="13" :stroke-width="2"/>
-                      <Sparkles v-else :size="12.5" :stroke-width="2"/>
+                    <span class="auto-sub-ico" aria-hidden="true">
+                      <Lightbulb v-if="row.iconKind === 'light-on'" :size="13.5" :stroke-width="1.9"/>
+                      <LightbulbOff v-else-if="row.iconKind === 'light-off'" :size="13.5" :stroke-width="1.9"/>
+                      <Bell v-else-if="row.iconKind === 'notify'" :size="13" :stroke-width="1.9"/>
+                      <PlugZap v-else-if="row.iconKind === 'plug'" :size="13.5" :stroke-width="1.9"/>
+                      <Bot v-else-if="row.iconKind === 'vacuum'" :size="13.5" :stroke-width="1.9"/>
+                      <Clock v-else-if="row.iconKind === 'time'" :size="13" :stroke-width="1.9"/>
+                      <Sparkles v-else :size="13" :stroke-width="1.9"/>
                     </span>
                     <span class="auto-sub-copy">
                       <b>{{row.triggerText}} · {{row.actionText}}</b>
@@ -2088,14 +2078,14 @@ async function removeInEditor() {
                 class="auto-main"
                 @click="openEditAutomation(entry.row.auto)"
               >
-                <span class="auto-row-ico" :class="entry.row.iconTone" aria-hidden="true">
-                  <Lightbulb v-if="entry.row.iconKind === 'light-on'" :size="16.5" fill="currentColor" :stroke-width="1.8"/>
-                  <LightbulbOff v-else-if="entry.row.iconKind === 'light-off'" :size="16" :stroke-width="2"/>
-                  <Bell v-else-if="entry.row.iconKind === 'notify'" :size="15.5" :stroke-width="2"/>
-                  <PlugZap v-else-if="entry.row.iconKind === 'plug'" :size="16" :stroke-width="2"/>
-                  <Bot v-else-if="entry.row.iconKind === 'vacuum'" :size="16" :stroke-width="2"/>
-                  <Clock v-else-if="entry.row.iconKind === 'time'" :size="15.5" :stroke-width="2"/>
-                  <Sparkles v-else :size="15" :stroke-width="2"/>
+                <span class="auto-row-ico" aria-hidden="true">
+                  <Lightbulb v-if="entry.row.iconKind === 'light-on'" :size="16.5" :stroke-width="1.9"/>
+                  <LightbulbOff v-else-if="entry.row.iconKind === 'light-off'" :size="16.5" :stroke-width="1.9"/>
+                  <Bell v-else-if="entry.row.iconKind === 'notify'" :size="16" :stroke-width="1.9"/>
+                  <PlugZap v-else-if="entry.row.iconKind === 'plug'" :size="16.5" :stroke-width="1.9"/>
+                  <Bot v-else-if="entry.row.iconKind === 'vacuum'" :size="16.5" :stroke-width="1.9"/>
+                  <Clock v-else-if="entry.row.iconKind === 'time'" :size="16" :stroke-width="1.9"/>
+                  <Sparkles v-else :size="15.5" :stroke-width="1.9"/>
                 </span>
                 <span class="auto-copy">
                   <span class="auto-title-line">
@@ -3192,6 +3182,8 @@ async function removeInEditor() {
   display: grid;
   place-items: center;
   flex: none;
+  background: #ebf4f2;
+  color: var(--teal-700);
 }
 
 .auto-row-ico {
@@ -3204,36 +3196,7 @@ async function removeInEditor() {
   width: 24px;
   height: 24px;
   border-radius: 7px;
-}
-
-.auto-row-ico.amber,
-.auto-sub-ico.amber {
-  background: linear-gradient(145deg, #fdf2d8, #f8e2b2);
-  color: #b5680d;
-}
-
-.auto-row-ico.slate,
-.auto-sub-ico.slate {
-  background: #eff3f4;
-  color: #65787c;
-}
-
-.auto-row-ico.teal,
-.auto-sub-ico.teal {
-  background: #eaf5f3;
-  color: var(--teal-700);
-}
-
-.auto-row-ico.coral,
-.auto-sub-ico.coral {
-  background: #fdf2e6;
-  color: #b4651c;
-}
-
-.auto-row-ico.sky,
-.auto-sub-ico.sky {
-  background: #edf4fb;
-  color: #2b6496;
+  background: #edf4f3;
 }
 
 .auto-copy {

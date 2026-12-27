@@ -66,31 +66,14 @@ html[data-theme="dark"] body .ai-voice-bar:not(.active):not(.cancel) {
   background: linear-gradient(142deg, #193e3e 0%, #1d4d4b 52%, #133033 100%) !important;
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1), 0 8px 22px rgba(0, 0, 0, 0.28);
 }
-html[data-theme="dark"] body .smart-feature-icon,
-html[data-theme="dark"] body .auto-row-ico.amber,
-html[data-theme="dark"] body .auto-sub-ico.amber {
+html[data-theme="dark"] body .smart-feature-icon {
   background: rgba(239, 186, 113, 0.16) !important;
   color: var(--amber-500);
 }
-html[data-theme="dark"] body .auto-row-ico.teal,
-html[data-theme="dark"] body .auto-sub-ico.teal {
+html[data-theme="dark"] body .auto-row-ico,
+html[data-theme="dark"] body .auto-sub-ico {
   background: var(--ok-bg);
   color: var(--ok-text);
-}
-html[data-theme="dark"] body .auto-row-ico.slate,
-html[data-theme="dark"] body .auto-sub-ico.slate {
-  background: var(--surface-soft);
-  color: var(--ink-muted);
-}
-html[data-theme="dark"] body .auto-row-ico.coral,
-html[data-theme="dark"] body .auto-sub-ico.coral {
-  background: rgba(242, 179, 102, 0.15);
-  color: #f2b974;
-}
-html[data-theme="dark"] body .auto-row-ico.sky,
-html[data-theme="dark"] body .auto-sub-ico.sky {
-  background: var(--local-bg);
-  color: var(--local-text);
 }
 html[data-theme="dark"] body .auto-sublist {
   border-top-color: var(--border-subtle);

@@ -927,7 +927,7 @@ onBeforeUnmount(clearHold)
 }
 
 .env-card.indoor-only {
-  padding: 12px 14px;
+  padding: 11px 14px;
   cursor: pointer;
 }
 
@@ -951,8 +951,9 @@ onBeforeUnmount(clearHold)
 }
 
 .env-card.card-mode.wide.has-tags {
-  padding: 13px 14px;
-  justify-content: space-between;
+  padding: 11px 14px 13px;
+  justify-content: center;
+  gap: 8px;
 }
 
 .env-card.card-mode.wide.editing .env-wide-row {
@@ -1389,7 +1390,7 @@ onBeforeUnmount(clearHold)
 }
 
 .env-tags.with-top {
-  margin-top: 10px;
+  margin-top: 8px;
 }
 
 .env-card.card-mode.wide.has-tags .env-tags.with-top {

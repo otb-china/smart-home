@@ -1166,7 +1166,7 @@ function moveCardDrag(event:PointerEvent){
   cardLastY=event.clientY
   const width=d.resize ? Math.max(d.col,Math.min(d.col*2+CARD_GAP,d.rect.width+dx)) : d.rect.width
   const left=d.resize ? Math.min(d.rect.left,d.right-width) : d.rect.left+dx
-  const wideHeight=(d.id===PRESENCE_CARD_ID || d.id===WEATHER_CARD_ID || d.id===ISSUES_CARD_ID || d.id===OFFLINE_CARD_ID || (d.id===ENV_CARD_ID && !envHasRunning.value)) ? CARD_ROW_H : CARD_FULL_H
+  const wideHeight=(d.id===PRESENCE_CARD_ID || d.id===WEATHER_CARD_ID || d.id===ISSUES_CARD_ID || d.id===OFFLINE_CARD_ID || (d.id===ENV_CARD_ID && !envHasRunning.value)) ? CARD_ROW_H : (d.id===ENV_CARD_ID && window.innerWidth<720 ? 105 : CARD_FULL_H)
   const height=d.resize
     ? (width>d.col*1.5 ? wideHeight : Math.max(CARD_ROW_H,Math.min(CARD_FULL_H,d.rect.height+dy)))
     : d.rect.height
@@ -1801,7 +1801,7 @@ function choose(event:Event,id:string,current:string) {
           <div
             v-if="entry.kind==='env' && !inLights"
             class="home-slot"
-            :class="[cardSizeOf(entry),{'compact-wide':cardSizeOf(entry)==='wide' && !envHasRunning, moving:draggingCardId===entry.id}]"
+            :class="[cardSizeOf(entry),{'compact-wide':cardSizeOf(entry)==='wide' && !envHasRunning, 'auto-wide':cardSizeOf(entry)==='wide' && envHasRunning, moving:draggingCardId===entry.id}]"
           >
             <HomeStatusStrip
               :cards="envCards"
@@ -3348,15 +3348,9 @@ button.setting-row:active:not(:disabled) {
 .home-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  grid-auto-rows: 62px;
+  grid-auto-rows: minmax(62px, auto);
   gap: 10px;
   grid-auto-flow: row;
-}
-
-@media (min-width: 720px) {
-  .home-grid {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-  }
 }
 
 .home-slot {
@@ -3369,8 +3363,20 @@ button.setting-row:active:not(:disabled) {
 }
 
 .home-slot.mini,
-.home-slot.compact-wide {
+.home-slot.compact-wide,
+.home-slot.auto-wide {
   grid-row: span 1;
+}
+
+@media (min-width: 720px) {
+  .home-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-auto-rows: 62px;
+  }
+
+  .home-slot.auto-wide {
+    grid-row: span 2;
+  }
 }
 
 .home-slot > :deep(.overview),

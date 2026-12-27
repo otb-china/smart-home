@@ -1,5 +1,5 @@
-import {guardedLight, readGuardedLight, sameConfig} from './automationLighting'
-import {haAutomations, haCallHaService, haRequestConfig, haSendWsMessage, notice} from './home'
+import {recoveryPlan, guardedLight, readGuardedLight, sameConfig} from './automationLighting'
+import {automationState, cards, type HaAutomation, haAutomations, haCallHaService, haRequestConfig, haSendWsMessage, notice} from './home'
 
 export type WeekdayKey = 'mon' | 'tue' | 'wed' | 'thu' | 'fri' | 'sat' | 'sun'
 
@@ -68,6 +68,7 @@ export interface SmartAutomationDraft {
 }
 
 export interface LoadedConfigResult<T> {
+  recovery?: boolean
   source?: string
   draft: T
   unsupported: boolean
@@ -204,7 +205,7 @@ export function toHaConditions(w: SmartConditionWindow): Record<string, unknown>
   return list
 }
 
-function toHaActions(actions: SmartAction[], automation = false): Record<string, unknown>[] {
+function toHaActions(actions: SmartAction[], automation = false, protect = false): Record<string, unknown>[] {
   const out: Record<string, unknown>[] = []
   for (const act of actions) {
     if (act.type === 'delay') {
@@ -219,7 +220,7 @@ function toHaActions(actions: SmartAction[], automation = false): Record<string,
       if (automation) {
         if (act.entityIds.some(id => !/^(light|switch)\.[a-z0-9_]+$/.test(id))) throw new Error('灯光实体无效')
         if (act.brightnessPct !== undefined && (!Number.isFinite(act.brightnessPct) || act.brightnessPct < 1 || act.brightnessPct > 100)) throw new Error('亮度应为 1 至 100')
-        out.push(guardedLight(act))
+        out.push(guardedLight(act, protect))
         continue
       }
       const lightIds = act.entityIds.filter(id => id.startsWith('light.'))
@@ -552,6 +553,41 @@ export async function toggleHaAutomation(entityId: string, enabled: boolean): Pr
   await haCallHaService('automation', enabled ? 'turn_on' : 'turn_off', {}, {entity_id: entityId})
 }
 
+function verifiedRecovery(draft: SmartAutomationDraft) {
+  const t = draft.triggers[0]
+  const a = draft.actions[0]
+  if (t?.type !== 'presence' || a?.type !== 'light') return
+  const safe = cards.value.filter(c => !c.isLock && !/门锁|报警/.test(c.name))
+  if (!safe.some(c => c.items.some(i=>i.id===t.entityId && i.presence))) return
+  if (!a.entityIds.every(id => safe.some(c=>c.items.some(i=>i.id===id && i.light)))) return
+  return recoveryPlan(draft.triggers, draft.actions)
+}
+
+// 只补判栖光生成的单传感器灯光规则。旧版未加逐灯保护的动作需要先在编辑页升级。
+export async function checkEnabledLights(auto: HaAutomation) {
+  if (!auto.isQiguang || auto.enabled) return
+  const {draft,unsupported,source} = await loadHaAutomation(auto.id,auto.configId,auto.name,id=>id)
+  if (unsupported || !source) return
+  const plan = verifiedRecovery(draft)
+  const a = draft.actions[0]
+  if (!plan || a?.type !== 'light') return
+  const raw = JSON.parse(source)
+  if (!sameConfig(raw.actions,[guardedLight(a)]) && !sameConfig(raw.actions,[guardedLight(a,true)])) return
+  const current = haAutomations.value.find(r=>r.id===auto.id && r.configId===auto.configId)
+  if (!current || current.running || current.lastTriggered !== auto.lastTriggered) return
+  const last = auto.lastTriggered ? Date.parse(auto.lastTriggered) / 1000 : 0
+  if (!Number.isFinite(last) || !automationState(auto.id)) return
+  await haSendWsMessage({
+    type:'execute_script', variables:{rule_id:auto.id, previous:last},
+    sequence:[
+      plan.presence,
+      {condition:'template',value_template:plan.needsLight},
+      {condition:'template',value_template:"{{ is_state(rule_id, 'on') and (state_attr(rule_id, 'current') | int(0)) == 0 and (as_timestamp(state_attr(rule_id, 'last_triggered'), 0) - previous) | abs < 0.001 }}"},
+      {action:'automation.trigger',target:{entity_id:auto.id},data:{skip_condition:false}}
+    ]
+  })
+}
+
 export async function triggerHaAutomation(entityId: string): Promise<void> {
   await haCallHaService('automation', 'trigger', {skip_condition: true}, {entity_id: entityId})
 }
@@ -598,8 +634,10 @@ export async function loadHaAutomation(
   const conditions = asArray<Record<string, unknown>>(raw.conditions ?? raw.condition)
   const extra = triggers.find(t => t.id === 'qg_dark')
   const guard = conditions.find(c => c.alias === '栖光持续有人')
-  const trig = parseHaTriggers(triggers.filter(t => t !== extra), entityNameLookup)
-  const cond = parseHaConditions(conditions.filter(c => c !== guard))
+  const restore = triggers.filter(t => ['qg_restore','qg_restore_light','qg_recheck'].includes(String(t.id)))
+  const restoreGuard = conditions.find(c => c.alias === '栖光恢复检查')
+  const trig = parseHaTriggers(triggers.filter(t => t !== extra && !restore.includes(t)), entityNameLookup)
+  const cond = parseHaConditions(conditions.filter(c => c !== guard && c !== restoreGuard))
   const expected = darkTrigger(trig.triggers, cond.window)
   const mismatch = (extra || guard) && (!expected || !sameConfig(extra, expected.trigger) || !sameConfig(guard, expected.condition))
   if (mismatch) {
@@ -607,7 +645,15 @@ export async function loadHaAutomation(
     trig.notes.push('光照联动已在 HA 中修改')
   }
   const act = parseHaActions(raw.actions ?? raw.action, entityNameLookup)
+  const plan = recoveryPlan(trig.triggers, act.actions)
+  const recovery = !!(plan && sameConfig(restore, plan.sources) && sameConfig(restoreGuard, plan.guard)
+    && sameConfig(asArray(raw.actions ?? raw.action), [guardedLight(act.actions[0] as Extract<SmartAction,{type:'light'}>,true)]))
+  if ((restore.length || restoreGuard) && !recovery) {
+    trig.unsupported = true
+    trig.notes.push('恢复检查已在 HA 中修改')
+  }
   return {
+    recovery,
     source: JSON.stringify(raw),
     draft: {
       configId: String(raw.id ?? configId),
@@ -678,13 +724,16 @@ export async function saveHaAutomation(draft: SmartAutomationDraft): Promise<str
   const triggers = draft.triggers.map(toHaTrigger)
   const conditions = toHaConditions(draft.window)
   if (extra) conditions.push(extra.condition)
+  const plan = verifiedRecovery(draft)
+  if (!plan && recoveryPlan(draft.triggers, draft.actions)) throw new Error('传感器或灯光绑定已变化，请重新选择设备')
+  if (plan) conditions.push(plan.guard)
   const payload = {
     id,
     alias: name,
     description: draft.description?.trim() ?? '',
-    triggers: extra ? [...triggers, extra.trigger] : triggers,
+    triggers: [...triggers, ...(extra ? [extra.trigger] : []), ...(plan?.sources ?? [])],
     conditions,
-    actions: toHaActions(draft.actions, true),
+    actions: toHaActions(draft.actions, true, !!plan),
     mode: 'single'
   }
   await haRequestConfig(`/api/config/automation/config/${encodeURIComponent(id)}`, {

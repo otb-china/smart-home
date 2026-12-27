@@ -1,3 +1,4 @@
+import {voiceHomeRequest} from './voiceHome'
 import {
   status, conditions, outdoorWeather, electricityAccounts, fetchWeatherForecast, haScenes, haScripts, activateScene, toggleRoomLights, adjustLight, lampDisplayName,
   setWallGroupPower, setPlugPower, runVacuum, cleanVacuumRooms, resolveVacuumRooms,
@@ -23,6 +24,7 @@ export interface VoiceSuggestion {
 }
 
 export interface VoiceContext {
+  pendingPair?: string
   domain?: 'light' | 'vacuum' | 'appliance' | 'plug' | 'switch' | 'presence'
   room?: {key: string, label: string}
   subject?: string
@@ -36,6 +38,7 @@ export interface VoiceReply {
   context?: VoiceContext
   viaAi?: boolean
   smartDraft?: PendingSmartDraft
+  drafts?: PendingSmartDraft[]
 }
 
 function parseZhSmallInt(raw: string): number | null {
@@ -2129,6 +2132,10 @@ export async function runVoiceCommand(
     const {unmatched: _, ...reply} = await runLocalVoiceCommand(rawInput, viewCards, rooms, prevContext)
     return reply
   }
+
+  // 在动作解析、复合句拆分之前拦截问句与草稿请求。
+  const homeReply = await voiceHomeRequest(baseText, viewCards, rooms, prevContext?.pendingPair)
+  if (homeReply) return homeReply
 
   // 0. Smart scene / automation creation intent (always preview & confirm, never silent-save)
   if (isSmartCreationRequest(baseText)) {

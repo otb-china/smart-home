@@ -1,10 +1,9 @@
 <script setup lang="ts">
 import {computed,ref} from 'vue'
 import {
-  CloudSun, Sunrise, Sunset, Package, Wind, ChevronRight, AlertTriangle,
+  CloudSun, Sunrise, Sunset, Wind, ChevronRight, AlertTriangle,
   Bot, WashingMachine, CookingPot, Flame, Fan, Droplets
 } from 'lucide-vue-next'
-import {consumableReading} from './homeTools'
 import {vSheetDismiss} from './sheetDismiss'
 import type {cards, OutdoorWeather} from './home'
 
@@ -233,24 +232,7 @@ const airReadings = computed<(MetricReading & {grade: string, tone: 'good' | 'ok
   return list
 })
 
-// 4. Consumables health across all devices (filters, brushes, sponges)
-const consumableReadings = computed<MetricReading[]>(() => {
-  if (!props.online) return []
-  const list: MetricReading[] = []
-  for (const card of props.cards) {
-    for (const item of card.items) {
-      const reading = consumableReading(item)
-      if (!reading) continue
-      const label = item.name.replace(card.name, '').replace(/^\s*[-·:：\s]+/, '').trim() || item.name
-      list.push({cardId: card.id, device: card.name, room: card.room, label, ...reading})
-    }
-  }
-  return list.sort((a, b) => a.value - b.value)
-})
-
-const lowConsumables = computed(() => consumableReadings.value.filter(c => c.warn))
-
-// 5. Active running humidifiers
+// 4. Active running humidifiers
 const runningHumidifiers = computed<ActiveDeviceInfo[]>(() => {
   if (!props.online) return []
   const list: ActiveDeviceInfo[] = []
@@ -320,8 +302,6 @@ const runningAppliances = computed<RunningAppliancePill[]>(() => {
         list.push({cardId: card.id, kind: 'vacuum', text: `${card.name} 回充中`, tone: 'live'})
       } else if (st === 'paused') {
         list.push({cardId: card.id, kind: 'vacuum', text: `${card.name} 已暂停`, tone: 'warm'})
-      } else if (st === 'error') {
-        list.push({cardId: card.id, kind: 'vacuum', text: `${card.name} 异常`, tone: 'warn'})
       } else if (station && ['emptying_dustbin', 'washing_mop', 'drying_mop'].includes(station.value)) {
         const label = station.value === 'washing_mop' ? '洗拖布中' : station.value === 'drying_mop' ? '烘干拖布' : '自动集尘'
         list.push({cardId: card.id, kind: 'vacuum', text: `${card.name} ${label}`, tone: 'live'})
@@ -507,7 +487,7 @@ const weatherCaption = computed(() => {
 const hasAlertsOrRunning = computed(() =>
   !!props.weather?.warning ||
   (props.showIndoor && (
-    lowConsumables.value.length > 0 || runningHumidifiers.value.length > 0 ||
+    runningHumidifiers.value.length > 0 ||
     runningPurifiers.value.length > 0 || runningAppliances.value.length > 0
   ))
 )
@@ -516,7 +496,7 @@ const hasAnyContent = computed(() =>
   hasWeather.value || hasIndoorMetrics.value || hasAlertsOrRunning.value
 )
 
-type DetailKind = 'temp' | 'humidity' | 'air' | 'consumable' | 'humidifier' | 'purifier' | 'warning' | null
+type DetailKind = 'temp' | 'humidity' | 'air' | 'humidifier' | 'purifier' | 'warning' | null
 const activeSheet = ref<DetailKind>(null)
 
 function openTile(kind: Exclude<DetailKind, null>) {
@@ -540,7 +520,6 @@ const sheetTitle = computed(() => {
   if (activeSheet.value === 'temp') return '室内温度'
   if (activeSheet.value === 'humidity') return '室内湿度'
   if (activeSheet.value === 'air') return '空气质量'
-  if (activeSheet.value === 'consumable') return '耗材状态'
   if (activeSheet.value === 'humidifier') return '正在加湿'
   if (activeSheet.value === 'purifier') return '正在净化'
   if (activeSheet.value === 'warning') return '气象预警'
@@ -600,11 +579,6 @@ const sheetTitle = computed(() => {
       <button v-if="weather?.warning" type="button" class="env-tag warn" @click="activeSheet = 'warning'">
         <AlertTriangle :size="12.5" :stroke-width="2" class="tag-ico"/>
         <span>{{weather.warning}}</span>
-      </button>
-
-      <button v-if="showIndoor && lowConsumables.length" type="button" class="env-tag warn" @click="openTile('consumable')">
-        <Package :size="12.5" :stroke-width="2" class="tag-ico"/>
-        <span>耗材不足</span>
       </button>
 
       <button v-if="showIndoor && runningHumidifiers.length" type="button" class="env-tag live" @click="openTile('humidifier')">
@@ -668,14 +642,6 @@ const sheetTitle = computed(() => {
             <button v-for="r in airReadings" :key="r.cardId" type="button" class="env-row" @click="pickDevice(r.cardId)">
               <span class="row-copy"><b>{{r.room}}</b><small>{{r.device}}</small></span>
               <strong class="row-val" :class="r.tone">{{r.display}}</strong>
-              <ChevronRight :size="15" class="row-arrow"/>
-            </button>
-          </template>
-
-          <template v-else-if="activeSheet === 'consumable'">
-            <button v-for="(r, idx) in consumableReadings" :key="r.cardId + ':' + idx" type="button" class="env-row" @click="pickDevice(r.cardId)">
-              <span class="row-copy"><b>{{r.device}} · {{r.label}}</b><small>{{r.room}}</small></span>
-              <strong class="row-val" :class="{warn: r.warn}">{{r.display}}</strong>
               <ChevronRight :size="15" class="row-arrow"/>
             </button>
           </template>

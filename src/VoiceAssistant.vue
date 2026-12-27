@@ -28,13 +28,13 @@ const props=defineProps<{
 }>()
 const emit=defineEmits<{
   close: []
-  openDraft: [draft: PendingSmartDraft]
+  openDraft: [draft: PendingSmartDraft, choices?: PendingSmartDraft[]]
   toggleTts: [enabled: boolean]
 }>()
 
 type Message =
   | {id: number, role: 'user', text: string}
-  | {id: number, role: 'bot', text: string, tone: VoiceReply['tone'], suggestions?: VoiceSuggestion[], viaAi?: boolean, smartDraft?: PendingSmartDraft}
+  | {id: number, role: 'bot', text: string, tone: VoiceReply['tone'], suggestions?: VoiceSuggestion[], viaAi?: boolean, drafts?: PendingSmartDraft[]}
 
 const messages=ref<Message[]>([])
 const running=ref(false)
@@ -92,7 +92,8 @@ let pressStartY=0
 let tapStopping=false
 
 const quickPrompts: VoiceSuggestion[] = [
-  {label: '哪些房间亮着灯？', command: '哪些房间亮着灯'},
+  {label: '家里还有哪些灯没关？', command: '家里还有哪些灯没关'},
+  {label: '今天家里有什么异常？', command: '今天家里有什么异常'},
   {label: '现在哪有人？', command: '现在哪有人'},
   {label: '热水器水温多少？', command: '电热水器现在多少度'},
   {label: '厨房天然气正常吗？', command: '厨房天然气正常吗'},
@@ -129,7 +130,7 @@ async function submit(raw: string) {
   running.value=true
   try {
     const reply=await runVoiceCommand(command, props.cards, props.rooms, lastContext)
-    if (reply.context) lastContext = reply.context
+    if (reply.context || lastContext?.pendingPair) lastContext = reply.context
     messages.value.push({
       id: ++msgSeq,
       role: 'bot',
@@ -137,7 +138,7 @@ async function submit(raw: string) {
       tone: reply.tone,
       suggestions: reply.suggestions,
       viaAi: reply.viaAi,
-      smartDraft: reply.smartDraft
+      drafts: reply.drafts ?? (reply.smartDraft ? [reply.smartDraft] : [])
     })
     if (ttsEnabled.value) speakText(reply.text, selectedVoice.value)
   } finally {
@@ -447,13 +448,14 @@ onBeforeUnmount(() => {
               <span v-if="m.role==='bot' && m.viaAi" class="ai-tag">AI</span>{{m.text}}
             </div>
             <button
-              v-if="m.role==='bot' && m.smartDraft"
+              v-for="(draft,idx) in m.role==='bot' ? m.drafts : []"
+              :key="idx"
               type="button"
               class="draft-cta"
-              @click="emit('openDraft', m.smartDraft!)"
+              @click="emit('openDraft', draft, m.role==='bot' ? m.drafts : undefined)"
             >
               <Sparkles :size="14" :stroke-width="2.1"/>
-              <span>确认并保存「{{m.smartDraft.draft.name}}」</span>
+              <span>查看草稿「{{draft.draft.name}}」</span>
               <ChevronRight :size="15" :stroke-width="2.2"/>
             </button>
             <div v-if="m.role==='bot' && m.suggestions?.length" class="sug-row">

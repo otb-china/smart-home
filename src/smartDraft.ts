@@ -43,7 +43,7 @@ type CardLike = (typeof cards.value)[number] & {roomKey: string}
 
 const FORBIDDEN_RE = /(门锁|智能锁|开门|开锁|解锁|反锁|报警|复位|恢复出厂|童锁|物理锁)/
 
-const pairRequest = /(?:有人|人来|进门).{0,18}(?:(?:开|点亮).{0,8}灯|灯亮).{0,12}(?:无人|没人|人走|离开).{0,18}(?:(?:关|熄).{0,8}灯|灯灭)/
+export const pairRequest = /(?:有人|人来|进门).{0,18}(?:(?:开|点亮).{0,8}灯|灯亮).{0,12}(?:无人|没人|人走|离开).{0,18}(?:(?:关|熄).{0,8}灯|灯灭)/
 
 export function isSmartCreationRequest(raw: string): boolean {
   const text = cleanSpeechTranscript(raw)

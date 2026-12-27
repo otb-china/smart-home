@@ -38,6 +38,8 @@ import SiriOrb from './SiriOrb.vue'
 import HomeStatusStrip from './HomeStatusStrip.vue'
 import WeatherCard from './WeatherCard.vue'
 import EnergyCard from './EnergyCard.vue'
+import ReliabilityPanel from './ReliabilityPanel.vue'
+import {controlSamples} from './controlFeedback'
 import SmartTab from './SmartTab.vue'
 import type {PendingSmartDraft} from './smartDraft'
 import {vSheetDismiss} from './sheetDismiss'
@@ -45,7 +47,7 @@ import {useBackLayer} from './backStack'
 import {useCardLayout,ISSUES_CARD_ID,OFFLINE_CARD_ID,PLUGS_CARD_ID,PRESENCE_CARD_ID,SWITCHES_CARD_ID,LIGHTING_CARD_ID,ENV_CARD_ID,WEATHER_CARD_ID,ENERGY_CARD_ID,type Size} from './cardLayout'
 import logo from './assets/qiguang.png?inline'
 import {
-  Moon, Monitor, PlugZap, Radar, Radio, LayoutGrid, AudioLines, Volume2, LogOut, ChevronRight, Power, ChevronDown,
+  Activity, Moon, Monitor, PlugZap, Radar, Radio, LayoutGrid, AudioLines, Volume2, LogOut, ChevronRight, Power, ChevronDown,
   Bot, Layers, LampDesk, Refrigerator,
   WashingMachine, Wind, Flame, Fan, AlertTriangle, Info, ExternalLink,
   RefreshCw, X, Check, CheckSquare,
@@ -57,7 +59,7 @@ import {
   TTS_VOICES, getSavedTtsEnabled, setSavedTtsEnabled, getSavedTtsVoice, setSavedTtsVoice,
   hasCloudTtsEndpoint, primeAudioPlayback, speakText, stopSpeaking, type TtsVoiceId
 } from './nativeSpeech'
-import {home,cards,outdoorWeather,electricityAccounts,haScenes,haScripts,haAutomations,activateScene,login,platforms,extras,showPlatform,logout,remember,hasSession,storageWarning,status,registryLoaded,statesLoaded,statesVisible,syncOnReturn,syncError,subscriptionWarning,syncing,manualSync,setPlugPower,toggle,adjustLight,lampDisplayName,notice,busy,exportDevDeviceSnapshot,type LightItem} from './home'
+import {home,cards,outdoorWeather,electricityAccounts,haScenes,haScripts,haAutomations,activateScene,login,platforms,extras,showPlatform,logout,remember,hasSession,storageWarning,status,registryLoaded,statesLoaded,statesVisible,syncOnReturn,syncError,recoveryWarning,subscriptionWarning,syncing,manualSync,setPlugPower,toggle,adjustLight,lampDisplayName,notice,busy,exportDevDeviceSnapshot,type LightItem} from './home'
 
 const runningSceneId=ref('')
 let scenePulseTimer:number|undefined
@@ -96,12 +98,15 @@ async function syncDevSnapshot(){
 const editing=ref(false)
 const address=ref(home)
 const addressError=ref('')
+const controlErrors=computed(()=>controlSamples.value.filter(s=>['调用失败','连接中断','未确认'].includes(s.result)).length)
+const diagnosticsOpen=ref(false)
 const brandsOpen=ref(false)
 const tab=ref<'home'|'me'>('home')
 const tool=ref<'issues'|'offline'|null>(null)
 let homeScroll=0
 function switchTab(next:typeof tab.value){
   if(tab.value===next) return
+  diagnosticsOpen.value=false
   if(cardEditing.value) exitCardEdit()
   closeDetail()
   tool.value=null
@@ -761,7 +766,7 @@ const aggregateOptions=computed<AggregateOption[]>(()=>[
     subtitle:`${weatherView.value.source ? weatherView.value.source+' · ' : ''}温度 · AQI · 日出日落`,
     visible:!hiddenHomeIds.value.has(WEATHER_CARD_ID)
   }] : []),
-  {id:ENV_CARD_ID,name:'环境状态条',kind:'env',count:1,unit:'',subtitle:'室内温湿度 · 空气 · 耗材 · 加湿净化',visible:!hiddenHomeIds.value.has(ENV_CARD_ID)},
+  {id:ENV_CARD_ID,name:'环境状态条',kind:'env',count:1,unit:'',subtitle:'室内温湿度 · 空气 · 运行中家电',visible:!hiddenHomeIds.value.has(ENV_CARD_ID)},
   ...(electricityAccounts.value.length ? [{
     id:ENERGY_CARD_ID,
     name:'家庭用电',
@@ -1340,6 +1345,7 @@ const weatherView=computed(()=>outdoorWeather.value)
 const alerts=computed(()=>[
   preferenceWarning.value,
   storageWarning.value,
+  recoveryWarning.value,
   subscriptionWarning.value,
   syncError.value
 ].filter(Boolean))
@@ -1575,6 +1581,14 @@ function choose(event:Event,id:string,current:string) {
             <span class="setting-meta">{{smartSummary}}</span>
             <ChevronRight :size="16" class="chevron"/>
           </button>
+
+          <button class="setting-row" :aria-expanded="diagnosticsOpen" @click="diagnosticsOpen=!diagnosticsOpen">
+            <span class="setting-icon"><Activity :size="17"/></span>
+            <span class="setting-title">运行诊断</span>
+            <span class="setting-meta">{{!online ? '等待同步' : controlErrors ? controlErrors+' 次控制待核对' : '自动化与控制耗时'}}</span>
+            <ChevronDown :size="16" class="chevron" :class="{expanded:diagnosticsOpen}"/>
+          </button>
+          <ReliabilityPanel v-if="diagnosticsOpen"/>
 
           <button class="setting-row" :disabled="!online || !accountName" @click="managingDisplay=true">
             <span class="setting-icon"><SlidersHorizontal :size="17" :stroke-width="1.9"/></span>

@@ -3,6 +3,7 @@ import {clearVacuumMapCache} from './vacuumMap'
 import {clearPreferences,connectPreferences,preloadCachedPreferences,refreshPreferences,accountName,preferenceWarning,extras,savedVacuumMaps,savedMeterAliases,savePreference} from './preferences'
 export {extras,savedVacuumMaps,saveVacuumMap,vacuumPrefsReady,type VacuumRoomMeta} from './preferences'
 import {home, hubAddress, selectHub} from './hub'
+import {createControlFeedback} from './controlFeedback'
 import {createLightCommands} from './lightCommands'
 import { computed, ref, shallowRef } from 'vue'
 import { Auth, ERR_INVALID_AUTH, genClientId, getAuth, createConnection, subscribeEntities, callService, type AuthData, type Connection, type HassEntities, type HassEntity } from 'home-assistant-js-websocket'
@@ -846,7 +847,9 @@ export const status = ref('未连接')
 export const statesVisible = computed(() => status.value === '已连接' || (status.value === '重连中' && statesLoaded.value))
 export const busy = ref('')
 export const notice = ref('')
-const lightCommands = createLightCommands(message=>{notice.value=message})
+const feedback = createControlFeedback(()=>states.value,message=>{notice.value=message})
+const lightCommands = createLightCommands(message=>{notice.value=message},feedback.send)
+export const recoveryWarning = ref('')
 let connection:Connection | undefined
 export {home}
 // Use the same device eligibility for brand discovery and the dashboard.
@@ -2070,6 +2073,8 @@ function clearSession(remove = true) {
   areas.value = []
   vacuumSegments.value = {}
   lightCommands.reset()
+  feedback.reset(true)
+  recoveryWarning.value=''
   states.value = {}
   status.value = '未连接'
 }
@@ -2150,6 +2155,7 @@ export async function login(input = home) {
     let fullStarted = false
     let fastUnsub: (() => Promise<void>) | undefined
     let fastFallbackTimer: number | undefined
+    let recoveryVersion = 0
     let staleStatesTimer: number | undefined
     let lastTrafficAt = Date.now()
     const fastStates: HassEntities = {}
@@ -2181,12 +2187,15 @@ export async function login(input = home) {
       if (fullStarted || connection !== c) return
       fullStarted = true
       subscribeEntities(c, data => {
-        if (connection !== c) return
+        if (connection !== c || !c.connected) return
         lastTrafficAt = Date.now()
         clearStaleTimer()
+        if (status.value==='重连中') status.value='已连接'
+        recoveryWarning.value=''
         fullReady = true
         stopFast()
         states.value = data
+        feedback.reconcile()
         lightCommands.reconcile(data)
         markStatesArrived()
       })
@@ -2198,7 +2207,11 @@ export async function login(input = home) {
       fullReady = false
       cancelSync()
       status.value='重连中'
+      recoveryVersion++
+      statesReceived=false
+      feedback.reset()
       lightCommands.reset()
+      recoveryWarning.value=statesLoaded.value?'连接中断，暂时显示上次状态，恢复同步后可操作。':'连接中断，正在重新连接中枢。'
       // Preserve last-known states across brief mobile/tunnel reconnects so the page never flashes blank;
       // only clear stale values if offline continuously for >25s.
       clearStaleTimer()
@@ -2210,6 +2223,7 @@ export async function login(input = home) {
           staleStatesTimer = undefined
           if (connection !== c || status.value === '已连接') return
           resetStatesArrival()
+          recoveryWarning.value='仍未收到实时状态，请检查网络和中枢是否运行。'
           states.value = {}
         }, 25000)
       }
@@ -2217,13 +2231,18 @@ export async function login(input = home) {
     c.addEventListener('ready',()=>{
       if (connection !== c) return
       lastTrafficAt = Date.now()
-      clearStaleTimer()
-      status.value='已连接'
+      const version = recoveryVersion
+      // WebSocket 恢复不代表实体已恢复，保持只读直到新快照到达。
       if (!fullStarted) startFull()
       void (async () => {
         // Let HA's auto-resubscribed entity states arrive first on narrow remote tunnels.
-        await waitForInitialStates(c, 5000)
-        if (connection !== c || !c.connected) return
+        await waitForInitialStates(c, 15000)
+        if (connection !== c || !c.connected || version!==recoveryVersion) return
+        if (!fullReady) {
+          recoveryWarning.value='实时状态同步超时，正在重新连接中枢。'
+          if (!c.closeRequested) c.reconnect(true)
+          return
+        }
         // User-data subscriptions auto-restore on reconnect; only force-pull if missing or previously failed.
         if (!accountName.value || !!preferenceWarning.value) {
           void refreshPreferences(c).catch(() => {})
@@ -2244,7 +2263,7 @@ export async function login(input = home) {
       }, 3000)
       void c.subscribeMessage<CompressedUpdates>(
         updates => {
-          if (connection !== c || fullReady) {
+          if (connection !== c || fullReady || recoveryVersion) {
             stopFast()
             return
           }
@@ -2264,6 +2283,7 @@ export async function login(input = home) {
             }
           }
           states.value = {...fastStates}
+          feedback.reconcile()
           lightCommands.reconcile(states.value)
           markStatesArrived()
         },
@@ -2372,7 +2392,7 @@ async function sendSwitchPower(targets:{id:string}[],target:'on'|'off'){
   busy.value=targets[0]!.id
   notice.value=''
   try{
-    await callService(connection,'switch',target==='on'?'turn_on':'turn_off',{}, {entity_id:targets.map(i=>i.id)})
+    await feedback.send(connection,'switch',target==='on'?'turn_on':'turn_off',{}, {entity_id:targets.map(i=>i.id)})
   }catch{notice.value='操作失败，请检查设备连接'}
   finally{busy.value=''}
 }
@@ -2832,9 +2852,9 @@ export async function cleanVacuumRooms(id:string, roomIds:string[], cleanings=1)
     if (useV2FreeClean) {
       const countItem=card.items.find(i=>i.id.startsWith('number.') && /(清扫次数|清洁次数|clean.?count)/i.test(i.id+' '+i.name))
       if (countItem && countItem.choices.includes(String(passes)) && Number(countItem.value)!==passes) {
-        await callService(connection,'number','set_value',{value:passes},{entity_id:countItem.id})
+        await feedback.send(connection,'number','set_value',{value:passes},{entity_id:countItem.id})
       }
-      await callService(connection,'vacuum','send_command',{
+      await feedback.send(connection,'vacuum','send_command',{
         command:'clean_V2',
         params:{
           act:'start',
@@ -2845,7 +2865,7 @@ export async function cleanVacuumRooms(id:string, roomIds:string[], cleanings=1)
         }
       },{entity_id:id})
     } else {
-      await callService(connection,'vacuum','send_command',{
+      await feedback.send(connection,'vacuum','send_command',{
         command:'spot_area',
         params:{rooms:ordered.join(','), cleanings:passes}
       },{entity_id:id})
@@ -2874,13 +2894,13 @@ export async function runVacuum(id:string, action:VacuumAction, fanSpeed?:string
   try {
     if (action==='stop_and_return') {
       if (cap.stop && ['cleaning','paused','returning'].includes(item.value)) {
-        await callService(connection,'vacuum','stop',{},{entity_id:id})
+        await feedback.send(connection,'vacuum','stop',{},{entity_id:id})
         await new Promise(resolve=>window.setTimeout(resolve,450))
       }
-      await callService(connection,'vacuum','return_to_base',{},{entity_id:id})
+      await feedback.send(connection,'vacuum','return_to_base',{},{entity_id:id})
     } else {
       const data=action==='set_fan_speed' ? {fan_speed:fanSpeed} : {}
-      await callService(connection,'vacuum',action,data,{entity_id:id})
+      await feedback.send(connection,'vacuum',action,data,{entity_id:id})
     }
   } catch { notice.value='操作失败，请检查设备连接' }
   finally { busy.value='' }
@@ -2891,7 +2911,7 @@ async function invokeControl(busyKey: string, domain: string, service: string, d
   busy.value = busyKey
   notice.value = ''
   try {
-    await callService(connection, domain, service, data, {entity_id: entityId})
+    await feedback.send(connection, domain, service, data, {entity_id: entityId})
     return true
   } catch {
     notice.value = '操作失败，请检查设备连接'
@@ -2986,7 +3006,7 @@ export async function setHaierWaterHeaterTemp(cardId: string, temp: number): Pro
   busy.value = cardId + ':temp'
   notice.value = ''
   try {
-    await callService(connection, 'haier', 'send_raw_command', {
+    await feedback.send(connection, 'haier', 'send_raw_command', {
       device_id: card.haierDeviceId,
       attrs: {targetTemperature: String(rounded)}
     })
@@ -3085,7 +3105,7 @@ export async function pressButton(id:string) {
   busy.value=id
   notice.value=''
   try {
-    await callService(connection,'button','press',{},{entity_id:id})
+    await feedback.send(connection,'button','press',{},{entity_id:id})
   } catch { notice.value='操作失败，请检查设备连接' }
   finally { busy.value='' }
 }
@@ -3243,7 +3263,7 @@ export async function toggle(id:string, choice?:string) {
   busy.value=id
   notice.value=''
   try {
-    await callService(connection,domain,service,data, {entity_id:id})
+    await feedback.send(connection,domain,service,data, {entity_id:id})
   } catch { notice.value='操作失败，请检查设备连接' }
   finally {busy.value=''}
 }

@@ -12,7 +12,7 @@ import {
 } from './home'
 import {
   ALL_WEEKDAYS, defaultConditionWindow,
-  toggleHaAutomation, triggerHaAutomation, runHaScript,
+  toggleHaAutomation, checkEnabledLights, triggerHaAutomation, runHaScript,
   loadHaAutomation, saveHaAutomation, deleteHaAutomation,
   loadHaScript, saveHaScript, deleteHaScript,
   describeTrigger, describeAction,
@@ -21,7 +21,8 @@ import {
 import {parseSmartVoiceDraft, type PendingSmartDraft} from './smartDraft'
 import {getSpeechEngineInfo, hasNativeSpeech, hasWebSpeech, startSpeechSession, type SpeechSession} from './nativeSpeech'
 import VoiceWave from './VoiceWave.vue'
-import type {VoiceCard} from './voice'
+import type {VoiceCard, VoiceReply} from './voice'
+import {voiceHomeRequest} from './voiceHome'
 import AutomationReview from './AutomationReview.vue'
 import {groupViews, useAutomationGroups} from './automationGroups'
 import {checkConflicts, resolveDecisions, type RuleDecision} from './automationReview'
@@ -33,6 +34,7 @@ const props = defineProps<{
   rooms: Map<string, string>
   online: boolean
   incomingDraft?: PendingSmartDraft | null
+  incomingChoices?: PendingSmartDraft[]
 }>()
 
 const emit = defineEmits<{
@@ -114,6 +116,10 @@ async function onToggleAutomation(auto: HaAutomation, enabled: boolean) {
   togglingAuto.value = next
   try {
     await toggleHaAutomation(auto.id, enabled)
+    if (enabled) {
+      try { await checkEnabledLights(auto) }
+      catch { notice.value='已发送启用指令，未能确认灯光补检查结果' }
+    }
   } catch (err) {
     notice.value = err instanceof Error ? err.message : '切换失败，请检查连接'
   } finally {
@@ -772,11 +778,8 @@ function openPendingDraft(pending: PendingSmartDraft) {
     openNewScript({name: pending.draft.name, actions: pending.draft.actions})
   } else {
     openNewAutomation({
-      name: pending.draft.name,
-      triggers: pending.draft.triggers,
-      window: pending.draft.window,
-      useDefaultMode: pending.useDefaultMode,
-      actions: pending.draft.actions
+      ...JSON.parse(JSON.stringify(pending.draft)),
+      useDefaultMode: pending.useDefaultMode
     })
   }
   if (pending.kind === 'automation' && pending.pairMinutes !== undefined) {
@@ -788,8 +791,13 @@ function openPendingDraft(pending: PendingSmartDraft) {
   }
 }
 
+const homeReply = ref<VoiceReply>()
 watch(() => props.incomingDraft, pending => {
   if (!pending) return
+  const drafts = props.incomingChoices
+  homeReply.value = drafts && drafts.length > 1
+    ? {text:'已生成多条草稿，请逐条核对后保存。', tone:'info', drafts}
+    : undefined
   openPendingDraft(pending)
   emit('draftConsumed')
 }, {immediate: true})
@@ -883,6 +891,12 @@ async function submitAiVoiceText(raw: string) {
   aiTranscript.value = spoken
   aiParsing.value = true
   try {
+    const reply = await voiceHomeRequest(spoken, props.cards, props.rooms, homeReply.value?.context?.pendingPair)
+    homeReply.value = reply
+    if (reply) {
+      if (reply.smartDraft) openPendingDraft(reply.smartDraft)
+      return
+    }
     const res = await parseSmartVoiceDraft(spoken, props.cards, props.rooms, true)
     if (res.draft) {
       aiTranscript.value = ''
@@ -1491,12 +1505,21 @@ async function removeInEditor() {
         </span>
         <span class="ai-create-copy">
           <b>AI 语音创建智能</b>
-          <small>说出一句话，生成规则等你确认</small>
+          <small>可查询状态、诊断规则，也可创建或复制草稿</small>
         </span>
       </div>
 
       <div v-if="aiTranscript" class="ai-spoken">“{{aiTranscript}}”</div>
 
+      <div v-if="homeReply && !aiParsing && !aiListening" class="ai-spoken" role="status">
+        {{homeReply.text}}
+        <div v-if="homeReply.suggestions?.length || homeReply.drafts?.length" class="empty-chips">
+          <button v-for="s in homeReply.suggestions" :key="s.command" class="empty-chip" type="button"
+            @click="submitAiVoiceText(s.command)">{{s.label}}</button>
+          <button v-for="(item,i) in homeReply.drafts" :key="i" class="empty-chip" type="button"
+            @click="openPendingDraft(item)">查看草稿「{{item.draft.name}}」</button>
+        </div>
+      </div>
       <div v-if="aiError" class="sheet-alert warn">
         <AlertTriangle :size="14"/>
         <span>{{aiError}}</span>
@@ -2088,7 +2111,8 @@ async function removeInEditor() {
           </div>
 
           <div v-if="editorKind === 'automation' && !editorUnsupported && (paired || editActions.some(a => a.type === 'light'))" class="ed-card">
-            <small class="ed-label">保存后逐灯跳过已达目标的操作。HA 能识别的手动关灯会暂停自动开灯 5 分钟。</small>
+            <small v-if="presenceLight(editTriggers, editActions)" class="ed-label">保存后，中枢重启或设备恢复时会复查。无人关灯每两分钟检查遗漏，识别到手动操作后保留 5 分钟。</small>
+            <small v-else class="ed-label">保存后逐灯跳过已达目标的操作。HA 能识别的手动关灯会暂停自动开灯 5 分钟。</small>
             <label v-if="pairing || paired" class="inline-row">
               <input v-model="paired" type="checkbox"/>
               同时创建{{pairing?.t.occupied ? '无人关灯' : '有人开灯'}}规则

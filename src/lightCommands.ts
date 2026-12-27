@@ -1,5 +1,5 @@
 import {reactive} from 'vue'
-import {callService, type Connection, type HassEntities} from 'home-assistant-js-websocket'
+import {type callService, type Connection, type HassEntities} from 'home-assistant-js-websocket'
 
 type Settings = {brightness?:number, color_temp_kelvin?:number}
 type Pending = {
@@ -10,7 +10,7 @@ type Pending = {
   timer:number
 }
 
-export function createLightCommands(fail:(message:string)=>void) {
+export function createLightCommands(fail:(message:string)=>void, send:typeof callService) {
   const pending=reactive(new Map<string,Pending>())
 
   function clear(id:string) {
@@ -64,7 +64,7 @@ export function createLightCommands(fail:(message:string)=>void) {
     const service=target==='on'?'turn_on':'turn_off'
     await Promise.all(Array.from(byDomain, async ([domain, groupIds]) => {
       try {
-        await callService(c,domain,service,{}, {entity_id:groupIds})
+        await send(c,domain,service,{}, {entity_id:groupIds})
         if(states) reconcile(states())
       } catch {
         for(const id of groupIds) {
@@ -90,7 +90,7 @@ export function createLightCommands(fail:(message:string)=>void) {
       command.sending=true
       set(id,command)
       try {
-        await callService(c,'light','turn_on',payload,{entity_id:id})
+        await send(c,'light','turn_on',payload,{entity_id:id})
       } catch {
         if(pending.get(id)===command) {
           clear(id)

@@ -1547,7 +1547,7 @@ function choose(event:Event,id:string,current:string) {
         <section class="house-hero">
           <div class="house-head">
             <span class="house-badge" aria-hidden="true">
-              <Home :size="19" :stroke-width="2"/>
+              <Home :size="20" :stroke-width="2"/>
             </span>
             <div class="house-copy">
               <h1>我的家</h1>
@@ -1584,10 +1584,39 @@ function choose(event:Event,id:string,current:string) {
           <p v-else class="house-status">{{registryLoaded?'暂无设备':status}}</p>
         </section>
 
+        <!-- Primary Featured Entry: Smart Scenes & Automations -->
+        <button class="smart-feature-card" :disabled="!online" @click="managingSmart=true">
+          <span class="smart-feature-icon" aria-hidden="true">
+            <Sparkles :size="19" :stroke-width="2"/>
+          </span>
+          <span class="smart-feature-copy">
+            <b>智能</b>
+            <small>场景、自动化与提醒</small>
+          </span>
+          <span class="smart-feature-pill" :class="{'has-issues':health.report.issues.size}" aria-live="polite">{{smartSummary}}</span>
+          <ChevronRight :size="16" class="chevron"/>
+        </button>
+
+        <!-- Group 1: Home Management -->
+        <p class="profile-sec-title">家庭管理</p>
         <div class="settings-card">
+          <button class="setting-row" :disabled="!online || !accountName" @click="managingDisplay=true">
+            <span class="setting-icon tone-sky"><SlidersHorizontal :size="17" :stroke-width="1.9"/></span>
+            <span class="setting-title">首页</span>
+            <span class="setting-meta">{{hiddenAggregateCount ? '已隐藏 '+hiddenAggregateCount+' 项' : '全部开启'}}</span>
+            <ChevronRight :size="16" class="chevron"/>
+          </button>
+
+          <button class="setting-row" :disabled="!online || !accountName" @click="managing=true">
+            <span class="setting-icon tone-teal"><LayoutGrid :size="17" :stroke-width="1.9"/></span>
+            <span class="setting-title">房间</span>
+            <span class="setting-meta" v-if="rooms.size > 1">{{rooms.size - 1}} 个</span>
+            <ChevronRight :size="16" class="chevron"/>
+          </button>
+
           <template v-if="extraPlatforms.length">
             <button class="setting-row" :disabled="!online || !accountName" :aria-expanded="brandsOpen" @click="brandsOpen=!brandsOpen">
-              <span class="setting-icon"><Layers :size="17" :stroke-width="1.9"/></span>
+              <span class="setting-icon tone-violet"><Layers :size="17" :stroke-width="1.9"/></span>
               <span class="setting-title">品牌</span>
               <span class="setting-meta">{{extraPlatforms.length}} 个新集成</span>
               <ChevronDown :size="16" class="chevron" :class="{expanded:brandsOpen}"/>
@@ -1614,30 +1643,13 @@ function choose(event:Event,id:string,current:string) {
               </div>
             </div>
           </template>
+        </div>
 
-          <button class="setting-row" :disabled="!online" @click="managingSmart=true">
-            <span class="setting-icon"><Sparkles :size="17" :stroke-width="1.9"/></span>
-            <span class="setting-title">智能</span>
-            <span class="setting-meta" :class="{'has-issues':health.report.issues.size}" aria-live="polite">{{smartSummary}}</span>
-            <ChevronRight :size="16" class="chevron"/>
-          </button>
-
-          <button class="setting-row" :disabled="!online || !accountName" @click="managingDisplay=true">
-            <span class="setting-icon"><SlidersHorizontal :size="17" :stroke-width="1.9"/></span>
-            <span class="setting-title">首页</span>
-            <span class="setting-meta">{{hiddenAggregateCount ? '已隐藏 '+hiddenAggregateCount+' 项' : '全部开启'}}</span>
-            <ChevronRight :size="16" class="chevron"/>
-          </button>
-
-          <button class="setting-row" :disabled="!online || !accountName" @click="managing=true">
-            <span class="setting-icon"><LayoutGrid :size="17" :stroke-width="1.9"/></span>
-            <span class="setting-title">房间</span>
-            <span class="setting-meta" v-if="rooms.size > 1">{{rooms.size - 1}} 个</span>
-            <ChevronRight :size="16" class="chevron"/>
-          </button>
-
+        <!-- Group 2: App Preferences -->
+        <p class="profile-sec-title">偏好设置</p>
+        <div class="settings-card">
           <button class="setting-row" :disabled="!online || !accountName" :aria-expanded="themeOpen" @click="toggleThemePanel">
-            <span class="setting-icon"><Moon :size="17" :stroke-width="1.9"/></span>
+            <span class="setting-icon tone-indigo"><Moon :size="17" :stroke-width="1.9"/></span>
             <span class="setting-title">外观</span>
             <span class="setting-meta">{{appearanceLabel}}</span>
             <ChevronDown :size="16" class="chevron" :class="{expanded:themeOpen}"/>
@@ -1665,7 +1677,7 @@ function choose(event:Event,id:string,current:string) {
 
           <template v-if="ttsVoiceOptions.length > 1">
             <button class="setting-row" :aria-expanded="voiceOpen" @click="toggleVoicePanel">
-              <span class="setting-icon"><Volume2 :size="17" :stroke-width="1.9"/></span>
+              <span class="setting-icon tone-cyan"><Volume2 :size="17" :stroke-width="1.9"/></span>
               <span class="setting-title">音色</span>
               <span class="setting-meta">{{ttsVoiceLabel}}</span>
               <ChevronDown :size="16" class="chevron" :class="{expanded:voiceOpen}"/>
@@ -1692,7 +1704,7 @@ function choose(event:Event,id:string,current:string) {
           </template>
 
           <div class="setting-row setting-toggle" :class="{disabled:!online || !accountName}">
-            <span class="setting-icon"><AudioLines :size="17" :stroke-width="1.9"/></span>
+            <span class="setting-icon tone-sand"><AudioLines :size="17" :stroke-width="1.9"/></span>
             <span class="setting-title">光环</span>
             <span class="switch-wrap">
               <input
@@ -1709,7 +1721,7 @@ function choose(event:Event,id:string,current:string) {
         </div>
 
         <button class="signout-card" :disabled="status==='连接中' || status==='退出中'" @click="logout">
-          <LogOut :size="16" :stroke-width="2"/>退出登录
+          <LogOut :size="15" :stroke-width="2"/>退出登录
         </button>
 
         <button type="button" class="app-version" @click="tapVersion">栖光 v{{appVersion}}</button>
@@ -2693,21 +2705,23 @@ function choose(event:Event,id:string,current:string) {
   backdrop-filter: blur(8px);
 }
 
-/* My Home Card — Qīguāng Dawn White Gallery Card */
+/* My Home Card — Qīguāng Signature Celadon Hero */
 .house-hero {
-  margin: 6px 0 10px;
-  padding: 16px 15px 13px;
-  border-radius: 20px;
-  background: #ffffff;
-  box-shadow: var(--card-ring), var(--shadow-sm);
-  color: var(--ink-primary);
+  position: relative;
+  margin: 6px 0 12px;
+  padding: 17px 16px 14px;
+  border-radius: 22px;
+  background: linear-gradient(142deg, #185855 0%, #1e6e68 52%, #134546 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 10px 24px rgba(17, 68, 66, 0.18);
+  color: #ffffff;
+  overflow: hidden;
 }
 
 .house-head {
   display: flex;
   align-items: center;
-  gap: 11px;
-  padding: 0 2px;
+  gap: 12px;
+  padding: 0 1px;
 }
 
 .house-badge {
@@ -2716,9 +2730,9 @@ function choose(event:Event,id:string,current:string) {
   width: 42px;
   height: 42px;
   border-radius: 13px;
-  background: linear-gradient(145deg, #1a6460 0%, #134848 100%);
+  background: rgba(255, 255, 255, 0.16);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22);
   color: #ffffff;
-  box-shadow: 0 4px 12px rgba(19, 72, 72, 0.2);
   flex: none;
 }
 
@@ -2729,11 +2743,11 @@ function choose(event:Event,id:string,current:string) {
 
 .house-copy h1 {
   margin: 0;
-  font-size: 18px;
+  font-size: 18.5px;
   font-weight: 700;
   letter-spacing: -0.02em;
   line-height: 1.25;
-  color: var(--ink-primary);
+  color: #ffffff;
 }
 
 .house-meta {
@@ -2744,12 +2758,12 @@ function choose(event:Event,id:string,current:string) {
   margin: 3px 0 0;
   font-size: 12px;
   font-weight: 500;
-  color: var(--ink-muted);
+  color: rgba(255, 255, 255, 0.78);
   font-variant-numeric: tabular-nums;
 }
 
 .meta-dot {
-  opacity: 0.5;
+  opacity: 0.55;
 }
 
 .hero-ha-link {
@@ -2759,8 +2773,9 @@ function choose(event:Event,id:string,current:string) {
   height: 28px;
   padding: 0 11px;
   border-radius: var(--radius-pill);
-  background: #f2f6f5;
-  color: var(--teal-700);
+  background: rgba(255, 255, 255, 0.15);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14);
+  color: #ffffff;
   font-size: 11.5px;
   font-weight: 600;
   white-space: nowrap;
@@ -2769,17 +2784,18 @@ function choose(event:Event,id:string,current:string) {
 }
 
 .hero-ha-link:hover {
-  background: var(--teal-100);
+  background: rgba(255, 255, 255, 0.24);
   text-decoration: none;
 }
 
 .house-brand-strip {
   display: flex;
   align-items: center;
-  margin-top: 14px;
+  margin-top: 15px;
   padding: 10px 4px;
   border-radius: 14px;
-  background: #f5f7f7;
+  background: rgba(255, 255, 255, 0.11);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
 }
 
 .brand-metric {
@@ -2801,15 +2817,15 @@ function choose(event:Event,id:string,current:string) {
   transform: translateY(-50%);
   width: 1px;
   height: 18px;
-  background: rgba(18, 42, 46, 0.075);
+  background: rgba(255, 255, 255, 0.18);
 }
 
 .brand-metric b {
-  font-size: 17px;
-  font-weight: 600;
+  font-size: 17.5px;
+  font-weight: 700;
   line-height: 1.2;
   letter-spacing: -0.015em;
-  color: var(--ink-primary);
+  color: #ffffff;
   font-variant-numeric: tabular-nums;
 }
 
@@ -2817,7 +2833,7 @@ function choose(event:Event,id:string,current:string) {
   font-size: 11px;
   font-weight: 500;
   line-height: 1.2;
-  color: var(--ink-muted);
+  color: rgba(255, 255, 255, 0.76);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2827,6 +2843,84 @@ function choose(event:Event,id:string,current:string) {
 .house-status {
   margin: 12px 2px 0;
   font-size: 12.5px;
+  color: rgba(255, 255, 255, 0.78);
+}
+
+/* Primary Featured Entry: Smart Automation Hub */
+.smart-feature-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 14px 15px;
+  border-radius: 20px;
+  background: #ffffff;
+  box-shadow: var(--card-ring), var(--shadow-sm);
+  text-align: left;
+  transition: transform 130ms var(--ease-out), box-shadow 180ms ease;
+}
+
+.smart-feature-card:active:not(:disabled) {
+  transform: scale(0.99);
+}
+
+.smart-feature-icon {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  background: linear-gradient(145deg, #fdf0d5 0%, #f6dca6 100%);
+  color: #9e5d10;
+  flex: none;
+}
+
+.smart-feature-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.smart-feature-copy b {
+  font-size: 15.5px;
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--ink-primary);
+}
+
+.smart-feature-copy small {
+  font-size: 12px;
+  line-height: 1.25;
+  color: var(--ink-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.smart-feature-pill {
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: #eef5f4;
+  color: var(--teal-700);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  flex: none;
+}
+
+.smart-feature-pill.has-issues {
+  background: var(--danger-bg);
+  color: var(--danger-text);
+}
+
+.profile-sec-title {
+  margin: 16px 0 8px 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
   color: var(--ink-muted);
 }
 
@@ -2844,8 +2938,8 @@ function choose(event:Event,id:string,current:string) {
   align-items: center;
   gap: 12px;
   width: 100%;
-  min-height: 58px;
-  padding: 13px 16px;
+  min-height: 54px;
+  padding: 12px 16px;
   text-align: left;
   color: var(--ink-primary);
   font-size: 14.5px;
@@ -2866,11 +2960,12 @@ function choose(event:Event,id:string,current:string) {
 }
 
 button.setting-row:hover:not(:disabled) {
-  background: #f8fafa;
+  background: rgba(18, 42, 46, 0.025);
 }
 
 button.setting-row:active:not(:disabled) {
-  background: #f1f5f5;
+  background: rgba(18, 42, 46, 0.05);
+  transform: none;
 }
 
 .setting-toggle.disabled {
@@ -2881,7 +2976,7 @@ button.setting-row:active:not(:disabled) {
   cursor: default;
 }
 
-/* Qīguāng unified celadon icon tiles */
+/* Restrained semantic icon wells */
 .setting-icon {
   display: grid;
   place-items: center;
@@ -2891,6 +2986,36 @@ button.setting-row:active:not(:disabled) {
   background: #edf4f3;
   color: var(--teal-700);
   flex: none;
+}
+
+.setting-icon.tone-sky {
+  background: #edf4fb;
+  color: #2b6496;
+}
+
+.setting-icon.tone-teal {
+  background: #eaf5f2;
+  color: #19665e;
+}
+
+.setting-icon.tone-violet {
+  background: #f1effa;
+  color: #5c509c;
+}
+
+.setting-icon.tone-indigo {
+  background: #eef1f9;
+  color: #4a578f;
+}
+
+.setting-icon.tone-cyan {
+  background: #ebf5f6;
+  color: #1b727a;
+}
+
+.setting-icon.tone-sand {
+  background: #f7f1e6;
+  color: #996926;
 }
 
 .spinning {
@@ -3084,16 +3209,16 @@ button.setting-row:active:not(:disabled) {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 7px;
+  gap: 6px;
   width: 100%;
-  height: 46px;
-  margin-top: 10px;
+  height: 44px;
+  margin-top: 16px;
   padding: 0 18px;
-  border-radius: 20px;
-  background: #ffffff;
-  box-shadow: var(--card-ring), var(--shadow-sm);
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.72);
+  box-shadow: var(--card-ring);
   color: var(--danger-text);
-  font-size: 14px;
+  font-size: 13.5px;
   font-weight: 500;
   transition: background-color 140ms ease, transform 100ms ease;
 }

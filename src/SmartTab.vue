@@ -1771,6 +1771,7 @@ async function removeInEditor() {
         <ChevronLeft :size="20" :stroke-width="2.1"/>
       </button>
       <h2>智能</h2>
+      <RuleUpgrades :rules="upgradeable" :lookup="lookupEntityName" :online="online" @updated="reload"/>
       <button v-if="!canUseAiVoice" type="button" class="head-action" :disabled="!online" @click="openNewAutomation()">
         <Plus :size="15" :stroke-width="2.4"/>新建
       </button>
@@ -1835,10 +1836,7 @@ async function removeInEditor() {
 
     <!-- Room-Grouped Automations -->
     <section v-if="haAutomations.length" class="smart-section">
-      <div v-if="upgradeable.length || grouping" class="upgrade-bar">
-        <RuleUpgrades :rules="upgradeable" :lookup="lookupEntityName" :online="online" @updated="reload"/>
-        <small v-if="grouping" class="group-note" role="status">正在读取规则…</small>
-      </div>
+      <small v-if="grouping" class="group-note" role="status">正在读取规则…</small>
 
       <div v-for="group in displayGroups" :key="group.name" class="room-group">
         <div v-if="group.label" class="room-sec-head">

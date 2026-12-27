@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import {computed, nextTick, onBeforeUnmount, ref, watch} from 'vue'
-import {ChevronLeft, Plus, Check, X, Unlink, GripVertical} from 'lucide-vue-next'
+import {ChevronLeft, Plus, Check, Unlink, GripVertical} from 'lucide-vue-next'
 import type {Group, Source} from './rooms'
 
 type SourceEntry = Source & {count: number}
@@ -126,14 +126,22 @@ function cancelRename() {
   renaming.value = null
 }
 
+function onRenameEnter(event: KeyboardEvent) {
+  if (event.isComposing) return
+  event.preventDefault()
+  ;(event.target as HTMLInputElement | null)?.blur()
+}
+
 function commitRename(group: Group) {
-  if (renameProblem.value) {
-    flashFeedback(renameProblem.value)
+  if (renaming.value !== group.name) return
+  const nextName = renameDraft.value.trim()
+  const err = renameProblem.value
+  renaming.value = null
+  if (!nextName || nextName === group.name) return
+  if (err) {
+    flashFeedback(err)
     return
   }
-  const nextName = renameDraft.value.trim()
-  renaming.value = null
-  if (nextName === group.name) return
   emit('save', props.groups.map(g => g.name === group.name ? {name: nextName, members: g.members} : g))
   flashFeedback(`已改名为「${nextName}」`)
 }
@@ -494,7 +502,6 @@ onBeforeUnmount(() => {
           >
             <div class="group-top">
               <span
-                v-if="renaming !== group.name"
                 class="drag-handle"
                 aria-hidden="true"
                 @pointerdown.stop="startPointerDrag($event, {kind: 'group', groupName: group.name, count: totalCount(group), memberCount: group.members.length}, true)"
@@ -502,64 +509,44 @@ onBeforeUnmount(() => {
                 <GripVertical :size="15" :stroke-width="2"/>
               </span>
 
-              <form
-                v-if="renaming === group.name"
-                class="rename-form"
-                @submit.prevent="commitRename(group)"
-                @click.stop
-                @pointerdown.stop
-              >
+              <div class="group-title">
                 <input
+                  v-if="renaming === group.name"
                   :ref="el => { if (el) renameInput = el as HTMLInputElement }"
                   v-model="renameDraft"
                   class="rename-input"
                   maxlength="30"
                   placeholder="输入房间名称"
+                  @click.stop
+                  @pointerdown.stop
+                  @blur="commitRename(group)"
+                  @keydown.enter="onRenameEnter"
                   @keydown.esc.stop.prevent="cancelRename"
                 >
                 <button
-                  type="submit"
-                  class="rename-btn ok"
-                  :disabled="!!renameProblem"
-                  aria-label="保存名称"
-                >
-                  <Check :size="14" :stroke-width="2.6"/>
-                </button>
-                <button
+                  v-else
                   type="button"
-                  class="rename-btn"
-                  aria-label="取消改名"
-                  @click="cancelRename"
-                >
-                  <X :size="14" :stroke-width="2.2"/>
-                </button>
-              </form>
-
-              <template v-else>
-                <button
-                  type="button"
-                  class="group-title"
+                  class="group-name-btn"
                   :aria-label="'重命名' + group.name"
                   @click.stop="startRename(group)"
+                >{{group.name}}</button>
+                <small v-if="totalCount(group)">{{totalCount(group)}} 台</small>
+              </div>
+
+              <span v-if="isDropGroup(group.name)" class="drop-pill">松手加入</span>
+              <div v-else class="row-actions" @click.stop @pointerdown.stop>
+                <button
+                  type="button"
+                  class="split-btn"
+                  :class="{confirm: confirming === group.name}"
+                  :aria-label="confirming === group.name ? '确认解除' + group.name : '解除' + group.name + '合并'"
+                  title="解除合并"
+                  @click="split(group)"
                 >
-                  <b>{{group.name}}</b>
-                  <small v-if="totalCount(group)">{{totalCount(group)}} 台</small>
+                  <template v-if="confirming === group.name">确认解除</template>
+                  <Unlink v-else :size="15" :stroke-width="2"/>
                 </button>
-                <span v-if="isDropGroup(group.name)" class="drop-pill">松手加入</span>
-                <div v-else class="row-actions" @click.stop @pointerdown.stop>
-                  <button
-                    type="button"
-                    class="split-btn"
-                    :class="{confirm: confirming === group.name}"
-                    :aria-label="confirming === group.name ? '确认解除' + group.name : '解除' + group.name + '合并'"
-                    title="解除合并"
-                    @click="split(group)"
-                  >
-                    <template v-if="confirming === group.name">确认解除</template>
-                    <Unlink v-else :size="15" :stroke-width="2"/>
-                  </button>
-                </div>
-              </template>
+              </div>
             </div>
 
             <div class="source-tags">
@@ -856,63 +843,45 @@ onBeforeUnmount(() => {
 .group-title {
   flex: 1;
   min-width: 0;
-  display: inline-flex;
-  align-items: baseline;
+  display: flex;
+  align-items: center;
   gap: 7px;
-  text-align: left;
 }
 
-.group-title:active {
+.group-name-btn {
+  max-width: 100%;
+  padding: 2px 4px;
+  margin-left: -4px;
+  border-radius: 7px;
+  font-size: 15.5px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--ink-primary);
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.group-name-btn:active {
+  background: var(--surface-soft);
   transform: none;
 }
 
-.rename-form {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
 .rename-input {
-  flex: 1;
-  min-width: 0;
-  height: 32px;
-  padding: 0 11px;
-  border-radius: 10px;
+  width: min(156px, 100%);
+  min-width: 72px;
+  height: 28px;
+  padding: 0 9px;
+  margin-left: -4px;
+  border-radius: 8px;
   border: 1.5px solid var(--teal-600);
   background: var(--surface-soft);
   color: var(--ink-primary);
-  font-size: 14.5px;
+  font-size: 15px;
   font-weight: 600;
   user-select: text;
   -webkit-user-select: text;
-}
-
-.rename-btn {
-  display: inline-grid;
-  place-items: center;
-  width: 30px;
-  height: 30px;
-  border-radius: 50%;
-  background: var(--surface-soft);
-  color: var(--ink-secondary);
-  flex: none;
-}
-
-.rename-btn.ok {
-  background: var(--teal-700);
-  color: #ffffff;
-}
-
-.rename-btn.ok:disabled {
-  opacity: 0.4;
-}
-
-.group-title b {
-  font-size: 15.5px;
-  font-weight: 600;
-  color: var(--ink-primary);
 }
 
 .group-title small {
@@ -920,6 +889,7 @@ onBeforeUnmount(() => {
   font-weight: 500;
   color: var(--ink-muted);
   font-variant-numeric: tabular-nums;
+  flex: none;
 }
 
 .drop-pill {

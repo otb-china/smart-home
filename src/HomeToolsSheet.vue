@@ -177,21 +177,13 @@ const headerSub = computed(() => {
   width: 100%;
   padding: 12px 13px;
   border-radius: 16px;
-  background: #f6f8f8;
+  background: #f5f7f8;
   text-align: left;
   transition: background-color 150ms ease, transform 140ms var(--ease-out);
 }
 
 .issue-row:active {
   transform: scale(0.99);
-}
-
-.issue-row.warn {
-  background: #fdf9f1;
-}
-
-.issue-row.offline {
-  background: #fdf6f6;
 }
 
 .row-icon {
@@ -242,13 +234,13 @@ const headerSub = computed(() => {
 }
 
 .status-pill.warn {
-  background: #fef1d4;
-  color: #a86209;
+  background: #f7efe0;
+  color: #9e6c24;
 }
 
 .status-pill.danger {
-  background: #fce6e5;
-  color: #c4473f;
+  background: #f6eaea;
+  color: #9c524e;
 }
 
 .row-arrow {

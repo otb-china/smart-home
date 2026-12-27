@@ -77,11 +77,11 @@ html[data-theme="dark"] body :is(.seg-pair button.on,.seg-triple button.on,.adde
 html[data-theme="dark"] body :is(.keys button:not(.on),.bulb:not(.lit),.more-badge,.env-tag,.overview small:not(.lit)) {
   color: var(--ink-secondary);
 }
-html[data-theme="dark"] body :is(.conflict-note,.sheet-alert.warn,.env-tag.warn,.warn-card,.w-warn-inline,.w-alert,.d-alert,.w-warn,.mop-warn,.enable-banner,.check-icon.warn,.status-count-pill.warn,.status-pill.warn) {
+html[data-theme="dark"] body :is(.conflict-note,.sheet-alert.warn,.env-tag.warn,.warn-card,.w-warn-inline,.w-alert,.d-alert,.w-warn,.mop-warn,.enable-banner,.check-icon.warn,.status-pill.warn) {
   color: var(--warn-text) !important;
   background: var(--warn-bg) !important;
 }
-html[data-theme="dark"] body :is(.check-icon.danger,.status-count-pill.danger,.status-pill.danger) {
+html[data-theme="dark"] body :is(.check-icon.danger,.status-pill.danger) {
   color: var(--danger-text) !important;
   background: var(--danger-bg) !important;
 }
@@ -89,8 +89,6 @@ html[data-theme="dark"] body :is(.check-icon:not(.warn):not(.danger),.empty-ico)
   color: var(--ok-text) !important;
   background: var(--ok-bg) !important;
 }
-html[data-theme="dark"] body .overview:has(.check-icon.warn) small.lit { color: var(--warn-text); }
-html[data-theme="dark"] body .overview:has(.check-icon.danger) small.lit { color: var(--danger-text); }
 html[data-theme="dark"] body :is(.sheet-alert.info,.ai-spoken,.connection.gateway) {color:var(--local-text)}
 html[data-theme="dark"] body .sheet-grabber {background:var(--border-default)}
 html[data-theme="dark"] body :is(.auto-row,.setting-row,.toggle-row) + :is(.auto-row,.setting-row,.toggle-row)::before {

@@ -737,17 +737,13 @@ const issueSummary=computed(()=>{
   if(!checksReady.value) return '等待同步'
   if(!issues.value.length) return '状态良好'
   const first=issues.value[0]!
-  if(issues.value.length===1) return `${first.room} · ${first.message}`
-  const uniqRooms=[...new Set(issues.value.map(r=>r.room))].slice(0,2).join('、')
-  return `${uniqRooms}等 ${issues.value.length} 台`
+  return issues.value.length===1 ? `1 台 · ${first.room}` : `${issues.value.length} 台需关注`
 })
 const offlineSummary=computed(()=>{
   if(!checksReady.value) return '等待同步'
   if(!offlineDevices.value.length) return '全部在线'
   const first=offlineDevices.value[0]!
-  if(offlineDevices.value.length===1) return `${first.room} · ${first.name}`
-  const uniqRooms=[...new Set(offlineDevices.value.map(r=>r.room))].slice(0,2).join('、')
-  return `${uniqRooms}等 ${offlineDevices.value.length} 台`
+  return offlineDevices.value.length===1 ? `1 台 · ${first.room}` : `${offlineDevices.value.length} 台离线`
 })
 const AGGREGATE_IDS=[ISSUES_CARD_ID,OFFLINE_CARD_ID,WEATHER_CARD_ID,ENV_CARD_ID,LIGHTING_CARD_ID,SWITCHES_CARD_ID,PRESENCE_CARD_ID,PLUGS_CARD_ID,ENERGY_CARD_ID] as const
 const showEnvStrip=computed(()=>!hiddenHomeIds.value.has(ENV_CARD_ID))
@@ -1842,7 +1838,7 @@ function choose(event:Event,id:string,current:string) {
           <div v-else-if="entry.kind==='issues' && !inLights"
             class="home-slot" :class="[cardSizeOf(entry),{'compact-wide':cardSizeOf(entry)==='wide',moving:draggingCardId===entry.id}]">
             <OverviewCard issues :id="entry.id" title="异常设备"
-              :summary="issueSummary" :badge="issues.length ? issues.length+' 台' : ''"
+              :summary="issueSummary"
               :active="!!issues.length" :disabled="false" :groups="[]"
               @open="tool='issues'"
               :card-size="draggingCardId===entry.id && previewCardSize ? previewCardSize : cardSizeOf(entry)"
@@ -1855,7 +1851,7 @@ function choose(event:Event,id:string,current:string) {
           <div v-else-if="entry.kind==='offline' && !inLights"
             class="home-slot" :class="[cardSizeOf(entry),{'compact-wide':cardSizeOf(entry)==='wide',moving:draggingCardId===entry.id}]">
             <OverviewCard offline :id="entry.id" title="离线设备"
-              :summary="offlineSummary" :badge="offlineDevices.length ? offlineDevices.length+' 台' : ''"
+              :summary="offlineSummary"
               :active="!!offlineDevices.length" :disabled="false" :groups="[]"
               @open="tool='offline'"
               :card-size="draggingCardId===entry.id && previewCardSize ? previewCardSize : cardSizeOf(entry)"

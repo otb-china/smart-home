@@ -9,7 +9,6 @@ const props=defineProps<{
   title:string
   issues?:boolean
   offline?:boolean
-  badge?:string
   plugs?:boolean
   switches?:boolean
   presence?:boolean
@@ -120,10 +119,6 @@ onBeforeUnmount(cancelOverviewHold)
     >
       <Check v-if="cardSelected" :size="13" :stroke-width="3"/>
     </button>
-    <span v-else-if="(issues || offline) && badge" class="status-count-pill" :class="{warn:issues && active, danger:offline && active}" aria-hidden="true">
-      <span>{{badge}}</span>
-      <ChevronRight :size="13" :stroke-width="2.4"/>
-    </span>
     <span v-else-if="presence || issues || offline" class="more-badge" aria-hidden="true">
       <ChevronRight :size="16" :stroke-width="2.1"/>
     </span>
@@ -647,8 +642,8 @@ small.lit {
 .overview.presence .check-icon {
   padding: 0;
   color: var(--teal-700);
-  background: linear-gradient(145deg, #ebf6f3, #d7ede8);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.85);
+  background: #edf5f3;
+  box-shadow: none;
 }
 .overview.presence .check-icon svg {
   width: 19px;
@@ -659,51 +654,17 @@ small.lit {
   height: 16px;
 }
 .overview.presence .check-icon.warn {
-  color: #b86c08;
-  background: linear-gradient(145deg, #fef4df, #fae4b8);
+  color: #9e6c24;
+  background: #f7f1e5;
 }
 .overview.presence .check-icon.danger {
-  color: #c4473f;
-  background: linear-gradient(145deg, #fdeeee, #f8dada);
+  color: #9c524e;
+  background: #f6eded;
 }
-.overview.presence.lit-any:has(.check-icon.warn) {
-  box-shadow: inset 0 0 0 1px rgba(223, 142, 34, 0.16), var(--shadow-sm);
-}
-.overview.presence.lit-any:has(.check-icon.danger) {
-  box-shadow: inset 0 0 0 1px rgba(201, 71, 63, 0.14), var(--shadow-sm);
-}
-.overview:has(.check-icon.warn) small.lit { color: #b86c08; }
-.overview:has(.check-icon.danger) small.lit { color: #c4473f; }
-
-.status-count-pill {
-  position: absolute;
-  top: 17px;
-  right: 13px;
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  height: 26px;
-  padding: 0 7px 0 9px;
-  border-radius: 999px;
-  background: #f0f4f5;
-  color: var(--ink-secondary);
-  font-size: 12px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-}
-.status-count-pill.warn {
-  background: #fef3dc;
-  color: #a86209;
-}
-.status-count-pill.danger {
-  background: #fdeceb;
-  color: #c4473f;
-}
-.overview.presence.wide .status-count-pill {
-  top: 50%;
-  transform: translateY(-50%);
-}
-.overview.presence.mini .status-count-pill {
-  display: none;
+.overview.presence:has(.check-icon) .entry-copy small {
+  color: var(--ink-muted);
+  font-weight: 400;
+  white-space: nowrap;
+  display: block;
 }
 </style>

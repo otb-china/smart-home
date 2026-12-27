@@ -78,6 +78,7 @@ html[data-theme="dark"] body .setting-icon.tone-teal { background: rgba(120, 214
 html[data-theme="dark"] body .setting-icon.tone-violet { background: rgba(182, 166, 255, 0.14); color: #b9a9ff; }
 html[data-theme="dark"] body .setting-icon.tone-indigo { background: rgba(154, 174, 240, 0.14); color: #a4b8f5; }
 html[data-theme="dark"] body .setting-icon.tone-cyan { background: rgba(116, 212, 222, 0.14); color: #7fd6df; }
+html[data-theme="dark"] body .setting-icon.tone-amber { background: rgba(242, 179, 102, 0.15); color: #f2b974; }
 html[data-theme="dark"] body .setting-icon.tone-sand { background: rgba(239, 186, 113, 0.14); color: #ebba73; }
 
 html[data-theme="dark"] body :is(.rooms-sticky.stuck,.anchor,.top),

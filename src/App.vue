@@ -4,7 +4,7 @@ import {accountName,preferenceWarning} from './preferences'
 import HomeToolsSheet from './HomeToolsSheet.vue'
 import {homeIssues, homeOfflineDevices, lockState} from './homeTools'
 import ReminderOptions from './ReminderOptions.vue'
-import {reminderSettings,saveReminder} from './reminders'
+import {reminderSettings,saveReminder,speakers as reminderSpeakers} from './reminders'
 import NetworkBadge from './NetworkBadge.vue'
 import RoomManager from "./RoomManager.vue"
 import HomeDisplayManager, {type AggregateOption} from './HomeDisplayManager.vue'
@@ -52,7 +52,7 @@ import {useBackLayer} from './backStack'
 import {useCardLayout,ISSUES_CARD_ID,OFFLINE_CARD_ID,PLUGS_CARD_ID,PRESENCE_CARD_ID,SWITCHES_CARD_ID,LIGHTING_CARD_ID,ENV_CARD_ID,WEATHER_CARD_ID,ENERGY_CARD_ID,type Size} from './cardLayout'
 import logo from './assets/qiguang.png?inline'
 import {
-  Moon, Monitor, PlugZap, Radar, Radio, LayoutGrid, AudioLines, Volume2, LogOut, ChevronRight, Power, ChevronDown,
+  Moon, Monitor, Bell, PlugZap, Radar, Radio, LayoutGrid, AudioLines, Volume2, LogOut, ChevronRight, Power, ChevronDown,
   Bot, Layers, LampDesk, Refrigerator,
   WashingMachine, Wind, Flame, Fan, AlertTriangle, Info, ExternalLink,
   RefreshCw, X, Check, CheckSquare,
@@ -333,13 +333,28 @@ const appearanceOptions = [
 ]
 const appearanceLabel=computed(()=>appearanceOptions.find(o=>o.id===appearance.value)?.label ?? '跟随系统')
 const themeOpen=ref(false)
+const reminderOpen=ref(false)
+const reminderLabel=computed(()=>{
+  const s=reminderSettings.value
+  if(s.mode==='phone') return '仅手机'
+  if(s.mode==='smart') return '智能提醒'
+  const match=reminderSpeakers.value.find(item=>item.target.notify===s.speaker)
+  return match ? `手机 + ${match.label}` : '指定音箱'
+})
 function toggleThemePanel(){
   themeOpen.value=!themeOpen.value
-  if(themeOpen.value) voiceOpen.value=false
+  if(themeOpen.value){ voiceOpen.value=false; reminderOpen.value=false }
 }
 function toggleVoicePanel(){
   voiceOpen.value=!voiceOpen.value
-  if(voiceOpen.value) themeOpen.value=false
+  if(voiceOpen.value){ themeOpen.value=false; reminderOpen.value=false }
+}
+function toggleReminderPanel(){
+  reminderOpen.value=!reminderOpen.value
+  if(reminderOpen.value){
+    themeOpen.value=false
+    if(voiceOpen.value){ voiceOpen.value=false; stopSpeaking() }
+  }
 }
 function pickAppearance(mode:'system'|'light'|'dark'){
   appearance.value=mode
@@ -1370,6 +1385,7 @@ function setTtsEnabled(enabled:boolean){
 watch(tab, next=>{
   if(next!=='me'){
     themeOpen.value=false
+    reminderOpen.value=false
     if(voiceOpen.value){
       voiceOpen.value=false
       stopSpeaking()
@@ -1689,32 +1705,43 @@ function choose(event:Event,id:string,current:string) {
             </div>
           </div>
 
-          <button class="setting-row" :aria-expanded="voiceOpen" @click="toggleVoicePanel">
-            <span class="setting-icon tone-cyan"><Volume2 :size="17" :stroke-width="1.9"/></span>
-            <span class="setting-title">语音与提醒</span>
-            <span class="setting-meta">{{ttsVoiceLabel}}</span>
-            <ChevronDown :size="16" class="chevron" :class="{expanded:voiceOpen}"/>
+          <template v-if="ttsVoiceOptions.length > 1">
+            <button class="setting-row" :aria-expanded="voiceOpen" @click="toggleVoicePanel">
+              <span class="setting-icon tone-cyan"><Volume2 :size="17" :stroke-width="1.9"/></span>
+              <span class="setting-title">音色</span>
+              <span class="setting-meta">{{ttsVoiceLabel}}</span>
+              <ChevronDown :size="16" class="chevron" :class="{expanded:voiceOpen}"/>
+            </button>
+
+            <div v-if="voiceOpen" class="voice-panel" role="radiogroup" aria-label="播报音色">
+              <div class="voice-grid">
+                <button
+                  v-for="v in ttsVoiceOptions"
+                  :key="v.id"
+                  type="button"
+                  role="radio"
+                  class="voice-option"
+                  :class="{on:ttsVoice===v.id}"
+                  :aria-checked="ttsVoice===v.id"
+                  @click="pickTtsVoice(v.id)"
+                >
+                  <span>{{v.label}}</span>
+                  <Check v-if="ttsVoice===v.id" :size="14" :stroke-width="2.4"/>
+                </button>
+              </div>
+              <small class="voice-panel-hint">点选即可试听并保存</small>
+            </div>
+          </template>
+
+          <button class="setting-row" :disabled="!online || !accountName" :aria-expanded="reminderOpen" @click="toggleReminderPanel">
+            <span class="setting-icon tone-amber"><Bell :size="17" :stroke-width="1.9"/></span>
+            <span class="setting-title">提醒</span>
+            <span class="setting-meta">{{reminderLabel}}</span>
+            <ChevronDown :size="16" class="chevron" :class="{expanded:reminderOpen}"/>
           </button>
 
-          <div v-if="voiceOpen" class="voice-panel">
-            <div v-if="ttsVoiceOptions.length>1" class="voice-grid" role="radiogroup" aria-label="播报音色">
-              <button
-                v-for="v in ttsVoiceOptions"
-                :key="v.id"
-                type="button"
-                role="radio"
-                class="voice-option"
-                :class="{on:ttsVoice===v.id}"
-                :aria-checked="ttsVoice===v.id"
-                @click="pickTtsVoice(v.id)"
-              >
-                <span>{{v.label}}</span>
-                <Check v-if="ttsVoice===v.id" :size="14" :stroke-width="2.4"/>
-              </button>
-            </div>
-            <small v-if="ttsVoiceOptions.length>1" class="voice-panel-hint">点选即可试听并保存</small>
+          <div v-if="reminderOpen" class="voice-panel">
             <ReminderOptions :model-value="reminderSettings" @update:model-value="saveReminder"/>
-            <small class="voice-panel-hint">用于新计时和新增提醒动作。已保存的自动化保持原设置。</small>
           </div>
 
           <div class="setting-row setting-toggle" :class="{disabled:!online || !accountName}">
@@ -3065,6 +3092,11 @@ button.setting-row:active:not(:disabled) {
 .setting-icon.tone-cyan {
   background: #ebf5f6;
   color: #1b727a;
+}
+
+.setting-icon.tone-amber {
+  background: #fdf2e6;
+  color: #b4651c;
 }
 
 .setting-icon.tone-sand {

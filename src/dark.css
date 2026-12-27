@@ -40,7 +40,7 @@
 
 html[data-theme="dark"] body :is(
   .dcard,.overview,.lamp,.env-card,.weather-card,.energy-card,.smart-feature-card,.settings-card,.signout-card,
-  .list-card,.group-card,.panel-card,.single-card,.scene-card,.auto-card,.ai-composer-card,.ai-voice-bar:not(.active):not(.cancel),.ed-card,.review,
+  .list-card,.group-card,.panel-card,.single-card,.scene-card,.auto-card,.ai-composer-card,.ed-card,.review,
   .room-tab.selected,.scene-pill:not(.running),.connection,.switch-card,.wireless-card,.empty-state,
   .sheet-box,.sheet,.w-sheet,.energy-sheet,.env-sheet,.smart-sheet,.sheet-sticky-top,.sheet-card,.batch-card,.block-card,
   .h-card,.w-card,.g-card,.ht-card,.d-card,.c-card,.k-card,.ws-card,.s-card,.p-card,.bh-card,.f-card,
@@ -61,12 +61,12 @@ html[data-theme="dark"] body :is(
   .opt-chip:not(.active),.opt-pill:not(.on),.prog-chip:not(.on),.lamp-power-btn:not(.on),.plug-power:not(.on)
 ) { background-color: var(--surface-soft) !important; }
 
-html[data-theme="dark"] body .house-hero {
+html[data-theme="dark"] body .house-hero,
+html[data-theme="dark"] body .ai-voice-bar:not(.active):not(.cancel) {
   background: linear-gradient(142deg, #193e3e 0%, #1d4d4b 52%, #133033 100%) !important;
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1), 0 8px 22px rgba(0, 0, 0, 0.28);
 }
 html[data-theme="dark"] body .smart-feature-icon,
-html[data-theme="dark"] body .ai-voice-bar:not(.active):not(.cancel) .ai-bar-spark,
 html[data-theme="dark"] body .auto-row-ico.warm {
   background: rgba(239, 186, 113, 0.16) !important;
   color: var(--amber-500);

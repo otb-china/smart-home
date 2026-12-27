@@ -1634,7 +1634,7 @@ async function removeInEditor() {
         <ChevronLeft :size="20" :stroke-width="2.1"/>
       </button>
       <h2>智能</h2>
-      <button type="button" class="head-action" :disabled="!online" @click="openNewAutomation()">
+      <button v-if="!canUseAiVoice" type="button" class="head-action" :disabled="!online" @click="openNewAutomation()">
         <Plus :size="15" :stroke-width="2.4"/>新建
       </button>
     </div>
@@ -2476,19 +2476,19 @@ async function removeInEditor() {
   position: relative;
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 11px;
   width: 100%;
-  height: 52px;
-  padding: 0 8px 0 9px;
+  height: 54px;
+  padding: 0 9px 0 10px;
   border-radius: 18px;
-  background: #ffffff;
-  box-shadow: var(--card-ring), var(--shadow-sm);
-  color: var(--ink-primary);
-  font-size: 14px;
+  background: linear-gradient(135deg, #185855 0%, #1f726b 55%, #134647 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 8px 20px rgba(19, 72, 70, 0.22);
+  color: #ffffff;
+  font-size: 14.5px;
   font-weight: 600;
   text-align: left;
   touch-action: none;
-  transition: background-color 180ms ease, color 180ms ease, box-shadow 90ms linear, transform 140ms var(--ease-out);
+  transition: background 180ms ease, box-shadow 90ms linear, transform 140ms var(--ease-out);
 }
 
 .ai-voice-bar > * {
@@ -2502,8 +2502,9 @@ async function removeInEditor() {
   width: 34px;
   height: 34px;
   border-radius: 11px;
-  background: linear-gradient(145deg, #fdf0d5 0%, #f6dca6 100%);
-  color: #9e5d10;
+  background: rgba(255, 255, 255, 0.16);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2);
+  color: #fde3a7;
   flex: none;
   transition: background 180ms ease, color 180ms ease;
 }
@@ -2513,31 +2514,33 @@ async function removeInEditor() {
   place-items: center;
   min-width: 36px;
   height: 36px;
-  padding: 0 6px;
+  padding: 0 7px;
   border-radius: 12px;
-  background: var(--teal-700);
+  background: rgba(255, 255, 255, 0.16);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2);
   color: #ffffff;
   flex: none;
   transition: background-color 180ms ease;
 }
 
 .ai-voice-bar.active {
-  background: linear-gradient(135deg, #134a48, var(--teal-700));
+  background: linear-gradient(135deg, #114544 0%, #1a6761 60%, #124b4a 100%);
   color: #ffffff;
   box-shadow:
-    0 0 0 calc(3px + var(--vl, 0) * 10px) rgba(38, 174, 155, calc(0.14 + var(--vl, 0) * 0.22)),
-    0 6px 20px rgba(19, 74, 72, 0.26);
+    inset 0 1px 0 rgba(255, 255, 255, 0.2),
+    0 0 0 calc(3px + var(--vl, 0) * 10px) rgba(38, 174, 155, calc(0.16 + var(--vl, 0) * 0.24)),
+    0 8px 22px rgba(19, 74, 72, 0.28);
 }
 
 .ai-voice-bar.active .ai-bar-spark,
 .ai-voice-bar.cancel .ai-bar-spark {
-  background: rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.18);
   color: #ffffff;
 }
 
 .ai-voice-bar.active .ai-bar-mic,
 .ai-voice-bar.cancel .ai-bar-mic {
-  background: rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.2);
 }
 
 .ai-voice-glow {

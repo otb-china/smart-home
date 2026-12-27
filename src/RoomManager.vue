@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import {computed, onBeforeUnmount, ref, watch} from 'vue'
-import {ChevronLeft, Plus, Check, Trash2, GripVertical, Pencil} from 'lucide-vue-next'
+import {computed, nextTick, onBeforeUnmount, ref, watch} from 'vue'
+import {ChevronLeft, Plus, Check, X, Trash2, GripVertical, Pencil} from 'lucide-vue-next'
 import type {Group, Source} from './rooms'
 
 type SourceEntry = Source & {count: number}
@@ -17,9 +17,12 @@ type DropTarget =
 const props = defineProps<{groups: Group[], sources: Map<string, SourceEntry>}>()
 const emit = defineEmits<{save: [groups: Group[]], back: []}>()
 
-const editing = ref<number | null>(null)
+const creating = ref(false)
 const name = ref('')
 const selected = ref<string[]>([])
+const renaming = ref<string | null>(null)
+const renameDraft = ref('')
+const renameInput = ref<HTMLInputElement | null>(null)
 const confirming = ref('')
 const feedback = ref('')
 let confirmTimer: number | undefined
@@ -30,33 +33,38 @@ const unmergedSources = computed(() =>
   [...props.sources.values()].filter(s => !groupedKeys.value.has(s.key))
 )
 
-const others = computed(() => props.groups.filter((_, i) => i !== editing.value))
-const options = computed(() => {
-  const list = new Map<string, Source>(props.sources)
-  const current = props.groups[editing.value ?? -1]
-  for (const member of current?.members ?? []) {
-    if (!list.has(member.key)) list.set(member.key, member)
-  }
-  return [...list.values()].map(source => ({
+const options = computed(() =>
+  [...props.sources.values()].map(source => ({
     ...source,
-    owner: others.value.find(g => g.members.some(m => m.key === source.key))?.name
+    owner: props.groups.find(g => g.members.some(m => m.key === source.key))?.name
   }))
-})
+)
 
 const problem = computed(() => {
-  if (changed.value) return '房间分组已更新，请返回后重新编辑'
+  if (changed.value) return '房间分组已更新，请返回后重新操作'
   const label = name.value.trim()
   if (!label) return '请输入房间名称'
-  if (label === '全屋' || others.value.some(g => g.name === label)) return '名称已使用'
+  if (label === '全屋' || props.groups.some(g => g.name === label)) return '名称已使用'
   if (selected.value.length < 2) return '请至少选择 2 个来源'
   if (selected.value.some(key => !options.value.some(s => s.key === key && !s.owner))) return '来源已变化，请重选'
   return ''
 })
 
-// A remote change can reorder the array while the editor holds an index.
+const renameProblem = computed(() => {
+  if (!renaming.value) return ''
+  const label = renameDraft.value.trim()
+  if (!label) return '请输入房间名称'
+  if (label === '全屋' || props.groups.some(g => g.name !== renaming.value && g.name === label)) {
+    return '名称已使用'
+  }
+  return ''
+})
+
+// A remote change can update groups while the create form or inline rename is open.
 const changed = ref(false)
 watch(() => JSON.stringify(props.groups), () => {
-  if (editing.value !== null) changed.value = true
+  if (creating.value) changed.value = true
+  if (renaming.value && !props.groups.some(g => g.name === renaming.value)) renaming.value = null
 })
 
 function totalCount(group: Group) {
@@ -84,33 +92,50 @@ function flashFeedback(msg: string) {
   feedbackTimer = window.setTimeout(() => { feedback.value = '' }, 2200)
 }
 
-function edit(index: number, preselectSource?: SourceEntry) {
+function openCreate() {
   if (Date.now() < suppressClickUntil) return
   confirming.value = ''
+  renaming.value = null
   changed.value = false
-  const group = props.groups[index]
-  if (group) {
-    name.value = group.name
-    selected.value = group.members.map(m => m.key)
-  } else if (preselectSource) {
-    name.value = uniqueGroupName(preselectSource.name, props.groups)
-    selected.value = [preselectSource.key]
-  } else {
-    name.value = ''
-    selected.value = []
-  }
-  editing.value = index
+  name.value = ''
+  selected.value = []
+  creating.value = true
 }
 
 function submit() {
-  if (problem.value || editing.value === null) return
+  if (problem.value || !creating.value) return
   const members = options.value
     .filter(s => selected.value.includes(s.key))
     .map(({key, name, brand}) => ({key, name, brand}))
-  const next = props.groups.slice()
-  next[editing.value] = {name: name.value.trim(), members}
-  emit('save', next)
-  editing.value = null
+  emit('save', [...props.groups, {name: name.value.trim(), members}])
+  creating.value = false
+}
+
+function startRename(group: Group) {
+  if (Date.now() < suppressClickUntil) return
+  confirming.value = ''
+  renaming.value = group.name
+  renameDraft.value = group.name
+  void nextTick(() => {
+    renameInput.value?.focus()
+    renameInput.value?.select()
+  })
+}
+
+function cancelRename() {
+  renaming.value = null
+}
+
+function commitRename(group: Group) {
+  if (renameProblem.value) {
+    flashFeedback(renameProblem.value)
+    return
+  }
+  const nextName = renameDraft.value.trim()
+  renaming.value = null
+  if (nextName === group.name) return
+  emit('save', props.groups.map(g => g.name === group.name ? {name: nextName, members: g.members} : g))
+  flashFeedback(`已改名为「${nextName}」`)
 }
 
 function split(group: Group) {
@@ -355,7 +380,7 @@ function endDrag(cancelled: boolean) {
 }
 
 function startPointerDrag(event: PointerEvent, payload: DragPayload, immediate = false) {
-  if (editing.value !== null || !event.isPrimary || event.button !== 0) return
+  if (creating.value || renaming.value !== null || !event.isPrimary || event.button !== 0) return
   if (immediate) event.preventDefault()
   clearHoldTimer()
   detachWindowListeners()
@@ -405,12 +430,11 @@ const showDetachZone = computed(() =>
 )
 
 const dragGuideText = computed(() => {
-  if (!activeDrag.value) return ''
-  if (hoverTarget.value?.kind === 'detach') return '松手移出分组，恢复为独立房间'
-  if (hoverTarget.value?.kind === 'group') return `松手加入「${hoverTarget.value.groupName}」`
-  if (hoverTarget.value?.kind === 'source') return `松手与「${hoverTarget.value.name}」合并分组`
-  if (showDetachZone.value) return '拖到其他房间合并，或拖入下方独立房间移出'
-  return '拖到任意房间上方松手合并'
+  if (!activeDrag.value || !hoverTarget.value) return ''
+  if (hoverTarget.value.kind === 'detach') return '松手移出分组，恢复为独立房间'
+  if (hoverTarget.value.kind === 'group') return `松手加入「${hoverTarget.value.groupName}」`
+  if (hoverTarget.value.kind === 'source') return `松手与「${hoverTarget.value.name}」合并分组`
+  return ''
 })
 
 onBeforeUnmount(() => {
@@ -427,13 +451,13 @@ onBeforeUnmount(() => {
       <button
         type="button"
         class="back-icon"
-        :aria-label="editing === null ? '返回我的' : '返回房间列表'"
-        @click="editing === null ? emit('back') : (editing = null)"
+        :aria-label="!creating ? '返回我的' : '返回房间列表'"
+        @click="!creating ? emit('back') : (creating = false)"
       >
         <ChevronLeft :size="20" :stroke-width="2.1"/>
       </button>
-      <h2>{{editing === null ? '房间' : editing === groups.length ? '新建合并' : '编辑分组'}}</h2>
-      <button v-if="editing === null" type="button" class="head-action" @click="edit(groups.length)">
+      <h2>{{!creating ? '房间' : '新建合并'}}</h2>
+      <button v-if="!creating" type="button" class="head-action" @click="openCreate">
         <Plus :size="15" :stroke-width="2.4"/>合并
       </button>
       <button v-else type="button" class="head-action" :disabled="!!problem" @click="submit">
@@ -441,9 +465,9 @@ onBeforeUnmount(() => {
       </button>
     </div>
 
-    <template v-if="editing === null">
-      <div v-if="activeDrag || feedback" class="guide-strip" :class="{active: !!activeDrag, ok: !!feedback && !activeDrag}">
-        <span>{{activeDrag ? dragGuideText : feedback}}</span>
+    <template v-if="!creating">
+      <div v-if="dragGuideText || feedback" class="guide-strip" :class="{active: !!dragGuideText, ok: !!feedback && !dragGuideText}">
+        <span>{{dragGuideText || feedback}}</span>
       </div>
 
       <!-- Merged Room Groups -->
@@ -455,55 +479,94 @@ onBeforeUnmount(() => {
 
         <div class="group-stack">
           <div
-            v-for="(group, index) in groups"
+            v-for="group in groups"
             :key="group.name"
             class="group-card"
             :class="{
               dragging: isDraggingGroup(group.name),
-              'drop-over': isDropGroup(group.name)
+              'drop-over': isDropGroup(group.name),
+              renaming: renaming === group.name
             }"
             data-drop-kind="group"
             :data-drop-id="group.name"
-            role="button"
-            tabindex="0"
             @pointerdown="startPointerDrag($event, {kind: 'group', groupName: group.name, count: totalCount(group), memberCount: group.members.length}, false)"
-            @click="edit(index)"
-            @keydown.enter.prevent="edit(index)"
             @contextmenu.prevent
           >
             <div class="group-top">
               <span
+                v-if="renaming !== group.name"
                 class="drag-handle"
                 aria-hidden="true"
                 @pointerdown.stop="startPointerDrag($event, {kind: 'group', groupName: group.name, count: totalCount(group), memberCount: group.members.length}, true)"
               >
                 <GripVertical :size="15" :stroke-width="2"/>
               </span>
-              <div class="group-title">
-                <b>{{group.name}}</b>
-                <small v-if="totalCount(group)">{{totalCount(group)}} 台</small>
-              </div>
-              <span v-if="isDropGroup(group.name)" class="drop-pill">松手加入</span>
-              <div v-else class="row-actions" @click.stop @pointerdown.stop>
-                <button
-                  type="button"
-                  class="icon-btn"
-                  :aria-label="'编辑' + group.name"
-                  @click="edit(index)"
+
+              <form
+                v-if="renaming === group.name"
+                class="rename-form"
+                @submit.prevent="commitRename(group)"
+                @click.stop
+                @pointerdown.stop
+              >
+                <input
+                  :ref="el => { if (el) renameInput = el as HTMLInputElement }"
+                  v-model="renameDraft"
+                  class="rename-input"
+                  maxlength="30"
+                  placeholder="输入房间名称"
+                  @keydown.esc.stop.prevent="cancelRename"
                 >
-                  <Pencil :size="14" :stroke-width="2"/>
+                <button
+                  type="submit"
+                  class="rename-btn ok"
+                  :disabled="!!renameProblem"
+                  aria-label="保存名称"
+                >
+                  <Check :size="14" :stroke-width="2.6"/>
                 </button>
                 <button
                   type="button"
-                  class="split-btn"
-                  :class="{confirm: confirming === group.name}"
-                  :aria-label="confirming === group.name ? '确认解除' + group.name : '解除' + group.name + '合并'"
-                  @click="split(group)"
+                  class="rename-btn"
+                  aria-label="取消改名"
+                  @click="cancelRename"
                 >
-                  <template v-if="confirming === group.name">确认解除</template>
-                  <Trash2 v-else :size="14" :stroke-width="2"/>
+                  <X :size="14" :stroke-width="2.2"/>
                 </button>
-              </div>
+              </form>
+
+              <template v-else>
+                <button
+                  type="button"
+                  class="group-title"
+                  :aria-label="'重命名' + group.name"
+                  @click.stop="startRename(group)"
+                >
+                  <b>{{group.name}}</b>
+                  <small v-if="totalCount(group)">{{totalCount(group)}} 台</small>
+                </button>
+                <span v-if="isDropGroup(group.name)" class="drop-pill">松手加入</span>
+                <div v-else class="row-actions" @click.stop @pointerdown.stop>
+                  <button
+                    type="button"
+                    class="icon-btn"
+                    :aria-label="'重命名' + group.name"
+                    @click="startRename(group)"
+                  >
+                    <Pencil :size="14" :stroke-width="2"/>
+                  </button>
+                  <button
+                    type="button"
+                    class="split-btn"
+                    :class="{confirm: confirming === group.name}"
+                    :aria-label="confirming === group.name ? '确认解除' + group.name : '解除' + group.name + '合并'"
+                    @click="split(group)"
+                  >
+                    <template v-if="confirming === group.name">确认解除</template>
+                    <Trash2 v-else :size="14" :stroke-width="2"/>
+                  </button>
+                </div>
+              </template>
             </div>
 
             <div class="source-tags">
@@ -554,11 +617,7 @@ onBeforeUnmount(() => {
             data-drop-kind="source"
             :data-drop-id="s.key"
             :data-drop-name="s.name"
-            role="button"
-            tabindex="0"
             @pointerdown="startPointerDrag($event, {kind: 'source', key: s.key, source: {key: s.key, name: s.name, brand: s.brand}, count: s.count}, false)"
-            @click="edit(groups.length, s)"
-            @keydown.enter.prevent="edit(groups.length, s)"
             @contextmenu.prevent
           >
             <div class="single-top">
@@ -705,7 +764,7 @@ onBeforeUnmount(() => {
 .guide-strip {
   position: fixed;
   left: 50%;
-  bottom: calc(92px + env(safe-area-inset-bottom));
+  bottom: calc(20px + env(safe-area-inset-bottom));
   transform: translateX(-50%);
   z-index: 30;
   max-width: calc(100vw - 32px);
@@ -807,6 +866,54 @@ onBeforeUnmount(() => {
   display: inline-flex;
   align-items: baseline;
   gap: 7px;
+  text-align: left;
+}
+
+.group-title:active {
+  transform: none;
+}
+
+.rename-form {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.rename-input {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  padding: 0 11px;
+  border-radius: 10px;
+  border: 1.5px solid var(--teal-600);
+  background: var(--surface-soft);
+  color: var(--ink-primary);
+  font-size: 14.5px;
+  font-weight: 600;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.rename-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: var(--surface-soft);
+  color: var(--ink-secondary);
+  flex: none;
+}
+
+.rename-btn.ok {
+  background: var(--teal-700);
+  color: #ffffff;
+}
+
+.rename-btn.ok:disabled {
+  opacity: 0.4;
 }
 
 .group-title b {

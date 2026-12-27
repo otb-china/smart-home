@@ -25,6 +25,28 @@ const emit=defineEmits<{
 }>()
 
 const hiddenCount=computed(()=>props.aggregates.filter(a=>!a.visible).length)
+
+const SECTION_DEFS: {key:string, title:string, kinds:AggregateOption['kind'][]}[] = [
+  {key:'overview', title:'环境与能源', kinds:['env','weather','energy']},
+  {key:'devices', title:'设备聚合', kinds:['lighting','switches','plugs','presence']},
+  {key:'health', title:'状态巡检', kinds:['issues','offline']}
+]
+
+const sections=computed(()=>
+  SECTION_DEFS
+    .map(sec=>{
+      const items=sec.kinds
+        .map(kind=>props.aggregates.find(a=>a.kind===kind))
+        .filter((a): a is AggregateOption => !!a)
+      return {
+        key:sec.key,
+        title:sec.title,
+        items,
+        shown:items.filter(a=>a.visible).length
+      }
+    })
+    .filter(sec=>sec.items.length>0)
+)
 </script>
 
 <template>
@@ -45,47 +67,53 @@ const hiddenCount=computed(()=>props.aggregates.filter(a=>!a.visible).length)
       </button>
     </div>
 
-    <section class="list-card">
-      <div
-        v-for="agg in aggregates"
-        :key="agg.id"
-        class="toggle-row"
-        :class="{off:!agg.visible, empty:agg.count===0}"
-      >
-        <span class="item-icon" :class="[agg.kind,{off:!agg.visible}]" aria-hidden="true">
-          <AlertTriangle v-if="agg.kind==='issues'" :size="19" class="env-svg"/>
-          <WifiOff v-else-if="agg.kind==='offline'" :size="18" class="env-svg"/>
-          <CloudSun v-else-if="agg.kind==='weather'" :size="19" :stroke-width="2" class="env-svg"/>
-          <Thermometer v-else-if="agg.kind==='env'" :size="19" :stroke-width="2" class="env-svg"/>
-          <Zap v-else-if="agg.kind==='energy'" :size="18" :stroke-width="2.1" class="env-svg"/>
-          <svg v-else-if="agg.kind==='lighting'" viewBox="0 0 40 40" fill="none" class="agg-svg">
-            <path d="M20 5v5" stroke="#6f6659" stroke-width="1.8" stroke-linecap="round"/>
-            <path d="M9 26.5C9 18.5 13.8 11.5 20 11.5s11 7 11 15H9Z" fill="#40484d"/>
-            <ellipse cx="20" cy="27" rx="10.5" ry="2.6" :fill="agg.visible ? '#ffcf5c' : '#d8dce0'"/>
-          </svg>
-          <span v-else-if="agg.kind==='switches'" class="mini-plate">
-            <span class="mp-key"><i/></span>
-            <span class="mp-key"><i/></span>
-            <span class="mp-key"><i/></span>
-          </span>
-          <DeviceGlyph v-else-if="agg.kind==='presence'" kind="presence" :active="agg.visible"/>
-          <DeviceGlyph v-else kind="plug" :active="agg.visible"/>
-        </span>
-        <span class="item-copy">
-          <b>{{agg.name}}</b>
-          <small>{{agg.subtitle ?? (agg.count>0 ? agg.count+' '+agg.unit : '当前暂无设备')}}</small>
-        </span>
-        <input
-          class="switch-input"
-          type="checkbox"
-          role="switch"
-          :checked="agg.visible"
-          :disabled="disabled"
-          :aria-label="'在首页展示'+agg.name"
-          @change="emit('toggle',agg.id,!agg.visible)"
-        >
+    <div v-for="sec in sections" :key="sec.key" class="display-section">
+      <div class="sec-head">
+        <h3>{{sec.title}}</h3>
+        <small>{{sec.shown}} / {{sec.items.length}}</small>
       </div>
-    </section>
+      <section class="list-card">
+        <div
+          v-for="agg in sec.items"
+          :key="agg.id"
+          class="toggle-row"
+          :class="{off:!agg.visible, empty:agg.count===0}"
+        >
+          <span class="item-icon" :class="[agg.kind,{off:!agg.visible}]" aria-hidden="true">
+            <AlertTriangle v-if="agg.kind==='issues'" :size="19" class="env-svg"/>
+            <WifiOff v-else-if="agg.kind==='offline'" :size="18" class="env-svg"/>
+            <CloudSun v-else-if="agg.kind==='weather'" :size="19" :stroke-width="2" class="env-svg"/>
+            <Thermometer v-else-if="agg.kind==='env'" :size="19" :stroke-width="2" class="env-svg"/>
+            <Zap v-else-if="agg.kind==='energy'" :size="18" :stroke-width="2.1" class="env-svg"/>
+            <svg v-else-if="agg.kind==='lighting'" viewBox="0 0 40 40" fill="none" class="agg-svg">
+              <path d="M20 5v5" stroke="#6f6659" stroke-width="1.8" stroke-linecap="round"/>
+              <path d="M9 26.5C9 18.5 13.8 11.5 20 11.5s11 7 11 15H9Z" fill="#40484d"/>
+              <ellipse cx="20" cy="27" rx="10.5" ry="2.6" :fill="agg.visible ? '#ffcf5c' : '#d8dce0'"/>
+            </svg>
+            <span v-else-if="agg.kind==='switches'" class="mini-plate">
+              <span class="mp-key"><i/></span>
+              <span class="mp-key"><i/></span>
+              <span class="mp-key"><i/></span>
+            </span>
+            <DeviceGlyph v-else-if="agg.kind==='presence'" kind="presence" :active="agg.visible"/>
+            <DeviceGlyph v-else kind="plug" :active="agg.visible"/>
+          </span>
+          <span class="item-copy">
+            <b>{{agg.name}}</b>
+            <small>{{agg.subtitle ?? (agg.count>0 ? agg.count+' '+agg.unit : '当前暂无设备')}}</small>
+          </span>
+          <input
+            class="switch-input"
+            type="checkbox"
+            role="switch"
+            :checked="agg.visible"
+            :disabled="disabled"
+            :aria-label="'在首页展示'+agg.name"
+            @change="emit('toggle',agg.id,!agg.visible)"
+          >
+        </div>
+      </section>
+    </div>
   </div>
 </template>
 
@@ -131,6 +159,30 @@ const hiddenCount=computed(()=>props.aggregates.filter(a=>!a.visible).length)
   font-size: 12.5px;
   font-weight: 600;
   flex: none;
+}
+
+.display-section {
+  margin-bottom: 14px;
+}
+
+.sec-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  padding: 0 4px 8px;
+}
+
+.sec-head h3 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+}
+
+.sec-head small {
+  font-size: 12px;
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
 }
 
 .list-card {

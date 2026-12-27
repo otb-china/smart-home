@@ -769,6 +769,7 @@ const showEnergy=computed(()=>!room.value && electricityAccounts.value.length>0 
 const envCards=computed(()=>room.value ? viewCards.value.filter(c=>c.roomKey===room.value) : viewCards.value)
 const lampCount=computed(()=>viewCards.value.reduce((total,c)=>total+c.items.filter(i=>i.light).length,0))
 const aggregateOptions=computed<AggregateOption[]>(()=>[
+  {id:ENV_CARD_ID,name:'环境状态条',kind:'env',count:1,unit:'',subtitle:'室内温湿度 · 空气 · 运行中家电',visible:!hiddenHomeIds.value.has(ENV_CARD_ID)},
   ...(weatherView.value ? [{
     id:WEATHER_CARD_ID,
     name:'室外天气',
@@ -778,7 +779,6 @@ const aggregateOptions=computed<AggregateOption[]>(()=>[
     subtitle:`${weatherView.value.source ? weatherView.value.source+' · ' : ''}温度 · AQI · 日出日落`,
     visible:!hiddenHomeIds.value.has(WEATHER_CARD_ID)
   }] : []),
-  {id:ENV_CARD_ID,name:'环境状态条',kind:'env',count:1,unit:'',subtitle:'室内温湿度 · 空气 · 运行中家电',visible:!hiddenHomeIds.value.has(ENV_CARD_ID)},
   ...(electricityAccounts.value.length ? [{
     id:ENERGY_CARD_ID,
     name:'家庭用电',
@@ -788,19 +788,19 @@ const aggregateOptions=computed<AggregateOption[]>(()=>[
     subtitle:`内蒙电网 · ${electricityAccounts.value.map(a=>a.shortName).join(' / ')}`,
     visible:!hiddenHomeIds.value.has(ENERGY_CARD_ID)
   }] : []),
-  {id:ISSUES_CARD_ID,name:'异常设备',kind:'issues',count:1,unit:'',subtitle:'低电量、耗材不足与设备故障',visible:!hiddenHomeIds.value.has(ISSUES_CARD_ID)},
-  {id:OFFLINE_CARD_ID,name:'离线设备',kind:'offline',count:1,unit:'',subtitle:'离线或不可用的设备',visible:!hiddenHomeIds.value.has(OFFLINE_CARD_ID)},
-  {id:LIGHTING_CARD_ID,name:'灯光聚合',kind:'lighting',count:lampCount.value,unit:'盏灯',visible:!hiddenHomeIds.value.has(LIGHTING_CARD_ID)},
+  {id:LIGHTING_CARD_ID,name:'灯光',kind:'lighting',count:lampCount.value,unit:'盏灯',visible:!hiddenHomeIds.value.has(LIGHTING_CARD_ID)},
   {
     id:SWITCHES_CARD_ID,
-    name:'开关聚合',
+    name:'开关',
     kind:'switches',
     count:wallCards.value.length+wirelessSwitches.value.length,
     unit:wirelessSwitches.value.length ? `个开关（含 ${wirelessSwitches.value.length} 个无线）` : '个面板',
     visible:!hiddenHomeIds.value.has(SWITCHES_CARD_ID)
   },
+  {id:PLUGS_CARD_ID,name:'智能插座',kind:'plugs',count:plugs.value.length,unit:'台',visible:!hiddenHomeIds.value.has(PLUGS_CARD_ID)},
   {id:PRESENCE_CARD_ID,name:'人在传感器',kind:'presence',count:sensors.value.length,unit:'台',visible:!hiddenHomeIds.value.has(PRESENCE_CARD_ID)},
-  {id:PLUGS_CARD_ID,name:'智能插座',kind:'plugs',count:plugs.value.length,unit:'台',visible:!hiddenHomeIds.value.has(PLUGS_CARD_ID)}
+  {id:ISSUES_CARD_ID,name:'异常设备',kind:'issues',count:1,unit:'',subtitle:'低电量、耗材不足与设备故障',visible:!hiddenHomeIds.value.has(ISSUES_CARD_ID)},
+  {id:OFFLINE_CARD_ID,name:'离线设备',kind:'offline',count:1,unit:'',subtitle:'离线或不可用的设备',visible:!hiddenHomeIds.value.has(OFFLINE_CARD_ID)}
 ])
 const hiddenAggregateCount=computed(()=>aggregateOptions.value.filter(a=>!a.visible).length)
 

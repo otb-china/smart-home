@@ -405,7 +405,7 @@ const showDetachZone = computed(() =>
 )
 
 const dragGuideText = computed(() => {
-  if (!activeDrag.value) return '拖动或长按房间叠放即可合并，点击可编辑'
+  if (!activeDrag.value) return ''
   if (hoverTarget.value?.kind === 'detach') return '松手移出分组，恢复为独立房间'
   if (hoverTarget.value?.kind === 'group') return `松手加入「${hoverTarget.value.groupName}」`
   if (hoverTarget.value?.kind === 'source') return `松手与「${hoverTarget.value.name}」合并分组`
@@ -442,8 +442,8 @@ onBeforeUnmount(() => {
     </div>
 
     <template v-if="editing === null">
-      <div class="guide-strip" :class="{active: !!activeDrag, ok: !!feedback && !activeDrag}">
-        <span>{{activeDrag ? dragGuideText : (feedback || dragGuideText)}}</span>
+      <div v-if="activeDrag || feedback" class="guide-strip" :class="{active: !!activeDrag, ok: !!feedback && !activeDrag}">
+        <span>{{activeDrag ? dragGuideText : feedback}}</span>
       </div>
 
       <!-- Merged Room Groups -->
@@ -703,26 +703,22 @@ onBeforeUnmount(() => {
 }
 
 .guide-strip {
-  margin-bottom: 12px;
-  padding: 7px 12px;
-  border-radius: 12px;
-  background: rgba(255, 255, 255, 0.65);
-  font-size: 12px;
-  color: var(--ink-muted);
+  position: fixed;
+  left: 50%;
+  bottom: calc(92px + env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  z-index: 30;
+  max-width: calc(100vw - 32px);
+  padding: 8px 16px;
+  border-radius: 999px;
+  background: var(--ok-bg);
+  color: var(--ok-text);
+  font-size: 12.5px;
+  font-weight: 500;
   text-align: center;
-  transition: background-color 150ms ease, color 150ms ease;
-}
-
-.guide-strip.active {
-  background: #e6f3f1;
-  color: var(--teal-800);
-  font-weight: 500;
-}
-
-.guide-strip.ok {
-  background: #e8f5f1;
-  color: var(--teal-700);
-  font-weight: 500;
+  white-space: nowrap;
+  box-shadow: var(--shadow-md);
+  pointer-events: none;
 }
 
 .room-section {

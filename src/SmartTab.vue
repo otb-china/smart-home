@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {describeFryer, fryerPhases, type FryerTrigger} from './fryerRules'
 import {computed, onMounted, onBeforeUnmount, ref, watch} from 'vue'
 import {
   Sparkles, Plus, Play, Pencil, Trash2, Clock, Sun, Radar,
@@ -510,6 +511,8 @@ function formatRuleTrigger(rule: SmartAutomationDraft, roomLabel: string): strin
       ? `${t.value}–${t.upper}${unit}`
       : `${t.direction === 'below' ? '<' : '>'} ${t.value}${unit}`
     head = `${name} ${cond}${t.forMinutes ? ` 满 ${t.forMinutes} 分` : ''}`
+  } else if (t.type === 'fryer') {
+    head=stripRoomFromLabel(describeFryer(t),roomLabel)
   } else if (t.type === 'device_state') {
     const name = stripRoomFromLabel(t.label, roomLabel)
     const stateLabel = DEVICE_STATE_LABELS[t.state] || t.state
@@ -745,6 +748,10 @@ const stateDeviceGroups = computed<{group: string, options: StateDeviceOption[]}
   }
   for(const c of safeCards.value)for(const i of c.items){
     if(i.presence || /童锁|复位|恢复出厂|报警|校准|密码|物理锁/.test(i.name))continue
+    if(i.id===c.fryerEntityId){
+      byRoomItems.push({id:i.id,room:roomLabelOf(c),label:lookupEntityName(i.id)+' · 连通性',states:['on','off'],kind:'attribute'})
+      continue
+    }
     const attr=automationState(i.id)?.attributes.options
     const values=i.id.startsWith('binary_sensor.')||i.fan||i.humidifier||i.priority>=5?['on','off']:
       i.climate?.hvacModes??i.waterHeater?.modes??(i.id.startsWith('select.')&&i.choices.length?i.choices:
@@ -984,7 +991,12 @@ function updateDefaultMode() {
 // Inline Trigger Adder / Editor State
 const addingTrigger = ref(false)
 const editingTriggerIdx = ref<number | null>(null)
-const trigTab = ref<'time' | 'sun' | 'presence' | 'numeric' | 'device'>('time')
+const fryerOptions=computed(()=>safeCards.value.flatMap(c=>c.fryerEntityId
+  ? [{id:c.fryerEntityId,label:lookupEntityName(c.fryerEntityId)}] : []))
+const fryerId=ref('')
+const fryerMode=ref<FryerTrigger['phase']>('finished')
+const fryerMinutes=ref(5)
+const trigTab = ref<'fryer' | 'time' | 'sun' | 'presence' | 'numeric' | 'device'>('time')
 const trigTime = ref('22:30')
 const trigSunEvent = ref<'sunrise' | 'sunset'>('sunset')
 const trigSunOffset = ref(0)
@@ -1000,6 +1012,10 @@ const trigNumVal = ref(35)
 const trigDevId = ref('')
 const trigDevState = ref<DeviceTriggerState>('on')
 const trigDevFor = ref(0)
+function triggerStateName(value:string){
+  if(fryerOptions.value.some(o=>o.id===trigDevId.value)) return value==='on'?'在线':'离线'
+  return DEVICE_STATE_LABELS[value]??value
+}
 const deviceStates=computed(()=>selectedTrigDevice.value?.states??(selectedTrigDevice.value?.kind==='vacuum'?['cleaning','docked','returning','paused','error']:['on','off']))
 
 // Inline Action Adder / Editor State
@@ -1413,6 +1429,7 @@ async function openEditAutomation(auto: HaAutomation) {
 }
 
 function initTriggerDefaults() {
+  if(!fryerId.value) fryerId.value=fryerOptions.value[0]?.id ?? ''
   if (!trigPresenceId.value && presenceSensorOptions.value.length) trigPresenceId.value = presenceSensorOptions.value[0]!.id
   if (!trigNumId.value && numericSensorOptions.value.length) {
     const first = numericSensorOptions.value[0]!
@@ -1446,7 +1463,11 @@ onMounted(()=>{
   if(lamp){actLightKey.value=lamp.key;actTab.value='light'}
   else if(sw){actSwitchKey.value=sw.key;actTab.value='switch'}
   if(card.isVacuum && device){actVacuumId.value=device.id;actTab.value='vacuum'}
-  if(presence||device||numeric){
+  if(card.fryerEntityId){
+    openTriggerAdder()
+    fryerId.value=card.fryerEntityId
+    trigTab.value='fryer'
+  }else if(presence||device||numeric){
     openTriggerAdder()
     if(device){trigDevId.value=device.id;onSelectTrigDevice()}
     if(numeric){trigNumId.value=numeric.id;onSelectNumericSensor()}
@@ -1486,7 +1507,12 @@ function openEditTrigger(idx: number) {
   addingTrigger.value = true
   addingAction.value = false
   editingActionIdx.value = null
-  if (t.type === 'time') {
+  if(t.type==='fryer'){
+    trigTab.value='fryer'
+    fryerId.value=t.entityId
+    fryerMode.value=t.phase
+    if(t.phase==='remaining') fryerMinutes.value=t.minutes
+  }else if (t.type === 'time') {
     trigTab.value = 'time'
     trigTime.value = t.at
   } else if (t.type === 'sun') {
@@ -1544,7 +1570,16 @@ function onSelectNumericSensor() {
 
 function commitTrigger() {
   let next: SmartTrigger | null = null
-  if (trigTab.value === 'time') {
+  if(trigTab.value==='fryer'){
+    const opt=fryerOptions.value.find(o=>o.id===fryerId.value)
+    if(!opt){editorError.value='请选择空气炸锅';return}
+    const phase=fryerMode.value
+    const minutes=fryerMinutes.value
+    if(phase==='remaining' && (!Number.isSafeInteger(minutes)||minutes<1||!Number.isSafeInteger(minutes*60+1))){
+      editorError.value='请填写正整数分钟';return
+    }
+    next={type:'fryer',entityId:opt.id,label:opt.label,...(phase==='remaining'?{phase,minutes}:{phase})}
+  }else if (trigTab.value === 'time') {
     next = {type: 'time', at: trigTime.value || '22:30'}
   } else if (trigTab.value === 'sun') {
     next = {type: 'sun', event: trigSunEvent.value, offsetMinutes: Number(trigSunOffset.value) || 0}
@@ -2322,6 +2357,7 @@ async function removeInEditor() {
                 <button v-if="presenceSensorOptions.length" type="button" :class="{on: trigTab === 'presence'}" @click="trigTab = 'presence'">人在</button>
                 <button v-if="numericSensorOptions.length" type="button" :class="{on: trigTab === 'numeric'}" @click="trigTab = 'numeric'">数值</button>
                 <button v-if="stateDeviceOptions.length" type="button" :class="{on: trigTab === 'device'}" @click="trigTab = 'device'">设备</button>
+                <button v-if="fryerOptions.length" type="button" :class="{on: trigTab==='fryer'}" @click="trigTab='fryer'">炸锅</button>
               </div>
 
               <div v-if="trigTab === 'time'" class="adder-fields">
@@ -2363,6 +2399,23 @@ async function removeInEditor() {
                 </select>
               </div>
 
+              <div v-else-if="trigTab==='fryer'" class="adder-fields">
+                <div v-if="fryerOptions.length>1" class="adder-tabs">
+                  <button v-for="o in fryerOptions" :key="o.id" type="button" :class="{on:fryerId===o.id}" @click="fryerId=o.id">{{o.label}}</button>
+                </div>
+                <small v-else class="ed-label">{{fryerOptions[0]?.label || '设备不可用'}}</small>
+                <div class="seg-pair">
+                  <button type="button" :class="{on:fryerMode!=='remaining'}" @click="fryerMode='finished'">工作状态</button>
+                  <button type="button" :class="{on:fryerMode==='remaining'}" @click="fryerMode='remaining'">剩余时间</button>
+                </div>
+                <label v-if="fryerMode==='remaining'" class="inline-row">降至（分钟）
+                  <input v-model.number="fryerMinutes" class="ed-input" type="number" min="1" step="1" inputmode="numeric"/>
+                </label>
+                <div v-else class="seg-triple">
+                  <button v-for="(phase,key) in fryerPhases" :key="key" type="button" :class="{on:fryerMode===key}" @click="fryerMode=key">{{phase.label}}</button>
+                </div>
+              </div>
+
               <div v-else-if="trigTab === 'numeric'" class="adder-fields">
                 <select v-model="trigNumId" class="ed-select" @change="onSelectNumericSensor">
                   <option v-for="n in numericSensorOptions" :key="n.id" :value="n.id">{{n.label}}</option>
@@ -2389,10 +2442,10 @@ async function removeInEditor() {
                 </select>
                 <select v-model="fromState" class="ed-select" aria-label="起始状态">
                   <option value="">任意起始状态</option>
-                  <option v-for="v in deviceStates" :key="v" :value="v">从 {{DEVICE_STATE_LABELS[v]??v}}</option>
+                  <option v-for="v in deviceStates" :key="v" :value="v">从 {{triggerStateName(v)}}</option>
                 </select>
                 <select v-model="trigDevState" class="ed-select" aria-label="目标状态">
-                  <option v-for="v in deviceStates" :key="v" :value="v">变为 {{DEVICE_STATE_LABELS[v]??v}}</option>
+                  <option v-for="v in deviceStates" :key="v" :value="v">变为 {{triggerStateName(v)}}</option>
                 </select>
                 <label class="inline-row">持续分钟<input v-model.number="trigDevFor" type="number" min="0" class="ed-input"/></label>
                 <small class="ed-label">指定起始状态后只响应实际变化。0 分钟为立即。</small>
@@ -3657,7 +3710,7 @@ async function removeInEditor() {
   height: 29px;
   padding: 0 11px;
   border-radius: 999px;
-  background: #ffffff;
+  background: var(--surface-solid);
   color: var(--ink-secondary);
   font-size: 12px;
   font-weight: 500;

@@ -1,3 +1,4 @@
+import {fryerPhases,type FryerPhase,type FryerTrigger} from './fryerRules'
 import {makeRoute, reminderSettings} from './reminders'
 import {lightSensors, suggestLightWindow, presenceLight} from './automationLighting'
 import {electricityAccounts, lampDisplayName, type cards, type LightItem} from './home'
@@ -46,10 +47,11 @@ const FORBIDDEN_RE = /(门锁|智能锁|开门|开锁|解锁|反锁|报警|复�
 
 export const pairRequest = /(?:有人|人来|进门).{0,18}(?:(?:开|点亮).{0,8}灯|灯亮).{0,12}(?:无人|没人|人走|离开).{0,18}(?:(?:关|熄).{0,8}灯|灯灭)/
 
+const fryerReminder = /炸锅.*(?:提醒|通知|推送|告诉我)|(?:提醒|通知|推送).*炸锅/
 export function isSmartCreationRequest(raw: string): boolean {
   const text = cleanSpeechTranscript(raw)
   if (!text) return false
-  if (pairRequest.test(text)) return true
+  if (pairRequest.test(text) || fryerReminder.test(text)) return true
   if (/(?:创建|新建|添加|建一个|建个|加一个|加个|设一个|设置一个|做个|做一个|新增).{0,18}(?:场景|自动化|联动|规则|定时|提醒|通知)/.test(text)) {
     return true
   }
@@ -784,6 +786,39 @@ export function parseLocalRuleDraft(
   return compiled
 }
 
+function fryerReminderDraft(query:string, cards:readonly VoiceCard[]):SmartDraftParseResult {
+  const candidates=toSafeCards(cards).filter(c=>c.fryerEntityId)
+  const named=candidates.filter(c=>query.includes(shortRoom(c.room)) || query.includes(c.name) && c.name!=='空气炸锅')
+  const matches=named.length ? named : candidates
+  const card=matches[0]
+  if(!card?.fryerEntityId) return {error:'未找到支持工作状态的空气炸锅。'}
+  if(matches.length!==1) return {error:'请指定空气炸锅所在的房间。'}
+  const label=shortRoom(card.room)+' · '+card.name
+  const base={type:'fryer' as const,label,entityId:card.fryerEntityId}
+  const time=query.match(/(?:剩余|还剩|剩下|剩|提前)(?:时间)?(?:降至|达到|到|为|只有|还有)?\s*([零一二两三四五六七八九十\d]+)\s*分/)
+  let trigger:FryerTrigger
+  let body:string
+  if(time){
+    const minutes=parseZhSmallNum(time[1]!)
+    if(!Number.isSafeInteger(minutes*60+1)||minutes<1)return {error:'请说出有效的剩余分钟数。'}
+    trigger={...base,phase:'remaining',minutes}
+    body=card.name+'剩余时间已降至 '+minutes+' 分钟以内'
+  }else{
+    const phase:FryerPhase|undefined=/预热完成|剩|提前|分钟|秒/.test(query)?undefined:
+      /完成|结束|做好|炸好|烤好/.test(query)?'finished':/待机/.test(query)?'standby':
+      /暂停/.test(query)?'paused':/保温/.test(query)?'keep_warm':/预热/.test(query)?'preheat':
+      /开始|烹饪中|工作中/.test(query)?'cooking':undefined
+    if(!phase)return {error:'请指定工作状态或剩余时间，例如“空气炸锅还剩五分钟时提醒我”。'}
+    trigger={...base,phase}
+    body=card.name+' · '+fryerPhases[phase].label
+  }
+  const name=card.name+(trigger.phase==='remaining'?'剩余'+trigger.minutes+'分钟':fryerPhases[trigger.phase].label)+'提醒'
+  const action:SmartAction={type:'notify',title:name,body,route:/手机|推送/.test(query)?undefined:makeRoute(reminderSettings.value)}
+  return {viaAi:false,draft:{kind:'automation',viaAi:false,useDefaultMode:true,notes:[],
+    draft:{name,triggers:[trigger],actions:[action],window:defaultConditionWindow()},
+    summary:describeTrigger(trigger)+' → '+describeAction(action)}}
+}
+
 export async function parseSmartVoiceDraft(
   raw: string,
   viewCards: readonly VoiceCard[],
@@ -799,6 +834,8 @@ export async function parseSmartVoiceDraft(
   if (!viewCards.length) {
     return {error: '家庭设备列表仍在同步中，请稍候 2 秒再试。'}
   }
+
+  if(fryerReminder.test(query))return fryerReminderDraft(query,viewCards)
 
   // 同一句的两个方向绝不能折叠成一条先开再关的规则。
   if (pairRequest.test(query)) {

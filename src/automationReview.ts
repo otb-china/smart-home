@@ -1,8 +1,10 @@
+import {fryerPhase,fryerPhases} from './fryerRules'
 import {allActions} from './automationOptions'
 import {haAutomations, haSendWsMessage} from './home'
 import {describeTrigger, loadHaAutomation, toHaConditions, type SmartAutomationDraft, type SmartTrigger, type SmartAction} from './automationApi'
 
 function triggerKey(t: SmartTrigger) {
+  if(t.type==='fryer')return [t.entityId,t.phase,t.phase==='remaining'?t.minutes:''].join(':')
   if (t.type === 'time') return 'time:' + t.at
   if (t.type === 'sun') return t.event + ':' + t.offsetMinutes
   if (t.type === 'numeric') return [t.entityId,t.attribute,t.direction,t.value,t.upper].join(':')
@@ -145,7 +147,7 @@ export async function recentRuns(configId: string, lookup: (id: string) => strin
 
 type TraceStep = {
   result?: {result?: boolean, params?: {domain?: string, service?: string}}
-  changed_variables?: {trigger?: {platform?: string, entity_id?: string, to_state?: {state?: string}}}
+  changed_variables?: {trigger?: {platform?: string, entity_id?: string, to_state?: {state?: string,attributes?:Record<string,unknown>}}}
   error?: string
 }
 
@@ -161,7 +163,10 @@ export async function runDetail(configId: string, runId: string, lookup: (id:str
       const t = step.changed_variables?.trigger
       if (t?.entity_id && t.to_state && path.startsWith('trigger')) {
         const state = t.to_state.state
-        const value = t.entity_id.startsWith('binary_sensor.') ? state === 'on' ? '开启' : state === 'off' ? '关闭' : state : state
+        const attrs=t.to_state.attributes
+        const phase=attrs?.category==='air-fryer' && state==='on' ? fryerPhase(attrs.work_status) : undefined
+        const value = phase ? fryerPhases[phase].label : attrs?.category==='air-fryer' ? (state==='off'?'离线':'未知') :
+          t.entity_id.startsWith('binary_sensor.') ? state === 'on' ? '开启' : state === 'off' ? '关闭' : state : state
         notes.push(lookup(t.entity_id) + ' → ' + value)
       }
       if (step.error) failed = true
@@ -195,6 +200,14 @@ export function triggerStatus(t: SmartTrigger, read: (id: string) => Snapshot | 
   const s = read(t.entityId)
   const title = describeTrigger(t)
   if (!s || ['unknown', 'unavailable', ''].includes(s.state)) return title + ' · 状态不可用'
+  if(t.type==='fryer'){
+    if(s.state!=='on') return title+' · 设备离线'
+    const phase=fryerPhase(s.attributes?.work_status)
+    const seconds=Number(s.attributes?.remain_work_time_sec)
+    const current=t.phase==='remaining' && seconds>0 && Number.isFinite(seconds)
+      ? '剩余 '+Math.ceil(seconds/60)+' 分钟' : phase ? fryerPhases[phase].label : '状态未知'
+    return title+' · 当前'+current+'，等待实际变化'
+  }
   if (t.type === 'numeric') {
     const raw=t.attribute?s.attributes?.[t.attribute]:s.state
     const n = Number(raw)

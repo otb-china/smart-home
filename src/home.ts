@@ -1545,10 +1545,11 @@ export const cards = computed(() => devices.value.flatMap(device => {
     i.deviceClass==='connectivity' && i.id.startsWith('binary_sensor.') &&
     (device.model==='MF-KZC6502XM' || states.value[i.id]?.attributes.category==='air-fryer')
   )
+  const fryerEntityId = fryerLink ? fryerLink.id : undefined
   const fryer = fryerLink && status.value==='已连接'
     ? fryerStatus(fryerLink.value,states.value[fryerLink.id]?.attributes ?? {})
     : null
-  return [{fryer,isPlug,plug,presence,isWirelessSwitch,isVacuum:!!vacuumItem,isLock,isGateway,isThermometer,isGasGuard,isBathHeater,isAppliance,applianceType,model:device.model || '',haierDeviceId,disabledEntities,id:device.id, name:deviceLabel,
+  return [{fryerEntityId,fryer,isPlug,plug,presence,isWirelessSwitch,isVacuum:!!vacuumItem,isLock,isGateway,isThermometer,isGasGuard,isBathHeater,isAppliance,applianceType,model:device.model || '',haierDeviceId,disabledEntities,id:device.id, name:deviceLabel,
     rockers,
     isLamp,
     hasLamp,

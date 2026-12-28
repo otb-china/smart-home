@@ -6,7 +6,7 @@ export type Slot = {after:string,before:string,actions:SmartAction[]}
 export type RuleOptions = Limits & {matchAll?:boolean, slots?:Slot[], pauseUntil?:number, recover?:boolean}
 type Block = Record<string,unknown>
 export const scheduled = (t:SmartTrigger)=>t.type==='time'||t.type==='sun'
-export const isEvent=(t:SmartTrigger)=>scheduled(t)||(t.type==='numeric'&&!!t.forMinutes)||(t.type==='device_state'&&!!t.from)
+export const isEvent=(t:SmartTrigger)=>t.type==='fryer'||scheduled(t)||(t.type==='numeric'&&!!t.forMinutes)||(t.type==='device_state'&&!!t.from)
 export function allActions(d:SmartAutomationDraft) {
   return [...d.actions,...(d.slots??[]).flatMap(s=>s.actions)]
 }

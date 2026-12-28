@@ -1,3 +1,4 @@
+import {describeFryer, fryerGuard, fryerTrigger, readFryerTrigger, type FryerTrigger} from './fryerRules'
 import {reminderStep, readRoute, routeLabel, type ReminderRoute} from './reminders'
 import {limitBlocks,readLimits} from './ruleLimits'
 import {areaIds,areaAction} from './applianceRules'
@@ -32,6 +33,7 @@ export const DEVICE_STATE_LABELS: Record<DeviceTriggerState, string> = {
 }
 
 export type SmartTrigger =
+  | FryerTrigger
   | {type: 'time', at: string}
   | {type: 'sun', event: 'sunrise' | 'sunset', offsetMinutes: number}
   | {type: 'presence', entityId: string, label: string, occupied: boolean, forMinutes: number}
@@ -144,6 +146,7 @@ function formatTimeHHMM(raw: unknown, fallback: string): string {
 }
 
 function toHaTrigger(t: SmartTrigger): Record<string, unknown> {
+  if (t.type==='fryer') return fryerTrigger(t)
   if (t.type === 'time') {
     const hhmm = formatTimeHHMM(t.at, '08:00')
     return {trigger: 'time', at: `${hhmm}:00`}
@@ -507,6 +510,12 @@ function parseHaTriggers(
   for (const item of list) {
     if (!item || typeof item !== 'object') continue
     const kind = String(item.trigger ?? item.platform ?? '').trim()
+    if(item.id==='qg_fryer'||item.attribute==='work_status'||item.attribute==='remain_work_time_sec'){
+      const fryer=readFryerTrigger(item,entityNameLookup)
+      if(fryer)triggers.push(fryer)
+      else {unsupported=true;notes.push('炸锅条件已在 HA 中修改')}
+      continue
+    }
     if (kind === 'time' && typeof item.at === 'string') {
       triggers.push({type: 'time', at: formatTimeHHMM(item.at, '08:00')})
       continue
@@ -724,6 +733,11 @@ export async function loadHaAutomation(
   const primary = triggers.filter(t => !extra.includes(t) && !restore.includes(t))
   const trig = parseHaTriggers(primary, entityNameLookup)
   let rest = conditions.filter(c => c !== guard && c !== restoreGuard)
+  if(trig.triggers.some(t=>t.type==='fryer')){
+    const index=rest.findIndex(c=>sameConfig(c,fryerGuard))
+    if(index>=0) rest.splice(index,1)
+    else {trig.unsupported=true;trig.notes.push('炸锅在线校验已在 HA 中修改')}
+  }
   let options:RuleOptions = {}
   let act = parseHaActions(raw.actions ?? raw.action, entityNameLookup)
   try {
@@ -799,7 +813,7 @@ function darkTrigger(triggers: SmartTrigger[], w: SmartConditionWindow) {
 async function checkNewAutomation(id: string, triggers: Record<string, unknown>[]) {
   // 复用已保存的阈值和持续时间，定时和日出日落没有可补判的当前状态。
   const conditions = triggers.flatMap(({trigger, to, ...fields}): Record<string, unknown>[] => {
-    if(fields.from || trigger==='numeric_state' && fields.for)return []
+    if(fields.id==='qg_fryer' || fields.from || trigger==='numeric_state' && fields.for)return []
     delete fields.id
     if (trigger === 'state') return [{condition: 'state', state: to, ...fields}]
     if (trigger === 'numeric_state') return [{condition: 'numeric_state', ...fields}]
@@ -846,6 +860,7 @@ export async function saveHaAutomation(draft: SmartAutomationDraft): Promise<str
   const conditions = toHaConditions(draft.window)
   if (draft.pauseUntil && draft.pauseUntil > Date.now()/1000) conditions.push(pauseCheck(draft.pauseUntil))
   if (all) conditions.push(allCheck(draft.triggers))
+  if (draft.triggers.some(t=>t.type==='fryer')) conditions.push(fryerGuard)
   if (extra) conditions.push(extra.condition)
   const plan = verifiedRecovery(draft)
   if (!plan && draft.recover!==false && !draft.slots?.length && recoveryPlan(draft.triggers, draft.actions)) throw new Error('传感器或灯光绑定已变化，请重新选择设备')
@@ -954,6 +969,7 @@ export async function deleteHaScript(slug: string): Promise<void> {
 }
 
 export function describeTrigger(t: SmartTrigger): string {
+  if(t.type==='fryer') return describeFryer(t)
   if (t.type === 'time') return `每天 ${t.at}`
   if (t.type === 'sun') {
     const base = t.event === 'sunrise' ? '日出' : '日落'

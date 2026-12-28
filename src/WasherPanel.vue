@@ -112,6 +112,15 @@ const alertMessage = computed(() => {
 })
 
 // Real hardware cumulative telemetry reported directly by the washer
+const cycleStats = computed(() => {
+  if (!online.value) return []
+  return props.card.items.flatMap(i => {
+    if (!i.id.startsWith('sensor.') || !isValid(i)) return []
+    if (/currentwaterused|本次用水量/i.test(i.id+i.name)) return [{label:'本次用水',value:i.display}]
+    if (/currentelectricityused|本次用电量/i.test(i.id+i.name)) return [{label:'本次用电',value:i.display}]
+    return []
+  })
+})
 const hardwareStats = computed(() => {
   if (!online.value) return []
   const out: {label: string, value: string}[] = []
@@ -264,6 +273,11 @@ const filteredItems = computed(() => {
         </button>
       </section>
 
+      <section v-if="cycleStats.length && isOn" class="w-card totals-bar">
+        <div v-for="(s, idx) in cycleStats" :key="s.label" class="total-item" :class="{bordered: idx > 0}">
+          <b>{{s.value}}</b><small>{{s.label}}</small>
+        </div>
+      </section>
       <!-- Real Cumulative Hardware Totals (from machine sensors) -->
       <section v-if="hardwareStats.length" class="w-card totals-bar">
         <div v-for="(s, idx) in hardwareStats" :key="s.label" class="total-item" :class="{bordered: idx > 0}">

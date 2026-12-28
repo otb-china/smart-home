@@ -20,6 +20,7 @@ const props = withDefaults(defineProps<{
 })
 
 const emit = defineEmits<{
+  analysis: [id:string]
   edit: []
   select: []
   resize: []
@@ -383,7 +384,7 @@ function onCardClick() {
                 <Pencil :size="12" :stroke-width="2.2"/>
                 <span>别名</span>
               </button>
-              <span class="provider-pill">内蒙电网</span>
+              <button type="button" class="alias-btn" @click="opened=false; emit('analysis',activeAccount.id)">能耗<ChevronRight :size="13"/></button>
             </div>
           </div>
           <div v-if="accounts.length > 1" class="meter-tabs" role="tablist" aria-label="切换电表">

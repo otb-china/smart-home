@@ -13,6 +13,7 @@ from homeassistant.helpers.start import async_at_start
 from homeassistant.helpers.storage import Store
 from homeassistant.util.unit_conversion import EnergyConverter
 
+from .monitor import setup_monitor
 from .daily import CST, readings, series
 
 DOMAIN = "qiguang_energy"
@@ -32,6 +33,11 @@ async def async_setup(hass, config):
                      or "每日" in (entry.original_name or "")
                      or "daily_consumption" in entry.unique_id))
 
+    def meter_key(entity):
+        return sha256(str(registry.async_get(entity).unique_id).encode()).hexdigest()[:16]
+
+    schedule = await setup_monitor(hass, registry, archive, meter_key, is_daily)
+
     async def refresh(now=None):
         async with lock:
             today = datetime.now(CST).date()
@@ -39,8 +45,7 @@ async def async_setup(hass, config):
                 if state.state in (STATE_UNAVAILABLE, STATE_UNKNOWN) or not is_daily(state.entity_id):
                     continue
                 attrs = state.attributes
-                account = registry.async_get(state.entity_id).unique_id
-                key = sha256(str(account).encode()).hexdigest()[:16]
+                key = meter_key(state.entity_id)
                 previous = archive.get(key, {})
                 days = {**previous, **readings(attrs, today)}
                 if not days or (days == previous and key in published):
@@ -59,6 +64,7 @@ async def async_setup(hass, config):
                     for start, value in series(days)
                 ])
                 published.add(key)
+                schedule()
 
     @callback
     def changed(event):

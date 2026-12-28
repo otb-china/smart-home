@@ -41,6 +41,8 @@ import VoiceAssistant from './VoiceAssistant.vue'
 import SiriOrb from './SiriOrb.vue'
 import HomeStatusStrip from './HomeStatusStrip.vue'
 import WeatherCard from './WeatherCard.vue'
+import EnergyView from './EnergyView.vue'
+import {ChartNoAxesCombined} from 'lucide-vue-next'
 import EnergyCard from './EnergyCard.vue'
 import ReliabilityPanel from './ReliabilityPanel.vue'
 import {useRuleHealth} from './ruleHealth'
@@ -300,7 +302,20 @@ const roomStageStyle=computed(()=>{
 const managing=ref(false)
 const managingDisplay=ref(false)
 const managingSmart=ref(false)
-const inSubpage=computed(()=>inLights.value || (tab.value==='me' && (managing.value || managingDisplay.value || managingSmart.value)))
+const energyOpen=ref(false)
+const initialMeter=ref('')
+let energyScroll=0
+function openEnergy(id=''){
+  energyScroll=window.scrollY
+  initialMeter.value=id
+  energyOpen.value=true
+}
+function closeEnergy(){
+  energyOpen.value=false
+  nextTick(()=>window.scrollTo(0,energyScroll))
+}
+useBackLayer(energyOpen,closeEnergy)
+const inSubpage=computed(()=>energyOpen.value || inLights.value || (tab.value==='me' && (managing.value || managingDisplay.value || managingSmart.value)))
 const inVoice=ref(false)
 const deviceRule=ref<{cardId:string,rule?:HaAutomation}>()
 provide('deviceRules',(cardId:string,rule?:HaAutomation)=>{
@@ -1308,6 +1323,7 @@ function onEscape(event:KeyboardEvent){
   if(inPlugs.value){ inPlugs.value=false; return }
   if(inPresence.value){ inPresence.value=false; return }
   if(inSwitches.value){ inSwitches.value=false; return }
+  if(energyOpen.value){ closeEnergy(); return }
   if(managingSmart.value){ managingSmart.value=false; return }
   if(managingDisplay.value){ managingDisplay.value=false; return }
   if(cardEditing.value){ exitCardEdit() }
@@ -1355,6 +1371,7 @@ watch(hasSession, active=>{
   if(cardEditing.value) exitCardEdit()
   closeDetail()
   tool.value=null
+  energyOpen.value=false
   managing.value=managingDisplay.value=managingSmart.value=brandsOpen.value=themeOpen.value=voiceOpen.value=inVoice.value=inPlugs.value=inPresence.value=inSwitches.value=inLights.value=false
   tab.value='home'
   room.value=''
@@ -1581,7 +1598,8 @@ function choose(event:Event,id:string,current:string) {
     </div>
 
     <!-- Profile / Me tab -->
-    <div v-if="tab==='me'" class="me-view">
+    <EnergyView v-if="energyOpen" :initial="initialMeter" @back="closeEnergy"/>
+    <div v-else-if="tab==='me'" class="me-view">
       <RoomManager v-if="managing" :groups="groups" :sources="sources" @save="save" @back="managing=false"/>
       <HomeDisplayManager
         v-else-if="managingDisplay"
@@ -1682,6 +1700,12 @@ function choose(event:Event,id:string,current:string) {
             <ChevronRight :size="16" class="chevron"/>
           </button>
 
+          <button class="setting-row" :disabled="!online" @click="openEnergy()">
+            <span class="setting-icon tone-amber"><ChartNoAxesCombined :size="17"/></span>
+            <span class="setting-title">能耗</span>
+            <span class="setting-meta">趋势与预警</span>
+            <ChevronRight :size="16" class="chevron"/>
+          </button>
           <template v-if="extraPlatforms.length">
             <button class="setting-row" :disabled="!online || !accountName" :aria-expanded="brandsOpen" @click="brandsOpen=!brandsOpen">
               <span class="setting-icon tone-violet"><Layers :size="17" :stroke-width="1.9"/></span>
@@ -1820,7 +1844,7 @@ function choose(event:Event,id:string,current:string) {
 
     <!-- Home Dashboard tab -->
     <div
-      v-show="tab==='home'"
+      v-show="tab==='home' && !energyOpen"
       class="home-view"
       @click="onHomeBackgroundClick"
       @touchstart.passive="onHomeTouchStart"
@@ -2060,6 +2084,7 @@ function choose(event:Event,id:string,current:string) {
             :class="[cardSizeOf(entry),{moving:draggingCardId===entry.id}]"
           >
             <EnergyCard
+              @analysis="openEnergy"
               :accounts="electricityAccounts"
               :online="statesVisible"
               :syncing="syncingStates"
@@ -2149,7 +2174,7 @@ function choose(event:Event,id:string,current:string) {
     </div>
 
     <!-- Floating Centered Symmetric Dock: 栖光 · 居中语音光环 · 我的 -->
-    <div v-else-if="!managing && !managingDisplay && !managingSmart && !inLights" class="bottom-dock">
+    <div v-else-if="!energyOpen && !managing && !managingDisplay && !managingSmart && !inLights" class="bottom-dock">
       <nav class="tabbar" :class="{'no-orb': !showVoiceOrb}" :data-tab="tab" aria-label="主导航">
         <span class="tab-slider" aria-hidden="true"></span>
         <button class="tab-btn" :aria-current="tab==='home'?'page':undefined" @click="switchTab('home')">

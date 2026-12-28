@@ -5,7 +5,7 @@ import {
   BatteryCharging, BatteryMedium, Layers
 } from 'lucide-vue-next'
 import ReminderOptions from './ReminderOptions.vue'
-import ProactiveOptions from './ProactiveOptions.vue'
+import ProactiveOptions, {type ProactiveHeaderState} from './ProactiveOptions.vue'
 import {
   alertThresholds, saveAlertThresholds,
   LITHIUM_PRESETS, DRY_PRESETS, SUPPLY_PRESETS,
@@ -22,8 +22,25 @@ const emit = defineEmits<{back: []}>()
 const open = ref<ReminderSection | null>(props.initialSection ?? null)
 watch(() => props.initialSection, v => { open.value = v ?? null })
 
-const proactiveRef = ref<{syncThresholds: (t: AlertThresholds) => void} | null>(null)
-const proactiveSummary = ref('读取中…')
+const proactiveRef = ref<{
+  syncThresholds: (t: AlertThresholds) => void
+  toggleMaster: () => void
+  retry: () => void
+} | null>(null)
+const proactiveState = ref<ProactiveHeaderState>({
+  summary: '读取中…',
+  ready: false,
+  enabled: false,
+  busy: false,
+  error: ''
+})
+
+function onToggleProactiveMaster() {
+  if (proactiveState.value.enabled && open.value === 'proactive') {
+    open.value = null
+  }
+  proactiveRef.value?.toggleMaster()
+}
 
 function toggle(sec: ReminderSection) {
   open.value = open.value === sec ? null : sec
@@ -186,30 +203,43 @@ function pickThreshold(key: keyof AlertThresholds, value: number) {
 
       <!-- 3. 主动提醒 -->
       <section class="acc-card" :class="{open: open === 'proactive'}">
-        <button
-          type="button"
-          class="acc-head"
-          :aria-expanded="open === 'proactive'"
-          @click="toggle('proactive')"
-        >
-          <span class="acc-ico tone-teal" aria-hidden="true">
-            <BellRing :size="16.5" :stroke-width="1.95"/>
-          </span>
-          <span class="acc-copy">
-            <b>主动提醒</b>
-            <small>{{proactiveSummary}}</small>
-          </span>
-          <ChevronDown
-            :size="16"
-            :stroke-width="2"
-            class="acc-caret"
-            :class="{open: open === 'proactive'}"
-            aria-hidden="true"
+        <div class="acc-head-row">
+          <button
+            type="button"
+            class="acc-head"
+            :aria-expanded="open === 'proactive'"
+            @click="toggle('proactive')"
+          >
+            <span class="acc-ico tone-teal" aria-hidden="true">
+              <BellRing :size="16.5" :stroke-width="1.95"/>
+            </span>
+            <span class="acc-copy">
+              <b>主动提醒</b>
+              <small>{{proactiveState.summary}}</small>
+            </span>
+            <ChevronDown
+              :size="16"
+              :stroke-width="2"
+              class="acc-caret"
+              :class="{open: open === 'proactive'}"
+              aria-hidden="true"
+            />
+          </button>
+
+          <button
+            v-if="proactiveState.ready && !proactiveState.error"
+            type="button"
+            class="pro-switch acc-master-sw"
+            role="switch"
+            aria-label="主动提醒总开关"
+            :aria-checked="proactiveState.enabled"
+            :disabled="proactiveState.busy"
+            @click="onToggleProactiveMaster"
           />
-        </button>
+        </div>
 
         <div v-show="open === 'proactive'" class="acc-body pro-body">
-          <ProactiveOptions ref="proactiveRef" embedded @summary="proactiveSummary = $event"/>
+          <ProactiveOptions ref="proactiveRef" @state="proactiveState = $event"/>
         </div>
       </section>
     </div>
@@ -273,6 +303,19 @@ function pickThreshold(key: keyof AlertThresholds, value: number) {
   overflow: hidden;
 }
 
+.acc-head-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-right: 16px;
+}
+
+.acc-head-row .acc-head {
+  flex: 1;
+  min-width: 0;
+  padding-right: 2px;
+}
+
 .acc-head {
   width: 100%;
   display: flex;
@@ -281,6 +324,47 @@ function pickThreshold(key: keyof AlertThresholds, value: number) {
   padding: 15px 16px;
   text-align: left;
   color: var(--ink-primary);
+}
+
+.acc-master-sw {
+  position: relative;
+  width: 42px;
+  height: 24px;
+  border-radius: 999px;
+  background: #dfe5e6;
+  flex: none;
+  transition: background-color 180ms ease;
+}
+
+.acc-master-sw:active {
+  transform: none;
+}
+
+.acc-master-sw::before {
+  content: '';
+  position: absolute;
+  inset: -8px -4px;
+}
+
+.acc-master-sw::after {
+  content: '';
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.16);
+  transition: transform 180ms var(--ease-out);
+}
+
+.acc-master-sw[aria-checked="true"] {
+  background: var(--teal-700);
+}
+
+.acc-master-sw[aria-checked="true"]::after {
+  transform: translateX(18px);
 }
 
 .acc-head:active {

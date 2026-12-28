@@ -148,13 +148,10 @@ html[data-theme="dark"] body .e-switch:not([aria-checked="true"]) {
 html[data-theme="dark"] body .e-switch[aria-checked="true"] {
   background-color: #15665f;
 }
-html[data-theme="dark"] body .pro-drawer {
-  background-color: rgba(255, 255, 255, 0.025);
-}
-html[data-theme="dark"] body .pro-switch:not([aria-checked="true"]) {
+html[data-theme="dark"] body .pro-switch:not(.sub):not([aria-checked="true"]) {
   background-color: #455456;
 }
-html[data-theme="dark"] body .pro-switch[aria-checked="true"] {
+html[data-theme="dark"] body .pro-switch:not(.sub)[aria-checked="true"] {
   background-color: #15665f;
 }
 html[data-theme="dark"] body .pro-switch.sub[data-state="none"] {

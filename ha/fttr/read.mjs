@@ -2,9 +2,13 @@ import {chromium} from 'playwright-core'
 import {setTimeout as sleep} from 'node:timers/promises'
 import {snapshot,monitor} from './snapshot.mjs'
 
+import {authorize} from './publish.mjs'
+
+let ha
 const origin = 'http://192.168.1.1'
 const browser = await chromium.launch({channel:'chrome', headless:false, chromiumSandbox:true})
 try {
+  if(process.argv.includes('--ha')) ha=await authorize(browser)
   const context = await browser.newContext({serviceWorkers:'block'})
   await context.route('**/*', route => new URL(route.request().url()).origin === origin
     ? route.continue() : route.abort())
@@ -35,7 +39,7 @@ try {
     throw Error('未读到'+label)
   }
   await find('用户侧信息',300000)
-  const watch=process.argv.includes('--watch')
+  const watch=!!ha || process.argv.includes('--watch')
   const check=monitor()
   for (let i=0;watch || i<3;i++) {
     await (await find('用户侧信息')).click()
@@ -53,13 +57,19 @@ try {
       }
     }
     if(watch) {
-      for(const message of check(result)) console.log('本地提醒',message)
+      const notices=check(result)
+      if(ha) await ha.write(result,notices)
+      for(const message of notices) console.log('本地提醒',message)
     }
-    if(watch || i<2) await sleep(watch?120000:30000)
+    if(watch || i<2) await page.waitForEvent('close',{timeout:watch?120000:30000}).catch(e=>{
+      if(e.name!=='TimeoutError') throw e
+    })
+    if(page.isClosed()) break
   }
 } catch (e) {
-  console.error(/^(未找到|未读到|无法解析)/.test(e.message)?e.message:'读取中断，请确认窗口及登录状态')
+  console.error(/^(HA |未找到|未读到|无法解析)/.test(e.message)?e.message:'读取中断，请确认窗口及登录状态')
   process.exitCode=1
 } finally {
+  if(ha) await ha.close().catch(()=>console.error('请在 HA 个人资料中撤销本次授权'))
   await browser.close()
 }

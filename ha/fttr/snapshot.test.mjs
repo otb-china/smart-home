@@ -33,3 +33,15 @@ test('首轮静默、连续两次异常才提醒，新设备去重，恢复后�
   check(changed)
   assert.deepEqual(check(changed),['光模块温度异常'])
 })
+
+import {payload} from './publish.mjs'
+test('只同步显示字段，过滤名称和接口中的地址',()=>{
+  const raw=snapshot(clients,mesh,optical)
+  const device=[...raw.devices.values()][0]
+  device.name='192.0.2.4'
+  device.port='02:00:00:00:00:01'
+  const body=payload(raw,[])
+  assert.equal(body.state,'1')
+  assert.deepEqual(body.attributes.devices[0],{name:'未命名设备',port:'其他',online:true,duration:'22天,20:30:07'})
+  assert.doesNotMatch(JSON.stringify(body),/192\.0\.2|02:00:00/)
+})

@@ -22,6 +22,17 @@ const devices = ref<Device[]>([])
 const entities = ref<Entity[]>([])
 const areas = ref<Area[]>([])
 const states = shallowRef<HassEntities>({})
+type NetworkSample = {
+  sample:number, aps:number, offline:number, rx:number, tx:number, temp:number,
+  devices:{name:string, port:string, online:boolean, duration:string}[], alerts:string[]
+}
+export const fttr=computed(()=>{
+  const sensor=states.value['sensor.qiguang_fttr']
+  const a=sensor?.attributes
+  if(!a || !Array.isArray(a.devices) || !Array.isArray(a.alerts) ||
+    ![a.sample,a.aps,a.offline,a.rx,a.tx,a.temp].every(Number.isFinite)) return null
+  return a as unknown as NetworkSample
+})
 export const miotLink=computed(()=>states.value['sensor.qiguang_miot_link']?.state)
 let stopRoute:(()=>void)|undefined
 const weatherLabels:Record<string,string> = {

@@ -4,6 +4,8 @@ import {usingLan} from './haRoute'
 import {status,home,miotLink,statesLoaded,syncing,manualSync} from './home'
 import {Cloud,Radio,WifiOff,RefreshCw,Check} from 'lucide-vue-next'
 
+defineProps<{network:boolean}>()
+const emit=defineEmits<{open:[]}>()
 const fallback=ref('unknown')
 const probing=ref(false)
 const syncedHint=ref(false)
@@ -78,29 +80,36 @@ onBeforeUnmount(()=>window.clearTimeout(hintTimer))
 </script>
 
 <template>
-  <button
-    type="button"
-    role="status"
+  <div
     class="connection"
     :class="[tone,{interactive:online}]"
-    :disabled="!online || busy"
-    :aria-label="online ? label+'，点击手动同步信息' : label"
-    :title="online ? '点击手动同步设备与链路信息' : label"
-    @click="triggerSync"
   >
-    <span class="dot" aria-hidden="true"></span>
-    <WifiOff v-if="tone==='offline'" :size="14" :stroke-width="2.1"/>
-    <Cloud v-else-if="remote || link==='cloud'" :size="14" :stroke-width="2.1"/>
-    <Radio v-else :size="14" :stroke-width="2.1"/>
-    <span class="text">{{busy ? '同步中…' : label}}</span>
-    <span v-if="online" class="sync-action" :class="{done:syncedHint}" aria-hidden="true">
+    <button type="button" class="badge-label" :disabled="!online || (!network && busy)"
+      :aria-label="network ? '查看家庭网络' : online ? label+'，点击手动同步信息' : label"
+      :title="network ? '家庭网络' : online ? '点击手动同步设备与链路信息' : label"
+      @click="network ? emit('open') : triggerSync()"
+    >
+      <span class="dot" aria-hidden="true"></span>
+      <WifiOff v-if="tone==='offline'" :size="14" :stroke-width="2.1"/>
+      <Cloud v-else-if="remote || link==='cloud'" :size="14" :stroke-width="2.1"/>
+      <Radio v-else :size="14" :stroke-width="2.1"/>
+      <span class="text">{{busy ? '同步中…' : label}}</span>
+    </button>
+    <button v-if="online" type="button" class="sync-action" :class="{done:syncedHint}" :disabled="busy" aria-label="手动同步" @click="triggerSync">
       <Check v-if="syncedHint && !busy" :size="12" :stroke-width="2.6"/>
       <RefreshCw v-else :size="12" :stroke-width="2.2" :class="{spinning:busy}"/>
-    </span>
-  </button>
+    </button>
+  </div>
 </template>
 
 <style scoped>
+.badge-label {
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+  color: inherit;
+  font: inherit;
+}
 .connection {
   display: inline-flex;
   align-items: center;
@@ -120,16 +129,16 @@ onBeforeUnmount(()=>window.clearTimeout(hintTimer))
   padding-right: 10px;
 }
 
-.connection:disabled {
+.connection button:disabled {
   opacity: 1;
 }
 
-.connection.offline:disabled,
-.connection.pending:disabled {
+.connection.offline,
+.connection.pending {
   opacity: 0.82;
 }
 
-.connection.interactive:hover:not(:disabled) {
+.connection.interactive:hover {
   background: rgba(255, 255, 255, 0.72);
 }
 

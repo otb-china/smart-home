@@ -66,7 +66,7 @@ import {
   TTS_VOICES, getSavedTtsEnabled, setSavedTtsEnabled, getSavedTtsVoice, setSavedTtsVoice,
   hasCloudTtsEndpoint, primeAudioPlayback, speakText, stopSpeaking, type TtsVoiceId
 } from './nativeSpeech'
-import {home,cards,outdoorWeather,electricityAccounts,haScenes,haScripts,haAutomations,activateScene,login,platforms,extras,showPlatform,logout,remember,hasSession,storageWarning,status,registryLoaded,statesLoaded,statesVisible,syncOnReturn,syncError,recoveryWarning,subscriptionWarning,syncing,manualSync,setPlugPower,toggle,adjustLight,lampDisplayName,notice,busy,exportDevDeviceSnapshot,type LightItem} from './home'
+import {fttr,home,cards,outdoorWeather,electricityAccounts,haScenes,haScripts,haAutomations,activateScene,login,platforms,extras,showPlatform,logout,remember,hasSession,storageWarning,status,registryLoaded,statesLoaded,statesVisible,syncOnReturn,syncError,recoveryWarning,subscriptionWarning,syncing,manualSync,setPlugPower,toggle,adjustLight,lampDisplayName,notice,busy,exportDevDeviceSnapshot,type LightItem} from './home'
 
 const runningSceneId=ref('')
 let scenePulseTimer:number|undefined
@@ -123,7 +123,7 @@ function closeDeveloper(){
 }
 const brandsOpen=ref(false)
 const tab=ref<'home'|'me'>('home')
-const tool=ref<'issues'|'offline'|null>(null)
+const tool=ref<'issues'|'offline'|'network'|null>(null)
 let homeScroll=0
 function switchTab(next:typeof tab.value){
   if(tab.value===next) return
@@ -817,9 +817,22 @@ let offlineTimer:number|undefined
 watch(tool, next => {
   window.clearInterval(offlineTimer)
   offlineTimer=undefined
-  if(next==='offline'){
+  if(next==='offline' || next==='network'){
     offlineNow.value=Date.now()
-    offlineTimer=window.setInterval(()=>{ offlineNow.value=Date.now() }, 60000)
+    offlineTimer=window.setInterval(()=>{ offlineNow.value=Date.now() }, next==='network'?10000:60000)
+  }
+})
+const networkFresh=computed(()=>status.value==='已连接' && fttr.value &&
+  Math.abs(offlineNow.value-fttr.value.sample)<300000)
+const clients=computed(()=>fttr.value?.devices.slice().sort((a,b)=>Number(b.online)-Number(a.online)) ?? [])
+const networkAlerts=ref(false)
+watch(fttr,(sample,last)=>{
+  if(!sample) {
+    networkAlerts.value=false
+    if(tool.value==='network') tool.value=null
+  } else if(networkAlerts.value && last && sample.sample>last.sample && sample.alerts.length &&
+            status.value==='已连接' && Math.abs(Date.now()-sample.sample)<300000) {
+    notice.value=sample.alerts.join(' · ')
   }
 })
 onBeforeUnmount(()=>window.clearInterval(offlineTimer))
@@ -1501,7 +1514,7 @@ function choose(event:Event,id:string,current:string) {
         <button v-else type="button" class="brand-version" aria-label="版本号" @click="tapVersion">v{{appVersion}}</button>
       </span>
     </div>
-    <NetworkBadge/>
+    <NetworkBadge :network="!!fttr" @open="tool='network'"/>
   </header>
 
   <Teleport to="body">
@@ -2337,8 +2350,47 @@ function choose(event:Event,id:string,current:string) {
       </div>
     </div>
 
+    <div v-if="tool==='network' && fttr" class="sheet-mask device-sheet-mask" @click.self="tool=null">
+      <section v-sheet-dismiss="() => { tool=null }" class="sheet-box fttr-sheet" role="dialog" aria-modal="true" aria-label="家庭网络">
+        <div class="sheet-sticky-top">
+          <div class="sheet-grabber"></div>
+          <div class="sheet-head">
+            <div class="sheet-title-group">
+              <b>家庭网络</b>
+              <small>FTTR · {{new Date(fttr.sample).toLocaleString('zh-CN')}} 采集</small>
+            </div>
+            <button class="close-btn" aria-label="关闭" @click="tool=null"><X :size="16"/></button>
+          </div>
+        </div>
+        <div v-if="!networkFresh" class="empty-box">数据已过期或连接中断，请检查 Mac 采集窗口</div>
+        <template v-else>
+          <div class="sensor-row">
+            <div class="sensor-copy">
+              <b>主网关 · {{fttr.temp}} ℃</b>
+              <small>收光 {{fttr.rx}} dBm · 发光 {{fttr.tx}} dBm</small>
+            </div>
+            <span class="sensor-pill">子节点 {{fttr.aps}} 在线<span v-if="fttr.offline"> / {{fttr.offline}} 离线</span></span>
+          </div>
+          <button class="sensor-row" role="switch" :aria-checked="networkAlerts" @click="networkAlerts=!networkAlerts">
+            <span class="sensor-copy"><b>本次提醒</b><small>新设备、子节点离线、光功率或温度异常</small></span>
+            <span class="sensor-pill">{{networkAlerts?'已开启':'已关闭'}}</span>
+          </button>
+          <small v-for="alert in fttr.alerts" :key="alert">{{alert}}</small>
+          <div class="sheet-title-group"><b>网关当前页 · {{clients.filter(c=>c.online).length}} 台在线</b></div>
+          <div class="sensor-list">
+            <div v-for="(d,i) in clients" :key="i" class="sensor-row">
+              <div class="sensor-copy">
+                <b dir="auto">{{d.name}}</b>
+                <small>{{d.port}}<template v-if="d.online && d.duration!=='--'"> · 已连接 {{d.duration}}</template></small>
+              </div>
+              <span class="sensor-pill">{{d.online?'在线':'离线'}}</span>
+            </div>
+          </div>
+        </template>
+      </section>
+    </div>
     <HomeToolsSheet
-      v-if="tool && !detailCard"
+      v-if="tool && tool!=='network' && !detailCard"
       :tool="tool"
       :rows="tool==='offline'?offlineDevices:issues"
       :ready="checksReady"
@@ -4137,6 +4189,11 @@ button.setting-row:active:not(:disabled) {
   font-size: 12.5px;
   color: var(--ink-muted);
 }
+
+.fttr-sheet .sensor-copy b { overflow-wrap: anywhere; }
+.fttr-sheet .sensor-copy small { white-space: normal; }
+.fttr-sheet .sensor-pill { background: var(--bg-base); color: var(--ink-secondary); }
+.fttr-sheet [aria-checked="true"] .sensor-pill { color: var(--ok-text); }
 
 .sensor-list {
   display: flex;

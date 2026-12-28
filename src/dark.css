@@ -476,12 +476,18 @@ html[data-theme="dark"] body :is(.auto-entry,.auto-sub-row,.auto-row,.setting-ro
   background: var(--border-subtle);
 }
 html[data-theme="dark"] body :is(
-  .btn-primary,.save-btn,.adder-commit,.scene-pill.running,.switch-input:checked,
+  .btn-primary,.save-btn,.adder-commit,.scene-pill.running,.scene-ico-well.running,.switch-input:checked,
   .card-power-btn.on,.keys button.on,.switches .bulb.lit,.wd-chip.on,.ai-voice-btn,.ai-bar-mic,.ai-voice-bar.active,
-  .upg-primary,.upg-check.on,.pm-act-done,.pm-check.on,.tr-act-done,.voice-bar.active,.head-btn.speaking
+  .upg-primary,.upg-check.on,.pm-act-done,.pm-check.on,.tr-act-done,.voice-bar.active,.head-btn.speaking,
+  .detail-icon.active,.lamp-power-btn.on,.detail-power.on,.entity-toggle.on,.edit-pill-done,.timer-alert button:last-child,
+  .big-power.on,.act-btn.primary,.power-pill.on,.alias-save,.drop-pill,.single-drop-badge,
+  .trans-btn.main,.msg-btn.primary,.power.on,.key-btn.on,.key-power.on,
+  .map-action-btn.primary,.act-main.primary,.enable-btn,.msg.user .bubble,.draft-cta,
+  .editing.selected .tick
 ) {
   --teal-700: #15665f;
   --teal-600: #218477;
+  --teal-500: #258e7e;
 }
 html[data-theme="dark"] body .hero-btn-main { background: var(--surface-soft); }
 

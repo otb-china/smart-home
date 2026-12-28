@@ -40,13 +40,14 @@ export function invalidateDeviceRulesCache() {
 
 <script setup lang="ts">
 import {computed, inject, ref, watch, onBeforeUnmount} from 'vue'
-import {Link2, ChevronDown, ChevronRight, Plus} from 'lucide-vue-next'
+import {Link2, ChevronRight, Plus} from 'lucide-vue-next'
 import {haAutomations, status, type cards} from './home'
+import {vSheetDismiss} from './sheetDismiss'
 
 const props = defineProps<{card: (typeof cards.value)[number]}>()
 const navigate = inject<(cardId: string, rule?: HaAutomation) => void>('deviceRules')
 
-const expanded = ref(false)
+const open = ref(false)
 const loading = ref(false)
 const loaded = ref(false)
 const ids = ref<string[]>([])
@@ -55,13 +56,14 @@ const partial = ref(false)
 const linked = computed(() => haAutomations.value.filter(r => ids.value.includes(r.id)))
 const online = computed(() => status.value === '已连接')
 const autoSig = computed(() => JSON.stringify(haAutomations.value.map(ruleCacheKey)))
-const createLabel = computed(() => props.card.fryerEntityId ? '添加炸锅提醒' : '创建关联自动化')
+const hasRules = computed(() => loaded.value && linked.value.length > 0)
+const createLabel = computed(() => props.card.fryerEntityId ? '添加炸锅提醒' : '以此设备创建自动化')
 
 let version = 0
 onBeforeUnmount(() => version++)
 
 watch(() => props.card.id, () => {
-  expanded.value = false
+  open.value = false
 })
 
 watch([online, () => props.card.id, autoSig], async () => {
@@ -109,121 +111,189 @@ watch([online, () => props.card.id, autoSig], async () => {
     loading.value = false
   }
 }, {immediate: true})
+
+function openRule(rule?: HaAutomation) {
+  if (!navigate) return
+  open.value = false
+  navigate(props.card.id, rule)
+}
 </script>
 
 <template>
-  <section v-if="navigate && !card.isLock" class="dr-wrap" :class="{open: expanded}">
-    <button
-      type="button"
-      class="dr-trigger"
-      :class="{has: loaded && linked.length > 0}"
-      :aria-expanded="expanded"
-      @click="expanded = !expanded"
-    >
-      <span class="dr-trigger-left">
-        <Link2 :size="13" :stroke-width="2.1" aria-hidden="true"/>
-        <span>自动化<template v-if="loaded"> ({{linked.length}})</template></span>
-      </span>
-      <ChevronDown :size="13" :stroke-width="2" class="dr-chevron" :class="{open: expanded}" aria-hidden="true"/>
-    </button>
+  <button
+    v-if="navigate && !card.isLock"
+    type="button"
+    class="dr-badge"
+    :class="{has: hasRules}"
+    :aria-label="hasRules ? `关联自动化（${linked.length} 条）` : '关联自动化'"
+    :title="hasRules ? `关联自动化（${linked.length} 条）` : '关联自动化'"
+    @click.stop="open = true"
+  >
+    <Link2 :size="14" :stroke-width="2.1" aria-hidden="true"/>
+    <span v-if="hasRules" class="dr-badge-num">{{linked.length}}</span>
+  </button>
 
-    <div v-if="expanded" class="dr-body">
-      <p v-if="!online" class="dr-note">中枢未连接</p>
-      <template v-else>
-        <p v-if="loading && !loaded" class="dr-note">正在查找关联规则…</p>
-
-        <template v-else>
-          <div v-if="linked.length" class="dr-list">
-            <button
-              v-for="r in linked"
-              :key="r.id"
-              type="button"
-              class="dr-rule"
-              @click="navigate(card.id, r)"
-            >
-              <i class="dr-dot" :class="{on: r.enabled}" aria-hidden="true"></i>
-              <span class="dr-rule-name" :class="{off: !r.enabled}">{{r.name}}</span>
-              <small v-if="!r.enabled" class="dr-off-tag">已停用</small>
-              <ChevronRight :size="13.5" :stroke-width="2" class="dr-arrow" aria-hidden="true"/>
-            </button>
+  <Teleport to="body">
+    <div v-if="open" class="dr-mask device-sheet-mask" @click.self="open = false">
+      <section
+        v-sheet-dismiss="() => { open = false }"
+        class="dr-sheet"
+        role="dialog"
+        aria-modal="true"
+        :aria-label="card.name + '关联自动化'"
+      >
+        <div class="sheet-sticky-top">
+          <div class="sheet-grabber" aria-hidden="true"></div>
+          <div class="dr-sheet-head">
+            <b>关联自动化</b>
+            <small>{{card.name}}</small>
           </div>
-          <p v-else class="dr-note">暂无关联自动化</p>
-          <p v-if="partial" class="dr-note sub">部分高级规则未能完整核对</p>
-        </template>
+        </div>
 
-        <button type="button" class="dr-create" @click="navigate(card.id)">
-          <Plus :size="14" :stroke-width="2.2" aria-hidden="true"/>
+        <div class="dr-panel">
+          <p v-if="!online" class="dr-empty">中枢未连接</p>
+          <p v-else-if="loading && !loaded" class="dr-empty">正在查找关联规则…</p>
+          <template v-else>
+            <div v-if="linked.length" class="dr-list">
+              <button
+                v-for="r in linked"
+                :key="r.id"
+                type="button"
+                class="dr-rule"
+                @click="openRule(r)"
+              >
+                <i class="dr-dot" :class="{on: r.enabled}" aria-hidden="true"></i>
+                <span class="dr-rule-name" :class="{off: !r.enabled}">{{r.name}}</span>
+                <small v-if="!r.enabled" class="dr-off-tag">已停用</small>
+                <ChevronRight :size="14.5" :stroke-width="2" class="dr-arrow" aria-hidden="true"/>
+              </button>
+            </div>
+            <p v-else class="dr-empty">暂无关联自动化</p>
+            <p v-if="partial" class="dr-sub-note">部分高级规则未能完整核对</p>
+          </template>
+        </div>
+
+        <button
+          v-if="online"
+          type="button"
+          class="dr-create-btn"
+          @click="openRule()"
+        >
+          <Plus :size="15" :stroke-width="2.3" aria-hidden="true"/>
           <span>{{createLabel}}</span>
         </button>
-      </template>
+      </section>
     </div>
-  </section>
+  </Teleport>
 </template>
 
 <style scoped>
-.dr-wrap {
-  flex: none;
-  border-radius: 14px;
-  transition: background-color 180ms ease;
-}
-
-.dr-wrap.open {
-  background: var(--surface-soft);
-}
-
-.dr-trigger {
-  display: flex;
+.dr-badge {
+  display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 4px;
-  width: 100%;
-  padding: 5px 10px;
-  font-size: 12px;
-  font-weight: 500;
+  min-width: 30px;
+  height: 30px;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: var(--surface-soft);
   color: var(--ink-muted);
-  opacity: 0.85;
-  font-variant-numeric: tabular-nums;
-}
-
-.dr-trigger:active {
-  transform: none;
-}
-
-.dr-trigger.has {
-  color: var(--ok-text);
-  opacity: 1;
-}
-
-.dr-wrap.open .dr-trigger {
-  justify-content: space-between;
-  padding: 10px 12px;
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 600;
-  color: var(--ink-primary);
-  opacity: 1;
+  font-variant-numeric: tabular-nums;
+  flex: none;
+  margin-left: auto;
 }
 
-.dr-trigger-left {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
+.dr-badge:active {
+  transform: scale(0.95);
 }
 
-.dr-wrap.open .dr-trigger-left svg {
+.dr-badge.has {
+  padding: 0 10px;
+  background: var(--ok-bg);
   color: var(--ok-text);
 }
 
-.dr-chevron {
-  flex: none;
-  transition: transform 180ms var(--ease-out);
+.dr-badge-num {
+  line-height: 1;
 }
 
-.dr-chevron.open {
-  transform: rotate(180deg);
+.dr-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 38;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.34);
+  animation: dr-fade 150ms ease;
 }
 
-.dr-body {
-  border-top: 1px solid var(--border-subtle);
+.dr-sheet {
+  width: min(100%, 540px);
+  max-height: 70dvh;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  background: #f3f6f6;
+  border-radius: 24px 24px 0 0;
+  padding: 0 14px calc(22px + env(safe-area-inset-bottom));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  animation: dr-rise 200ms var(--ease-out);
+}
+
+.sheet-sticky-top {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  margin: 0 -14px;
+  padding: 10px 14px 8px;
+  background: rgba(243, 246, 246, 0.92);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.sheet-grabber {
+  width: 36px;
+  height: 4px;
+  border-radius: 4px;
+  background: rgba(18, 42, 46, 0.14);
+  margin: 0 auto;
+}
+
+.dr-sheet-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 0 2px;
+}
+
+.dr-sheet-head b {
+  font-size: 16.5px;
+  font-weight: 700;
+  color: var(--ink-primary);
+}
+
+.dr-sheet-head small {
+  font-size: 12px;
+  color: var(--ink-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dr-panel {
+  border-radius: 18px;
+  background: #ffffff;
+  box-shadow: var(--card-ring), var(--shadow-xs);
+  overflow: hidden;
 }
 
 .dr-list {
@@ -235,10 +305,10 @@ watch([online, () => props.card.id, autoSig], async () => {
   position: relative;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 9px;
   width: 100%;
-  min-height: 40px;
-  padding: 8px 12px;
+  min-height: 46px;
+  padding: 10px 14px;
   text-align: left;
   color: var(--ink-primary);
 }
@@ -251,15 +321,15 @@ watch([online, () => props.card.id, autoSig], async () => {
   content: '';
   position: absolute;
   top: 0;
-  left: 26px;
-  right: 12px;
+  left: 30px;
+  right: 14px;
   height: 1px;
   background: var(--border-subtle);
 }
 
 .dr-dot {
-  width: 5.5px;
-  height: 5.5px;
+  width: 6px;
+  height: 6px;
   border-radius: 50%;
   background: var(--ink-muted);
   opacity: 0.45;
@@ -274,7 +344,7 @@ watch([online, () => props.card.id, autoSig], async () => {
 .dr-rule-name {
   flex: 1;
   min-width: 0;
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 500;
   color: var(--ink-primary);
   overflow: hidden;
@@ -287,43 +357,58 @@ watch([online, () => props.card.id, autoSig], async () => {
 }
 
 .dr-off-tag {
-  font-size: 11px;
+  font-size: 11.5px;
   color: var(--ink-muted);
   flex: none;
 }
 
 .dr-arrow {
   color: var(--ink-muted);
-  opacity: 0.5;
+  opacity: 0.52;
   flex: none;
 }
 
-.dr-note {
+.dr-empty {
   margin: 0;
-  padding: 10px 12px;
-  font-size: 12px;
+  padding: 18px 14px;
+  text-align: center;
+  font-size: 13px;
   color: var(--ink-muted);
 }
 
-.dr-note.sub {
-  padding-top: 0;
+.dr-sub-note {
+  margin: 0;
+  padding: 0 14px 12px;
   font-size: 11.5px;
+  color: var(--ink-muted);
 }
 
-.dr-create {
+.dr-create-btn {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 4px;
+  gap: 5px;
   width: 100%;
-  height: 38px;
-  border-top: 1px solid var(--border-subtle);
+  height: 44px;
+  border-radius: 16px;
+  background: #ffffff;
+  box-shadow: var(--card-ring), var(--shadow-xs);
   color: var(--ok-text);
-  font-size: 12.5px;
+  font-size: 13.5px;
   font-weight: 600;
 }
 
-.dr-create:active {
+.dr-create-btn:active {
   transform: none;
+}
+
+@keyframes dr-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes dr-rise {
+  from { transform: translateY(24px); opacity: 0.7; }
+  to { transform: translateY(0); opacity: 1; }
 }
 </style>

@@ -1044,6 +1044,7 @@ function chooseOption(event: Event, id: string, current: string) {
               <Droplets :size="11"/>未装拖布
             </span>
           </div>
+          <DeviceRules :card="card"/>
         </div>
       </div>
 
@@ -1551,7 +1552,6 @@ function chooseOption(event: Event, id: string, current: string) {
       </section>
 
       <!-- Collapsible Raw Entities & Diagnostics -->
-      <DeviceRules :card="card"/>
       <details class="all-entities">
         <summary>全部状态 ({{card.items.length}})<ChevronDown :size="13"/></summary>
         <div v-if="vacuum && cap" class="diag-box">

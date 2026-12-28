@@ -115,6 +115,7 @@ const filteredItems = computed(() => {
             <h3>{{card.name}}</h3>
             <small>{{card.room}} · {{card.brand}}</small>
           </div>
+          <DeviceRules :card="card"/>
         </div>
       </div>
 
@@ -208,7 +209,6 @@ const filteredItems = computed(() => {
       </div>
 
       <!-- Slim Collapsible All Raw Entities -->
-      <DeviceRules :card="card"/>
       <details class="all-entities">
         <summary>全部状态 ({{card.items.length}})<ChevronDown :size="13"/></summary>
         <label v-if="card.items.length > 8" class="entity-search" data-no-sheet-dismiss>

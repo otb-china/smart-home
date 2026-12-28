@@ -72,6 +72,7 @@ const rawRows = computed(() => {
             <h3>{{card.name}}</h3>
             <small>{{card.room}} · {{card.brand}} · 只读</small>
           </div>
+          <DeviceRules :card="card"/>
         </div>
       </div>
 
@@ -111,9 +112,6 @@ const rawRows = computed(() => {
 
         <p v-else-if="heroTone === 'offline'" class="af-hint">请确认设备供电与网络连接</p>
       </section>
-
-      <!-- Unified Linked Automations Entry -->
-      <DeviceRules :card="card"/>
 
       <!-- Slim Collapsible Raw Entities -->
       <details v-if="rawRows.length" class="all-entities">

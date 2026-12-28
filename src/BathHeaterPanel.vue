@@ -317,6 +317,7 @@ const showRaw = ref(false)
             <h3>{{card.name}}</h3>
             <small>{{card.room}} · {{card.brand}}</small>
           </div>
+          <DeviceRules :card="card"/>
         </div>
       </div>
 
@@ -482,7 +483,6 @@ const showRaw = ref(false)
       </section>
 
       <!-- Slim Collapsible All Raw Entities -->
-      <DeviceRules :card="card"/>
       <details class="all-entities" :open="showRaw" @toggle="showRaw = ($event.target as HTMLDetailsElement).open">
         <summary>全部状态 ({{card.items.length}})<ChevronDown :size="13"/></summary>
         <div class="raw-list">

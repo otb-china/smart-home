@@ -2430,6 +2430,7 @@ function choose(event:Event,id:string,current:string) {
               <h3>{{detailLamp ? lampDisplayName(detailCard, detailLamp) : detailCard.name}}</h3>
               <small>{{detailCard.room}} · {{detailCard.brand}} · {{detailCard.items.length + (detailCard.fryer?.rows.length ?? 0)}} 项</small>
             </div>
+            <DeviceRules :card="detailCard"/>
           </div>
         </div>
 
@@ -2502,49 +2503,9 @@ function choose(event:Event,id:string,current:string) {
           </fieldset>
         </div>
 
-        <template v-if="detailLamp">
-          <DeviceRules :card="detailCard"/>
-          <details class="more-entities">
-            <summary>全部状态 ({{detailCard.items.length}})<ChevronDown :size="13"/></summary>
-            <div class="entity-list">
-              <div class="entity-row" v-for="i in detailCard.items" :key="i.id">
-                <div class="entity-label">
-                  <span class="entity-name">{{i.name}}</span>
-                  <span v-if="i.toggle" class="entity-sub" :class="{on:i.value==='on'}">{{i.display}}</span>
-                </div>
-                <button
-                  v-if="i.toggle"
-                  class="entity-toggle"
-                  :class="{on:i.value==='on', busy:i.id.startsWith('light.') ? i.powerBusy : busy===i.id}"
-                  :disabled="!online || (i.id.startsWith('light.') ? i.powerBusy : !!busy)"
-                  @click="toggle(i.id)"
-                >
-                  <Power :size="14" :stroke-width="2.3"/>
-                  <span>{{i.value==='on'?'关闭':'开启'}}</span>
-                </button>
-                <select
-                  v-else-if="i.choices.length"
-                  class="entity-select"
-                  :aria-label="i.name"
-                  :disabled="!!busy||!online"
-                  :value="i.value"
-                  @change="choose($event,i.id,i.value)"
-                >
-                  <option v-if="!i.choices.includes(i.value)" disabled :value="i.value">{{i.display}}</option>
-                  <option v-for="choice in i.choices" :key="choice" :value="choice">{{choice}}</option>
-                </select>
-                <b v-else class="entity-val">{{i.display}}</b>
-              </div>
-            </div>
-          </details>
-        </template>
-
-        <template v-else>
+        <details v-if="detailLamp" class="more-entities">
+          <summary>全部状态 ({{detailCard.items.length}})<ChevronDown :size="13"/></summary>
           <div class="entity-list">
-            <div class="entity-row" v-for="row in detailCard.fryer?.rows" :key="row.name">
-              <div class="entity-label"><span class="entity-name">{{row.name}}</span></div>
-              <b class="entity-val">{{row.display}}</b>
-            </div>
             <div class="entity-row" v-for="i in detailCard.items" :key="i.id">
               <div class="entity-label">
                 <span class="entity-name">{{i.name}}</span>
@@ -2574,8 +2535,42 @@ function choose(event:Event,id:string,current:string) {
               <b v-else class="entity-val">{{i.display}}</b>
             </div>
           </div>
-          <DeviceRules :card="detailCard"/>
-        </template>
+        </details>
+
+        <div v-else class="entity-list">
+          <div class="entity-row" v-for="row in detailCard.fryer?.rows" :key="row.name">
+            <div class="entity-label"><span class="entity-name">{{row.name}}</span></div>
+            <b class="entity-val">{{row.display}}</b>
+          </div>
+          <div class="entity-row" v-for="i in detailCard.items" :key="i.id">
+            <div class="entity-label">
+              <span class="entity-name">{{i.name}}</span>
+              <span v-if="i.toggle" class="entity-sub" :class="{on:i.value==='on'}">{{i.display}}</span>
+            </div>
+            <button
+              v-if="i.toggle"
+              class="entity-toggle"
+              :class="{on:i.value==='on', busy:i.id.startsWith('light.') ? i.powerBusy : busy===i.id}"
+              :disabled="!online || (i.id.startsWith('light.') ? i.powerBusy : !!busy)"
+              @click="toggle(i.id)"
+            >
+              <Power :size="14" :stroke-width="2.3"/>
+              <span>{{i.value==='on'?'关闭':'开启'}}</span>
+            </button>
+            <select
+              v-else-if="i.choices.length"
+              class="entity-select"
+              :aria-label="i.name"
+              :disabled="!!busy||!online"
+              :value="i.value"
+              @change="choose($event,i.id,i.value)"
+            >
+              <option v-if="!i.choices.includes(i.value)" disabled :value="i.value">{{i.display}}</option>
+              <option v-for="choice in i.choices" :key="choice" :value="choice">{{choice}}</option>
+            </select>
+            <b v-else class="entity-val">{{i.display}}</b>
+          </div>
+        </div>
       </div>
     </div>
   </template>

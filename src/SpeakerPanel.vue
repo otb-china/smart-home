@@ -149,6 +149,7 @@ function isValidItem(i: Item) {
             <h3>{{card.name}}</h3>
             <small>{{card.room}} · {{card.brand}}</small>
           </div>
+          <DeviceRules :card="card"/>
         </div>
       </div>
 
@@ -327,7 +328,6 @@ function isValidItem(i: Item) {
       </section>
 
       <!-- Slim Collapsible All Raw Entities -->
-      <DeviceRules :card="card"/>
       <details class="all-entities">
         <summary>全部状态 ({{card.items.length}})<ChevronDown :size="13"/></summary>
         <div class="raw-list">

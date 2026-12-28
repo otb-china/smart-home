@@ -876,8 +876,8 @@ const aggregateOptions=computed<AggregateOption[]>(()=>[
   },
   {id:PLUGS_CARD_ID,name:'智能插座',kind:'plugs',count:plugs.value.length,unit:'台',visible:!hiddenHomeIds.value.has(PLUGS_CARD_ID)},
   {id:PRESENCE_CARD_ID,name:'人在传感器',kind:'presence',count:sensors.value.length,unit:'台',visible:!hiddenHomeIds.value.has(PRESENCE_CARD_ID)},
-  {id:ISSUES_CARD_ID,name:'异常设备',kind:'issues',count:1,unit:'',subtitle:'低电量、耗材不足与设备故障',visible:!hiddenHomeIds.value.has(ISSUES_CARD_ID)},
-  {id:OFFLINE_CARD_ID,name:'离线设备',kind:'offline',count:1,unit:'',subtitle:'离线或不可用的设备',visible:!hiddenHomeIds.value.has(OFFLINE_CARD_ID)}
+  {id:ISSUES_CARD_ID,name:'异常设备',kind:'issues',count:1,unit:'',subtitle:'仅在有低电量、耗材不足或故障时展示',visible:!hiddenHomeIds.value.has(ISSUES_CARD_ID)},
+  {id:OFFLINE_CARD_ID,name:'离线设备',kind:'offline',count:1,unit:'',subtitle:'仅在有设备离线或不可用时展示',visible:!hiddenHomeIds.value.has(OFFLINE_CARD_ID)}
 ])
 const hiddenAggregateCount=computed(()=>aggregateOptions.value.filter(a=>!a.visible).length)
 
@@ -937,9 +937,9 @@ const homeEntries=computed<GridEntry[]>(()=>{
   if(showPresence.value) push({kind:'presence',id:PRESENCE_CARD_ID})
   if(showPlugs.value) push({kind:'plugs',id:PLUGS_CARD_ID})
   if(showEnergy.value) push({kind:'energy',id:ENERGY_CARD_ID})
-  if(!room.value && viewCards.value.length){
-    if(!hiddenHomeIds.value.has(ISSUES_CARD_ID)) push({kind:'issues',id:ISSUES_CARD_ID})
-    if(!hiddenHomeIds.value.has(OFFLINE_CARD_ID)) push({kind:'offline',id:OFFLINE_CARD_ID})
+  if(!room.value && viewCards.value.length && checksReady.value){
+    if(!hiddenHomeIds.value.has(ISSUES_CARD_ID) && issues.value.length) push({kind:'issues',id:ISSUES_CARD_ID})
+    if(!hiddenHomeIds.value.has(OFFLINE_CARD_ID) && offlineDevices.value.length) push({kind:'offline',id:OFFLINE_CARD_ID})
   }
   for(const card of shown.value){
     if(!room.value && hiddenHomeIds.value.has(card.id)) continue

@@ -241,8 +241,6 @@ function toggleDraftAll() {
   draftSet.value = draftAllSelected.value ? new Set() : new Set(pickerChoices.value)
 }
 
-const pickerSelectedIds = computed(() => pickerAllIds.value.filter(id => draftSet.value.has(id)))
-
 // Small list (≤ 8 items): selected at open sorted on top, stable while toggling
 const pickerFlatItems = computed(() => {
   const list = pickerAllIds.value.map(id => {
@@ -258,25 +256,57 @@ const pickerFlatItems = computed(() => {
   return list.sort((a, b) => Number(b.wasSelected) - Number(a.wasSelected))
 })
 
-// Large list (> 8 items): grouped by room, filtered by query
+// Large list (> 8 items): when partially selected and not searching, pin initially selected items
+// in one clean top group and show remaining devices grouped by room (zero duplication).
 const pickerGroups = computed(() => {
   const q = pickerQuery.value.trim().toLowerCase()
-  const grouped = new Map<string, {room: string, items: {id: string, name: string, selected: boolean}[]}>()
+  const splitSelected = !q && initialSelectedSet.value.size > 0 && initialSelectedSet.value.size < pickerAllIds.value.length
+
+  const selectedItems: {id: string, name: string, sub: string, selected: boolean}[] = []
+  const grouped = new Map<string, {room: string, items: {id: string, name: string, sub: string, selected: boolean}[]}>()
+
   for (const id of pickerAllIds.value) {
     const meta = metaOf(id)
     if (q && !meta.name.toLowerCase().includes(q) && !meta.room.toLowerCase().includes(q)) continue
+    const selected = draftSet.value.has(id)
+    if (splitSelected && initialSelectedSet.value.has(id)) {
+      selectedItems.push({
+        id,
+        name: meta.name,
+        sub: meta.room !== '未分区' && meta.room !== '家庭用电' && meta.room !== '已不可用' ? meta.room : '',
+        selected
+      })
+      continue
+    }
     let entry = grouped.get(meta.room)
     if (!entry) {
       entry = {room: meta.room, items: []}
       grouped.set(meta.room, entry)
     }
-    entry.items.push({id, name: meta.name, selected: draftSet.value.has(id)})
+    entry.items.push({id, name: meta.name, sub: '', selected})
   }
-  return [...grouped.values()].map(g => ({
-    room: g.room,
-    items: q ? [...g.items].sort((a, b) => Number(b.selected) - Number(a.selected)) : g.items,
-    selectedCount: g.items.filter(i => i.selected).length
-  }))
+
+  const groups: {key: string, title: string, countText: string, items: {id: string, name: string, sub: string, selected: boolean}[]}[] = []
+  if (selectedItems.length) {
+    const active = selectedItems.filter(i => i.selected).length
+    groups.push({
+      key: '__selected__',
+      title: '已选',
+      countText: active === selectedItems.length ? `${active} 台` : `${active}/${selectedItems.length}`,
+      items: selectedItems
+    })
+  }
+  for (const g of grouped.values()) {
+    const items = q ? [...g.items].sort((a, b) => Number(b.selected) - Number(a.selected)) : g.items
+    const active = items.filter(i => i.selected).length
+    groups.push({
+      key: g.room,
+      title: g.room,
+      countText: active ? `${active}/${items.length}` : String(items.length),
+      items
+    })
+  }
+  return groups
 })
 
 function closePicker() {
@@ -497,35 +527,13 @@ watch(status, v => { if (v === '已连接') void sync() })
               </div>
             </div>
 
-            <!-- Large List: Selected Strip Pinned on Top + Room Groups -->
+            <!-- Large List: Clean Uniform Rows (Selected Group on Top, Unselected by Room, Zero Duplication) -->
             <template v-if="pickerIsLarge">
-              <div v-if="!pickerQuery.trim() && pickerSelectedIds.length" class="pm-group">
-                <h4 class="pm-group-title">
-                  <span>已选</span>
-                  <small>{{pickerSelectedIds.length}} 台</small>
-                </h4>
-                <div v-if="draftAllSelected" class="pm-all-banner">
-                  已全选全部 {{pickerChoices.length}} 台设备，可在下方按房间单独取消
-                </div>
-                <div v-else class="pm-sel-card">
-                  <button
-                    v-for="id in pickerSelectedIds"
-                    :key="id"
-                    type="button"
-                    class="pm-sel-chip"
-                    @click="toggleDraft(id)"
-                  >
-                    <span>{{metaOf(id).full}}</span>
-                    <X :size="11.5" :stroke-width="2.4" aria-hidden="true"/>
-                  </button>
-                </div>
-              </div>
-
               <p v-if="!pickerGroups.length" class="pm-empty">没有匹配的设备</p>
-              <div v-for="g in pickerGroups" :key="g.room" class="pm-group">
+              <div v-for="g in pickerGroups" :key="g.key" class="pm-group">
                 <h4 class="pm-group-title">
-                  <span>{{g.room}}</span>
-                  <small>{{g.selectedCount ? `${g.selectedCount}/${g.items.length}` : g.items.length}}</small>
+                  <span>{{g.title}}</span>
+                  <small>{{g.countText}}</small>
                 </h4>
                 <div class="pm-group-card">
                   <button
@@ -537,7 +545,10 @@ watch(status, v => { if (v === '已连接') void sync() })
                     :aria-pressed="item.selected"
                     @click="toggleDraft(item.id)"
                   >
-                    <span class="pm-row-name">{{item.name}}</span>
+                    <span class="pm-row-copy">
+                      <span class="pm-row-name">{{item.name}}</span>
+                      <small v-if="item.sub" class="pm-row-sub">{{item.sub}}</small>
+                    </span>
                     <span class="pm-check" :class="{on: item.selected}" aria-hidden="true">
                       <Check v-if="item.selected" :size="12.5" :stroke-width="2.8"/>
                     </span>
@@ -1055,45 +1066,6 @@ watch(status, v => { if (v === '已连接') void sync() })
   font-size: 11.5px;
   font-weight: 500;
   font-variant-numeric: tabular-nums;
-}
-
-.pm-all-banner {
-  padding: 11px 14px;
-  border-radius: 14px;
-  background: var(--ok-bg);
-  color: var(--ok-text);
-  font-size: 12.5px;
-  font-weight: 500;
-}
-
-.pm-sel-card {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  padding: 10px 12px;
-  border-radius: 16px;
-  background: var(--surface);
-  box-shadow: var(--card-ring);
-}
-
-.pm-sel-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  max-width: 100%;
-  min-height: 28px;
-  padding: 4px 9px;
-  border-radius: 999px;
-  background: var(--ok-bg);
-  color: var(--ok-text);
-  font-size: 12px;
-  font-weight: 500;
-}
-
-.pm-sel-chip span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .pm-group-card {

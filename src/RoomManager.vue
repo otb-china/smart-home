@@ -596,7 +596,7 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .manager {
-  margin: 6px auto 0;
+  margin: 0 auto;
   max-width: 640px;
   overflow-wrap: anywhere;
   user-select: none;
@@ -608,10 +608,17 @@ onBeforeUnmount(() => {
 }
 
 .head-bar {
+  position: sticky;
+  top: 0;
+  z-index: 10;
   display: flex;
   align-items: center;
   gap: 10px;
-  margin-bottom: 10px;
+  margin: 0 -12px 6px;
+  padding: calc(14px + env(safe-area-inset-top)) 12px 10px;
+  background: rgba(237, 242, 242, 0.88);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
 }
 
 .back-icon {

@@ -95,6 +95,9 @@ html[data-theme="dark"] body :is(.rooms-sticky.stuck,.anchor,.top),
 html[data-theme="dark"] .rooms-sticky.stuck::before {
   background-color: var(--bg-top);
 }
+html[data-theme="dark"] body .head-bar {
+  background-color: rgba(16, 25, 27, 0.88);
+}
 html[data-theme="dark"] body :is(.group-heading,.review button,.scene-pill:not(.running) .scene-ico,
   .seg-pair button.on,.seg-triple button.on,.adder-tabs button.on,.seg-btn.active,.mode-seg button.active,
   .seg-item.active,.ed-add-btn,.ai-create-ico,.env-tag.done,.room-chip.bright,.voice-option.on) {

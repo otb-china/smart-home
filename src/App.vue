@@ -2617,6 +2617,7 @@ function choose(event:Event,id:string,current:string) {
 }
 
 .shell.in-subpage {
+  padding-top: 0;
   padding-bottom: calc(28px + env(safe-area-inset-bottom));
 }
 

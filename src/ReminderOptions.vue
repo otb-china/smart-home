@@ -2,6 +2,7 @@
 import {computed} from 'vue'
 import {Check, Moon, Smartphone, Sparkles, Speaker} from 'lucide-vue-next'
 import {speakers,type ReminderSettings} from './reminders'
+import TimeRangePill from './TimeRangePill.vue'
 
 const settings = defineModel<ReminderSettings>({required:true})
 const selected = computed(() => settings.value.mode==='speaker' ? settings.value.speaker : settings.value.mode)
@@ -25,8 +26,8 @@ function choose(value:string) {
   }
 }
 
-function setTime(key:'start'|'end', value:string) {
-  if (value) settings.value = {...settings.value, [key]:value}
+function setQuietRange(start: string, end: string) {
+  settings.value = {...settings.value, start, end}
 }
 </script>
 
@@ -85,23 +86,12 @@ function setTime(key:'start'|'end', value:string) {
         <Moon :size="14" :stroke-width="2" class="rem-ico"/>
         <b>音箱免打扰</b>
       </span>
-      <div class="rem-time-range">
-        <input
-          type="time"
-          class="rem-time-input"
-          aria-label="免打扰开始"
-          :value="settings.start"
-          @change="setTime('start', ($event.target as HTMLInputElement).value)"
-        >
-        <span class="rem-time-sep" aria-hidden="true">–</span>
-        <input
-          type="time"
-          class="rem-time-input"
-          aria-label="免打扰结束"
-          :value="settings.end"
-          @change="setTime('end', ($event.target as HTMLInputElement).value)"
-        >
-      </div>
+      <TimeRangePill
+        title="音箱免打扰"
+        :start="settings.start"
+        :end="settings.end"
+        @update="setQuietRange"
+      />
     </div>
 
     <p class="rem-hint">{{statusHint}}</p>
@@ -194,39 +184,6 @@ function setTime(key:'start'|'end', value:string) {
 
 .rem-quiet-head b {
   font-weight: 500;
-}
-
-.rem-time-range {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 3px 6px;
-  border-radius: 9px;
-  background: var(--surface-soft);
-}
-
-.rem-time-input {
-  width: 58px;
-  padding: 3px 4px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--teal-700);
-  font-family: inherit;
-  font-size: 13px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  text-align: center;
-}
-
-.rem-time-input::-webkit-calendar-picker-indicator {
-  display: none;
-  -webkit-appearance: none;
-}
-
-.rem-time-sep {
-  color: var(--ink-muted);
-  font-size: 12px;
 }
 
 .rem-hint {

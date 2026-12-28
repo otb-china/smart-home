@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import {computed, onMounted, ref, watch} from 'vue'
 import {
-  WashingMachine, Clock, BatteryLow, Wrench, WifiOff, Zap,
+  BatteryLow, Wrench, WifiOff,
   Moon, Repeat, Check, ChevronRight, RefreshCw, Search, X
 } from 'lucide-vue-next'
-import {cards, electricityAccounts, haSendWsMessage, status} from './home'
+import {cards, haSendWsMessage, status} from './home'
 import {alertThresholds, type AlertThresholds} from './alertThresholds'
 import {vSheetDismiss} from './sheetDismiss'
 import {useBackLayer} from './backStack'
+import TimeRangePill from './TimeRangePill.vue'
 
 const SEARCH_THRESHOLD = 8
 
@@ -22,14 +23,13 @@ export interface ProactiveHeaderState {
 const emit = defineEmits<{state: [value: ProactiveHeaderState]}>()
 
 const names = {
-  done: '洗衣、干衣完成',
-  running: '家电长时间运行',
   battery: '设备低电量',
   supply: '耗材到期',
-  offline: '设备长时间离线',
-  energy: '异常耗电'
+  offline: '长时间离线'
 }
-type Kind = keyof typeof names
+type VisibleKind = keyof typeof names
+type BackendKind = VisibleKind | 'done' | 'running' | 'energy'
+const RETIRED_KINDS: readonly BackendKind[] = ['done', 'running', 'energy']
 
 type Config = {
   enabled: boolean
@@ -41,12 +41,12 @@ type Config = {
   lithium?: number
   dry?: number
   supply?: number
-  groups: Record<Kind, {enabled: boolean; targets: string[]}>
+  groups: Record<BackendKind, {enabled: boolean; targets: string[]}>
 }
 
 interface Reply {
   config: Config
-  targets: Record<Kind, string[]>
+  targets: Record<BackendKind, string[]>
   revision: number
 }
 
@@ -56,13 +56,12 @@ interface DeviceMeta {
   full: string
 }
 
-const limits = {running: [60, 120, 180, 240], offline: [30, 60, 120, 360]}
-const hints = computed<Partial<Record<Kind, string>>>(() => {
+const offlineLimits = [30, 60, 120, 360]
+const hints = computed<Partial<Record<VisibleKind, string>>>(() => {
   const t = alertThresholds.value
   return {
     battery: `锂电池 ≤ ${t.lithium}%、干电池 ≤ ${t.dry}% 时推送`,
-    supply: `耗材余量 ${t.supply === 0 ? '归零' : `≤ ${t.supply}%`} 或设备提示更换时推送`,
-    energy: '沿用家庭用电预警阈值，已单独开启推送的电表不重复提醒'
+    supply: `耗材余量 ${t.supply === 0 ? '归零' : `≤ ${t.supply}%`} 或设备提示更换时推送`
   }
 })
 
@@ -77,11 +76,6 @@ const deviceMap = computed(() => {
     const room = c.room || '未分区'
     result.set(c.id, {room, name: c.name, full: room === '未分区' ? c.name : `${room} · ${c.name}`})
   }
-  for (const meter of electricityAccounts.value) {
-    for (const id of meter.entityIds) {
-      result.set(id, {room: '家庭用电', name: meter.shortName, full: meter.shortName})
-    }
-  }
   return result
 })
 
@@ -89,18 +83,18 @@ function metaOf(id: string): DeviceMeta {
   return deviceMap.value.get(id) ?? {room: '已不可用', name: '已不可用，点击移除', full: '已不可用，点击移除'}
 }
 
-function available(k: Kind) {
-  return reply.value?.targets[k].filter(id => deviceMap.value.has(id)) ?? []
+function available(k: VisibleKind) {
+  return reply.value?.targets[k]?.filter(id => deviceMap.value.has(id)) ?? []
 }
 
-function selectedIds(k: Kind) {
+function selectedIds(k: VisibleKind) {
   const g = settings.value?.groups[k]
   return g?.enabled ? g.targets : []
 }
 
 type GroupState = 'none' | 'partial' | 'all'
 
-function groupState(k: Kind): GroupState {
+function groupState(k: VisibleKind): GroupState {
   const g = settings.value?.groups[k]
   if (!g?.enabled || !g.targets.length) return 'none'
   const choices = available(k)
@@ -112,17 +106,25 @@ function fmtLimit(minutes: number) {
   return minutes < 60 ? `${minutes}分` : `${minutes / 60}小时`
 }
 
-function groupMeta(k: Kind): {text: string; partial?: boolean} | null {
+function groupMeta(k: VisibleKind): {text: string; partial?: boolean} | null {
   if (!settings.value) return null
   const state = groupState(k)
   if (state === 'none') return null
   const g = settings.value.groups[k]
   const total = available(k).length
   const count = state === 'partial' && total > 0 ? `${g.targets.length}/${total} 台` : `${g.targets.length} 台`
-  if (k === 'running' || k === 'offline') {
-    return {text: `${count} · ${fmtLimit(settings.value[k])}`, partial: state === 'partial'}
+  if (k === 'offline') {
+    return {text: `${count} · ${fmtLimit(settings.value.offline)}`, partial: state === 'partial'}
   }
   return {text: count, partial: state === 'partial'}
+}
+
+function clearRetired(draft: Config) {
+  for (const k of RETIRED_KINDS) {
+    if (draft.groups[k]) {
+      draft.groups[k] = {enabled: false, targets: []}
+    }
+  }
 }
 
 async function sync(change?: (s: Config) => void) {
@@ -137,18 +139,26 @@ async function sync(change?: (s: Config) => void) {
       draft.dry = alertThresholds.value.dry
       draft.supply = alertThresholds.value.supply
     }
+    clearRetired(draft)
     change(draft)
     request.config = draft
     request.revision = reply.value?.revision
   }
+  let shouldRetireCleanup = false
   try {
     reply.value = await haSendWsMessage<Reply>(request)
+    if (!change && reply.value?.config) {
+      shouldRetireCleanup = RETIRED_KINDS.some(k => reply.value!.config.groups[k]?.enabled)
+    }
   } catch (e) {
     error.value = (e as {code?: string})?.code === 'unauthorized'
       ? '仅家庭管理员可设置'
       : change ? '保存未确认，请重新读取' : '主动提醒暂不可用'
   } finally {
     busy.value = false
+  }
+  if (shouldRetireCleanup) {
+    void sync(() => {})
   }
 }
 
@@ -158,7 +168,7 @@ function toggleMaster() {
   void sync(s => { s.enabled = nextEnabled })
 }
 
-function toggleGroup(k: Kind) {
+function toggleGroup(k: VisibleKind) {
   if (!settings.value || busy.value) return
   const state = groupState(k)
   const choices = available(k)
@@ -179,11 +189,12 @@ function toggleGroup(k: Kind) {
   })
 }
 
-function time(field: 'start' | 'end', event: Event) {
-  const input = event.target as HTMLInputElement
-  const value = input.value
-  input.value = settings.value![field]
-  if (value) void sync(s => { s[field] = value })
+function setQuietRange(start: string, end: string) {
+  if (!settings.value) return
+  void sync(s => {
+    s.start = start
+    s.end = end
+  })
 }
 
 function syncThresholds(next: AlertThresholds) {
@@ -200,8 +211,8 @@ function syncThresholds(next: AlertThresholds) {
   })
 }
 
-// Unified Bottom Sheet for ALL 6 Categories
-const pickerKind = ref<Kind | null>(null)
+// Unified Bottom Sheet for All 3 Categories
+const pickerKind = ref<VisibleKind | null>(null)
 const pickerOpen = computed(() => pickerKind.value !== null)
 const pickerQuery = ref('')
 const draftSet = ref<Set<string>>(new Set())
@@ -210,12 +221,12 @@ const draftLimit = ref<number>(60)
 
 useBackLayer(pickerOpen, () => closePicker())
 
-function openPicker(k: Kind) {
+function openPicker(k: VisibleKind) {
   if (busy.value || !settings.value) return
   const current = selectedIds(k)
   draftSet.value = new Set(current)
   initialSelectedSet.value = new Set(current)
-  if (k === 'running' || k === 'offline') draftLimit.value = settings.value[k]
+  if (k === 'offline') draftLimit.value = settings.value.offline
   pickerQuery.value = ''
   pickerKind.value = k
 }
@@ -319,12 +330,12 @@ function closePicker() {
   const prev = selectedIds(k)
   const next = [...draftSet.value]
   const targetsChanged = prev.length !== next.length || prev.some(id => !draftSet.value.has(id))
-  const limitChanged = (k === 'running' || k === 'offline') && settings.value[k] !== draftLimit.value
+  const limitChanged = k === 'offline' && settings.value.offline !== draftLimit.value
   if (targetsChanged || limitChanged) {
     void sync(s => {
       s.groups[k].targets = next
       s.groups[k].enabled = next.length > 0
-      if (k === 'running' || k === 'offline') s[k] = draftLimit.value
+      if (k === 'offline') s.offline = draftLimit.value
     })
   }
 }
@@ -335,8 +346,8 @@ const headerState = computed<ProactiveHeaderState>(() => {
   }
   const s = settings.value
   if (!s) return {summary: '读取中…', ready: false, enabled: false, busy: busy.value, error: ''}
-  if (!s.enabled) return {summary: '已关闭 · 家庭共享推送', ready: true, enabled: false, busy: busy.value, error: ''}
-  const active = (Object.keys(names) as Kind[]).filter(k => groupState(k) !== 'none').length
+  if (!s.enabled) return {summary: '已关闭 · 设备异常手机推送', ready: true, enabled: false, busy: busy.value, error: ''}
+  const active = (Object.keys(names) as VisibleKind[]).filter(k => groupState(k) !== 'none').length
   const quiet = s.start === s.end ? '' : ` · 免打扰 ${s.start}–${s.end}`
   return {
     summary: active ? `已开 ${active} 项${quiet}` : '已开启 · 未选提醒项',
@@ -374,7 +385,7 @@ watch(status, v => { if (v === '已连接') void sync() })
     </div>
 
     <template v-else>
-      <!-- Uniform 6-Row Categories List (Zero Inline Expansion Clutter) -->
+      <!-- Uniform 3-Row Health Guardrail List -->
       <div class="pro-list">
         <div v-for="(name, k) in names" :key="k" class="pro-row">
           <button
@@ -384,12 +395,9 @@ watch(status, v => { if (v === '已连接') void sync() })
             @click="openPicker(k)"
           >
             <span class="pro-row-ico" :class="{on: groupState(k) !== 'none'}" aria-hidden="true">
-              <WashingMachine v-if="k === 'done'" :size="15" :stroke-width="1.95"/>
-              <Clock v-else-if="k === 'running'" :size="15" :stroke-width="1.95"/>
-              <BatteryLow v-else-if="k === 'battery'" :size="15" :stroke-width="1.95"/>
+              <BatteryLow v-if="k === 'battery'" :size="15" :stroke-width="1.95"/>
               <Wrench v-else-if="k === 'supply'" :size="14.5" :stroke-width="1.95"/>
-              <WifiOff v-else-if="k === 'offline'" :size="14.5" :stroke-width="1.95"/>
-              <Zap v-else :size="15" :stroke-width="1.95"/>
+              <WifiOff v-else :size="14.5" :stroke-width="1.95"/>
             </span>
             <span class="pro-row-title">{{name}}</span>
             <span
@@ -421,33 +429,20 @@ watch(status, v => { if (v === '已连接') void sync() })
           <span class="pro-pref-head">
             <Moon :size="14" :stroke-width="2" class="pro-pref-ico" aria-hidden="true"/>
             <b>推送免打扰</b>
-            <small v-if="settings.start === settings.end" class="pro-muted-tag">已关闭</small>
           </span>
-          <div class="pro-time-range">
-            <input
-              type="time"
-              class="pro-time-input"
-              :disabled="busy"
-              aria-label="主动免打扰开始"
-              :value="settings.start"
-              @change="time('start', $event)"
-            />
-            <span class="pro-time-sep" aria-hidden="true">–</span>
-            <input
-              type="time"
-              class="pro-time-input"
-              :disabled="busy"
-              aria-label="主动免打扰结束"
-              :value="settings.end"
-              @change="time('end', $event)"
-            />
-          </div>
+          <TimeRangePill
+            title="推送免打扰"
+            :start="settings.start"
+            :end="settings.end"
+            :disabled="busy"
+            @update="setQuietRange"
+          />
         </div>
 
         <div class="pro-interval-block">
           <span class="pro-pref-head">
             <Repeat :size="13.5" :stroke-width="2" class="pro-pref-ico" aria-hidden="true"/>
-            <b>持续异常重复提醒</b>
+            <b>异常重复提醒</b>
           </span>
           <div class="pro-pills">
             <button
@@ -462,8 +457,6 @@ watch(status, v => { if (v === '已连接') void sync() })
             >{{n < 24 ? `${n}小时` : `${n / 24}天`}}</button>
           </div>
         </div>
-
-        <p class="pro-foot">家庭共享配置 · 仅推送至已配置的随手开手机</p>
       </div>
     </template>
 
@@ -509,14 +502,14 @@ watch(status, v => { if (v === '已连接') void sync() })
           <div class="pm-content">
             <p v-if="hints[pickerKind]" class="pm-note">{{hints[pickerKind]}}</p>
 
-            <!-- Duration Selector for Running / Offline -->
-            <div v-if="pickerKind === 'running' || pickerKind === 'offline'" class="pm-group">
+            <!-- Duration Selector for Offline -->
+            <div v-if="pickerKind === 'offline'" class="pm-group">
               <h4 class="pm-group-title">
-                <span>{{pickerKind === 'running' ? '持续运行时长' : '持续离线时长'}}</span>
+                <span>持续离线时长</span>
               </h4>
               <div class="pm-dur-card">
                 <button
-                  v-for="n in limits[pickerKind]"
+                  v-for="n in offlineLimits"
                   :key="n"
                   type="button"
                   class="pro-pill"
@@ -745,50 +738,11 @@ watch(status, v => { if (v === '已连接') void sync() })
   opacity: 0.78;
 }
 
-.pro-muted-tag {
-  font-size: 11px;
-  font-weight: 500;
-  color: var(--ink-muted);
-}
-
-.pro-time-range {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 3px 6px;
-  border-radius: 9px;
-  background: var(--surface-soft);
-}
-
-.pro-time-input {
-  width: 58px;
-  padding: 3px 4px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--teal-700);
-  font-family: inherit;
-  font-size: 13px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  text-align: center;
-}
-
-.pro-time-input::-webkit-calendar-picker-indicator {
-  display: none;
-  -webkit-appearance: none;
-}
-
-.pro-time-sep {
-  color: var(--ink-muted);
-  font-size: 12px;
-}
-
 .pro-interval-block {
   display: flex;
   flex-direction: column;
   gap: 9px;
-  padding: 12px 16px 12px;
+  padding: 12px 16px 14px;
   border-top: 1px solid var(--border-subtle);
 }
 
@@ -818,13 +772,6 @@ watch(status, v => { if (v === '已连接') void sync() })
   color: var(--ok-text);
   font-weight: 600;
   box-shadow: inset 0 0 0 1.5px rgba(25, 94, 90, 0.34);
-}
-
-.pro-foot {
-  margin: 0;
-  padding: 0 16px 13px;
-  font-size: 11.5px;
-  color: var(--ink-muted);
 }
 
 /* Tri-State Sub-Switch */

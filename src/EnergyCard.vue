@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import {computed, nextTick, ref, watch} from 'vue'
-import {Zap, ChevronRight, ChevronDown, Check, ChevronsUpDown, Pencil} from 'lucide-vue-next'
-import type {ElectricityAccount} from './home'
+import {Zap, Bell, ChevronLeft, ChevronRight, ChevronDown, Check, ChevronsUpDown, Pencil, SlidersHorizontal} from 'lucide-vue-next'
+import {haSendWsMessage, type ElectricityAccount} from './home'
+import {analyze, fmt, periods, todayCN, type Period, type EnergyData} from './energyAnalysis'
 import {saveMeterAlias, accountName} from './preferences'
 import {ENERGY_CARD_ID, type Size} from './cardLayout'
 import {vSheetDismiss} from './sheetDismiss'
@@ -20,7 +21,6 @@ const props = withDefaults(defineProps<{
 })
 
 const emit = defineEmits<{
-  analysis: [id:string]
   edit: []
   select: []
   resize: []
@@ -29,21 +29,105 @@ const emit = defineEmits<{
 
 const opened = ref(false)
 const activeIdx = ref(0)
-const showAllDays = ref(false)
 const renaming = ref(false)
 const aliasDraft = ref('')
 const aliasInput = ref<HTMLInputElement>()
+
+// Multi-period trend & household alert archive (from qiguang_energy)
+const energyData = ref<EnergyData>()
+const archiveBusy = ref(false)
+const archiveError = ref('')
+const today = ref(todayCN())
+const period = ref<Period>('月')
+const offset = ref(0)
+const focusDay = ref('')
+const alertsOpen = ref(false)
+const pushOpen = ref(false)
 
 watch(() => props.accounts.length, len => {
   if (!len) opened.value = false
   if (activeIdx.value >= len) activeIdx.value = 0
 })
 
+async function loadArchive() {
+  if (!props.online || archiveBusy.value) return
+  archiveBusy.value = true
+  today.value = todayCN()
+  try {
+    energyData.value = await haSendWsMessage<EnergyData>({type: 'qiguang_energy/summary'})
+    archiveError.value = ''
+  } catch {
+    // 若中枢未安装 qiguang_energy，仍使用现有电表日常读数，不阻断展示
+  } finally {
+    archiveBusy.value = false
+  }
+}
+
 watch(opened, isOpen => {
-  if (!isOpen) renaming.value = false
+  if (!isOpen) {
+    renaming.value = false
+    return
+  }
+  offset.value = 0
+  focusDay.value = ''
+  void loadArchive()
+})
+
+watch(() => props.online, isOnline => {
+  if (isOnline && opened.value && !energyData.value) void loadArchive()
+})
+
+watch([period, activeIdx], () => {
+  offset.value = 0
+  focusDay.value = ''
+})
+
+watch(offset, () => {
+  focusDay.value = ''
 })
 
 const activeAccount = computed(() => props.accounts[activeIdx.value] ?? props.accounts[0])
+const activeEntityId = computed(() => activeAccount.value?.entityIds.find(id => energyData.value?.meters[id]))
+const activeMeter = computed(() => (activeEntityId.value ? energyData.value?.meters[activeEntityId.value] : undefined))
+
+const trend = computed(() =>
+  activeAccount.value ? analyze(activeAccount.value, activeMeter.value, period.value, offset.value, today.value) : null
+)
+const trendPeak = computed(() => Math.max(0.5, ...(trend.value?.bars.map(b => b.value ?? 0) ?? [])))
+const focusedBar = computed(() => trend.value?.bars.find(b => b.day === focusDay.value))
+const fmtChange = (v?: number) => v === undefined ? '' : `${v > 0 ? '+' : ''}${fmt(v)}%`
+
+const allAlerts = computed(() =>
+  props.accounts.flatMap(a => {
+    const id = a.entityIds.find(k => energyData.value?.meters[k])
+    return (energyData.value?.meters[id ?? '']?.alerts ?? []).map(row => ({...row, name: a.shortName}))
+  }).sort((a, b) => b.date.localeCompare(a.date))
+)
+
+async function saveMeterPush(patch: {enabled?: boolean, minimum?: number, limit?: number}) {
+  const m = activeMeter.value
+  const acc = activeAccount.value
+  if (!m || !acc || !activeEntityId.value || archiveBusy.value) return
+  archiveBusy.value = true
+  try {
+    await haSendWsMessage({
+      type: 'qiguang_energy/settings',
+      entity: activeEntityId.value,
+      label: acc.shortName.slice(0, 24),
+      enabled: m.enabled ?? false,
+      minimum: m.minimum ?? 50,
+      limit: m.limit ?? 100,
+      ...patch
+    })
+    Object.assign(m, patch)
+    if (patch.enabled === false) delete m.failure
+    archiveError.value = ''
+  } catch {
+    archiveError.value = '推送设置未保存，请重试'
+  } finally {
+    archiveBusy.value = false
+  }
+}
 const anyLowBalance = computed(() => props.accounts.some(a => a.lowBalance))
 const lowBalanceNames = computed(() => props.accounts.filter(a => a.lowBalance).map(a => a.shortName))
 
@@ -90,20 +174,6 @@ const singleMeterMetrics = computed(() => {
     cols.push({label: '本期电费', value: `¥${fmtMoney(a.currentBill)}`})
   }
   return cols.slice(0, 3)
-})
-
-const visibleDaily = computed(() => activeAccount.value?.daily ?? [])
-
-const sparkDays = computed(() => {
-  const list = activeAccount.value?.daily ?? []
-  return list.slice(0, 7).reverse()
-})
-
-const sparkMaxKwh = computed(() => Math.max(0.5, ...sparkDays.value.map(d => d.kwh)))
-
-const maxDailyKwh = computed(() => {
-  const vals = visibleDaily.value.map(d => d.kwh)
-  return Math.max(1, ...vals)
 })
 
 const heroEstimate = computed(() => {
@@ -181,13 +251,11 @@ function openDetail(index?: number) {
   if (typeof index === 'number' && index >= 0 && index < props.accounts.length) {
     activeIdx.value = index
   }
-  showAllDays.value = false
   opened.value = true
 }
 
 function selectMeter(index: number) {
   activeIdx.value = index
-  showAllDays.value = false
   if (renaming.value) {
     const acc = props.accounts[index]
     aliasDraft.value = acc?.hasCustomAlias ? acc.shortName : ''
@@ -384,7 +452,6 @@ function onCardClick() {
                 <Pencil :size="12" :stroke-width="2.2"/>
                 <span>别名</span>
               </button>
-              <button type="button" class="alias-btn" @click="opened=false; emit('analysis',activeAccount.id)">能耗<ChevronRight :size="13"/></button>
             </div>
           </div>
           <div v-if="accounts.length > 1" class="meter-tabs" role="tablist" aria-label="切换电表">
@@ -527,43 +594,166 @@ function onCardClick() {
           </div>
         </div>
 
-        <!-- Daily Consumption Spark-Chart + Expandable Full List -->
-        <div v-if="activeAccount.daily.length" class="sheet-card">
+        <!-- Multi-Period Consumption Trend (日 / 周 / 月 / 年) -->
+        <div v-if="trend" class="sheet-card">
           <div class="block-head">
-            <b>每日用电</b>
-            <button
-              v-if="activeAccount.daily.length > 7"
-              type="button"
-              class="toggle-more"
-              @click="showAllDays = !showAllDays"
-            >
-              {{showAllDays ? '近 7 天图' : `全部 ${activeAccount.daily.length} 天`}}
-            </button>
-          </div>
-
-          <div v-if="!showAllDays" class="spark-grid" role="list" aria-label="近7天每日用电">
-            <div
-              v-for="(pt, idx) in sparkDays"
-              :key="pt.date"
-              class="spark-col"
-              :class="{latest: idx === sparkDays.length - 1}"
-              role="listitem"
-            >
-              <span class="spark-val">{{fmtCompactKwh(pt.kwh)}}</span>
-              <span class="spark-well">
-                <i class="spark-bar" :style="{height: `${Math.max(8, Math.round((pt.kwh / sparkMaxKwh) * 100))}%`}"></i>
-              </span>
-              <span class="spark-date">{{shortDate(pt.date)}}</span>
+            <b>用电趋势</b>
+            <div class="trend-seg" role="tablist" aria-label="统计周期">
+              <button
+                v-for="p in periods"
+                :key="p"
+                type="button"
+                role="tab"
+                class="trend-seg-btn"
+                :class="{on: period === p}"
+                :aria-selected="period === p"
+                @click="period = p"
+              >{{p}}</button>
             </div>
           </div>
 
-          <div v-else class="daily-bars">
-            <div v-for="(pt, idx) in visibleDaily" :key="pt.date" class="daily-row" :class="{latest: idx === 0}">
-              <span class="d-date">{{pt.date.slice(5)}}</span>
-              <span class="d-track">
-                <i class="d-fill" :style="{width: `${Math.max(4, Math.round((pt.kwh / maxDailyKwh) * 100))}%`}"></i>
+          <div class="trend-nav">
+            <button type="button" class="trend-nav-btn" aria-label="上一期" :disabled="!trend.canBack" @click="offset--">
+              <ChevronLeft :size="16"/>
+            </button>
+            <div class="trend-nav-mid">
+              <b>{{trend.label}}</b>
+              <small v-if="trend.current.value !== undefined">
+                {{fmt(trend.current.value)}} 度<template v-if="trend.cost !== undefined"> · {{trend.estimated ? '预估' : '账单'}} ¥{{fmt(trend.cost)}}</template>
+              </small>
+            </div>
+            <button type="button" class="trend-nav-btn" aria-label="下一期" :disabled="offset >= 0" @click="offset++">
+              <ChevronRight :size="16"/>
+            </button>
+          </div>
+
+          <div v-if="trend.detailDays" class="trend-bars" :class="{dense: period === '月'}">
+            <button
+              v-for="(b, i) in trend.bars"
+              :key="b.day"
+              type="button"
+              class="trend-col"
+              :class="{
+                hot: focusDay ? b.day === focusDay : (period === '年' ? trend.last?.startsWith(b.day.slice(0, 7)) : b.day === trend.last),
+                empty: b.value === undefined
+              }"
+              :aria-label="b.day + ' ' + fmt(b.value) + '度'"
+              @click="focusDay = focusDay === b.day ? '' : b.day"
+            >
+              <span v-if="period !== '月' && period !== '年'" class="trend-val">{{b.value !== undefined ? fmtCompactKwh(b.value) : ''}}</span>
+              <span class="trend-well">
+                <i class="trend-bar" :style="{height: `${b.value !== undefined ? Math.max(8, Math.round((b.value / trendPeak) * 100)) : 4}%`}"></i>
               </span>
-              <strong class="d-val">{{fmtKwh(pt.kwh)}} 度</strong>
+              <span class="trend-lbl">{{period !== '月' || i % 5 === 0 ? b.label : ' '}}</span>
+            </button>
+          </div>
+          <p v-else class="trend-empty">该时段暂无逐日明细</p>
+
+          <div class="trend-foot">
+            <span v-if="focusedBar">
+              {{period === '年' ? focusedBar.day.slice(0, 7) : focusedBar.day}} ·
+              <b>{{focusedBar.value === undefined ? '暂无数据' : fmt(focusedBar.value) + ' 度'}}</b>{{focusedBar.value !== undefined && !focusedBar.complete ? '（部分）' : ''}}
+            </span>
+            <span v-else-if="trend.current.covered && trend.current.value !== undefined">
+              日均 <b>{{fmt(trend.current.value / trend.current.covered)}} 度</b>
+            </span>
+            <span v-else>点击柱条查看具体用量</span>
+
+            <span v-if="trend.prior !== undefined || trend.yearly !== undefined" class="trend-delta">
+              <template v-if="trend.prior !== undefined">{{period === '年' ? '同比' : '环比'}} {{fmtChange(trend.prior)}}</template>
+              <template v-if="trend.prior !== undefined && trend.yearly !== undefined"> · </template>
+              <template v-if="trend.yearly !== undefined">同比 {{fmtChange(trend.yearly)}}</template>
+            </span>
+          </div>
+        </div>
+
+        <!-- Household Alerts & Per-Meter Push Thresholds -->
+        <div v-if="energyData && (allAlerts.length || activeMeter)" class="sheet-card alert-group-card">
+          <div class="ag-item">
+            <button type="button" class="ag-head" :aria-expanded="alertsOpen" @click="alertsOpen = !alertsOpen">
+              <span class="ag-left">
+                <Bell :size="14.5" :stroke-width="2" class="ag-ico"/>
+                <b>用电预警记录</b>
+              </span>
+              <span class="ag-meta">{{allAlerts.length ? `${allAlerts.length} 条` : '暂无'}}</span>
+              <ChevronDown :size="15" class="fold-ico" :class="{open: alertsOpen}"/>
+            </button>
+            <div v-if="alertsOpen" class="ag-body">
+              <div v-if="allAlerts.length" class="alert-list">
+                <div v-for="(r, i) in allAlerts" :key="i" class="alert-row">
+                  <small>{{r.date}} · {{r.name}}</small>
+                  <span>{{r.text}}</span>
+                </div>
+              </div>
+              <p v-else class="ag-empty">暂无异常用电记录</p>
+            </div>
+          </div>
+
+          <div v-if="activeMeter" class="ag-item">
+            <button type="button" class="ag-head" :aria-expanded="pushOpen" @click="pushOpen = !pushOpen">
+              <span class="ag-left">
+                <SlidersHorizontal :size="14.5" :stroke-width="2" class="ag-ico"/>
+                <b>预警推送设置</b>
+              </span>
+              <span class="ag-meta" :class="{on: activeMeter.enabled}">{{activeMeter.enabled ? '已开启' : '已关闭'}}</span>
+              <ChevronDown :size="15" class="fold-ico" :class="{open: pushOpen}"/>
+            </button>
+            <div v-if="pushOpen" class="ag-body push-body">
+              <div class="push-toggle-row">
+                <span class="push-copy">
+                  <b>{{activeAccount.shortName}} · 随手开推送</b>
+                  <small>异常耗电或余额偏低时主动通知</small>
+                </span>
+                <button
+                  type="button"
+                  role="switch"
+                  class="e-switch"
+                  :aria-checked="!!activeMeter.enabled"
+                  :disabled="archiveBusy"
+                  :aria-label="activeAccount.shortName + '推送提醒'"
+                  @click="saveMeterPush({enabled: !activeMeter.enabled})"
+                />
+              </div>
+
+              <div class="push-block">
+                <div class="push-lbl">
+                  <span>单日异常高出前 14 天日均</span>
+                  <b>+{{activeMeter.limit ?? 100}}%</b>
+                </div>
+                <div class="push-pills">
+                  <button
+                    v-for="n in [50, 100, 150, 200]"
+                    :key="n"
+                    type="button"
+                    class="push-pill"
+                    :class="{on: (activeMeter.limit ?? 100) === n}"
+                    :disabled="archiveBusy"
+                    @click="saveMeterPush({limit: n})"
+                  >{{n}}%</button>
+                </div>
+              </div>
+
+              <div class="push-block">
+                <div class="push-lbl">
+                  <span>电费余额低于</span>
+                  <b>¥{{activeMeter.minimum ?? 50}}</b>
+                </div>
+                <div class="push-pills">
+                  <button
+                    v-for="n in [10, 20, 50, 100]"
+                    :key="n"
+                    type="button"
+                    class="push-pill"
+                    :class="{on: (activeMeter.minimum ?? 50) === n}"
+                    :disabled="archiveBusy"
+                    @click="saveMeterPush({minimum: n})"
+                  >{{n}} 元</button>
+                </div>
+              </div>
+
+              <p v-if="archiveError || activeMeter.failure" class="ag-warn">
+                {{archiveError || `${activeMeter.failure} 推送失败`}}
+              </p>
             </div>
           </div>
         </div>
@@ -1615,11 +1805,412 @@ function onCardClick() {
 
 .fold-ico {
   color: var(--ink-muted);
+  flex: none;
   transition: transform 180ms ease;
 }
 
+.fold-ico.open,
 .history-fold[open] .fold-ico {
   transform: rotate(180deg);
+}
+
+/* Multi-Period Trend Card */
+.trend-seg {
+  display: inline-grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 2px;
+  padding: 2px;
+  border-radius: 9px;
+  background: var(--surface-soft);
+}
+
+.trend-seg-btn {
+  min-width: 30px;
+  height: 24px;
+  padding: 0 7px;
+  border-radius: 7px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--ink-muted);
+}
+
+.trend-seg-btn:active {
+  transform: none;
+}
+
+.trend-seg-btn.on {
+  background: var(--surface);
+  color: var(--ink-primary);
+  font-weight: 600;
+  box-shadow: 0 1px 2.5px rgba(18, 42, 46, 0.08);
+}
+
+.trend-nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.trend-nav-btn {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  background: var(--surface-soft);
+  color: var(--ink-secondary);
+  flex: none;
+}
+
+.trend-nav-btn:disabled {
+  opacity: 0.34;
+}
+
+.trend-nav-mid {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.trend-nav-mid b {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ink-primary);
+}
+
+.trend-nav-mid small {
+  font-size: 11.5px;
+  color: var(--ink-muted);
+}
+
+.trend-bars {
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+  height: 116px;
+  padding-top: 2px;
+}
+
+.trend-bars.dense {
+  gap: 2px;
+}
+
+.trend-col {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  padding: 0;
+}
+
+.trend-col:active {
+  transform: none;
+}
+
+.trend-val {
+  height: 13px;
+  font-size: 10px;
+  font-weight: 500;
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.trend-col.hot .trend-val {
+  color: var(--amber-600);
+  font-weight: 600;
+}
+
+.trend-well {
+  width: 100%;
+  flex: 1;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+
+.trend-bar {
+  display: block;
+  width: 72%;
+  max-width: 22px;
+  border-radius: 5px;
+  background: #84bdb4;
+  transition: height 180ms var(--ease-out), background-color 140ms ease;
+}
+
+.trend-bars.dense .trend-bar {
+  width: 82%;
+  border-radius: 3px;
+}
+
+.trend-col.hot .trend-bar {
+  background: var(--amber-500);
+}
+
+.trend-col.empty .trend-bar {
+  background: var(--border-subtle);
+}
+
+.trend-lbl {
+  height: 13px;
+  font-size: 10px;
+  color: var(--ink-muted);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.trend-col.hot .trend-lbl {
+  color: var(--ink-primary);
+  font-weight: 600;
+}
+
+.trend-empty {
+  margin: 14px 0;
+  text-align: center;
+  font-size: 12.5px;
+  color: var(--ink-muted);
+}
+
+.trend-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-subtle);
+  font-size: 11.5px;
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.trend-foot b {
+  color: var(--ink-primary);
+  font-weight: 600;
+}
+
+.trend-delta {
+  color: var(--ink-secondary);
+}
+
+/* Household Alerts & Push Thresholds Grouped Card */
+.alert-group-card {
+  padding: 0;
+  gap: 0;
+  overflow: hidden;
+}
+
+.ag-item + .ag-item {
+  border-top: 1px solid var(--border-subtle);
+}
+
+.ag-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 46px;
+  padding: 11px 15px;
+  text-align: left;
+  color: var(--ink-primary);
+}
+
+.ag-head:active {
+  transform: none;
+}
+
+.ag-left {
+  flex: 1;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.ag-left b {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ink-primary);
+}
+
+.ag-ico {
+  color: var(--ok-text);
+  flex: none;
+}
+
+.ag-meta {
+  font-size: 12px;
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.ag-meta.on {
+  color: var(--ok-text);
+  font-weight: 500;
+}
+
+.ag-body {
+  padding: 0 15px 14px;
+}
+
+.alert-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.alert-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--surface-soft);
+  font-size: 12.5px;
+  color: var(--ink-primary);
+}
+
+.alert-row small {
+  font-size: 11px;
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.ag-empty {
+  margin: 0;
+  font-size: 12px;
+  color: var(--ink-muted);
+}
+
+.ag-warn {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--warn-text);
+}
+
+.push-body {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  padding-top: 2px;
+}
+
+.push-toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 11px;
+  border-radius: 12px;
+  background: var(--surface-soft);
+}
+
+.push-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.push-copy b {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-primary);
+}
+
+.push-copy small {
+  font-size: 11px;
+  color: var(--ink-muted);
+}
+
+.e-switch {
+  position: relative;
+  width: 40px;
+  height: 22px;
+  border-radius: 999px;
+  background: #dfe5e6;
+  flex: none;
+  transition: background-color 180ms ease;
+}
+
+.e-switch:active {
+  transform: none;
+}
+
+.e-switch::after {
+  content: '';
+  position: absolute;
+  top: 2.5px;
+  left: 2.5px;
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 1px 2.5px rgba(0, 0, 0, 0.16);
+  transition: transform 180ms var(--ease-out);
+}
+
+.e-switch[aria-checked="true"] {
+  background: var(--teal-700);
+}
+
+.e-switch[aria-checked="true"]::after {
+  transform: translateX(18px);
+}
+
+.push-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.push-lbl {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--ink-secondary);
+}
+
+.push-lbl b {
+  font-weight: 600;
+  color: var(--ok-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.push-pills {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.push-pill {
+  height: 30px;
+  border-radius: 9px;
+  background: var(--surface-soft);
+  color: var(--ink-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.push-pill:active {
+  transform: none;
+}
+
+.push-pill.on {
+  background: var(--ok-bg);
+  color: var(--ok-text);
+  font-weight: 600;
+  box-shadow: inset 0 0 0 1.5px rgba(25, 94, 90, 0.34);
 }
 
 .history-list {

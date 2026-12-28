@@ -135,10 +135,16 @@ html[data-theme="dark"] body :is(.sp-sheet,.dr-sheet) {
 html[data-theme="dark"] body :is(.sp-sheet,.dr-sheet) .sheet-sticky-top {
   background-color: rgba(16, 23, 25, 0.92) !important;
 }
-html[data-theme="dark"] body :is(.pill-choice.on,.conflict-opt.on,.pro-pill.on,.pro-target.on,.thr-pill.on) {
+html[data-theme="dark"] body :is(.pill-choice.on,.conflict-opt.on,.pro-pill.on,.pro-target.on,.thr-pill.on,.push-pill.on) {
   background-color: var(--ok-bg) !important;
   color: var(--ok-text);
   box-shadow: inset 0 0 0 1.5px rgba(123, 220, 204, 0.35);
+}
+html[data-theme="dark"] body .e-switch:not([aria-checked="true"]) {
+  background-color: #455456;
+}
+html[data-theme="dark"] body .e-switch[aria-checked="true"] {
+  background-color: #15665f;
 }
 html[data-theme="dark"] body .pro-drawer {
   background-color: rgba(255, 255, 255, 0.025);

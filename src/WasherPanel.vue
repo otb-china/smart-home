@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import DeviceRules from './DeviceRules.vue'
-import {computed, ref, type Component} from 'vue'
+import {computed, onMounted, ref, watch, type Component} from 'vue'
 import {
   Power, Play, Pause, DoorOpen, DoorClosed, Zap, Moon, Sparkles, Wind,
   AlertTriangle, ChevronDown, Search
 } from 'lucide-vue-next'
 import DeviceGlyph from './DeviceGlyph.vue'
 import type {DeviceGlyphKind} from './deviceGlyph'
-import {busy, status, toggle, type cards} from './home'
+import {busy, haSendWsMessage, status, toggle, type cards} from './home'
+import {fmt, todayCN, type EnergyData, type Wash} from './energyAnalysis'
 import {vSheetDismiss} from './sheetDismiss'
 
 type Card = (typeof cards.value)[number] & {icon: Component, glyph: DeviceGlyphKind}
@@ -171,6 +172,29 @@ function toggleRun() {
   }
 }
 
+const washRows = ref<Wash[]>([])
+const washHistoryOpen = ref(false)
+const monthPrefix = computed(() => todayCN().slice(0, 7))
+const monthWashes = computed(() => washRows.value.filter(r => r.at.startsWith(monthPrefix.value)))
+const monthWashCount = computed(() => monthWashes.value.reduce((s, r) => s + r.count, 0))
+const monthWashWater = computed(() => monthWashes.value.reduce((s, r) => s + r.water, 0))
+const monthWashPower = computed(() => monthWashes.value.reduce((s, r) => s + r.power, 0))
+
+async function loadWashHistory() {
+  if (!online.value) return
+  try {
+    const res = await haSendWsMessage<EnergyData>({type: 'qiguang_energy/summary'})
+    washRows.value = res.washers?.[props.card.id] ?? []
+  } catch {
+    // 后端未启用能耗记录时静默跳过
+  }
+}
+
+onMounted(() => { void loadWashHistory() })
+watch([online, () => props.card.id], ([isOnline]) => {
+  if (isOnline) void loadWashHistory()
+})
+
 const entityFilter = ref('')
 const filteredItems = computed(() => {
   const q = entityFilter.value.trim().toLowerCase()
@@ -283,6 +307,37 @@ const filteredItems = computed(() => {
         <div v-for="(s, idx) in hardwareStats" :key="s.label" class="total-item" :class="{bordered: idx > 0}">
           <b>{{s.value}}</b>
           <small>{{s.label}}</small>
+        </div>
+      </section>
+
+      <!-- Monthly Water & Electricity Wash Records (from qiguang_energy) -->
+      <section v-if="washRows.length" class="w-card wash-log-card">
+        <div class="wash-log-head">
+          <h4 class="card-title">本月洗衣统计</h4>
+          <small class="wash-log-cnt">{{monthWashCount}} 次</small>
+        </div>
+        <div v-if="monthWashCount" class="wash-metrics">
+          <div class="wash-metric">
+            <b>{{fmt(monthWashWater)}} 升</b>
+            <small>本月用水 · 均 {{fmt(monthWashWater / monthWashCount)}} 升/次</small>
+          </div>
+          <div class="wash-metric bordered">
+            <b>{{fmt(monthWashPower)}} 度</b>
+            <small>本月用电 · 均 {{fmt(monthWashPower / monthWashCount)}} 度/次</small>
+          </div>
+        </div>
+        <button type="button" class="wash-fold-btn" :aria-expanded="washHistoryOpen" @click="washHistoryOpen = !washHistoryOpen">
+          <span>逐次记录 ({{washRows.length}})</span>
+          <ChevronDown :size="14" class="wash-fold-ico" :class="{open: washHistoryOpen}"/>
+        </button>
+        <div v-if="washHistoryOpen" class="wash-rows">
+          <div v-for="r in washRows" :key="r.at" class="wash-row">
+            <span class="wash-row-time">
+              {{r.at.slice(5, 16).replace('T', ' ')}}
+              <em v-if="r.count > 1">{{r.count}}次</em>
+            </span>
+            <b class="wash-row-val">{{fmt(r.water)}} 升 · {{fmt(r.power)}} 度</b>
+          </div>
         </div>
       </section>
 
@@ -692,6 +747,121 @@ const filteredItems = computed(() => {
   flex-shrink: 0;
   max-width: 52%;
   word-break: break-word;
+}
+
+.wash-log-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.wash-log-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.wash-log-head .card-title {
+  margin: 0;
+}
+
+.wash-log-cnt {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ok-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.wash-metrics {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.wash-metric {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.wash-metric.bordered {
+  padding-left: 10px;
+  border-left: 1px solid var(--border-subtle);
+}
+
+.wash-metric b {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--ink-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.wash-metric small {
+  font-size: 11px;
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.wash-fold-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-subtle);
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--ink-secondary);
+}
+
+.wash-fold-btn:active {
+  transform: none;
+}
+
+.wash-fold-ico {
+  color: var(--ink-muted);
+  transition: transform 180ms ease;
+}
+
+.wash-fold-ico.open {
+  transform: rotate(180deg);
+}
+
+.wash-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.wash-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.wash-row-time {
+  color: var(--ink-muted);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.wash-row-time em {
+  font-style: normal;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--ok-bg);
+  color: var(--ok-text);
+  font-size: 10.5px;
+}
+
+.wash-row-val {
+  font-weight: 600;
+  color: var(--ink-primary);
 }
 
 @keyframes mask-fade {

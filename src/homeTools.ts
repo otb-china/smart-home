@@ -31,7 +31,7 @@ export function consumableReading(i:Item) {
   if(i.id.startsWith('binary_sensor.') && /(滤芯|滤网|耗材).*(更换|不足|到期|提醒)/.test(i.name) && i.value==='on')
     return {value:0,display:'需更换',warn:true}
   if(!i.id.startsWith('sensor.') || /(时间|小时|天|hour|day|重置|复位)/i.test(i.name)) return
-  if(!/(滤芯|滤网|过滤|边刷|主刷|滚刷|拖布|尘袋|除菌|海绵|耗材).*(寿命|剩余|百分比|比例|life|left|remain)|filter.?life|brush.?life|剩余寿命/i.test(i.name)) return
+  if(!i.id.endsWith('_lifespan') && !/lifespan/i.test(i.name) && !/(滤芯|滤网|过滤|边刷|主刷|滚刷|拖布|尘袋|除菌|海绵|耗材).*(寿命|剩余|百分比|比例|life|left|remain)|filter.?life|brush.?life|剩余寿命/i.test(i.name)) return
   if(i.unit && !/^(%|％|percent)$/i.test(i.unit)) return
   const n=Number(i.value)
   if(Number.isFinite(n) && n>=0 && n<=100) return {value:Math.round(n),display:Math.round(n)+'%',warn:n<=15}
@@ -47,33 +47,48 @@ function isDeviceOffline(c:Card) {
   return readings.some(i=>i.lastChanged) && readings.every(i=>i.value==='unavailable')
 }
 
+export function offlineDuration(c:Card,now:number){
+  if(!isDeviceOffline(c))return ''
+  const items=c.fryer?.offline?c.items.filter(i=>i.id===c.fryerEntityId):readableItems(c)
+  const since=Math.max(...items.map(i=>Date.parse(i.lastChanged??'')))
+  if(!Number.isFinite(since)||since>now)return '时长未知'
+  const mins=Math.floor((now-since)/60000)
+  if(mins<1)return '不足 1 分钟'
+  if(mins<60)return mins+' 分钟'
+  if(mins<1440)return Math.floor(mins/60)+' 小时 '+mins%60+' 分钟'
+  return Math.floor(mins/1440)+' 天 '+Math.floor(mins%1440/60)+' 小时'
+}
+
+export function healthReadings(c:Card){
+  const rows:{id:string;kind:'battery'|'supply';label:string;display:string;warn:boolean;value:number}[]=[]
+  if(isDeviceOffline(c))return rows
+  for(const i of readableItems(c)){
+    if(!valid(i) || !i.value.trim())continue
+    if(c.isVacuum && /hand.?filter|sewage.?box|手持过滤器|污水箱/i.test(i.id+' '+i.name))continue
+    const raw=i.name.replace(c.name,'').trim()
+    if(i.id.startsWith('binary_sensor.') && i.value==='on' && (i.deviceClass==='battery'||/低电量|电量低/.test(raw))){
+      rows.push({id:i.id,kind:'battery',label:'电量低',display:'',value:0,warn:true})
+    }else if(i.id.startsWith('sensor.') && (i.battery || /电池电量|电池百分比|锂电池|干电池|猫眼电量/.test(raw)) &&
+        !/阈值|电压|低电量|电量低/.test(raw) && (!i.unit || i.unit==='%' || i.unit==='％')){
+      const value=Number(i.value)
+      const label=/锂|猫眼/.test(raw)?'锂电池':/干电池/.test(raw)?'干电池':'电量'
+      if(value>=0 && value<=100)rows.push({id:i.id,kind:'battery',label,display:value+'%',value,warn:value<=20})
+    }else{
+      const supply=consumableReading(i)
+      if(supply)rows.push({id:i.id,kind:'supply',label:cleanMetricLabel(raw.replace(/Cleaning solution lifespan/i,'清洁液'),'耗材'),...supply})
+    }
+  }
+  return rows
+}
+
 function deviceIssues(c:Card):{messages:string[], badge:string} {
-  const readings=readableItems(c)
-  if(readings.some(i=>i.lastChanged) && readings.every(i=>i.value==='unavailable')) return {messages:[], badge:''}
   const messages=new Set<string>()
   let badge=''
-  for(const i of readings) {
-    if(!valid(i)) continue
-    const rawLabel=i.name.replace(c.name,'').trim()
-    if(i.id.startsWith('binary_sensor.') && i.value==='on' && (i.deviceClass==='battery'||/低电量|电量低/.test(rawLabel))) {
-      messages.add('电量低')
-      if(!badge) badge='低电量'
-    }
-    if(i.id.startsWith('sensor.') && (i.battery || /电池电量|电池百分比|锂电池|干电池|猫眼电量/.test(rawLabel)) &&
-        !/阈值|电压|低电量|电量低/.test(rawLabel) && (!i.unit || i.unit==='%')) {
-      const n=Number(i.value)
-      if(n>=0 && n<=20) {
-        const prefix=/锂|猫眼/.test(rawLabel)?'锂电池':/干电池/.test(rawLabel)?'干电池':'电量'
-        messages.add(`${prefix} ${n}%`)
-        if(!badge) badge=`电量 ${n}%`
-      }
-    }
-    const supply=consumableReading(i)
-    if(supply?.warn) {
-      const label=cleanMetricLabel(rawLabel,'耗材')
-      messages.add(`${label} ${supply.display}`)
-      if(!badge) badge=supply.display==='需更换' ? '需更换' : `余量 ${supply.display}`
-    }
+  for(const metric of healthReadings(c)){
+    if(!metric.warn)continue
+    messages.add((metric.label+' '+metric.display).trim())
+    if(!badge)badge=metric.kind==='battery' ? metric.display?'电量 '+metric.display:'低电量'
+      :metric.display==='需更换'?'需更换':'余量 '+metric.display
   }
   if(c.isVacuum && c.items.some(i=>i.id.startsWith('vacuum.') && i.value==='error')) {
     messages.add('扫地机异常')

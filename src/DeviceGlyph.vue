@@ -20,7 +20,7 @@ defineProps<{
 
     <!-- 2. Smart Door Lock (智能门锁) -->
     <svg v-else-if="kind==='lock'" viewBox="0 0 40 40" fill="none">
-      <rect x="12.5" y="5.5" width="15" height="29" rx="4.5" fill="#3a4a50" stroke="#2c3a40" stroke-width="1.2"/>
+      <rect class="dg-body" x="12.5" y="5.5" width="15" height="29" rx="4.5" fill="#3a4a50" stroke="#2c3a40" stroke-width="1.2"/>
       <!-- Top cat-eye lens -->
       <circle cx="20" cy="11.2" r="2.4" fill="#1e2a2e" stroke="#6f848c" stroke-width="1.1"/>
       <circle cx="20" cy="11.2" r="0.9" fill="#5cc2b3"/>
@@ -91,7 +91,7 @@ defineProps<{
       <!-- Chimney -->
       <rect x="15.5" y="6.5" width="9" height="10" rx="1.5" fill="#dce3e6" stroke="#9aa9af" stroke-width="1.3"/>
       <!-- Canopy -->
-      <path d="M8 24.5l4.2-8.2a1.5 1.5 0 0 1 1.3-.8h13a1.5 1.5 0 0 1 1.3.8L32 24.5a1.5 1.5 0 0 1-1.3 2.2H9.3A1.5 1.5 0 0 1 8 24.5Z" fill="#46565c" stroke="#354348" stroke-width="1.3"/>
+      <path class="dg-body" d="M8 24.5l4.2-8.2a1.5 1.5 0 0 1 1.3-.8h13a1.5 1.5 0 0 1 1.3.8L32 24.5a1.5 1.5 0 0 1-1.3 2.2H9.3A1.5 1.5 0 0 1 8 24.5Z" fill="#46565c" stroke="#354348" stroke-width="1.3"/>
       <!-- Under-hood light / airflow glow -->
       <rect x="13" y="26.8" width="14" height="2.2" rx="1.1" :fill="active ? '#f6c149' : '#c6d0d4'"/>
       <path d="M14.5 32.5c0-1.6 1-2.5 1-3.5M20 33.2c0-1.6 1-2.6 1-3.7M25.5 32.5c0-1.6 1-2.5 1-3.5" :stroke="active ? '#1f8578' : '#b2c0c5'" stroke-width="1.4" stroke-linecap="round"/>
@@ -212,9 +212,9 @@ defineProps<{
 
     <!-- 16. TV (电视) -->
     <svg v-else-if="kind==='tv'" viewBox="0 0 40 40" fill="none">
-      <rect x="5.5" y="9" width="29" height="19" rx="3" :fill="active ? '#1e4e54' : '#35454b'" stroke="#273439" stroke-width="1.4"/>
-      <path v-if="active" d="M9.5 24l6-6.5 4.2 3.8 5.3-5.8 5.5 8.5H9.5Z" fill="#46b5a4" opacity="0.55"/>
-      <path d="M16 28v4M24 28v4M13 32h14" stroke="#7d8f96" stroke-width="1.6" stroke-linecap="round"/>
+      <rect class="dg-tv-frame" x="5.5" y="9" width="29" height="19" rx="3" :fill="active ? '#1e4e54' : '#35454b'" stroke="#273439" stroke-width="1.4"/>
+      <path v-if="active" class="dg-tv-scene" d="M9.5 24l6-6.5 4.2 3.8 5.3-5.8 5.5 8.5H9.5Z" fill="#46b5a4" opacity="0.55"/>
+      <path class="dg-tv-stand" d="M16 28v4M24 28v4M13 32h14" stroke="#7d8f96" stroke-width="1.6" stroke-linecap="round"/>
     </svg>
 
     <!-- 17. Smart Speaker (音箱 / 小爱) -->

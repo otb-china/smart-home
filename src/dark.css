@@ -138,6 +138,28 @@ html[data-theme="dark"] body .dcard .glyph-box.gas.active {
 html[data-theme="dark"] body :is(.dcard .glyph-box,.overview .fixture-icon.well,.item-icon) svg {
   filter: brightness(0.9) contrast(1.03);
 }
+html[data-theme="dark"] body .glyph:is(.tv,.lock,.hood) svg {
+  filter: none;
+}
+html[data-theme="dark"] body .glyph.tv .dg-tv-frame {
+  fill: #4e666d;
+  stroke: #a8c0c6;
+}
+html[data-theme="dark"] body .glyph.tv.active .dg-tv-frame {
+  fill: #27686c;
+  stroke: #8ce2d3;
+}
+html[data-theme="dark"] body .glyph.tv .dg-tv-scene {
+  fill: #7de4d4;
+  opacity: 0.85;
+}
+html[data-theme="dark"] body .glyph.tv .dg-tv-stand {
+  stroke: #aac2c8;
+}
+html[data-theme="dark"] body .glyph:is(.lock,.hood) .dg-body {
+  fill: #647b82;
+  stroke: #9eb5bc;
+}
 
 /* OverviewCard: 灯光 / 人在 / 插座 / 开关 */
 html[data-theme="dark"] body .overview.lit-any:not(.presence):not(.plugs):not(.switches) {
@@ -206,15 +228,18 @@ html[data-theme="dark"] body .overview:is(.plugs, .switches) .mini-bulb.lit {
 
 /* 墙壁开关缩略面板与 3D 面板深色磨砂化 */
 html[data-theme="dark"] body :is(.plate,.plate-icon,.mini-plate) {
-  background: #233236 !important;
-  box-shadow: inset 0 0 0 1px var(--border-subtle) !important;
+  background: #35494f !important;
+  box-shadow: inset 0 0 0 1px rgba(199, 232, 231, 0.16) !important;
 }
 html[data-theme="dark"] body :is(.plate-key,.mp-key,.mini-key) {
-  background: linear-gradient(180deg, #324448 0%, #2a3a3e 100%) !important;
-  box-shadow: none !important;
+  background: linear-gradient(180deg, #647b82 0%, #53686f 100%) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18) !important;
 }
 html[data-theme="dark"] body :is(.plate-key i,.mini-key i) {
-  background: #556a70;
+  background: #a9c0c6;
+}
+html[data-theme="dark"] body :is(.plate-key.on i,.mini-key.on i) {
+  background: #7bdccc;
 }
 html[data-theme="dark"] body .plate-stage {
   background: #152124 !important;

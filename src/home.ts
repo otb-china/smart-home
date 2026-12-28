@@ -11,7 +11,11 @@ import { Auth, ERR_INVALID_AUTH, genClientId, getAuth, createConnection, subscri
 interface Device { entry_type?:string; manufacturer?:string; id:string; name:string; name_by_user?:string; area_id?:string; model?:string; serial_number?:string; identifiers?:[string,string][] }
 interface Entity { name?:string; original_name?:string; entity_id:string; platform:string; device_id:string; area_id?:string; disabled_by?:string }
 interface Area { area_id:string; name:string }
-const brands:Record<string,string> = { xiaomi_home:'米家', haier:'海尔智家', ecovacs:'科沃斯' }
+const mideaPlatforms = new Set(['midea', 'midea_auto_cloud', 'midea_ac_lan', 'meiju'])
+const brands:Record<string,string> = {
+  xiaomi_home:'米家', haier:'海尔智家', ecovacs:'科沃斯',
+  ...Object.fromEntries([...mideaPlatforms].map(id => [id, '美的']))
+}
 const services = new Set(['sun','backup','google_translate','met','hassio','radio_browser','shopping_list','impc_energy','qweather','ha_qweather_pro','qweather_pro','tianqi','colorfulclouds','caiyun'])
 const devices = ref<Device[]>([])
 const entities = ref<Entity[]>([])
@@ -1058,6 +1062,8 @@ const UNSAFE_CONTROL = /(童锁|儿童锁|物理锁|安全锁|门锁|锁门|防�
 const SAFE_APPLIANCE_BUTTON = /(开始|启动|暂停|继续|停止|取消|烧水|加热|保温|烹饪|煮饭|烘干|洗涤|脱水|清空|集尘|一键|除菌|杀菌|净化|换气|速冷|速冻|start|pause|stop|cancel|boil|cook|warm)/i
 
 function detectApplianceType(platform: string, kind: string | undefined, name: string, entries: Entity[]): ApplianceType | null {
+  // 美的设备先只读，避免将炸锅交给米家电饭煲的控制面板。
+  if (mideaPlatforms.has(platform)) return null
   if (!['xiaomi_home', 'haier'].includes(platform) && !entries.some(e => /^(climate|water_heater|fan|humidifier|cover|media_player)\./.test(e.entity_id))) {
     return null
   }
@@ -1349,7 +1355,7 @@ export const cards = computed(() => devices.value.flatMap(device => {
     const hood = e.platform==='haier' && device.model==='CXW-358-C5K90BGUD'
     const field = e.original_name || ''
     const displayName = (state?.attributes.friendly_name || field || e.entity_id).trim()
-    const safeApplianceEntity = !!applianceType && !UNSAFE_CONTROL.test(displayName) && !UNSAFE_CONTROL.test(field) && !UNSAFE_CONTROL.test(e.entity_id)
+    const safeApplianceEntity = !!applianceType && !mideaPlatforms.has(e.platform) && !UNSAFE_CONTROL.test(displayName) && !UNSAFE_CONTROL.test(field) && !UNSAFE_CONTROL.test(e.entity_id)
     const hoodSwitch = hood && domain==='switch' && ['开关机状态','照明状态'].includes(field)
     const applianceSwitch = safeApplianceEntity && !hood && domain==='switch'
     const applianceLight = safeApplianceEntity && domain==='light' && kind!=='light' && kind!=='bhf_light'
@@ -1448,7 +1454,9 @@ export const cards = computed(() => devices.value.flatMap(device => {
         : wiredLight ? lightSettings({}) : null,
       value,
       display:domain === 'binary_sensor' && ['on','off'].includes(value)
-        ? (presence ? (value==='on'?'有人':'无人') : (value==='on'?'是':'否'))
+        ? (mideaPlatforms.has(e.platform) && state?.attributes.device_class==='connectivity'
+            ? (value==='on'?'在线':'离线')
+            : presence ? (value==='on'?'有人':'无人') : (value==='on'?'是':'否'))
         : domain === 'lock' && ['locked','unlocked','locking','unlocking','jammed'].includes(value)
           ? ({locked:'已上锁',unlocked:'未上锁',locking:'上锁中',unlocking:'开锁中',jammed:'锁体卡阻'}[value] ?? value)
           : label[value] ?? formatNumberDisplay(value, unit),

@@ -139,9 +139,16 @@ function switchTab(next:typeof tab.value){
   })
 }
 const brandCounts=computed(()=>{
-  const counts=new Map<string,number>()
-  for(const card of cards.value) counts.set(card.brandKey,(counts.get(card.brandKey) ?? 0)+1)
-  return platforms.value.filter(p=>counts.has(p.id)).map(p=>({...p,count:counts.get(p.id) ?? 0}))
+  const counts=new Map<string,{id:string,name:string,count:number}>()
+  for(const p of platforms.value){
+    const id=p.name==='美的' ? 'midea' : p.id
+    counts.set(id,{id,name:p.name,count:0})
+  }
+  for(const card of cards.value){
+    const metric=counts.get(card.brand==='美的' ? 'midea' : card.brandKey)
+    if(metric) metric.count++
+  }
+  return [...counts.values()].filter(p=>p.count)
 })
 const totalDevices=computed(()=>brandCounts.value.reduce((sum,p)=>sum+p.count,0))
 const extraPlatforms=computed(()=>platforms.value.filter(p=>!p.builtin))
@@ -406,6 +413,11 @@ const online=computed(()=>status.value==='已连接')
 const syncingStates=computed(()=>!statesLoaded.value && (status.value==='连接中' || status.value==='重连中' || status.value==='已连接'))
 const rawCards=computed(()=>cards.value.map(card=>{
   const glyph=resolveDeviceGlyph(card)
+  if(card.brand==='美的' && /炸锅|air[ _-]?fryer/i.test(card.name+' '+card.model)){
+    const link=card.items.find(i=>i.id.startsWith('binary_sensor.') && i.deviceClass==='connectivity')
+    const highlights=online.value && link ? [link.display] : []
+    return {...card,icon:CookingPot,glyph,highlights}
+  }
   if(card.isPlug) return {...card,icon:PlugZap,glyph,highlights:[] as string[],
     plugStatus:online.value ? card.plug?.display ?? '电源未知' : '未知'}
   if(card.presence) return {...card,icon:Radar,glyph,active:card.presence==='有人',highlights:[] as string[]}

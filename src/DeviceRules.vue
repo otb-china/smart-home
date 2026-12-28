@@ -1,9 +1,47 @@
-<script setup lang="ts">
-import {computed, inject, ref, watch, onBeforeUnmount} from 'vue'
-import {Sparkles, ChevronDown, ChevronRight, Plus} from 'lucide-vue-next'
-import {haAutomations, status, type HaAutomation, type cards} from './home'
+<script lang="ts">
 import {loadHaAutomation} from './automationApi'
 import {allActions} from './automationOptions'
+import type {HaAutomation} from './home'
+
+type CachedRule = {entities: Set<string>, unsupported: boolean}
+const ruleLinksCache = new Map<string, Promise<CachedRule>>()
+
+function ruleCacheKey(r: HaAutomation) {
+  return `${r.id}|${r.configId}|${r.name}`
+}
+
+function readRuleEntities(r: HaAutomation): Promise<CachedRule> {
+  const k = ruleCacheKey(r)
+  const hit = ruleLinksCache.get(k)
+  if (hit) return hit
+  const req = loadHaAutomation(r.id, r.configId, r.name, id => id)
+    .then(({draft: d, unsupported}) => {
+      const entities = new Set<string>()
+      for (const t of d.triggers) if ('entityId' in t) entities.add(t.entityId)
+      if (d.window.lux) entities.add(d.window.lux.id)
+      for (const a of allActions(d)) {
+        if ('entityId' in a) entities.add(a.entityId)
+        else if ('entityIds' in a) for (const id of a.entityIds) entities.add(id)
+      }
+      return {entities, unsupported}
+    })
+    .catch(err => {
+      if (ruleLinksCache.get(k) === req) ruleLinksCache.delete(k)
+      throw err
+    })
+  ruleLinksCache.set(k, req)
+  return req
+}
+
+export function invalidateDeviceRulesCache() {
+  ruleLinksCache.clear()
+}
+</script>
+
+<script setup lang="ts">
+import {computed, inject, ref, watch, onBeforeUnmount} from 'vue'
+import {Link2, ChevronDown, ChevronRight, Plus} from 'lucide-vue-next'
+import {haAutomations, status, type cards} from './home'
 
 const props = defineProps<{card: (typeof cards.value)[number]}>()
 const navigate = inject<(cardId: string, rule?: HaAutomation) => void>('deviceRules')
@@ -16,52 +54,47 @@ const partial = ref(false)
 
 const linked = computed(() => haAutomations.value.filter(r => ids.value.includes(r.id)))
 const online = computed(() => status.value === '已连接')
-const autoSig = computed(() => JSON.stringify(haAutomations.value.map(a => [a.id, a.configId, a.name])))
-const createLabel = computed(() => props.card.fryerEntityId ? '添加炸锅提醒' : '以此设备创建自动化')
+const autoSig = computed(() => JSON.stringify(haAutomations.value.map(ruleCacheKey)))
+const createLabel = computed(() => props.card.fryerEntityId ? '添加炸锅提醒' : '创建关联自动化')
 
 let version = 0
-let lastFetchedKey = ''
 onBeforeUnmount(() => version++)
 
 watch(() => props.card.id, () => {
-  version++
   expanded.value = false
-  loading.value = false
-  loaded.value = false
-  ids.value = []
-  partial.value = false
-  lastFetchedKey = ''
 })
 
-watch([expanded, online, () => props.card.id, autoSig], async () => {
-  if (!expanded.value) return
-  if (!online.value) {
+watch([online, () => props.card.id, autoSig], async () => {
+  const key = ++version
+  if (!navigate || props.card.isLock || !online.value) {
+    ids.value = []
+    loaded.value = false
     loading.value = false
+    partial.value = false
     return
   }
-  const fetchKey = `${props.card.id}|${autoSig.value}`
-  if (loaded.value && lastFetchedKey === fetchKey) return
 
-  const key = ++version
+  const activeKeys = new Set(haAutomations.value.map(ruleCacheKey))
+  for (const k of ruleLinksCache.keys()) if (!activeKeys.has(k)) ruleLinksCache.delete(k)
+
   loading.value = true
   partial.value = false
-  const found: string[] = []
   const entities = new Set(props.card.items.map(i => i.id))
+  const found: string[] = []
   const queue = [...haAutomations.value]
 
-  async function read() {
+  async function worker() {
     while (key === version && queue.length) {
       const r = queue.shift()!
       try {
-        const {draft: d, unsupported} = await loadHaAutomation(r.id, r.configId, r.name, id => id)
+        const parsed = await readRuleEntities(r)
         if (key !== version) return
-        if (unsupported) partial.value = true
-        if (
-          d.triggers.some(t => 'entityId' in t && entities.has(t.entityId)) ||
-          (d.window.lux && entities.has(d.window.lux.id)) ||
-          allActions(d).some(a => 'entityId' in a ? entities.has(a.entityId) : 'entityIds' in a && a.entityIds.some(id => entities.has(id)))
-        ) {
-          found.push(r.id)
+        if (parsed.unsupported) partial.value = true
+        for (const id of parsed.entities) {
+          if (entities.has(id)) {
+            found.push(r.id)
+            break
+          }
         }
       } catch {
         if (key === version) partial.value = true
@@ -69,38 +102,35 @@ watch([expanded, online, () => props.card.id, autoSig], async () => {
     }
   }
 
-  await Promise.all([read(), read(), read()])
+  await Promise.all([worker(), worker(), worker()])
   if (key === version) {
     ids.value = found
     loaded.value = true
-    lastFetchedKey = fetchKey
     loading.value = false
   }
-})
+}, {immediate: true})
 </script>
 
 <template>
-  <section v-if="navigate && !card.isLock" class="dr-card">
+  <section v-if="navigate && !card.isLock" class="dr-wrap" :class="{open: expanded}">
     <button
       type="button"
-      class="dr-head"
+      class="dr-trigger"
+      :class="{has: loaded && linked.length > 0}"
       :aria-expanded="expanded"
       @click="expanded = !expanded"
     >
-      <span class="dr-icon" aria-hidden="true">
-        <Sparkles :size="14" :stroke-width="2"/>
+      <span class="dr-trigger-left">
+        <Link2 :size="13" :stroke-width="2.1" aria-hidden="true"/>
+        <span>自动化<template v-if="loaded"> ({{linked.length}})</template></span>
       </span>
-      <span class="dr-title">关联自动化</span>
-      <small v-if="loaded && !loading" class="dr-count">
-        {{linked.length ? `${linked.length} 条` : '暂无'}}
-      </small>
-      <ChevronDown :size="15" :stroke-width="2" class="dr-chevron" :class="{open: expanded}" aria-hidden="true"/>
+      <ChevronDown :size="13" :stroke-width="2" class="dr-chevron" :class="{open: expanded}" aria-hidden="true"/>
     </button>
 
     <div v-if="expanded" class="dr-body">
       <p v-if="!online" class="dr-note">中枢未连接</p>
       <template v-else>
-        <p v-if="loading && !linked.length" class="dr-note">正在查找关联规则…</p>
+        <p v-if="loading && !loaded" class="dr-note">正在查找关联规则…</p>
 
         <template v-else>
           <div v-if="linked.length" class="dr-list">
@@ -114,7 +144,7 @@ watch([expanded, online, () => props.card.id, autoSig], async () => {
               <i class="dr-dot" :class="{on: r.enabled}" aria-hidden="true"></i>
               <span class="dr-rule-name" :class="{off: !r.enabled}">{{r.name}}</span>
               <small v-if="!r.enabled" class="dr-off-tag">已停用</small>
-              <ChevronRight :size="14" :stroke-width="2" class="dr-arrow" aria-hidden="true"/>
+              <ChevronRight :size="13.5" :stroke-width="2" class="dr-arrow" aria-hidden="true"/>
             </button>
           </div>
           <p v-else class="dr-note">暂无关联自动化</p>
@@ -122,7 +152,7 @@ watch([expanded, online, () => props.card.id, autoSig], async () => {
         </template>
 
         <button type="button" class="dr-create" @click="navigate(card.id)">
-          <Plus :size="14.5" :stroke-width="2.2" aria-hidden="true"/>
+          <Plus :size="14" :stroke-width="2.2" aria-hidden="true"/>
           <span>{{createLabel}}</span>
         </button>
       </template>
@@ -131,57 +161,59 @@ watch([expanded, online, () => props.card.id, autoSig], async () => {
 </template>
 
 <style scoped>
-.dr-card {
+.dr-wrap {
   flex: none;
-  border-radius: 16px;
-  background: var(--surface-soft);
-  overflow: hidden;
+  border-radius: 14px;
+  transition: background-color 180ms ease;
 }
 
-.dr-head {
+.dr-wrap.open {
+  background: var(--surface-soft);
+}
+
+.dr-trigger {
   display: flex;
   align-items: center;
-  gap: 10px;
+  justify-content: center;
+  gap: 4px;
   width: 100%;
-  padding: 11px 14px;
-  text-align: left;
-  color: var(--ink-primary);
-}
-
-.dr-head:active {
-  transform: none;
-}
-
-.dr-icon {
-  display: grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  border-radius: 9px;
-  background: var(--ok-bg);
-  color: var(--ok-text);
-  flex: none;
-}
-
-.dr-title {
-  flex: 1;
-  min-width: 0;
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--ink-primary);
-}
-
-.dr-count {
+  padding: 5px 10px;
   font-size: 12px;
   font-weight: 500;
   color: var(--ink-muted);
+  opacity: 0.85;
   font-variant-numeric: tabular-nums;
-  flex: none;
+}
+
+.dr-trigger:active {
+  transform: none;
+}
+
+.dr-trigger.has {
+  color: var(--ok-text);
+  opacity: 1;
+}
+
+.dr-wrap.open .dr-trigger {
+  justify-content: space-between;
+  padding: 10px 12px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink-primary);
+  opacity: 1;
+}
+
+.dr-trigger-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.dr-wrap.open .dr-trigger-left svg {
+  color: var(--ok-text);
 }
 
 .dr-chevron {
-  color: var(--ink-muted);
-  opacity: 0.65;
   flex: none;
   transition: transform 180ms var(--ease-out);
 }
@@ -203,10 +235,10 @@ watch([expanded, online, () => props.card.id, autoSig], async () => {
   position: relative;
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: 8px;
   width: 100%;
-  min-height: 44px;
-  padding: 10px 14px;
+  min-height: 40px;
+  padding: 8px 12px;
   text-align: left;
   color: var(--ink-primary);
 }
@@ -219,15 +251,15 @@ watch([expanded, online, () => props.card.id, autoSig], async () => {
   content: '';
   position: absolute;
   top: 0;
-  left: 30px;
-  right: 14px;
+  left: 26px;
+  right: 12px;
   height: 1px;
   background: var(--border-subtle);
 }
 
 .dr-dot {
-  width: 6px;
-  height: 6px;
+  width: 5.5px;
+  height: 5.5px;
   border-radius: 50%;
   background: var(--ink-muted);
   opacity: 0.45;
@@ -242,7 +274,7 @@ watch([expanded, online, () => props.card.id, autoSig], async () => {
 .dr-rule-name {
   flex: 1;
   min-width: 0;
-  font-size: 13.5px;
+  font-size: 13px;
   font-weight: 500;
   color: var(--ink-primary);
   overflow: hidden;
@@ -255,21 +287,21 @@ watch([expanded, online, () => props.card.id, autoSig], async () => {
 }
 
 .dr-off-tag {
-  font-size: 11.5px;
+  font-size: 11px;
   color: var(--ink-muted);
   flex: none;
 }
 
 .dr-arrow {
   color: var(--ink-muted);
-  opacity: 0.52;
+  opacity: 0.5;
   flex: none;
 }
 
 .dr-note {
   margin: 0;
-  padding: 11px 14px;
-  font-size: 12.5px;
+  padding: 10px 12px;
+  font-size: 12px;
   color: var(--ink-muted);
 }
 
@@ -282,12 +314,12 @@ watch([expanded, online, () => props.card.id, autoSig], async () => {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 5px;
+  gap: 4px;
   width: 100%;
-  height: 42px;
+  height: 38px;
   border-top: 1px solid var(--border-subtle);
   color: var(--ok-text);
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 600;
 }
 

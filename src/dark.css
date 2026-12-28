@@ -40,9 +40,9 @@
 
 html[data-theme="dark"] body :is(
   .dcard,.overview,.lamp,.env-card,.weather-card,.energy-card,.smart-feature-card,.settings-card,.signout-card,
-  .list-card,.group-card,.panel-card,.single-card,.scene-card,.auto-card,.ai-composer-card,.ed-card,.review,
+  .list-card,.group-card,.panel-card,.single-card,.scene-card,.auto-card,.ai-composer-card,.ed-card,.ed-group-card,.ed-name-row,.sp-group-card,.review,
   .room-tab.selected,.scene-pill:not(.running),.connection,.switch-card,.wireless-card,.empty-state,
-  .sheet-box,.sheet,.w-sheet,.energy-sheet,.env-sheet,.smart-sheet,.upg-sheet,.upg-list,.upg-secondary,.acc-sheet,.acc-info-card,.acc-actions-card,.sheet-sticky-top,.sheet-card,.batch-card,.block-card,
+  .sheet-box,.sheet,.w-sheet,.energy-sheet,.env-sheet,.smart-sheet,.upg-sheet,.upg-list,.upg-secondary,.acc-sheet,.acc-info-card,.acc-actions-card,.sp-sheet,.sheet-sticky-top,.sheet-card,.batch-card,.block-card,
   .h-card,.w-card,.g-card,.ht-card,.d-card,.c-card,.k-card,.ws-card,.s-card,.p-card,.bh-card,.f-card,
   .pl-power-card,.hum-power-card,.pur-power-card,.hum-card,.map-card,.params-card,.stats-strip,
   .anchor-pill,.batch-btn:not(.on),.back-icon,.head-action,.upg-trigger,.voice-bar,.head-btn,.bot .bubble,.edit-dock,.tabbar,.voice-option:not(.on),.row-icon
@@ -53,10 +53,10 @@ html[data-theme="dark"] body :is(
   .room-chip:not(.bright),.bulb:not(.lit),.card-power-btn:not(.on),.lamp:not(.on) .power,.keys button:not(.on),
   .scene-ico-well,.metric-tray,.source-pill,.sq-pill,
   .spark-well,.square-pill,.summary-tray,.meter-strip,.history-row,.fc-row,.meter-tab,.alias-input,
-  .env-metrics,.env-row,.env-tag:not(.warn),.env-wide-badge,.env-sq-badge,.env-mini-badge,.env-sq-pill:not(.warn),.w-badge:not(.warn),.icon-well:not(.warn),.all-entities,.entity-search,.info-tile,.metric-tile,.sensor-tile,.af-metric,.dr-card,
+  .env-metrics,.env-row,.env-tag:not(.warn),.env-wide-badge,.env-sq-badge,.env-mini-badge,.env-sq-pill:not(.warn),.w-badge:not(.warn),.icon-well:not(.warn),.all-entities,.entity-search,.info-tile,.metric-tile,.sensor-tile,.af-metric,.dr-wrap.open,
   .slider-group,.lamp-slider-group,.pl-runtime,.bat-card,.life-item,.life-details,.step-btn,.dock-orb,.zone,
   .sheet-item,.sheet-back,.icon-btn,.name-input,.speech-hint,.prompt-chip,.sug-btn,.auto-chip,.msg-input,
-  .ai-spoken,.ed-input,.ed-select,.lux-toggle-row,.lux-sensor-chip:not(.on),.lux-num-input,.empty-chip,.inline-adder,.rule-item,.rule-ico,.seg-pair,.seg-triple,
+  .ai-spoken,.ed-input,.ed-select,.ed-field-input,.ed-time-input,.ed-inline-num,.sp-trigger,.sp-search,.lux-toggle-row,.lux-sensor-chip:not(.on),.lux-num-input,.empty-chip,.inline-adder,.rule-item,.rule-ico,.seg-pair,.seg-triple,
   .adder-tabs,.seg-bar,.seg-track,.mode-seg,.pill-track,.hum-pill-track,.bh-pill-track,.full-select,
   .opt-chip:not(.active),.opt-pill:not(.on),.prog-chip:not(.on),.lamp-power-btn:not(.on),.plug-power:not(.on)
 ) { background-color: var(--surface-soft) !important; }
@@ -124,6 +124,16 @@ html[data-theme="dark"] body :is(.check-icon:not(.warn):not(.danger),.empty-ico)
 }
 html[data-theme="dark"] body :is(.sheet-alert.info,.ai-spoken,.connection.gateway) {color:var(--local-text)}
 html[data-theme="dark"] body .sheet-grabber {background:var(--border-default)}
+html[data-theme="dark"] body .inline-adder :is(.sp-trigger,.ed-field-input,.ed-time-input,.ed-inline-num,.pill-choice:not(.on)),
+html[data-theme="dark"] body .conflict-opt:not(.on) {
+  background-color: var(--surface) !important;
+  box-shadow: inset 0 0 0 1px var(--border-subtle);
+}
+html[data-theme="dark"] body :is(.pill-choice.on,.conflict-opt.on) {
+  background-color: var(--ok-bg) !important;
+  color: var(--ok-text);
+  box-shadow: inset 0 0 0 1.5px rgba(123, 220, 204, 0.35);
+}
 html[data-theme="dark"] body :is(.auto-entry,.auto-sub-row,.auto-row,.setting-row,.toggle-row) + :is(.auto-entry,.auto-sub-row,.auto-row,.setting-row,.toggle-row)::before {
   background:var(--border-subtle);
 }

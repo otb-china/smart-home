@@ -4,7 +4,7 @@ import {computed, onMounted, onBeforeUnmount, ref, watch} from 'vue'
 import {
   Sparkles, Plus, Play, Pencil, Trash2, Clock, Sun, Radar,
   Thermometer, Lightbulb, LightbulbOff, PlugZap, Bot, Layers, Timer,
-  AlertTriangle, Check, Mic, X, ChevronLeft, ChevronDown, Bell
+  AlertTriangle, Check, Mic, X, ChevronLeft, ChevronDown, Bell, Copy
 } from 'lucide-vue-next'
 import {
   haScenes, haScripts, haAutomations, electricityAccounts,
@@ -36,6 +36,8 @@ import {lightSensors, presenceLight, suggestLightWindow} from './automationLight
 import {vSheetDismiss} from './sheetDismiss'
 
 import ReminderOptions from './ReminderOptions.vue'
+import SmartPicker, {type PickerGroup, type PickerOption} from './SmartPicker.vue'
+import {invalidateDeviceRulesCache} from './DeviceRules.vue'
 import {reminderSettings, makeRoute, routeLabel, type ReminderSettings} from './reminders'
 import type {RuleHealth} from './ruleHealth'
 const props = defineProps<{
@@ -926,12 +928,10 @@ function copyRule() {
   editDescription.value = copy.description ?? ''
 }
 
-function changeCopyRoom(event: Event) {
-  const select = event.target as HTMLSelectElement
-  const sensor = presenceSensorOptions.value.find(s => s.id === select.value)
+function changeCopyRoom(sensorId: string) {
+  const sensor = presenceSensorOptions.value.find(s => s.id === sensorId)
   const target = lightTargetGroups.value.find(g => g.group === sensor?.room && g.group !== '全屋')?.options[0]
   const pair = pairing.value
-  select.value = ''
   if (!sensor || !pair || !target) return
   closeActionAdder()
   closeTriggerAdder()
@@ -1056,6 +1056,135 @@ const isEditingExisting = computed(() =>
   editorKind.value === 'script' ? !!editSlug.value : !!editConfigId.value
 )
 
+const windowOpen = ref(false)
+const advancedOpen = ref(false)
+const trigExtraOpen = ref(false)
+
+const sunOffsetPresets = [
+  {value: -30, label: '提前 30 分'},
+  {value: -15, label: '提前 15 分'},
+  {value: 0, label: '准点'},
+  {value: 15, label: '延后 15 分'},
+  {value: 30, label: '延后 30 分'}
+]
+
+const presenceForPresets = [
+  {value: 0, label: '立即'},
+  {value: 2, label: '2 分'},
+  {value: 3, label: '3 分'},
+  {value: 5, label: '5 分'},
+  {value: 15, label: '15 分'},
+  {value: 30, label: '30 分'}
+]
+
+const delayPresets = [
+  {value: 5, label: '5 秒'},
+  {value: 30, label: '30 秒'},
+  {value: 60, label: '1 分钟'},
+  {value: 300, label: '5 分钟'},
+  {value: 900, label: '15 分钟'},
+  {value: 1800, label: '30 分钟'}
+]
+
+const presencePickerOptions = computed<PickerOption[]>(() =>
+  presenceSensorOptions.value.map(p => ({value: p.id, label: p.label}))
+)
+const numericPickerOptions = computed<PickerOption[]>(() =>
+  numericSensorOptions.value.map(n => ({value: n.id, label: n.label}))
+)
+const stateDevicePickerGroups = computed<PickerGroup[]>(() =>
+  stateDeviceGroups.value.map(g => ({
+    group: g.group,
+    options: g.options.map(d => ({value: d.id, label: d.label}))
+  }))
+)
+const deviceStatePickerOptions = computed<PickerOption[]>(() =>
+  deviceStates.value.map(v => ({value: v, label: triggerStateName(v)}))
+)
+const fromStatePickerOptions = computed<PickerOption[]>(() => [
+  {value: '', label: '任意状态'},
+  ...deviceStates.value.map(v => ({value: v, label: '从 ' + triggerStateName(v)}))
+])
+const lightPickerGroups = computed<PickerGroup[]>(() =>
+  lightTargetGroups.value.map(g => ({
+    group: g.group,
+    options: g.options.map(o => ({value: o.key, label: o.label}))
+  }))
+)
+const switchPickerGroups = computed<PickerGroup[]>(() =>
+  switchTargetGroups.value.map(g => ({
+    group: g.group,
+    options: g.options.map(o => ({value: o.key, label: o.label}))
+  }))
+)
+const vacuumPickerOptions = computed<PickerOption[]>(() =>
+  vacuumOptions.value.map(v => ({value: v.id, label: v.label}))
+)
+const vacuumCmdOptions = computed(() => [
+  ...(vacuumRooms.value.length ? [{value: 'area' as const, label: '选区清扫'}] : []),
+  {value: 'start' as const, label: '全屋清扫'},
+  {value: 'return' as const, label: '回充'},
+  {value: 'pause' as const, label: '暂停'},
+  {value: 'stop' as const, label: '停止'}
+])
+const appliancePickerGroups = computed<PickerGroup[]>(() =>
+  applianceGroups.value.map(g => ({
+    group: g.group,
+    options: g.options.map(a => ({value: a.key, label: a.label}))
+  }))
+)
+const servicePickerOptions = computed<PickerOption[]>(() =>
+  availableServices.value.map(service => ({
+    value: service,
+    label: serviceLabels[service] ?? selectedAppOpt.value?.actions.find(a => a.service === service)?.summary ?? service
+  }))
+)
+const paramPickerOptions = computed<PickerOption[]>(() =>
+  parameters.value.map(a => ({
+    value: JSON.stringify(a.data ?? {}),
+    label: a.summary
+  }))
+)
+const counterPickerOptions = computed<PickerOption[]>(() => [
+  {value: '', label: '选择专用计数器'},
+  ...automationCounters.value.map(c => ({value: c.id, label: c.name}))
+])
+const copyRoomPickerOptions = computed<PickerOption[]>(() =>
+  presenceSensorOptions.value.map(s => ({
+    value: s.id,
+    label: s.label,
+    sub: s.room,
+    disabled: s.room === '全屋' || !lightTargetGroups.value.some(g => g.group === s.room)
+  }))
+)
+
+const windowSummaryText = computed(() => {
+  const w = editWindow.value
+  const base = w.mode === 'always'
+    ? '全天'
+    : w.mode === 'night'
+      ? '仅夜间'
+      : w.mode === 'lux'
+        ? `夜间 / < ${w.lux?.below} lx`
+        : `${w.after}–${w.before}`
+  const days = ALL_WEEKDAYS.filter(d => w.weekdays.includes(d.key))
+  return days.length && days.length < 7 ? `${base} · ${days.map(d => d.label.slice(1)).join('')}` : base
+})
+
+const advancedSummaryText = computed(() => {
+  const tags: string[] = []
+  if (slots.value.length) tags.push(`分时 ${slots.value.length} 段`)
+  if (fmtPause(pauseUntil.value)) tags.push('已设暂停')
+  if (cooldown.value) tags.push(`冷却 ${cooldown.value} 分`)
+  if (dailyMax.value) tags.push(`每日 ${dailyMax.value} 次`)
+  return tags.length ? tags.join(' · ') : '分时 · 冷却 · 暂停'
+})
+
+function handleReload() {
+  invalidateDeviceRulesCache()
+  reload()
+}
+
 function resetEditorState() {
   originalSource=''
   initialSettings=''
@@ -1081,6 +1210,9 @@ function resetEditorState() {
   editingTriggerIdx.value = null
   addingAction.value = false
   editingActionIdx.value = null
+  windowOpen.value = false
+  advancedOpen.value = false
+  trigExtraOpen.value = false
 }
 
 function openNewScript(preset?: {name: string, actions: SmartAction[]}) {
@@ -1107,6 +1239,8 @@ function openNewAutomation(preset?: RuleOptions & {name: string, triggers: Smart
   editTriggers.value = preset ? [...preset.triggers] : []
   useDefaultMode = preset?.useDefaultMode ?? true
   editWindow.value = preset?.window ? {...preset.window} : defaultConditionWindow(preset?.actions)
+  windowOpen.value = editWindow.value.mode !== 'always' || editWindow.value.weekdays.length < 7
+  advancedOpen.value = slots.value.length > 0
   editActions.value = preset ? [...preset.actions] : []
   editorOpen.value = true
 }
@@ -1413,6 +1547,8 @@ async function openEditAutomation(auto: HaAutomation) {
     loadOptions(res.draft)
     editTriggers.value = res.draft.triggers
     editWindow.value = res.draft.window
+    windowOpen.value = editWindow.value.mode !== 'always' || editWindow.value.weekdays.length < 7
+    advancedOpen.value = slots.value.length > 0 || !!fmtPause(pauseUntil.value)
     editActions.value = res.draft.actions.map(a => {
       if (a.type !== 'switch' || !a.entityIds.every(id => safeCards.value.some(c => c.items.some(i => i.id === id && i.light)))) return a
       return {...a, type: 'light' as const}
@@ -1490,6 +1626,7 @@ function openTriggerAdder() {
   numDuration.value=0
   fromState.value=''
   upper.value=undefined
+  trigExtraOpen.value = false
   if(trigNumDir.value==='range')trigNumDir.value='below'
   editingTriggerIdx.value = null
   addingTrigger.value = true
@@ -1540,12 +1677,14 @@ function openEditTrigger(idx: number) {
     upper.value=t.upper
     numDuration.value=t.forMinutes??0
     trigNumVal.value = t.value
+    trigExtraOpen.value = numDuration.value > 0
   } else {
     trigTab.value = 'device'
     trigDevId.value = t.entityId
     fromState.value=t.from??''
     trigDevState.value = t.state
     trigDevFor.value = t.forMinutes
+    trigExtraOpen.value = !!fromState.value || trigDevFor.value > 0
   }
 }
 
@@ -1899,6 +2038,7 @@ async function submitEditor() {
       for (const [index, item] of pending.entries()) {
         try {
           await saveHaAutomation(item)
+          invalidateDeviceRulesCache()
           updateGroup(item)
         } catch (error) {
           checkedDraft.value = ''
@@ -1942,6 +2082,7 @@ async function removeInEditor() {
       await deleteHaScript(editSlug.value)
     } else if (editorKind.value === 'automation' && editConfigId.value) {
       await deleteHaAutomation(editConfigId.value)
+      invalidateDeviceRulesCache()
     }
     editorOpen.value = false
   } catch (err) {
@@ -1960,7 +2101,7 @@ async function removeInEditor() {
         <ChevronLeft :size="20" :stroke-width="2.1"/>
       </button>
       <h2>智能</h2>
-      <RuleUpgrades :rules="upgradeable" :lookup="lookupEntityName" :online="online" @updated="reload"/>
+      <RuleUpgrades :rules="upgradeable" :lookup="lookupEntityName" :online="online" @updated="handleReload"/>
       <button v-if="!canUseAiVoice" type="button" class="head-action" :disabled="!online" @click="openNewAutomation()">
         <Plus :size="15" :stroke-width="2.4"/>新建
       </button>
@@ -2221,7 +2362,7 @@ async function removeInEditor() {
           <div class="sheet-grabber" aria-hidden="true"></div>
           <div class="sheet-head">
             <b>
-              {{editorKind === 'script' ? (isEditingExisting ? '编辑场景' : '新建一键场景') : (isEditingExisting ? '编辑自动化' : '新建条件自动化')}}
+              {{editorKind === 'script' ? (isEditingExisting ? '编辑场景' : '新建场景') : (isEditingExisting ? '编辑自动化' : '新建自动化')}}
             </b>
             <button
               v-if="!editorUnsupported"
@@ -2240,14 +2381,46 @@ async function removeInEditor() {
               <p v-for="(m,i) in decision.matches" :key="m.draft.entityId">
                 原有 {{i+1}} · {{m.draft.name}}{{m.enabled ? '' : '（已停用）'}}{{m.exact ? '（相同）' : ''}} · {{presenceSummary(m.draft)}} · {{ruleWindowLabel(m.draft.window)}}
               </p>
-              <select v-model="decision.choice" class="ed-select" :disabled="editorSaving" :aria-label="decision.incoming.name + '的处理方式'">
-                <option disabled value="">请选择处理方式</option>
-                <option value="skip">保留原规则，跳过这条</option>
-                <option value="new">保留原规则，另建一条</option>
-                <option v-for="(m,i) in decision.matches" :key="m.draft.entityId" :value="m.draft.entityId">
-                  覆盖第 {{i+1}} 条 · {{m.draft.name}}
-                </option>
-              </select>
+              <div class="conflict-choices" role="radiogroup" :aria-label="decision.incoming.name + '的处理方式'">
+                <button
+                  type="button"
+                  role="radio"
+                  class="conflict-opt"
+                  :class="{on: decision.choice === 'skip'}"
+                  :aria-checked="decision.choice === 'skip'"
+                  :disabled="editorSaving"
+                  @click="decision.choice = 'skip'"
+                >
+                  <span>保留原规则，跳过这条</span>
+                  <Check v-if="decision.choice === 'skip'" :size="14" :stroke-width="2.5"/>
+                </button>
+                <button
+                  type="button"
+                  role="radio"
+                  class="conflict-opt"
+                  :class="{on: decision.choice === 'new'}"
+                  :aria-checked="decision.choice === 'new'"
+                  :disabled="editorSaving"
+                  @click="decision.choice = 'new'"
+                >
+                  <span>保留原规则，另建一条</span>
+                  <Check v-if="decision.choice === 'new'" :size="14" :stroke-width="2.5"/>
+                </button>
+                <button
+                  v-for="(m,i) in decision.matches"
+                  :key="m.draft.entityId"
+                  type="button"
+                  role="radio"
+                  class="conflict-opt"
+                  :class="{on: decision.choice === m.draft.entityId}"
+                  :aria-checked="decision.choice === m.draft.entityId"
+                  :disabled="editorSaving"
+                  @click="m.draft.entityId && (decision.choice = m.draft.entityId)"
+                >
+                  <span>覆盖第 {{i+1}} 条 · {{m.draft.name}}</span>
+                  <Check v-if="decision.choice === m.draft.entityId" :size="14" :stroke-width="2.5"/>
+                </button>
+              </div>
             </div>
             <p v-for="message in warnings" :key="message">{{message}}</p>
             <button type="button" class="ed-add-btn" :disabled="editorSaving" @click="checkedDraft = ''">返回修改</button>
@@ -2258,11 +2431,6 @@ async function removeInEditor() {
         <p v-if="editorLoading" class="sheet-hint">正在从 HA 读取配置…</p>
 
         <template v-else>
-          <template v-if="editorKind === 'automation'">
-            <button v-if="editEntityId && !editorUnsupported" class="ed-add-btn" type="button" :disabled="editorSaving" @click="copyRule">复制为新规则</button>
-            <AutomationReview v-if="editTriggers.length || editEntityId" :draft="draft" :lookup="lookupEntityName" :unsupported="editorUnsupported"/>
-          </template>
-
           <div v-if="editorUnsupported" class="sheet-alert info">
             <AlertTriangle :size="15"/>
             <span>
@@ -2270,304 +2438,299 @@ async function removeInEditor() {
             </span>
           </div>
 
-          <!-- Name Card -->
-          <div class="ed-card">
-            <label class="ed-label" for="smart-name-input">名称</label>
+          <!-- Compact Single-Line Name Field -->
+          <div class="ed-name-row">
+            <label class="ed-name-label" for="smart-name-input">名称</label>
             <input
               id="smart-name-input"
               v-model="editName"
               type="text"
               maxlength="32"
-              class="ed-input"
+              class="ed-name-input"
               :disabled="editorUnsupported"
               :placeholder="editorKind === 'script' ? '如：晚安关灯、出门模式' : '如：夜间玄关有人开灯'"
             />
           </div>
 
+          <AutomationReview
+            v-if="editorKind === 'automation' && (editTriggers.length || editEntityId)"
+            :draft="draft"
+            :lookup="lookupEntityName"
+            :unsupported="editorUnsupported"
+          />
+
           <div v-if="copying && pairing" class="ed-card">
-            <label class="ed-label" for="copy-room">快速更换人在传感器和同房间全部灯光</label>
-            <select id="copy-room" class="ed-select" @change="changeCopyRoom">
-              <option value="">选择目标房间</option>
-              <option v-for="s in presenceSensorOptions" :key="s.id" :value="s.id"
-                :disabled="s.room === '全屋' || !lightTargetGroups.some(g => g.group === s.room)">
-                {{s.label}} · {{s.room}}
-              </option>
-            </select>
-            <small class="ed-label">保存前请核对下方灯光，尤其是合并过的房间。</small>
+            <div class="ed-head">
+              <b>快速换房</b>
+              <small>同步切换人在与同房灯光</small>
+            </div>
+            <SmartPicker
+              model-value=""
+              :options="copyRoomPickerOptions"
+              title="选择目标房间"
+              placeholder="选择要套用的房间"
+              @change="changeCopyRoom"
+            />
           </div>
 
-          <!-- Triggers Card (Automation only) -->
-          <div v-if="editorKind === 'automation'" class="ed-card">
-            <div class="ed-head">
-              <b>{{draft.matchAll?'当全部条件满足':'当满足任一触发'}}</b>
-              <button
-                v-if="!editorUnsupported"
-                type="button"
-                class="ed-add-btn"
-                @click="addingTrigger ? closeTriggerAdder() : openTriggerAdder()"
-              >
-                <Plus :size="13" :stroke-width="2.4"/>
-                <span>{{addingTrigger ? '收起' : '添加触发'}}</span>
-              </button>
+          <!-- ZONE 1: 如果（触发条件） -->
+          <template v-if="editorKind === 'automation'">
+            <div class="ed-zone-title">
+              <span>如果</span>
+              <small v-if="editTriggers.length > 1">{{draft.matchAll ? '全部满足' : '任一满足'}}</small>
             </div>
 
-            <template v-if="!editorUnsupported && editTriggers.length>1">
-              <div class="seg-triple two-options">
-                <button type="button" :class="{on:!matchAll}" @click="matchAll=false">任一满足</button>
-                <button type="button" :class="{on:matchAll}" @click="matchAll=true">全部满足</button>
-              </div>
-              <small v-if="matchAll" class="ed-label">{{editTriggers.some(isEvent)?'发生指定事件时再核对其余条件。时间、状态转换和持续数值触发合计最多一个。':'任一条件变为满足时，检查所有状态及各自持续时间。'}}</small>
-            </template>
-            <p v-if="!editConfigId && !editEntityId && !(draft.matchAll && editTriggers.some(isEvent)) && editTriggers.some(t=>!isEvent(t))" class="sheet-hint">
-              创建时会按当前组合和生效时段核对已有状态，满足时执行一次。
-            </p>
-            <div v-if="editTriggers.length" class="rule-list">
-              <div
-                v-for="(t, idx) in editTriggers"
-                :key="idx"
-                class="rule-item"
-                :class="{editing: editingTriggerIdx === idx}"
-              >
-                <button
-                  type="button"
-                  class="rule-main"
-                  :disabled="editorUnsupported"
-                  @click="openEditTrigger(idx)"
-                >
-                  <span class="rule-ico">
-                    <Clock v-if="t.type === 'time'" :size="14"/>
-                    <Sun v-else-if="t.type === 'sun'" :size="14"/>
-                    <Radar v-else-if="t.type === 'presence'" :size="14"/>
-                    <Thermometer v-else-if="t.type === 'numeric'" :size="14"/>
-                    <Bot v-else-if="t.type === 'device_state' && t.entityId.startsWith('vacuum.')" :size="14"/>
-                    <Layers v-else :size="14"/>
-                  </span>
-                  <span class="rule-text">{{describeTrigger(t)}}</span>
-                  <Pencil v-if="!editorUnsupported" :size="12" class="rule-edit-cue"/>
-                </button>
+            <div class="ed-card">
+              <div class="ed-head">
+                <b>触发条件</b>
                 <button
                   v-if="!editorUnsupported"
                   type="button"
-                  class="rule-del"
-                  aria-label="删除触发"
-                  @click.stop="removeTrigger(idx)"
+                  class="ed-add-btn"
+                  @click="addingTrigger ? closeTriggerAdder() : openTriggerAdder()"
                 >
-                  <Trash2 :size="14"/>
+                  <Plus v-if="!addingTrigger" :size="13" :stroke-width="2.4"/>
+                  <span>{{addingTrigger ? '收起' : '添加'}}</span>
                 </button>
               </div>
-            </div>
-            <p v-else-if="!addingTrigger" class="ed-empty">点右上角添加时间、日出日落、人在传感器或阈值触发</p>
 
-            <!-- Inline Trigger Builder -->
-            <div v-if="addingTrigger" class="inline-adder">
-              <div class="adder-tabs">
-                <button type="button" :class="{on: trigTab === 'time'}" @click="trigTab = 'time'">定时</button>
-                <button type="button" :class="{on: trigTab === 'sun'}" @click="trigTab = 'sun'">日出日落</button>
-                <button v-if="presenceSensorOptions.length" type="button" :class="{on: trigTab === 'presence'}" @click="trigTab = 'presence'">人在</button>
-                <button v-if="numericSensorOptions.length" type="button" :class="{on: trigTab === 'numeric'}" @click="trigTab = 'numeric'">数值</button>
-                <button v-if="stateDeviceOptions.length" type="button" :class="{on: trigTab === 'device'}" @click="trigTab = 'device'">设备</button>
-                <button v-if="fryerOptions.length" type="button" :class="{on: trigTab==='fryer'}" @click="trigTab='fryer'">炸锅</button>
+              <div v-if="!editorUnsupported && editTriggers.length > 1" class="seg-pair">
+                <button type="button" :class="{on: !matchAll}" @click="matchAll = false">满足任一</button>
+                <button type="button" :class="{on: matchAll}" @click="matchAll = true">全部满足</button>
               </div>
 
-              <div v-if="trigTab === 'time'" class="adder-fields">
-                <label>每天时间</label>
-                <input v-model="trigTime" type="time" class="ed-select"/>
-              </div>
-
-              <div v-else-if="trigTab === 'sun'" class="adder-fields">
-                <div class="seg-pair">
-                  <button type="button" :class="{on: trigSunEvent === 'sunset'}" @click="trigSunEvent = 'sunset'">日落时</button>
-                  <button type="button" :class="{on: trigSunEvent === 'sunrise'}" @click="trigSunEvent = 'sunrise'">日出时</button>
-                </div>
-                <label>偏移（分钟，负数为提前）</label>
-                <select v-model.number="trigSunOffset" class="ed-select">
-                  <option :value="-30">提前 30 分钟</option>
-                  <option :value="-15">提前 15 分钟</option>
-                  <option :value="0">准点</option>
-                  <option :value="15">延后 15 分钟</option>
-                  <option :value="30">延后 30 分钟</option>
-                </select>
-              </div>
-
-              <div v-else-if="trigTab === 'presence'" class="adder-fields">
-                <select v-model="trigPresenceId" class="ed-select">
-                  <option v-for="p in presenceSensorOptions" :key="p.id" :value="p.id">{{p.label}}</option>
-                </select>
-                <div class="seg-pair">
-                  <button type="button" :class="{on: trigPresenceOccupied}" @click="trigPresenceOccupied = true">检测到有人</button>
-                  <button type="button" :class="{on: !trigPresenceOccupied}" @click="trigPresenceOccupied = false">变为无人</button>
-                </div>
-                <select v-model.number="trigPresenceFor" class="ed-select">
-                  <option v-if="![0, 2, 3, 5, 15, 30].includes(trigPresenceFor)" :value="trigPresenceFor">持续 {{trigPresenceFor}} 分钟</option>
-                  <option :value="0">立即触发</option>
-                  <option :value="2">持续 2 分钟</option>
-                  <option :value="3">持续 3 分钟</option>
-                  <option :value="5">持续 5 分钟</option>
-                  <option :value="15">持续 15 分钟</option>
-                  <option :value="30">持续 30 分钟</option>
-                </select>
-              </div>
-
-              <div v-else-if="trigTab==='fryer'" class="adder-fields">
-                <div v-if="fryerOptions.length>1" class="adder-tabs">
-                  <button v-for="o in fryerOptions" :key="o.id" type="button" :class="{on:fryerId===o.id}" @click="fryerId=o.id">{{o.label}}</button>
-                </div>
-                <small v-else class="ed-label">{{fryerOptions[0]?.label || '设备不可用'}}</small>
-                <div class="seg-pair">
-                  <button type="button" :class="{on:fryerMode!=='remaining'}" @click="fryerMode='finished'">工作状态</button>
-                  <button type="button" :class="{on:fryerMode==='remaining'}" @click="fryerMode='remaining'">剩余时间</button>
-                </div>
-                <label v-if="fryerMode==='remaining'" class="inline-row">降至（分钟）
-                  <input v-model.number="fryerMinutes" class="ed-input" type="number" min="1" step="1" inputmode="numeric"/>
-                </label>
-                <div v-else class="seg-triple">
-                  <button v-for="(phase,key) in fryerPhases" :key="key" type="button" :class="{on:fryerMode===key}" @click="fryerMode=key">{{phase.label}}</button>
-                </div>
-              </div>
-
-              <div v-else-if="trigTab === 'numeric'" class="adder-fields">
-                <select v-model="trigNumId" class="ed-select" @change="onSelectNumericSensor">
-                  <option v-for="n in numericSensorOptions" :key="n.id" :value="n.id">{{n.label}}</option>
-                </select>
-                <div class="inline-row">
-                  <select v-model="trigNumDir" class="ed-select">
-                    <option value="below">低于</option>
-                    <option value="above">高于</option>
-                    <option value="range">区间内</option>
-                  </select>
-                  <input v-model.number="trigNumVal" type="number" step="any" aria-label="阈值或下限" class="ed-select"/>
-                  <input v-if="trigNumDir==='range'" v-model.number="upper" placeholder="上限" aria-label="上限" type="number" step="any" class="ed-select"/>
-                </div>
-                <small v-if="trigNumDir==='range'" class="ed-label">不包含上下限</small>
-                <label class="inline-row">持续分钟<input v-model.number="numDuration" type="number" min="0" class="ed-input"/></label>
-                <small class="ed-label">0 为立即。持续数值需要等待真实越过阈值，创建时不补触发。</small>
-              </div>
-
-              <div v-else class="adder-fields">
-                <select v-model="trigDevId" class="ed-select" @change="onSelectTrigDevice">
-                  <optgroup v-for="g in stateDeviceGroups" :key="g.group" :label="g.group">
-                    <option v-for="d in g.options" :key="d.id" :value="d.id">{{d.label}}</option>
-                  </optgroup>
-                </select>
-                <select v-model="fromState" class="ed-select" aria-label="起始状态">
-                  <option value="">任意起始状态</option>
-                  <option v-for="v in deviceStates" :key="v" :value="v">从 {{triggerStateName(v)}}</option>
-                </select>
-                <select v-model="trigDevState" class="ed-select" aria-label="目标状态">
-                  <option v-for="v in deviceStates" :key="v" :value="v">变为 {{triggerStateName(v)}}</option>
-                </select>
-                <label class="inline-row">持续分钟<input v-model.number="trigDevFor" type="number" min="0" class="ed-input"/></label>
-                <small class="ed-label">指定起始状态后只响应实际变化。0 分钟为立即。</small>
-              </div>
-
-              <button type="button" class="adder-commit" @click="commitTrigger">{{editingTriggerIdx !== null ? '保存触发修改' : '确认添加触发'}}</button>
-            </div>
-          </div>
-
-          <!-- Effective Time Window (Automation only) -->
-          <div v-if="editorKind === 'automation' && !editorUnsupported" class="ed-card">
-            <div class="ed-head">
-              <b>生效时段</b>
-              <small>{{editWindow.mode === 'always' ? '全天' : editWindow.mode === 'night' ? '仅夜间' : editWindow.mode === 'lux' ? '夜间或 < ' + editWindow.lux?.below + ' lx' : `${editWindow.after}–${editWindow.before}`}}</small>
-            </div>
-            <div class="seg-triple">
-              <button type="button" :class="{on: editWindow.mode === 'always'}" @click="selectWindowMode('always')">全天</button>
-              <button type="button" :class="{on: editWindow.mode === 'night' || editWindow.mode === 'lux'}" @click="selectDarkWindow()">夜间 / 暗光</button>
-              <button type="button" :class="{on: editWindow.mode === 'custom'}" @click="selectWindowMode('custom')">自定义</button>
-            </div>
-
-            <template v-if="editWindow.mode === 'night' || editWindow.mode === 'lux'">
-              <div v-if="sensors.length || editWindow.mode === 'lux'" class="lux-toggle-row">
-                <span class="lux-toggle-copy">
-                  <b>白天暗光也开启</b>
-                  <small>日落后必生效，不受邻屋余光干扰</small>
-                </span>
-                <input
-                  type="checkbox"
-                  role="switch"
-                  class="switch-input sm"
-                  aria-label="白天暗光也开启"
-                  :checked="editWindow.mode === 'lux'"
-                  @change="toggleDayLux(($event.target as HTMLInputElement).checked)"
-                />
-              </div>
-              <small v-else class="ed-label">日落后至日出前自动生效。</small>
-
-              <template v-if="editWindow.mode === 'lux' && editWindow.lux">
-                <div class="lux-sensor-grid" role="radiogroup" aria-label="照度传感器">
+              <div v-if="editTriggers.length" class="rule-list">
+                <div
+                  v-for="(t, idx) in editTriggers"
+                  :key="idx"
+                  class="rule-item"
+                  :class="{editing: editingTriggerIdx === idx}"
+                >
                   <button
-                    v-for="s in sensors"
-                    :key="s.id"
                     type="button"
-                    role="radio"
-                    class="lux-sensor-chip"
-                    :class="{on: editWindow.lux.id === s.id}"
-                    :aria-checked="editWindow.lux.id === s.id"
-                    @click="editWindow.lux.id = s.id"
+                    class="rule-main"
+                    :disabled="editorUnsupported"
+                    @click="openEditTrigger(idx)"
                   >
-                    <span class="lux-s-name">{{s.displayName}}</span>
-                    <small class="lux-s-val">{{s.value}} lx</small>
-                    <Check v-if="editWindow.lux.id === s.id" :size="13" :stroke-width="2.6" class="lux-s-chk"/>
+                    <span class="rule-ico">
+                      <Clock v-if="t.type === 'time'" :size="14"/>
+                      <Sun v-else-if="t.type === 'sun'" :size="14"/>
+                      <Radar v-else-if="t.type === 'presence'" :size="14"/>
+                      <Thermometer v-else-if="t.type === 'numeric'" :size="14"/>
+                      <Bot v-else-if="t.type === 'device_state' && t.entityId.startsWith('vacuum.')" :size="14"/>
+                      <Layers v-else :size="14"/>
+                    </span>
+                    <span class="rule-text">{{describeTrigger(t)}}</span>
+                    <Pencil v-if="!editorUnsupported" :size="12" class="rule-edit-cue"/>
+                  </button>
+                  <button
+                    v-if="!editorUnsupported"
+                    type="button"
+                    class="rule-del"
+                    aria-label="删除触发"
+                    @click.stop="removeTrigger(idx)"
+                  >
+                    <Trash2 :size="14"/>
                   </button>
                 </div>
-                <label class="lux-limit-row">
-                  <span class="time-sep">白天光照低于</span>
-                  <input v-model.number="editWindow.lux.below" class="lux-num-input" type="number" min="1" inputmode="decimal"/>
-                  <span class="time-sep">lx 时开启</span>
-                </label>
-              </template>
-            </template>
-
-            <div v-if="editWindow.mode === 'custom'" class="inline-row">
-              <input v-model="editWindow.after" type="time" class="ed-select" aria-label="开始时间"/>
-              <span class="time-sep">至</span>
-              <input v-model="editWindow.before" type="time" class="ed-select" aria-label="结束时间"/>
-            </div>
-            <div class="weekday-row">
-              <button
-                v-for="w in ALL_WEEKDAYS"
-                :key="w.key"
-                type="button"
-                class="wd-chip"
-                :class="{on: editWindow.weekdays.includes(w.key)}"
-                @click="toggleWeekday(w.key)"
-              >{{w.label.slice(1)}}</button>
-            </div>
-          </div>
-
-          <div v-if="editorKind==='automation' && !editorUnsupported" class="ed-card">
-            <div class="ed-head"><b>分时动作</b>
-              <button type="button" class="ed-add-btn" :disabled="addingAction || paired" @click="addSlot">＋ 添加时段</button>
-            </div>
-            <template v-if="slots.length">
-              <small class="ed-label">分时规则不启用单灯恢复检查。命中时段时只执行该段动作。其他时间执行默认动作，可留空。时间按中枢当地时间，可跨午夜。</small>
-              <div class="adder-tabs">
-                <button type="button" :class="{on:selectedSlot===-1}" @click="selectSlot(-1)">默认 · {{editActions.length}}</button>
-                <button v-for="(slot,i) in slots" :key="i" type="button" :class="{on:selectedSlot===i}" @click="selectSlot(i)">{{slot.after||'开始'}}–{{slot.before||'结束'}} · {{slot.actions.length}}</button>
               </div>
-              <template v-for="(slot,i) in slots" :key="i">
-                <div v-if="selectedSlot===i" class="inline-row">
-                  <input v-model="slot.after" class="ed-select" type="time" aria-label="动作开始时间"/>至
-                  <input v-model="slot.before" class="ed-select" type="time" aria-label="动作结束时间"/>
-                  <button class="rule-del" type="button" aria-label="删除本时段和其中的动作" :disabled="addingAction" @click="removeSlot"><Trash2 :size="14"/></button>
+              <p v-else-if="!addingTrigger" class="ed-empty">点右上角添加时间、人在、设备或阈值触发</p>
+
+              <!-- Inline Trigger Builder -->
+              <div v-if="addingTrigger" class="inline-adder">
+                <div class="adder-tabs scroll-row">
+                  <button type="button" :class="{on: trigTab === 'time'}" @click="trigTab = 'time'">定时</button>
+                  <button type="button" :class="{on: trigTab === 'sun'}" @click="trigTab = 'sun'">日出日落</button>
+                  <button v-if="presenceSensorOptions.length" type="button" :class="{on: trigTab === 'presence'}" @click="trigTab = 'presence'">人在</button>
+                  <button v-if="numericSensorOptions.length" type="button" :class="{on: trigTab === 'numeric'}" @click="trigTab = 'numeric'">数值</button>
+                  <button v-if="stateDeviceOptions.length" type="button" :class="{on: trigTab === 'device'}" @click="trigTab = 'device'">设备</button>
+                  <button v-if="fryerOptions.length" type="button" :class="{on: trigTab === 'fryer'}" @click="trigTab = 'fryer'">炸锅</button>
                 </div>
-              </template>
-            </template>
-            <small v-else class="ed-label">{{paired?'成对创建时使用同一组灯。取消成对后可分别设置分时动作。':'可按时段分别设置设备、动作和参数。'}}</small>
+
+                <!-- 定时 -->
+                <div v-if="trigTab === 'time'" class="adder-fields">
+                  <label class="field-row">
+                    <span class="field-lbl">每天时间</span>
+                    <input v-model="trigTime" type="time" class="ed-time-input"/>
+                  </label>
+                </div>
+
+                <!-- 日出日落 -->
+                <div v-else-if="trigTab === 'sun'" class="adder-fields">
+                  <div class="seg-pair">
+                    <button type="button" :class="{on: trigSunEvent === 'sunset'}" @click="trigSunEvent = 'sunset'">日落时</button>
+                    <button type="button" :class="{on: trigSunEvent === 'sunrise'}" @click="trigSunEvent = 'sunrise'">日出时</button>
+                  </div>
+                  <div class="pill-grid">
+                    <button
+                      v-for="opt in sunOffsetPresets"
+                      :key="opt.value"
+                      type="button"
+                      class="pill-choice"
+                      :class="{on: trigSunOffset === opt.value}"
+                      @click="trigSunOffset = opt.value"
+                    >{{opt.label}}</button>
+                  </div>
+                </div>
+
+                <!-- 人在传感器 -->
+                <div v-else-if="trigTab === 'presence'" class="adder-fields">
+                  <SmartPicker
+                    v-model="trigPresenceId"
+                    :options="presencePickerOptions"
+                    title="选择人在传感器"
+                    placeholder="选择人在传感器"
+                  />
+                  <div class="seg-pair">
+                    <button type="button" :class="{on: trigPresenceOccupied}" @click="trigPresenceOccupied = true">检测到有人</button>
+                    <button type="button" :class="{on: !trigPresenceOccupied}" @click="trigPresenceOccupied = false">变为无人</button>
+                  </div>
+                  <div class="pill-grid">
+                    <button
+                      v-for="opt in presenceForPresets"
+                      :key="opt.value"
+                      type="button"
+                      class="pill-choice"
+                      :class="{on: trigPresenceFor === opt.value}"
+                      @click="trigPresenceFor = opt.value"
+                    >{{opt.label}}</button>
+                    <button
+                      v-if="!presenceForPresets.some(p => p.value === trigPresenceFor)"
+                      type="button"
+                      class="pill-choice on"
+                    >{{trigPresenceFor}} 分</button>
+                  </div>
+                </div>
+
+                <!-- 炸锅 -->
+                <div v-else-if="trigTab === 'fryer'" class="adder-fields">
+                  <div v-if="fryerOptions.length > 1" class="adder-tabs scroll-row">
+                    <button v-for="o in fryerOptions" :key="o.id" type="button" :class="{on: fryerId === o.id}" @click="fryerId = o.id">{{o.label}}</button>
+                  </div>
+                  <small v-else class="field-caption">{{fryerOptions[0]?.label || '设备不可用'}}</small>
+                  <div class="seg-pair">
+                    <button type="button" :class="{on: fryerMode !== 'remaining'}" @click="fryerMode = 'finished'">工作状态</button>
+                    <button type="button" :class="{on: fryerMode === 'remaining'}" @click="fryerMode = 'remaining'">剩余时间</button>
+                  </div>
+                  <label v-if="fryerMode === 'remaining'" class="field-row">
+                    <span class="field-lbl">剩余降至</span>
+                    <span class="num-unit-wrap">
+                      <input v-model.number="fryerMinutes" class="ed-inline-num" type="number" min="1" step="1" inputmode="numeric"/>
+                      <span class="unit-tag">分钟</span>
+                    </span>
+                  </label>
+                  <div v-else class="seg-triple">
+                    <button v-for="(phase, key) in fryerPhases" :key="key" type="button" :class="{on: fryerMode === key}" @click="fryerMode = key">{{phase.label}}</button>
+                  </div>
+                </div>
+
+                <!-- 数值阈值 -->
+                <div v-else-if="trigTab === 'numeric'" class="adder-fields">
+                  <SmartPicker
+                    v-model="trigNumId"
+                    :options="numericPickerOptions"
+                    title="选择数值传感器"
+                    placeholder="选择传感器"
+                    @change="onSelectNumericSensor"
+                  />
+                  <div class="seg-triple">
+                    <button type="button" :class="{on: trigNumDir === 'below'}" @click="trigNumDir = 'below'">低于</button>
+                    <button type="button" :class="{on: trigNumDir === 'above'}" @click="trigNumDir = 'above'">高于</button>
+                    <button type="button" :class="{on: trigNumDir === 'range'}" @click="trigNumDir = 'range'">区间内</button>
+                  </div>
+                  <div class="inline-row">
+                    <input v-model.number="trigNumVal" type="number" step="any" aria-label="阈值或下限" :placeholder="trigNumDir === 'range' ? '下限' : '阈值'" class="ed-field-input"/>
+                    <span v-if="trigNumDir === 'range'" class="time-sep">至</span>
+                    <input v-if="trigNumDir === 'range'" v-model.number="upper" placeholder="上限" aria-label="上限" type="number" step="any" class="ed-field-input"/>
+                  </div>
+                  <button type="button" class="extra-toggle" @click="trigExtraOpen = !trigExtraOpen">
+                    <span>持续时长{{numDuration > 0 ? `（${numDuration} 分钟）` : '（可选）'}}</span>
+                    <ChevronDown :size="13.5" :class="{open: trigExtraOpen}"/>
+                  </button>
+                  <label v-if="trigExtraOpen" class="field-row">
+                    <span class="field-lbl">持续分钟</span>
+                    <span class="num-unit-wrap">
+                      <input v-model.number="numDuration" type="number" min="0" inputmode="numeric" class="ed-inline-num"/>
+                      <span class="unit-tag">分钟</span>
+                    </span>
+                  </label>
+                </div>
+
+                <!-- 设备状态 -->
+                <div v-else class="adder-fields">
+                  <SmartPicker
+                    v-model="trigDevId"
+                    :groups="stateDevicePickerGroups"
+                    title="选择触发设备"
+                    placeholder="选择设备"
+                    @change="onSelectTrigDevice"
+                  />
+                  <div v-if="deviceStates.length <= 6" class="pill-grid" :class="{pair: deviceStates.length === 2}">
+                    <button
+                      v-for="v in deviceStates"
+                      :key="v"
+                      type="button"
+                      class="pill-choice"
+                      :class="{on: trigDevState === v}"
+                      @click="trigDevState = v"
+                    >变为{{triggerStateName(v)}}</button>
+                  </div>
+                  <SmartPicker
+                    v-else
+                    v-model="trigDevState"
+                    :options="deviceStatePickerOptions"
+                    title="选择目标状态"
+                    placeholder="目标状态"
+                  />
+                  <button type="button" class="extra-toggle" @click="trigExtraOpen = !trigExtraOpen">
+                    <span>起始状态与持续时长{{fromState || trigDevFor > 0 ? '（已设）' : '（可选）'}}</span>
+                    <ChevronDown :size="13.5" :class="{open: trigExtraOpen}"/>
+                  </button>
+                  <div v-if="trigExtraOpen" class="extra-fields">
+                    <SmartPicker
+                      v-model="fromState"
+                      :options="fromStatePickerOptions"
+                      title="起始状态（可选）"
+                      placeholder="任意起始状态"
+                    />
+                    <label class="field-row">
+                      <span class="field-lbl">持续分钟</span>
+                      <span class="num-unit-wrap">
+                        <input v-model.number="trigDevFor" type="number" min="0" inputmode="numeric" class="ed-inline-num"/>
+                        <span class="unit-tag">分钟</span>
+                      </span>
+                    </label>
+                  </div>
+                </div>
+
+                <button type="button" class="adder-commit" @click="commitTrigger">{{editingTriggerIdx !== null ? '保存修改' : '确认添加触发'}}</button>
+              </div>
+            </div>
+          </template>
+
+          <!-- ZONE 2: 就执行（执行动作） -->
+          <div class="ed-zone-title">
+            <span>{{editorKind === 'automation' ? '就执行' : '执行步骤'}}</span>
+            <small v-if="slots.length">{{selectedSlot < 0 ? '默认时段' : `时段 ${selectedSlot + 1}`}}</small>
           </div>
-          <!-- Actions Card (Both Scene & Automation) -->
+
           <div class="ed-card">
             <div class="ed-head">
-              <b>{{slots.length ? selectedSlot<0?'默认动作':'时段 '+(selectedSlot+1)+' 的动作':'执行动作'}}</b>
+              <b>{{slots.length ? (selectedSlot < 0 ? '默认动作' : '时段 ' + (selectedSlot + 1) + ' 的动作') : '执行动作'}}</b>
               <button
                 v-if="!editorUnsupported"
                 type="button"
                 class="ed-add-btn"
                 @click="addingAction ? closeActionAdder() : openActionAdder()"
               >
-                <Plus :size="13" :stroke-width="2.4"/>
-                <span>{{addingAction ? '收起' : '添加动作'}}</span>
+                <Plus v-if="!addingAction" :size="13" :stroke-width="2.4"/>
+                <span>{{addingAction ? '收起' : '添加'}}</span>
               </button>
+            </div>
+
+            <div v-if="slots.length && !editorUnsupported" class="adder-tabs scroll-row">
+              <button type="button" :class="{on: selectedSlot === -1}" @click="selectSlot(-1)">默认 · {{editActions.length}}</button>
+              <button v-for="(slot, i) in slots" :key="i" type="button" :class="{on: selectedSlot === i}" @click="selectSlot(i)">{{slot.after || '开始'}}–{{slot.before || '结束'}} · {{slot.actions.length}}</button>
             </div>
 
             <div v-if="activeActions.length" class="rule-list">
@@ -2605,11 +2768,11 @@ async function removeInEditor() {
                 </button>
               </div>
             </div>
-            <p v-else-if="!addingAction" class="ed-empty">点右上角添加提醒、灯光、开关插座、扫地机、家电或延时动作</p>
+            <p v-else-if="!addingAction" class="ed-empty">点右上角添加提醒、灯光、开关插座、扫地机或家电动作</p>
 
             <!-- Inline Action Builder -->
             <div v-if="addingAction" class="inline-adder">
-              <div class="adder-tabs">
+              <div class="adder-tabs scroll-row">
                 <button type="button" :class="{on: actTab === 'notify'}" @click="actTab = 'notify'">提醒</button>
                 <button v-if="lightTargetOptions.length" type="button" :class="{on: actTab === 'light'}" @click="actTab = 'light'">灯光</button>
                 <button v-if="switchTargetOptions.length" type="button" :class="{on: actTab === 'switch'}" @click="actTab = 'switch'">开关插座</button>
@@ -2618,20 +2781,28 @@ async function removeInEditor() {
                 <button type="button" :class="{on: actTab === 'delay'}" @click="actTab = 'delay'">延时</button>
               </div>
 
+              <!-- 灯光 -->
               <div v-if="actTab === 'light'" class="adder-fields">
-                <select v-model="actLightKey" class="ed-select">
-                  <optgroup v-for="g in lightTargetGroups" :key="g.group" :label="g.group">
-                    <option v-for="o in g.options" :key="o.key" :value="o.key">{{o.label}}</option>
-                  </optgroup>
-                </select>
+                <SmartPicker
+                  v-model="actLightKey"
+                  :groups="lightPickerGroups"
+                  title="选择灯光"
+                  placeholder="选择灯光"
+                />
                 <div class="seg-pair">
                   <button type="button" :class="{on: actLightState === 'on'}" @click="actLightState = 'on'">打开</button>
                   <button type="button" :class="{on: actLightState === 'off'}" @click="actLightState = 'off'">关闭</button>
                 </div>
-                <label v-if="actLightState === 'on' && selectedLightOpt?.dimmable" class="bright-check">
-                  <input v-model="actLightUseBright" type="checkbox"/>
-                  <span>同时设定亮度：{{actLightBright}}%</span>
-                </label>
+                <div v-if="actLightState === 'on' && selectedLightOpt?.dimmable" class="field-row">
+                  <span class="field-lbl">设定亮度{{actLightUseBright ? `（${actLightBright}%）` : ''}}</span>
+                  <input
+                    v-model="actLightUseBright"
+                    type="checkbox"
+                    role="switch"
+                    class="switch-input sm"
+                    aria-label="同时设定亮度"
+                  />
+                </div>
                 <input
                   v-if="actLightState === 'on' && selectedLightOpt?.dimmable && actLightUseBright"
                   v-model.number="actLightBright"
@@ -2643,63 +2814,118 @@ async function removeInEditor() {
                 />
               </div>
 
+              <!-- 开关插座 -->
               <div v-else-if="actTab === 'switch'" class="adder-fields">
-                <select v-model="actSwitchKey" class="ed-select">
-                  <optgroup v-for="g in switchTargetGroups" :key="g.group" :label="g.group">
-                    <option v-for="o in g.options" :key="o.key" :value="o.key">{{o.label}}</option>
-                  </optgroup>
-                </select>
+                <SmartPicker
+                  v-model="actSwitchKey"
+                  :groups="switchPickerGroups"
+                  title="选择开关或插座"
+                  placeholder="选择开关或插座"
+                />
                 <div class="seg-pair">
                   <button type="button" :class="{on: actSwitchState === 'on'}" @click="actSwitchState = 'on'">开启</button>
                   <button type="button" :class="{on: actSwitchState === 'off'}" @click="actSwitchState = 'off'">关闭</button>
                 </div>
               </div>
 
+              <!-- 扫地机 -->
               <div v-else-if="actTab === 'vacuum'" class="adder-fields">
-                <select v-model="actVacuumId" class="ed-select" @change="roomIds=[];actVacuumCmd='start'">
-                  <option v-for="v in vacuumOptions" :key="v.id" :value="v.id">{{v.label}}</option>
-                </select>
-                <select v-model="actVacuumCmd" class="ed-select">
-                  <option v-if="vacuumRooms.length" value="area">选区清扫</option>
-                  <option value="start">开始全屋清扫</option>
-                  <option value="return">结束并返回基站</option>
-                  <option value="pause">暂停清扫</option>
-                  <option value="stop">停止清扫</option>
-                </select>
-                <template v-if="actVacuumCmd==='area'">
-                  <label v-for="r in vacuumRooms" :key="r.id" class="inline-row"><input v-model="roomIds" type="checkbox" :value="r.id"/>{{r.name}}</label>
-                </template>
-                <small class="ed-label">如需指定吸力、清扫模式或次数，请在清扫前添加对应家电动作。</small>
+                <SmartPicker
+                  v-if="vacuumOptions.length > 1"
+                  v-model="actVacuumId"
+                  :options="vacuumPickerOptions"
+                  title="选择扫地机"
+                  placeholder="选择扫地机"
+                  @change="roomIds = []; actVacuumCmd = 'start'"
+                />
+                <small v-else class="field-caption">{{vacuumOptions[0]?.label}}</small>
+                <div class="pill-grid">
+                  <button
+                    v-for="cmd in vacuumCmdOptions"
+                    :key="cmd.value"
+                    type="button"
+                    class="pill-choice"
+                    :class="{on: actVacuumCmd === cmd.value}"
+                    @click="actVacuumCmd = cmd.value"
+                  >{{cmd.label}}</button>
+                </div>
+                <div v-if="actVacuumCmd === 'area'" class="pill-grid">
+                  <button
+                    v-for="r in vacuumRooms"
+                    :key="r.id"
+                    type="button"
+                    class="pill-choice"
+                    :class="{on: roomIds.includes(r.id)}"
+                    @click="roomIds = roomIds.includes(r.id) ? roomIds.filter(x => x !== r.id) : [...roomIds, r.id]"
+                  >{{r.name}}</button>
+                </div>
               </div>
 
+              <!-- 家电 -->
               <div v-else-if="actTab === 'appliance'" class="adder-fields">
-                <select v-model="actAppKey" class="ed-select" @change="chooseAppliance(actAppKey)">
-                  <optgroup v-for="g in applianceGroups" :key="g.group" :label="g.group">
-                    <option v-for="a in g.options" :key="a.key" :value="a.key">{{a.label}}</option>
-                  </optgroup>
-                </select>
-                <select v-if="selectedAppOpt" v-model="actService" class="ed-select" aria-label="家电动作" @change="actParam=JSON.stringify(parameters[0]?.data??{})">
-                  <option v-for="service in availableServices" :key="service" :value="service">{{serviceLabels[service]??selectedAppOpt.actions.find(a=>a.service===service)?.summary}}</option>
-                </select>
-                <select v-if="parameters.some(a=>a.data)" v-model="actParam" class="ed-select" aria-label="动作参数">
-                  <option v-for="a in parameters" :key="JSON.stringify(a.data)" :value="JSON.stringify(a.data??{})">{{a.summary}}</option>
-                </select>
+                <SmartPicker
+                  v-model="actAppKey"
+                  :groups="appliancePickerGroups"
+                  title="选择家电"
+                  placeholder="选择家电"
+                  @change="chooseAppliance(actAppKey)"
+                />
+                <template v-if="selectedAppOpt">
+                  <div v-if="servicePickerOptions.length <= 4" class="pill-grid" :class="{pair: servicePickerOptions.length === 2}">
+                    <button
+                      v-for="opt in servicePickerOptions"
+                      :key="opt.value"
+                      type="button"
+                      class="pill-choice"
+                      :class="{on: actService === opt.value}"
+                      @click="actService = opt.value; actParam = JSON.stringify(parameters[0]?.data ?? {})"
+                    >{{opt.label}}</button>
+                  </div>
+                  <SmartPicker
+                    v-else
+                    v-model="actService"
+                    :options="servicePickerOptions"
+                    title="选择家电动作"
+                    placeholder="选择动作"
+                    @change="actParam = JSON.stringify(parameters[0]?.data ?? {})"
+                  />
+                </template>
+                <template v-if="parameters.some(a => a.data)">
+                  <div v-if="paramPickerOptions.length <= 6" class="pill-grid">
+                    <button
+                      v-for="opt in paramPickerOptions"
+                      :key="opt.value"
+                      type="button"
+                      class="pill-choice"
+                      :class="{on: actParam === opt.value}"
+                      @click="actParam = opt.value"
+                    >{{opt.label}}</button>
+                  </div>
+                  <SmartPicker
+                    v-else
+                    v-model="actParam"
+                    :options="paramPickerOptions"
+                    title="选择动作参数"
+                    placeholder="选择参数"
+                  />
+                </template>
               </div>
 
+              <!-- 提醒 -->
               <div v-else-if="actTab === 'notify'" class="adder-fields">
                 <ReminderOptions v-model="notifySettings"/>
                 <input
                   v-model="actNotifyTitle"
                   type="text"
                   maxlength="40"
-                  class="ed-select"
+                  class="ed-field-input"
                   placeholder="提醒标题（如：玄关提醒）"
                 />
                 <input
                   v-model="actNotifyBody"
                   type="text"
                   maxlength="160"
-                  class="ed-select"
+                  class="ed-field-input"
                   placeholder="提醒内容（如：玄关检测到有人活动）"
                 />
                 <div class="notify-presets">
@@ -2713,78 +2939,258 @@ async function removeInEditor() {
                 </div>
               </div>
 
+              <!-- 延时 -->
               <div v-else class="adder-fields">
-                <select v-model.number="actDelaySec" class="ed-select">
-                  <option v-if="![5, 30, 60, 300, 900, 1800].includes(actDelaySec)" :value="actDelaySec">等待 {{actDelaySec}} 秒</option>
-                  <option :value="5">等待 5 秒</option>
-                  <option :value="30">等待 30 秒</option>
-                  <option :value="60">等待 1 分钟</option>
-                  <option :value="300">等待 5 分钟</option>
-                  <option :value="900">等待 15 分钟</option>
-                  <option :value="1800">等待 30 分钟</option>
-                </select>
+                <div class="pill-grid">
+                  <button
+                    v-for="opt in delayPresets"
+                    :key="opt.value"
+                    type="button"
+                    class="pill-choice"
+                    :class="{on: actDelaySec === opt.value}"
+                    @click="actDelaySec = opt.value"
+                  >{{opt.label}}</button>
+                  <button
+                    v-if="!delayPresets.some(p => p.value === actDelaySec)"
+                    type="button"
+                    class="pill-choice on"
+                  >{{actDelaySec}} 秒</button>
+                </div>
               </div>
 
-              <button type="button" class="adder-commit" @click="commitAction">{{editingActionIdx !== null ? '保存动作修改' : '确认添加动作'}}</button>
+              <button type="button" class="adder-commit" @click="commitAction">{{editingActionIdx !== null ? '保存修改' : '确认添加动作'}}</button>
             </div>
           </div>
 
-          <div v-if="editorKind === 'automation' && !editorUnsupported && !slots.length && (paired || editActions.some(a => a.type === 'light'))" class="ed-card">
-            <label v-if="presenceLight(editTriggers, editActions)" class="inline-row">
-              <input v-model="recover" type="checkbox"/>启用恢复检查
-            </label>
-            <small v-if="presenceLight(editTriggers, editActions) && recover" class="ed-label">中枢重启或设备恢复时复查。无人关灯每两分钟检查遗漏，识别到手动操作后保留 5 分钟。</small>
-            <small v-else class="ed-label">保存后逐灯跳过已达目标的操作。HA 能识别的手动关灯会暂停自动开灯 5 分钟。</small>
-            <label v-if="pairing || paired" class="inline-row">
-              <input v-model="paired" type="checkbox"/>
-              同时创建{{pairing?.t.occupied ? '无人关灯' : '有人开灯'}}规则
-            </label>
-            <template v-if="companion">
-              <label v-if="pairing?.t.occupied" class="inline-row">
-                <span class="time-sep">无人持续</span>
-                <input v-model.number="pairMinutes" class="ed-input" type="number" inputmode="numeric" min="0" max="1440"/>
-                <span class="time-sep">分钟后关灯</span>
-              </label>
-              <small class="ed-label">{{companion.name}} · {{companion.window.mode === 'lux' ? '夜间或暗于 50 lx' : companion.window.mode === 'night' ? '仅夜间' : '全天'}} · 同一组灯和星期</small>
+          <!-- Optional Companion Rule Card (only shown when pairing / reversible applies) -->
+          <div
+            v-if="editorKind === 'automation' && !editorUnsupported && !slots.length && (pairing || paired || reversible || reverseEnabled)"
+            class="ed-card"
+          >
+            <template v-if="pairing || paired">
+              <div class="field-row">
+                <span class="field-lbl strong">同时创建{{pairing?.t.occupied ? '无人关灯' : '有人开灯'}}规则</span>
+                <input
+                  v-model="paired"
+                  type="checkbox"
+                  role="switch"
+                  class="switch-input sm"
+                  :aria-label="'同时创建' + (pairing?.t.occupied ? '无人关灯' : '有人开灯')"
+                />
+              </div>
+              <template v-if="companion && paired">
+                <label v-if="pairing?.t.occupied" class="field-row">
+                  <span class="field-lbl">无人持续多久关灯</span>
+                  <span class="num-unit-wrap">
+                    <input v-model.number="pairMinutes" class="ed-inline-num" type="number" inputmode="numeric" min="0" max="1440"/>
+                    <span class="unit-tag">分钟</span>
+                  </span>
+                </label>
+                <small class="ed-label">{{companion.name}} · {{companion.window.mode === 'lux' ? '夜间或暗于 50 lx' : companion.window.mode === 'night' ? '仅夜间' : '全天'}}</small>
+              </template>
+            </template>
+
+            <template v-if="reversible || reverseEnabled">
+              <div class="field-row">
+                <span class="field-lbl strong">双阈值控制 · 同时创建反向规则</span>
+                <input v-model="reverseEnabled" type="checkbox" role="switch" class="switch-input sm" aria-label="双阈值控制"/>
+              </div>
+              <template v-if="reverseEnabled && reversible">
+                <label class="field-row">
+                  <span class="field-lbl">{{reversible.t.direction === 'below' ? '高于阈值时反向' : '低于阈值时反向'}}</span>
+                  <span class="num-unit-wrap">
+                    <input v-model.number="reverseThreshold" class="ed-inline-num" type="number" step="any"/>
+                    <span v-if="reversible.t.unit" class="unit-tag">{{reversible.t.unit}}</span>
+                  </span>
+                </label>
+                <small class="ed-label">{{describeAction(reversible.reverse)}}</small>
+              </template>
             </template>
           </div>
 
-          <template v-if="editorKind==='automation' && !editorUnsupported">
-            <div v-if="reversible || reverseEnabled" class="ed-card">
-              <label class="inline-row"><input v-model="reverseEnabled" type="checkbox"/>双阈值控制 · 同时创建反向规则</label>
-              <template v-if="reverseEnabled && reversible">
-                <label class="inline-row">{{reversible.t.direction==='below'?'高于':'低于'}}<input v-model.number="reverseThreshold" class="ed-input" type="number" step="any"/>{{reversible.t.unit}}</label>
-                <small class="ed-label">{{describeAction(reversible.reverse)}} · 沿用时段、持续时间和冷却，保存后两条规则可独立调整。</small>
-              </template>
+          <!-- ZONE 3: 其他设置（生效时段 + 高级选项统一折叠收纳） -->
+          <template v-if="editorKind === 'automation' && !editorUnsupported">
+            <div class="ed-zone-title">
+              <span>其他设置</span>
             </div>
-            <details class="ed-card" :open="!!cooldown || !!dailyMax">
-              <summary>执行频率 · {{cooldown?cooldown+' 分钟冷却':'无冷却'}} · {{dailyMax?'每日 '+dailyMax+' 次':'不限次'}}</summary>
-              <label class="inline-row">冷却分钟<input v-model.number="cooldown" class="ed-input" min="0" type="number"/></label>
-              <label class="inline-row">每日次数<input v-model.number="dailyMax" class="ed-input" min="0" type="number"/></label>
-              <small class="ed-label">0 表示不限。按规则启动次数计算，失败或跳过动作也计入。成对规则请分别设置。</small>
-              <template v-if="dailyMax">
-                <select v-model="counter" aria-label="专用计数器" class="ed-select">
-                  <option value="">选择专用计数器</option>
-                  <option v-for="c in automationCounters" :key="c.id" :value="c.id">{{c.name}}</option>
-                </select>
-                <small class="ed-label">请在 HA 辅助元素中新建独立计数器并启用恢复。此规则会写入计数值，请勿与其他用途共用。</small>
-              </template>
-            </details>
-            <details class="ed-card" :open="!!fmtPause(pauseUntil)">
-              <summary>临时暂停{{fmtPause(pauseUntil)?' · '+fmtPause(pauseUntil):''}}</summary>
-              <p class="sheet-hint">选择后点顶部保存。暂停期间阻止新动作，到期后自动接受后续触发，不中断已开始的动作。</p>
-              <div class="inline-row">
-                <input v-model.number="pauseMinutes" type="number" min="1" class="ed-input" aria-label="暂停分钟数"/>
-                <button type="button" class="ed-add-btn" @click="applyPause(false)">按分钟暂停</button>
+
+            <div class="ed-group-card">
+              <!-- Row 1: Effective Window -->
+              <div class="ed-acc-item">
+                <button type="button" class="ed-acc-head" :aria-expanded="windowOpen" @click="windowOpen = !windowOpen">
+                  <b>生效时段</b>
+                  <span class="ed-acc-val">{{windowSummaryText}}</span>
+                  <ChevronDown :size="15" :stroke-width="2" class="ed-acc-caret" :class="{open: windowOpen}"/>
+                </button>
+
+                <div v-if="windowOpen" class="ed-acc-body">
+                  <div class="seg-triple">
+                    <button type="button" :class="{on: editWindow.mode === 'always'}" @click="selectWindowMode('always')">全天</button>
+                    <button type="button" :class="{on: editWindow.mode === 'night' || editWindow.mode === 'lux'}" @click="selectDarkWindow()">夜间 / 暗光</button>
+                    <button type="button" :class="{on: editWindow.mode === 'custom'}" @click="selectWindowMode('custom')">自定义</button>
+                  </div>
+
+                  <template v-if="editWindow.mode === 'night' || editWindow.mode === 'lux'">
+                    <div v-if="sensors.length || editWindow.mode === 'lux'" class="lux-toggle-row">
+                      <span class="lux-toggle-copy">
+                        <b>白天暗光也开启</b>
+                        <small>日落后必生效，不受邻屋余光干扰</small>
+                      </span>
+                      <input
+                        type="checkbox"
+                        role="switch"
+                        class="switch-input sm"
+                        aria-label="白天暗光也开启"
+                        :checked="editWindow.mode === 'lux'"
+                        @change="toggleDayLux(($event.target as HTMLInputElement).checked)"
+                      />
+                    </div>
+                    <small v-else class="ed-label">日落后至日出前自动生效。</small>
+
+                    <template v-if="editWindow.mode === 'lux' && editWindow.lux">
+                      <div class="lux-sensor-grid" role="radiogroup" aria-label="照度传感器">
+                        <button
+                          v-for="s in sensors"
+                          :key="s.id"
+                          type="button"
+                          role="radio"
+                          class="lux-sensor-chip"
+                          :class="{on: editWindow.lux.id === s.id}"
+                          :aria-checked="editWindow.lux.id === s.id"
+                          @click="editWindow.lux.id = s.id"
+                        >
+                          <span class="lux-s-name">{{s.displayName}}</span>
+                          <small class="lux-s-val">{{s.value}} lx</small>
+                          <Check v-if="editWindow.lux.id === s.id" :size="13" :stroke-width="2.6" class="lux-s-chk"/>
+                        </button>
+                      </div>
+                      <label class="lux-limit-row">
+                        <span class="time-sep">白天光照低于</span>
+                        <input v-model.number="editWindow.lux.below" class="lux-num-input" type="number" min="1" inputmode="decimal"/>
+                        <span class="time-sep">lx 时开启</span>
+                      </label>
+                    </template>
+                  </template>
+
+                  <div v-if="editWindow.mode === 'custom'" class="inline-row">
+                    <input v-model="editWindow.after" type="time" class="ed-time-input" aria-label="开始时间"/>
+                    <span class="time-sep">至</span>
+                    <input v-model="editWindow.before" type="time" class="ed-time-input" aria-label="结束时间"/>
+                  </div>
+
+                  <div class="weekday-row">
+                    <button
+                      v-for="w in ALL_WEEKDAYS"
+                      :key="w.key"
+                      type="button"
+                      class="wd-chip"
+                      :class="{on: editWindow.weekdays.includes(w.key)}"
+                      @click="toggleWeekday(w.key)"
+                    >{{w.label.slice(1)}}</button>
+                  </div>
+                </div>
               </div>
-              <div class="inline-row">
-                <input v-model="resumeAt" class="ed-select" type="datetime-local" aria-label="恢复时间"/>
-                <button type="button" class="ed-add-btn" @click="applyPause(true)">暂停至此</button>
+
+              <!-- Row 2: Advanced Options -->
+              <div class="ed-acc-item">
+                <button type="button" class="ed-acc-head" :aria-expanded="advancedOpen" @click="advancedOpen = !advancedOpen">
+                  <b>高级选项</b>
+                  <span class="ed-acc-val">{{advancedSummaryText}}</span>
+                  <ChevronDown :size="15" :stroke-width="2" class="ed-acc-caret" :class="{open: advancedOpen}"/>
+                </button>
+
+                <div v-if="advancedOpen" class="ed-acc-body adv-stack">
+                  <!-- 分时动作 -->
+                  <div class="adv-block">
+                    <div class="ed-head">
+                      <span class="adv-title">分时动作</span>
+                      <button type="button" class="ed-add-btn" :disabled="addingAction || paired" @click="addSlot">
+                        <Plus :size="12" :stroke-width="2.4"/>添加时段
+                      </button>
+                    </div>
+                    <template v-if="slots.length">
+                      <div class="adder-tabs scroll-row">
+                        <button type="button" :class="{on: selectedSlot === -1}" @click="selectSlot(-1)">默认 · {{editActions.length}}</button>
+                        <button v-for="(slot, i) in slots" :key="i" type="button" :class="{on: selectedSlot === i}" @click="selectSlot(i)">{{slot.after || '开始'}}–{{slot.before || '结束'}} · {{slot.actions.length}}</button>
+                      </div>
+                      <template v-for="(slot, i) in slots" :key="i">
+                        <div v-if="selectedSlot === i" class="inline-row">
+                          <input v-model="slot.after" class="ed-time-input" type="time" aria-label="动作开始时间"/>
+                          <span class="time-sep">至</span>
+                          <input v-model="slot.before" class="ed-time-input" type="time" aria-label="动作结束时间"/>
+                          <button class="rule-del" type="button" aria-label="删除本时段" :disabled="addingAction" @click="removeSlot"><Trash2 :size="14"/></button>
+                        </div>
+                      </template>
+                    </template>
+                    <small v-else class="adv-hint">{{paired ? '取消成对创建后可设置分时动作' : '按不同时段执行差异动作'}}</small>
+                  </div>
+
+                  <!-- 灯光恢复检查 -->
+                  <div v-if="!slots.length && presenceLight(editTriggers, editActions)" class="adv-block">
+                    <div class="field-row">
+                      <span class="adv-title">重启与漏关恢复检查</span>
+                      <input v-model="recover" type="checkbox" role="switch" class="switch-input sm" aria-label="启用恢复检查"/>
+                    </div>
+                    <small class="adv-hint">无人时每 2 分钟复查漏关，手动关灯保护 5 分钟</small>
+                  </div>
+
+                  <!-- 执行频率 -->
+                  <div class="adv-block">
+                    <span class="adv-title">执行频率</span>
+                    <label class="field-row">
+                      <span class="field-lbl">冷却间隔</span>
+                      <span class="num-unit-wrap">
+                        <input v-model.number="cooldown" class="ed-inline-num" min="0" inputmode="numeric" type="number"/>
+                        <span class="unit-tag">分钟</span>
+                      </span>
+                    </label>
+                    <label class="field-row">
+                      <span class="field-lbl">每日上限（0 不限）</span>
+                      <span class="num-unit-wrap">
+                        <input v-model.number="dailyMax" class="ed-inline-num" min="0" inputmode="numeric" type="number"/>
+                        <span class="unit-tag">次</span>
+                      </span>
+                    </label>
+                    <SmartPicker
+                      v-if="dailyMax"
+                      v-model="counter"
+                      :options="counterPickerOptions"
+                      title="选择专用计数器"
+                      placeholder="选择专用计数器"
+                    />
+                  </div>
+
+                  <!-- 临时暂停 -->
+                  <div class="adv-block">
+                    <div class="ed-head">
+                      <span class="adv-title">临时暂停</span>
+                      <small v-if="fmtPause(pauseUntil)" class="adv-warn">{{fmtPause(pauseUntil)}}</small>
+                    </div>
+                    <div class="inline-row">
+                      <span class="num-unit-wrap grow">
+                        <input v-model.number="pauseMinutes" type="number" min="1" inputmode="numeric" class="ed-inline-num" aria-label="暂停分钟数"/>
+                        <span class="unit-tag">分钟</span>
+                      </span>
+                      <button type="button" class="ed-add-btn" @click="applyPause(false)">按分钟暂停</button>
+                    </div>
+                    <div class="inline-row">
+                      <input v-model="resumeAt" class="ed-field-input" type="datetime-local" aria-label="恢复时间"/>
+                      <button type="button" class="ed-add-btn" @click="applyPause(true)">暂停至此</button>
+                    </div>
+                    <button v-if="pauseUntil" type="button" class="ed-add-btn self-start" @click="pauseUntil = undefined">取消暂停</button>
+                  </div>
+
+                  <RuleSimulation
+                    :draft="draft"
+                    :second="companion"
+                    :lookup="lookupEntityName"
+                    :disabled="!online || addingAction || addingTrigger || editorSaving"
+                  />
+                </div>
               </div>
-              <button v-if="pauseUntil" type="button" class="ed-add-btn" @click="pauseUntil=undefined">取消暂停</button>
-            </details>
-            <RuleSimulation :draft="draft" :second="companion" :lookup="lookupEntityName" :disabled="!online || addingAction || addingTrigger || editorSaving"/>
+            </div>
           </template>
+
           <!-- Existing Item Footer Actions -->
           <div v-if="isEditingExisting" class="ed-footer-actions">
             <button
@@ -2795,7 +3201,17 @@ async function removeInEditor() {
               @click="testRunInEditor"
             >
               <Play :size="14" :stroke-width="2.2"/>
-              <span>实际执行已保存动作</span>
+              <span>试运行</span>
+            </button>
+            <button
+              v-if="editorKind === 'automation' && editEntityId && !editorUnsupported"
+              type="button"
+              class="ed-foot-btn"
+              :disabled="editorSaving"
+              @click="copyRule"
+            >
+              <Copy :size="14" :stroke-width="2"/>
+              <span>复制</span>
             </button>
             <button
               type="button"
@@ -2804,7 +3220,7 @@ async function removeInEditor() {
               @click="removeInEditor"
             >
               <Trash2 :size="14" :stroke-width="2.1"/>
-              <span>{{confirmDelete ? '再点一次确认删除' : '删除'}}</span>
+              <span>{{confirmDelete ? '确认删除' : '删除'}}</span>
             </button>
           </div>
         </template>
@@ -3565,6 +3981,52 @@ async function removeInEditor() {
   margin-top: 2px;
 }
 
+.ed-name-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 46px;
+  padding: 4px 14px;
+  border-radius: 16px;
+  background: #ffffff;
+  box-shadow: var(--card-ring), 0 2px 8px rgba(18, 42, 46, 0.03);
+}
+
+.ed-name-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-muted);
+  white-space: nowrap;
+  flex: none;
+}
+
+.ed-name-input {
+  flex: 1;
+  min-width: 0;
+  height: 36px;
+  border: 0;
+  background: transparent;
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--ink-primary);
+  text-align: right;
+}
+
+.ed-zone-title {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  padding: 6px 4px 0;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink-muted);
+}
+
+.ed-zone-title small {
+  font-size: 11.5px;
+  font-weight: 500;
+}
+
 .ed-card {
   padding: 14px;
   border-radius: 18px;
@@ -3575,22 +4037,299 @@ async function removeInEditor() {
   gap: 10px;
 }
 
-.ed-label {
-  font-size: 12.5px;
+.ed-group-card {
+  border-radius: 18px;
+  background: #ffffff;
+  box-shadow: var(--card-ring), 0 2px 8px rgba(18, 42, 46, 0.03);
+  overflow: hidden;
+}
+
+.ed-acc-item + .ed-acc-item {
+  border-top: 1px solid var(--border-subtle);
+}
+
+.ed-acc-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 48px;
+  padding: 12px 14px;
+  text-align: left;
+  color: var(--ink-primary);
+}
+
+.ed-acc-head:active {
+  transform: none;
+}
+
+.ed-acc-head b {
+  font-size: 14px;
   font-weight: 600;
+  color: var(--ink-primary);
+  white-space: nowrap;
+}
+
+.ed-acc-val {
+  flex: 1;
+  min-width: 0;
+  text-align: right;
+  font-size: 12.5px;
+  color: var(--ink-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.ed-acc-caret {
+  color: var(--ink-muted);
+  opacity: 0.65;
+  flex: none;
+  transition: transform 180ms var(--ease-out);
+}
+
+.ed-acc-caret.open {
+  transform: rotate(180deg);
+}
+
+.ed-acc-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 2px 14px 14px;
+}
+
+.adv-stack {
+  gap: 0;
+  padding-top: 0;
+}
+
+.adv-block {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 0;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.adv-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-primary);
+}
+
+.adv-hint {
+  font-size: 11.5px;
+  color: var(--ink-muted);
+  line-height: 1.4;
+}
+
+.adv-warn {
+  font-size: 11.5px;
+  color: var(--warn-text);
+  font-weight: 500;
+}
+
+.self-start {
+  align-self: flex-start;
+}
+
+.ed-label {
+  font-size: 12px;
+  font-weight: 500;
   color: var(--ink-muted);
 }
 
-.ed-input {
+.ed-field-input,
+.ed-time-input {
+  flex: 1;
+  min-width: 0;
   width: 100%;
   height: 40px;
   padding: 0 12px;
   border: 0;
   border-radius: 12px;
-  background: #f5f7f7;
-  font-size: 14.5px;
+  background: #ffffff;
+  box-shadow: inset 0 0 0 1px rgba(18, 42, 46, 0.07);
+  font-size: 13.5px;
   font-weight: 500;
   color: var(--ink-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.ed-time-input::-webkit-calendar-picker-indicator {
+  opacity: 0.45;
+  cursor: pointer;
+}
+
+.field-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 36px;
+}
+
+.field-lbl {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ink-secondary);
+  white-space: nowrap;
+  flex: none;
+}
+
+.field-lbl.strong {
+  font-weight: 600;
+  color: var(--ink-primary);
+}
+
+.field-caption {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+}
+
+.num-unit-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+.num-unit-wrap.grow {
+  flex: 1;
+  min-width: 0;
+}
+
+.ed-inline-num {
+  width: 78px;
+  height: 36px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 10px;
+  background: #ffffff;
+  box-shadow: inset 0 0 0 1px rgba(18, 42, 46, 0.08);
+  color: var(--ink-primary);
+  font-size: 14px;
+  font-weight: 600;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.num-unit-wrap.grow .ed-inline-num {
+  flex: 1;
+  width: auto;
+  min-width: 64px;
+}
+
+.ed-acc-body .ed-inline-num,
+.ed-acc-body .ed-field-input,
+.ed-acc-body .ed-time-input,
+.ed-card > .field-row .ed-inline-num {
+  background: #f5f7f7;
+  box-shadow: inset 0 0 0 1px rgba(18, 42, 46, 0.05);
+}
+
+.unit-tag {
+  font-size: 12px;
+  color: var(--ink-muted);
+  white-space: nowrap;
+  flex: none;
+}
+
+.pill-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.pill-grid.pair {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+}
+
+.pill-choice {
+  height: 34px;
+  padding: 0 12px;
+  border-radius: 10px;
+  background: #ffffff;
+  box-shadow: inset 0 0 0 1px rgba(18, 42, 46, 0.06);
+  color: var(--ink-secondary);
+  font-size: 12.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  transition: background-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
+}
+
+.pill-choice:active {
+  transform: none;
+}
+
+.pill-choice.on {
+  background: var(--ok-bg);
+  color: var(--ok-text);
+  font-weight: 600;
+  box-shadow: inset 0 0 0 1.5px rgba(25, 94, 90, 0.32);
+}
+
+.extra-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  align-self: flex-start;
+  padding: 2px 2px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink-muted);
+}
+
+.extra-toggle:active {
+  transform: none;
+}
+
+.extra-toggle svg {
+  transition: transform 180ms var(--ease-out);
+}
+
+.extra-toggle svg.open {
+  transform: rotate(180deg);
+}
+
+.extra-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.conflict-choices {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.conflict-opt {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 11px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.72);
+  color: var(--ink-primary);
+  font-size: 12.5px;
+  font-weight: 500;
+  text-align: left;
+}
+
+.conflict-opt.on {
+  background: #ffffff;
+  color: var(--ok-text);
+  font-weight: 600;
+  box-shadow: inset 0 0 0 1.5px rgba(25, 94, 90, 0.34);
 }
 
 .ed-head {
@@ -3723,6 +4462,12 @@ async function removeInEditor() {
   gap: 6px;
 }
 
+.adder-tabs.scroll-row {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  padding-bottom: 1px;
+}
+
 .adder-tabs button {
   height: 29px;
   padding: 0 11px;
@@ -3731,6 +4476,8 @@ async function removeInEditor() {
   color: var(--ink-secondary);
   font-size: 12px;
   font-weight: 500;
+  white-space: nowrap;
+  flex: none;
 }
 
 .adder-tabs button.on {

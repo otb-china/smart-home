@@ -216,10 +216,43 @@ html[data-theme="dark"] body .item-icon.lighting { background: rgba(239, 186, 11
 html[data-theme="dark"] body .item-icon.energy { background: var(--ok-bg) !important; }
 
 /* 5. 「我的」主卡、智能入口与设置图标底托 */
-html[data-theme="dark"] body .house-hero,
+html[data-theme="dark"] body .house-hero {
+  background: radial-gradient(115% 110% at 10% 0%, rgba(44, 150, 136, 0.24) 0%, rgba(26, 72, 69, 0.14) 50%, rgba(22, 34, 37, 0.96) 100%), #182528 !important;
+  box-shadow: inset 0 0 0 1px rgba(123, 220, 204, 0.2), 0 10px 24px rgba(0, 0, 0, 0.28) !important;
+}
+html[data-theme="dark"] body .house-badge {
+  background: rgba(123, 220, 204, 0.13) !important;
+  box-shadow: inset 0 0 0 1px rgba(123, 220, 204, 0.2) !important;
+  color: var(--ok-text) !important;
+}
+html[data-theme="dark"] body .house-copy h1 {
+  color: var(--ink-primary);
+}
+html[data-theme="dark"] body .house-meta,
+html[data-theme="dark"] body .house-status {
+  color: var(--ink-muted);
+}
+html[data-theme="dark"] body .hero-ha-link {
+  background: rgba(255, 255, 255, 0.06) !important;
+  box-shadow: inset 0 0 0 1px rgba(199, 232, 231, 0.14) !important;
+  color: var(--ink-secondary) !important;
+}
+html[data-theme="dark"] body .house-brand-strip {
+  background: rgba(9, 17, 19, 0.4) !important;
+  box-shadow: inset 0 0 0 1px rgba(199, 232, 231, 0.08) !important;
+}
+html[data-theme="dark"] body .brand-metric + .brand-metric::before {
+  background: rgba(199, 232, 231, 0.1);
+}
+html[data-theme="dark"] body .brand-metric b {
+  color: var(--ink-primary);
+}
+html[data-theme="dark"] body .brand-metric small {
+  color: var(--ink-muted);
+}
 html[data-theme="dark"] body .ai-voice-bar:not(.active):not(.cancel) {
-  background: linear-gradient(142deg, #193e3e 0%, #1d4d4b 52%, #133033 100%) !important;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1), 0 8px 22px rgba(0, 0, 0, 0.28);
+  background: linear-gradient(142deg, #194b48 0%, #1d5b56 52%, #143a3a 100%) !important;
+  box-shadow: inset 0 1px 0 rgba(123, 220, 204, 0.2), 0 8px 22px rgba(0, 0, 0, 0.3);
 }
 html[data-theme="dark"] body .smart-feature-icon {
   background: rgba(239, 186, 113, 0.16) !important;

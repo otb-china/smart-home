@@ -316,24 +316,31 @@ const headerTitle = computed(() =>
   props.accounts.length === 1 ? `${props.accounts[0]!.shortName} · 用电` : '家庭用电'
 )
 
+const wideTotal = computed(() => {
+  const tot = totals.value
+  if (tot && tot.monthBill !== undefined) {
+    return {amount: tot.monthBill, label: `${tot.monthLabel}预估`}
+  }
+  if (props.accounts.length === 1) {
+    const est = meterMonthEstimate(props.accounts[0]!)
+    if (est) return {amount: est.amount, label: est.label}
+  }
+  return null
+})
+
 const headerSub = computed(() => {
   if (props.syncing) return '同步电表数据中…'
   if (!props.online) return '连接中断，数据待刷新'
   const tot = totals.value
   if (lowBalanceNames.value.length) {
-    const low = `${lowBalanceNames.value.join('、')}余额偏低`
-    if (props.cardSize === 'wide' && tot?.monthBill !== undefined) {
-      return `${low} · 预估 ¥${fmtMoney(tot.monthBill)}`
-    }
-    return low
+    return `${lowBalanceNames.value.join('、')}余额偏低`
   }
   if (tot) {
     if (props.cardSize === 'wide') {
-      const parts: string[] = []
-      if (tot.monthBill !== undefined) parts.push(`${tot.monthLabel}预估合计 ¥${fmtMoney(tot.monthBill)}`)
-      if (tot.monthKwh !== undefined) parts.push(`${fmtKwh(tot.monthKwh)}度`)
-      if (parts.length) return parts.join(' · ')
-    } else if (tot.monthBill !== undefined) {
+      if (tot.monthKwh !== undefined) return `${tot.monthLabel}已用 ${fmtKwh(tot.monthKwh)}度`
+      return `内蒙电网 · ${props.accounts.length} 个电表`
+    }
+    if (tot.monthBill !== undefined) {
       return props.cardSize === 'square' && tot.monthKwh !== undefined
         ? `${tot.monthLabel}预估 · ${fmtKwh(tot.monthKwh)}度`
         : `${tot.monthLabel}预估合计`
@@ -341,8 +348,9 @@ const headerSub = computed(() => {
     return `内蒙电网 · ${props.accounts.length} 个电表`
   }
   const first = props.accounts[0]
-  const est = first ? meterMonthEstimate(first) : null
-  if (props.cardSize === 'wide' && est) return `${est.label} ¥${fmtMoney(est.amount)}`
+  if (props.cardSize === 'wide' && first?.monthDailyKwh !== undefined && first.monthDailyLabel) {
+    return `${first.monthDailyLabel}已用 ${fmtKwh(first.monthDailyKwh)}度`
+  }
   if (first?.latestDay?.date) return `内蒙电网 · 更新至 ${shortDate(first.latestDay.date)}`
   return '内蒙电网'
 })
@@ -558,6 +566,11 @@ function onCardClick() {
       <Check v-if="cardSelected" :size="13" :stroke-width="3"/>
     </button>
 
+    <span v-else-if="cardSize === 'wide' && wideTotal" class="wide-total">
+      <strong><small>¥</small>{{fmtMoney(wideTotal.amount)}}</strong>
+      <span class="wide-total-label">{{wideTotal.label}}</span>
+    </span>
+
     <span v-else-if="cardSize === 'wide'" class="more-badge" aria-hidden="true">
       <ChevronRight :size="15" :stroke-width="2.2"/>
     </span>
@@ -572,15 +585,23 @@ function onCardClick() {
           :disabled="cardEditing"
           @click.stop="openDetail(idx)"
         >
-          <span class="meter-name">{{acc.shortName}}</span>
-          <span class="meter-nums">
-            <strong :class="{warn: acc.lowBalance || meterMonthEstimate(acc)?.overBalance}">
-              <span v-if="acc.balance !== undefined" class="m-tag">余</span>{{acc.balance !== undefined ? `¥${fmtMoney(acc.balance)}` : '—'}}
+          <span class="meter-top">
+            <span class="meter-name">{{acc.shortName}}</span>
+            <strong v-if="meterMonthEstimate(acc)" class="meter-est">
+              ¥{{fmtMoney(meterMonthEstimate(acc)!.amount)}}
             </strong>
-            <em v-if="meterMonthEstimate(acc)">
-              <span class="m-tag">估</span>¥{{fmtMoney(meterMonthEstimate(acc)!.amount)}}
-            </em>
-            <em v-else-if="acc.latestDay">{{fmtKwh(acc.latestDay.kwh)}}度</em>
+            <strong v-else class="meter-est" :class="{warn: acc.lowBalance}">
+              {{acc.balance !== undefined ? `¥${fmtMoney(acc.balance)}` : '—'}}
+            </strong>
+          </span>
+          <span class="meter-sub">
+            <span
+              v-if="meterMonthEstimate(acc) && acc.balance !== undefined"
+              class="meter-bal"
+              :class="{warn: acc.lowBalance || meterMonthEstimate(acc)!.overBalance}"
+            >余额 ¥{{fmtMoney(acc.balance)}}</span>
+            <span v-else-if="acc.latestDay" class="meter-bal">日用 {{fmtKwh(acc.latestDay.kwh)}}度</span>
+            <span v-else class="meter-bal">电费余额</span>
           </span>
         </button>
       </div>
@@ -1109,12 +1130,16 @@ function onCardClick() {
 
 .copy {
   position: absolute;
-  top: 16px;
+  top: 15px;
   left: 62px;
-  right: 54px;
+  right: 118px;
   min-width: 0;
   overflow: hidden;
   text-align: left;
+}
+
+.energy-card.editing .copy {
+  right: 46px;
 }
 
 .copy b,
@@ -1145,6 +1170,41 @@ function onCardClick() {
   font-weight: 500;
 }
 
+.wide-total {
+  position: absolute;
+  top: 13px;
+  right: 16px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 1px;
+  text-align: right;
+  pointer-events: none;
+}
+
+.wide-total strong {
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+  color: var(--ink-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.wide-total strong small {
+  margin-right: 1px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+}
+
+.wide-total-label {
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.25;
+  color: var(--ink-muted);
+}
+
 .more-badge {
   position: absolute;
   top: 19px;
@@ -1160,16 +1220,25 @@ function onCardClick() {
 
 .meter-strip {
   position: absolute;
-  left: 12px;
-  right: 12px;
-  bottom: 12px;
+  left: 0;
+  right: 0;
+  top: 66px;
+  bottom: 0;
   display: flex;
   align-items: stretch;
-  padding: 6px 4px;
-  border-radius: 13px;
-  background: #f5f7f7;
+  padding: 0 4px;
   overflow-x: auto;
   scrollbar-width: none;
+}
+
+.meter-strip::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 16px;
+  right: 16px;
+  height: 1px;
+  background: var(--border-subtle);
 }
 
 .meter-strip::-webkit-scrollbar {
@@ -1187,17 +1256,20 @@ function onCardClick() {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  align-items: center;
   justify-content: center;
-  gap: 2px;
-  padding: 2px 8px;
-  border-radius: 9px;
+  gap: 3px;
+  padding: 0 12px;
+  text-align: left;
+  transition: opacity 140ms ease;
+}
+
+.meter-col.static {
+  align-items: center;
   text-align: center;
-  transition: background-color 140ms ease;
 }
 
 .meter-col:not(.static):active {
-  background: rgba(18, 42, 46, 0.045);
+  opacity: 0.65;
 }
 
 .meter-col + .meter-col::before {
@@ -1207,57 +1279,64 @@ function onCardClick() {
   top: 50%;
   transform: translateY(-50%);
   width: 1px;
-  height: 20px;
-  background: rgba(18, 42, 46, 0.08);
+  height: 28px;
+  background: var(--border-subtle);
+}
+
+.meter-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
 }
 
 .meter-name {
-  max-width: 100%;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
-  line-height: 1.25;
-  color: var(--ink-muted);
+  line-height: 1.3;
+  color: var(--ink-secondary);
 }
 
-.meter-nums {
-  display: inline-flex;
-  align-items: baseline;
-  justify-content: center;
-  gap: 5px;
-  max-width: 100%;
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-}
-
-.meter-nums strong,
+.meter-est,
 .meter-single-val {
-  font-size: 13.5px;
-  font-weight: 600;
+  flex: none;
+  font-size: 14px;
+  font-weight: 700;
   line-height: 1.25;
+  letter-spacing: -0.01em;
   color: var(--ink-primary);
   font-variant-numeric: tabular-nums;
 }
 
-.meter-nums strong.warn,
+.meter-est.warn,
 .meter-single-val.warn {
   color: var(--amber-600);
 }
 
-.meter-nums em {
-  font-style: normal;
-  font-size: 11.5px;
-  font-weight: 500;
-  color: var(--ink-secondary);
+.meter-sub {
+  display: flex;
+  align-items: center;
+  min-width: 0;
 }
 
-.m-tag {
-  margin-right: 1.5px;
-  font-size: 10.5px;
+.meter-bal {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11.5px;
   font-weight: 500;
+  line-height: 1.3;
   color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.meter-bal.warn {
+  color: var(--amber-600);
 }
 
 /* Square layout */

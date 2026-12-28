@@ -37,7 +37,6 @@ function moving(event:PointerEvent){
 function activate(){
   if(held){held=false;return}
   if(props.editing) emit('select')
-  else if(props.size==='mini' && !disabled.value && !props.item.powerBusy) void toggle(props.item.id)
   else emit('detail')
 }
 onBeforeUnmount(cancelHold)
@@ -140,7 +139,7 @@ function input(event:Event,field:Adjustment,commit=false) {
     <button v-if="editing" class="tick" :aria-label="'选择'+name" :aria-pressed="selected" @click.stop="activate">
       <Check v-if="selected" :size="13" :stroke-width="3"/>
     </button>
-    <button v-else-if="size!=='mini'" class="power" :disabled="disabled || item.powerBusy" :aria-busy="item.switching" :aria-label="(on?'关闭':'开启')+name" :aria-pressed="on" @click.stop="toggle(item.id)">
+    <button v-else class="power" :disabled="disabled || item.powerBusy" :aria-busy="item.switching" :aria-label="(on?'关闭':'开启')+name" :aria-pressed="on" @click.stop="toggle(item.id)">
       <Power :size="17" :stroke-width="2"/>
     </button>
 
@@ -283,7 +282,7 @@ small.lit {
 }
 
 .mini .title {
-  right: 12px;
+  right: 48px;
   left: 52px;
   top: 0;
   bottom: 0;
@@ -320,6 +319,15 @@ small.lit {
   background: #f1f4f4;
   color: var(--ink-primary);
   transition: transform 140ms var(--ease-out), background 180ms ease, color 180ms ease, box-shadow 180ms ease;
+}
+
+.mini .power {
+  top: 0;
+  bottom: 0;
+  margin: auto 0;
+  right: 10px;
+  width: 32px;
+  height: 32px;
 }
 
 .lamp .power:active:not(:disabled) {

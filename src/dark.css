@@ -46,7 +46,7 @@ html[data-theme="dark"] body :is(
   .sheet-box,.sheet,.env-sheet,.acc-info-card,.acc-actions-card,.sheet-card,.batch-card,.block-card,.upg-list,.upg-secondary,
   .h-card,.w-card,.g-card,.ht-card,.d-card,.c-card,.k-card,.ws-card,.s-card,.p-card,.bh-card,.f-card,
   .pl-power-card,.hum-power-card,.pur-power-card,.hum-card,.map-card,.params-card,.stats-strip,
-  .anchor-pill,.batch-btn:not(.on),.back-icon,.head-action,.upg-trigger,.voice-bar,.head-btn,.bot .bubble,.edit-dock,.tabbar,.voice-option:not(.on),.row-icon,
+  .anchor-pill,.batch-btn:not(.on),.back-icon,.head-action,.upg-trigger,.edit-dock,.tabbar,.voice-option:not(.on),.row-icon,
   .alias-btn,.alias-bar,.meter-tab[aria-selected="true"],.drag-ghost,.ed-foot-btn,.map-retry-btn,.water-block-fill,.key-icon,.batch-icon.off,.tier-tick
 ) { background-color: var(--surface) !important; }
 
@@ -80,7 +80,7 @@ html[data-theme="dark"] body :is(
   .opt-chip:not(.active),.opt-pill:not(.on),.prog-chip:not(.on),.lamp-power-btn:not(.on),.plug-power:not(.on),
   .tick,.overview-tick,.handle,.slider-track,.detail-track,.lamp-track,.bat-bar,.water-block-slider,
   .source-tag,.brand-chip,.drag-ghost em,.tile-edit-btn,.wd-chip:not(.on),.battery-pill:not(.low),.key-btn.wireless,
-  .state-pill:not(.active):not(.warn),.battery-badge,.act-main.secondary,.act-sub,.voice-bar:disabled,
+  .state-pill:not(.active):not(.warn),.battery-badge,.act-main.secondary,.act-sub,.voice-bar:disabled,.head-btn:not(.on):not(.speaking),.msg.bot .bubble:not(.ok):not(.warn),
   .big-power:not(.on),.pur-power-circle:not(.on),.pl-power-circle:not(.on),.hum-mode-circle:not(.on),.g-row-icon:not(.on),.gear-orb,.mode-orb,.bh-light-icon,.pur-extra-icon,.mute-btn:not(.muted),
   .pur-gear-btn:not(.on),.pur-sel-pill:not(.on),.vol-mini-btn:not(.active),.bh-light-btn:not(.on),.bh-gear-bar,.temp-mini-btn,.gear-btn:not(.active),.dock-btn.power,.helper-pill:not(.on),.t-icon:not(.on),.alarm-stop-btn,.p-orb,.p-btn.stop,.g-badge:not(.bound),.more-select,.readonly-empty,.g-empty-note,.plate-stage,.key-power:not(.on)
 ) { background-color: var(--surface-soft) !important; }
@@ -254,6 +254,15 @@ html[data-theme="dark"] body .ai-voice-bar:not(.active):not(.cancel) {
   background: linear-gradient(142deg, #194b48 0%, #1d5b56 52%, #143a3a 100%) !important;
   box-shadow: inset 0 1px 0 rgba(123, 220, 204, 0.2), 0 8px 22px rgba(0, 0, 0, 0.3);
 }
+html[data-theme="dark"] body .voice-bar:not(.active):not(.cancel):not(:disabled) {
+  background-color: var(--ok-bg) !important;
+  color: var(--ok-text) !important;
+  box-shadow: inset 0 0 0 1px rgba(123, 220, 204, 0.3) !important;
+}
+html[data-theme="dark"] body .head-btn.on:not(.speaking) {
+  background-color: var(--ok-bg) !important;
+  color: var(--ok-text) !important;
+}
 html[data-theme="dark"] body .smart-feature-icon {
   background: rgba(239, 186, 113, 0.16) !important;
   color: var(--amber-500);
@@ -393,7 +402,7 @@ html[data-theme="dark"] body :is(.auto-entry,.auto-sub-row,.auto-row,.setting-ro
 html[data-theme="dark"] body :is(
   .btn-primary,.save-btn,.adder-commit,.scene-pill.running,.switch-input:checked,
   .card-power-btn.on,.keys button.on,.switches .bulb.lit,.wd-chip.on,.ai-voice-btn,.ai-bar-mic,.ai-voice-bar.active,
-  .upg-primary,.upg-check.on,.pm-act-done,.pm-check.on,.tr-act-done
+  .upg-primary,.upg-check.on,.pm-act-done,.pm-check.on,.tr-act-done,.voice-bar.active,.head-btn.speaking
 ) {
   --teal-700: #15665f;
   --teal-600: #218477;

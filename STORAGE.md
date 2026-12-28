@@ -85,3 +85,9 @@ HA 自定义组件 qiguang_energy 使用 HA Store v1（.storage/qiguang_energy�
 HA 组件另用 Store v1（.storage/qiguang_energy_monitor），不改动旧电表归档。meters 按原归档键保存上次处理日期、低余额状态、最近 100 条预警、推送失败日期和每表共享设置（推送开关、设置时的电表短名、日用量涨幅及低余额阈值）。washers 按 HA 设备 ID 保存累计次数、升数、电量基线与最近 500 条差值记录。两个 Store 一起备份。管理员经 HA WebSocket 的 qiguang_energy/summary 读取归档和记录，qiguang_energy/settings 保存单表设置。浏览器仅在页面内存持有数据。
 
 推送默认关闭。开启后，新到的昨日异常或余额从正常降至阈值以下时，经已有随手开通道发送设置时的电表短名、用量或余额。更改别名后下次保存设置才更新通知名称。家庭用电卡片的原有 50 元低余额标记和用户已建的自动化独立保留。
+
+## 家庭主动提醒
+
+- HA Store v1（.storage/qiguang_proactive）由 qiguang_energy 组件托管。仅 HA 管理员可通过 qiguang_energy/proactive 读取及写入。家庭共用一份设置，revision 防止多端旧设置覆盖。浏览器不持久化。
+- config 保存总开关、六类开关和对应 HA 设备 ID（电表用日用量实体 ID）、免打扰起止、持续异常重复间隔及运行和离线时长。缺省全部关闭且无目标。关闭开关保留选择，移除相应计时和去重记录。history 只保存计时和发送标记，不存通知正文或凭据。重启重新观察持续时长。
+- 主动提醒只发往已有随手开默认接收设备，开启后可包含设备名、状态、耗材余量或昨日异常用电数据。与现有账号级语音提醒、定时器、智能自动化和能耗页单独开启的推送相互独立。

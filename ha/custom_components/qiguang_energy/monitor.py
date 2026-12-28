@@ -2,7 +2,7 @@
 import asyncio
 import logging
 from copy import deepcopy
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import voluptuous as vol
 from homeassistant.components import websocket_api
@@ -13,7 +13,8 @@ from homeassistant.helpers.start import async_at_started
 from homeassistant.helpers.storage import Store
 
 from .daily import CST
-from .insights import evaluate, number, wash
+from .proactive import setup_proactive
+from .insights import anomaly, evaluate, number, wash
 
 COUNTERS = ("totalwashcycle", "totalwaterused", "totalelectricityused")
 LOGGER = logging.getLogger(__name__)
@@ -24,6 +25,7 @@ async def setup_monitor(hass, registry, archive, meter_key, is_daily):
     data = await store.async_load() or {"meters": {}, "washers": {}}
     lock = asyncio.Lock()
     cancel = None
+    proactive = await setup_proactive(hass, registry, is_daily)
 
     def sources():
         meters, washers, balances = {}, {}, {}
@@ -51,10 +53,20 @@ async def setup_monitor(hass, registry, archive, meter_key, is_daily):
             meters, washers, balances = sources()
             now = datetime.now(CST)
             pending = []
+            unusual = []
             for entity, key in meters.items():
                 settings = data["meters"].setdefault(key, {})
                 amount = balances.get(registry.async_get(entity).config_entry_id)
-                messages = evaluate(settings, archive.get(key, {}), amount, now.date())
+                days = archive.get(key, {})
+                previous_day = settings.get("last")
+                messages = evaluate(settings, days, amount, now.date())
+                yesterday = (now.date() - timedelta(days=1)).isoformat()
+                if (not settings.get("enabled") and previous_day and
+                        previous_day < yesterday and yesterday in days):
+                    text = anomaly(days, yesterday, settings.get("limit", 100))
+                    if text:
+                        unusual.append((entity, f"{yesterday} {text}", yesterday,
+                                        settings.get("label", f"电表 {key[:4]}")))
                 if messages:
                     pending.append((key, messages))
             for device, fields in washers.items():
@@ -63,6 +75,8 @@ async def setup_monitor(hass, registry, archive, meter_key, is_daily):
                     data["washers"][device] = wash(old, [fields[k] for k in COUNTERS], now)
             if previous != data:
                 await store.async_save(data)
+        for args in unusual:
+            await proactive("energy", *args)
         for key, messages in pending:
             prefs = data["meters"][key]
             if not prefs.get("enabled"):

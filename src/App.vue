@@ -3,6 +3,7 @@ import {provide,ref,computed,watch,nextTick,onMounted,onBeforeUnmount} from 'vue
 import {accountName,preferenceWarning} from './preferences'
 import HomeToolsSheet from './HomeToolsSheet.vue'
 import {homeIssues, homeOfflineDevices, lockState} from './homeTools'
+import ProactiveOptions from './ProactiveOptions.vue'
 import ReminderOptions from './ReminderOptions.vue'
 import {reminderSettings,saveReminder,speakers as reminderSpeakers} from './reminders'
 import NetworkBadge from './NetworkBadge.vue'
@@ -1804,6 +1805,7 @@ function choose(event:Event,id:string,current:string) {
 
           <div v-if="reminderOpen" class="voice-panel">
             <ReminderOptions :model-value="reminderSettings" @update:model-value="saveReminder"/>
+            <ProactiveOptions/>
           </div>
 
           <div class="setting-row setting-toggle" :class="{disabled:!online || !accountName}">

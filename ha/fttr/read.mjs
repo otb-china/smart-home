@@ -1,53 +1,20 @@
 import {chromium} from 'playwright-core'
-import {setTimeout as sleep} from 'node:timers/promises'
-import {snapshot,monitor} from './snapshot.mjs'
+import {gateway} from './gateway.mjs'
+import {monitor} from './snapshot.mjs'
 
 import {authorize} from './publish.mjs'
 
 let ha
-const origin = 'http://192.168.1.1'
 const browser = await chromium.launch({channel:'chrome', headless:false, chromiumSandbox:true})
 try {
   if(process.argv.includes('--ha')) ha=await authorize(browser)
-  const context = await browser.newContext({serviceWorkers:'block'})
-  await context.route('**/*', route => new URL(route.request().url()).origin === origin
-    ? route.continue() : route.abort())
-  const page = await context.newPage()
-  page.setDefaultTimeout(3500)
-  await page.goto(origin, {waitUntil:'domcontentloaded'})
+  const {page,sample,waitForLogin}=await gateway(browser)
   console.log('请在独立窗口用普通账户登录，等待状态页出现。')
-  async function find(label, timeout = 8000) {
-    const until = Date.now()+timeout
-    do {
-      for (const frame of page.frames()) {
-        const item = frame.getByText(label,{exact:true}).first()
-        if (await item.isVisible().catch(()=>false)) return item
-      }
-      await sleep(300)
-    } while (!page.isClosed() && Date.now()<until)
-    throw Error('未找到'+label)
-  }
-  async function read(label, marker) {
-    await (await find(label)).click()
-    for (let n=0;n<30;n++) {
-      await sleep(350)
-      for (const frame of page.frames()) {
-        const text = await frame.locator('body').innerText({timeout:700}).catch(()=>'')
-        if (marker.test(text)) return text
-      }
-    }
-    throw Error('未读到'+label)
-  }
-  await find('用户侧信息',300000)
+  await waitForLogin()
   const watch=!!ha || process.argv.includes('--watch')
   const check=monitor()
   for (let i=0;watch || i<3;i++) {
-    await (await find('用户侧信息')).click()
-    const clients = await read('用户设备信息', /(?:在线|离线)\s*(?:SSID|ONU|LAN)/i)
-    const mesh = await read('家庭网络信息', /离线AP\s*[:：]\s*\d+/i)
-    await (await find('网络侧信息')).click()
-    const optical = await read('上行接口信息', /工作温度\s*[:：]?\s*[-\d]+/)
-    const result = snapshot(clients,mesh,optical)
+    const result=await sample()
     console.log('第',i+1,'次读取，当前页已识别',result.online,'台在线，在线 AP',result.aps,'离线 AP',result.offline,
       '接收光功率',result.rx,'dBm，温度',result.temp,'℃')
     if(process.argv.includes('--list')) {

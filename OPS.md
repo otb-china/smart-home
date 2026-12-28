@@ -169,3 +169,7 @@ Mac 安装 Chrome 和 Node 20 后，在项目根目录运行 `npm ci --prefix ha
 在可信家庭网络的 Mac 运行 `node ha/fttr/read.mjs --ha`，在自动打开的独立窗口确认跳转到家庭 HA（homeassistant.local:8123）再授权。授权按登录用户权限生效，建议使用独立普通用户。随后在独立 Chrome 窗口登录网关，保持窗口及 Mac 运行。两处均使用局域网 HTTP，不在公共网络运行。不要多开。每两分钟写入一次 HA 状态，不需要重启 HA。成功后点栖光顶部网络文字，刷新按钮仍同步 HA。页面提醒默认关闭，仅当前页面接收新采样时提示，无手机推送。
 
 关闭采集窗口停止，若强制结束可在 HA 个人资料中撤销对应授权。超过五分钟数据标记过期。HA 重启后，下一次成功写入重新创建实体。授权失效需重新启动并登录。
+
+### HA 本地应用「栖光家庭网络」
+
+将 ha/fttr 的 Dockerfile、config.yaml、package.json、package-lock.json、app.mjs、gateway.mjs、snapshot.mjs 和 publish.mjs 放入当前 Terminal & SSH 的 /local_apps/qiguang_fttr/，刷新本地应用商店安装。仅在可信家庭网络使用，网关为 HTTP，页面特征无法验证服务器身份。配置填写普通 user 的密码，停止 Mac 版采集后启动。每两分钟读一轮，若明确返回登录页且距离上次登录超过 15 分钟则重新登录。登录或页面读取失败停止，检查后再手动启动，避免循环重试。不要启用看门狗。默认手动启动，只有 HA 固定在家中网络时才适合打开开机启动。外出前先停止应用。回退时停用此应用，再启动 Mac 版。

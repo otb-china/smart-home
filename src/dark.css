@@ -99,7 +99,8 @@ html[data-theme="dark"] body :is(
   .source-tag,.brand-chip,.drag-ghost em,.tile-edit-btn,.wd-chip:not(.on),.battery-pill:not(.low),.key-btn.wireless,
   .state-pill:not(.active):not(.warn),.battery-badge,.act-main.secondary,.act-sub,.voice-bar:disabled,.head-btn:not(.on):not(.speaking),.msg.bot .bubble:not(.ok):not(.warn),
   .big-power:not(.on),.pur-power-circle:not(.on),.pl-power-circle:not(.on),.hum-mode-circle:not(.on),.g-row-icon:not(.on),.gear-orb,.mode-orb,.bh-light-icon,.pur-extra-icon,.mute-btn:not(.muted),
-  .pur-gear-btn:not(.on),.pur-sel-pill:not(.on),.vol-mini-btn:not(.active),.bh-light-btn:not(.on),.bh-gear-bar,.temp-mini-btn,.gear-btn:not(.active),.dock-btn.power,.helper-pill:not(.on),.t-icon:not(.on),.alarm-stop-btn,.p-orb,.p-btn.stop,.g-badge:not(.bound),.more-select,.readonly-empty,.g-empty-note,.plate-stage,.key-power:not(.on)
+  .pur-gear-btn:not(.on),.pur-sel-pill:not(.on),.vol-mini-btn:not(.active),.bh-light-btn:not(.on),.bh-gear-bar,.temp-mini-btn,.gear-btn:not(.active),.dock-btn.power,.helper-pill:not(.on),.t-icon:not(.on),.alarm-stop-btn,.p-orb,.p-btn.stop,.g-badge:not(.bound),.more-select,.readonly-empty,.g-empty-note,.key-power:not(.on),
+  .hub-input,.media-vol-badge,.conc-panel,.k-status-pill:not(.heating):not(.warm),.w-state-pill:not(.heating),.hero-power:not(.on),.detach-banner,.map-action-btn:not(.active),.calib-mini-btn
 ) { background-color: var(--surface-soft) !important; }
 
 html[data-theme="dark"] body .sensor-pill {
@@ -215,15 +216,39 @@ html[data-theme="dark"] body :is(.plate-key,.mp-key,.mini-key) {
 html[data-theme="dark"] body :is(.plate-key i,.mini-key i) {
   background: #556a70;
 }
-html[data-theme="dark"] body .face-shell {
-  background: linear-gradient(160deg, #2b3a3e 0%, #223034 100%) !important;
+html[data-theme="dark"] body .plate-stage {
+  background: #152124 !important;
   box-shadow: inset 0 0 0 1px var(--border-subtle) !important;
 }
-html[data-theme="dark"] body .face { background: #182326 !important; }
-html[data-theme="dark"] body .rocker { background: linear-gradient(180deg, #324347 0%, #2a3a3e 100%) !important; }
-html[data-theme="dark"] body .rocker.on { background: linear-gradient(180deg, #24403e 0%, #2b4946 100%) !important; }
-html[data-theme="dark"] body .keycap { background: linear-gradient(155deg, #2d3e42 0%, #233236 100%) !important; }
-html[data-theme="dark"] body .keycap-inner { background: linear-gradient(180deg, #324448 0%, #29393d 100%) !important; }
+html[data-theme="dark"] body .face-shell {
+  background: linear-gradient(160deg, #2b3b3f 0%, #212f33 100%) !important;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.36), inset 0 1px 0 rgba(199, 232, 231, 0.12) !important;
+}
+html[data-theme="dark"] body .face {
+  background: #141e21 !important;
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.45) !important;
+}
+html[data-theme="dark"] body .rocker {
+  background: linear-gradient(180deg, #2e3f43 0%, #253438 100%) !important;
+  box-shadow: 0 4px 0 #131c1f, 0 6px 12px rgba(0, 0, 0, 0.32), inset 0 1px 0 rgba(199, 232, 231, 0.12) !important;
+  color: var(--ink-primary) !important;
+}
+html[data-theme="dark"] body .rocker.on {
+  background: linear-gradient(180deg, #223e3c 0%, #294946 100%) !important;
+  box-shadow: inset 0 3px 6px rgba(0, 0, 0, 0.3), 0 1px 0 #162226 !important;
+}
+html[data-theme="dark"] body .rocker-copy b { color: var(--ink-primary) !important; }
+html[data-theme="dark"] body .rocker-copy small { color: var(--ink-muted) !important; }
+html[data-theme="dark"] body .led { background: #52676d; }
+html[data-theme="dark"] body .keycap {
+  background: linear-gradient(155deg, #2d3e42 0%, #223135 100%) !important;
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.34), inset 0 1px 0 rgba(199, 232, 231, 0.12) !important;
+}
+html[data-theme="dark"] body .keycap-inner {
+  background: linear-gradient(180deg, #324448 0%, #28383c 100%) !important;
+  box-shadow: inset 0 1px 0 rgba(199, 232, 231, 0.1), 0 1px 3px rgba(0, 0, 0, 0.3) !important;
+}
+html[data-theme="dark"] body .keycap-inner i { background: #596f75; }
 
 /* 灯光卡片与首页管理图标底托 */
 html[data-theme="dark"] body .lamp .symbol:not(.active) { background: var(--surface-soft) !important; box-shadow: none !important; }
@@ -428,15 +453,32 @@ html[data-theme="dark"] body .hero-btn-main { background: var(--surface-soft); }
 
 /* 10. 设备详情弹窗主视觉卡与控件 */
 html[data-theme="dark"] .sheet-box :is(
+  .h-card,.w-card,.g-card,.ht-card,.d-card,.c-card,.k-card,.ws-card,.s-card,.p-card,.bh-card,.f-card,.block-card,
+  .pl-power-card,.hum-power-card,.pur-power-card,.hum-card,.map-card,.params-card,.stats-strip
+) {
+  background-color: #162226 !important;
+  box-shadow: inset 0 0 0 1px var(--border-subtle);
+}
+html[data-theme="dark"] .sheet-box :is(
   .hero-card,.pl-hero,.h-hero,.ws-hero,.c-hero,.g-hero,.f-hero,.af-hero,.purify-card,.hum-hero,.media-hero,
   .pur-hero,.w-hero,.bh-hero,.ht-hero,.k-hero,.s-hero,.p-hero,.d-hero
-) { background: linear-gradient(155deg, var(--surface-soft), var(--teal-50)); }
+) { background: linear-gradient(155deg, #233438, #1c3534) !important; }
 html[data-theme="dark"] .sheet-box :is(
   .hero-card.warn,.g-hero.alert,.f-hero.alert,.w-hero.warn,.d-hero.warn,.c-hero.error,.pur-hero.bad,
-  .af-hero.working,.af-hero.paused,.bh-hero.warm,.bh-hero.light,.k-hero.heating,.w-hero.heating,.c-hero.cooking,.c-hero.warming,.d-hero.running
-) { background: var(--warn-bg); }
-html[data-theme="dark"] .sheet-box :is(.af-hero.offline,.hero-card.neutral,.g-hero.off,.g-hero.muted,.w-hero.off,.k-hero.lifted,.ht-hero.muted) {
-  background: var(--surface-soft);
+  .af-hero.working,.af-hero.paused,.bh-hero.warm,.bh-hero.light,.k-hero.heating,.w-hero.heating,.c-hero.cooking,.c-hero.warming,.d-hero.running,.ht-hero.warn,.g-hero.warn,.h-hero.light,.hum-hero.dry,.pur-hero.warn
+) { background: var(--warn-bg) !important; }
+html[data-theme="dark"] .sheet-box :is(.af-hero.offline,.hero-card.neutral,.g-hero.off,.g-hero.muted,.w-hero.off,.k-hero.lifted,.ht-hero.muted,.hum-hero.drying) {
+  background: var(--surface-soft) !important;
+}
+html[data-theme="dark"] .sheet-box .halo.r1 {
+  background: #24363a !important;
+  box-shadow: inset 0 0 0 1px rgba(199, 232, 231, 0.14) !important;
+}
+html[data-theme="dark"] .sheet-box .vol-slider {
+  background: linear-gradient(90deg, var(--teal-600) 0%, var(--teal-600) var(--p, 0%), var(--surface-soft) var(--p, 0%), var(--surface-soft) 100%) !important;
+}
+html[data-theme="dark"] .sheet-box .g-hero .status-badge {
+  background-color: var(--surface-soft) !important;
 }
 html[data-theme="dark"] .sheet-box .af-badge {
   background: var(--ok-bg);

@@ -26,6 +26,7 @@ export interface VoiceSuggestion {
 
 export interface VoiceContext {
   pendingPair?: string
+  pendingLightRoom?: 'on' | 'off'
   domain?: 'light' | 'vacuum' | 'appliance' | 'plug' | 'switch' | 'presence'
   room?: {key: string, label: string}
   subject?: string
@@ -168,13 +169,19 @@ function expandWithContext(
   if (/(取消|算了|不要|别)/.test(text)) return text
 
   const roomsInText = findMatchingRooms(text, rooms)
+  if(prev.pendingLightRoom && roomsInText.length===1){
+    const room=roomsInText[0]!
+    if(text===room.label || text===room.label+'的' || text===room.label+'吧'){
+      return (prev.pendingLightRoom==='on'?'打开':'关闭')+room.label+'灯'
+    }
+  }
   const hasLightWord = /(灯|亮|暗|色温|暖光|冷白|自然光)/.test(text)
 
   // Case 1: User mentioned a new room without repeating device/domain (e.g. "主卧也打开", "厨房呢")
   if (roomsInText.length && !hasLightWord) {
     const roomStr = roomsInText.map(r => r.label).join('')
-    const act = parseAction(text) ?? (/也|顺便|还有|再来|再/.test(text) ? prev.action : null)
-    const asking = /呢$|吗$|怎么样|状态/.test(text)
+    const asking = isQuery(text)
+    const act = asking ? null : parseAction(text) ?? (/也|顺便|还有|再来|再/.test(text) ? prev.action : null)
     if (prev.domain === 'light') {
       if (asking && !act) return `${roomStr}亮着灯吗`
       if (act) return `${act === 'on' ? '打开' : '关闭'}${roomStr}灯`
@@ -184,7 +191,7 @@ function expandWithContext(
       return `${act === 'on' ? '打开' : '关闭'}${roomStr}插座`
     } else if (prev.domain === 'switch' && act) {
       return `${act === 'on' ? '打开' : '关闭'}${roomStr}开关`
-    } else if (prev.domain === 'vacuum' && !asking) {
+    } else if (prev.domain === 'vacuum' && !asking && /打扫|清扫|也扫|再扫|顺便扫/.test(text)) {
       return `让${prev.subject || '小科'}打扫${roomStr}`
     }
     return text
@@ -193,7 +200,11 @@ function expandWithContext(
   // Case 2: User omitted both room and device (e.g. "调亮一点", "关掉", "调到55度", "换气", "吸力调到超强")
   if (!roomsInText.length) {
     if (prev.domain === 'light') {
-      const target = prev.subject || (prev.room ? `${prev.room.label}灯` : '')
+      if(text.includes('灯') && !/^(?:把|将)?(?:这盏|这个|那个|那盏)?灯(?:关掉|打开|关闭|调亮|调暗)/.test(text))return text
+      const prefix=prev.room && !prev.subject?.includes(prev.room.label)?prev.room.label:''
+      const target = prev.subject ? prefix+prev.subject : (prev.room ? prev.room.label+'灯' : '')
+      if(target && /^(?:那|再)?(?:调到|调成|设为|设置为)\s*\d{1,3}%?$/.test(text))return target+'亮度'+text
+      if(target && /^(?:它|现在|那它)?(?:还亮着吗|开着吗|亮着吗|什么状态|状态呢)$/.test(text))return target+'亮着吗'
       if (target && (hasLightWord || parseAction(text) || /亮|暗|暖|冷|\d+\s*%/.test(text))) {
         return text.includes('灯') ? `${target}${text}` : `${target} ${text}`
       }
@@ -1737,7 +1748,7 @@ function handleEnergyQuery(text: string, viewCards: readonly VoiceCard[]): Local
         domain: 'light',
         room: matchedRooms[0] ?? (only ? {key: only.roomKey, label: only.room} : undefined),
         subject: only ? only.name : (matchedRooms[0] ? `${matchedRooms[0].label}灯` : (label && label !== '全屋灯光' ? label : undefined)),
-        action: action ?? prevContext?.action
+        action: action ?? undefined
       }
     }
 
@@ -1811,6 +1822,7 @@ function handleEnergyQuery(text: string, viewCards: readonly VoiceCard[]): Local
         const verb = action === 'on' ? '打开' : '关闭'
         const lightRooms = Array.from(new Set(viewCards.filter(c => c.hasLamp).map(c => shortRoomName(c.room)))).slice(0, 3)
         return {
+          context: {pendingLightRoom:action},
           text: `请明确要${verb}哪个房间的灯光：`,
           tone: 'info',
           suggestions: [
@@ -2124,6 +2136,7 @@ export async function runVoiceCommand(
   const baseText = normalize(rawInput)
   if (!baseText) return {text: '请说出一条指令，例如“打开客厅灯”或“哪些房间亮着灯”。', tone: 'info'}
 
+  if(prevContext && /^(?:算了|取消操作|不用了|别操作了|不需要了)$/.test(baseText))return {text:'好的。',tone:'info'}
   const timerReply=await timerCommand(rawInput)
   if(timerReply)return timerReply
 

@@ -39,6 +39,43 @@ type Message =
 
 const messages=ref<Message[]>([])
 const running=ref(false)
+const continuous=ref(false)
+let disposed=false
+let requestId=0
+let micId=0
+let lastTurn=0
+let silenceTimer:number|undefined
+let limitTimer:number|undefined
+
+function endConversation(hint=''){
+  continuous.value=false
+  cancelListening()
+  lastContext=undefined
+  speechHint.value=hint
+}
+function armTimeout(){
+  if(!continuous.value)return
+  window.clearTimeout(silenceTimer)
+  silenceTimer=window.setTimeout(()=>endConversation('等待超时，连续对话已结束'),10000)
+  limitTimer=window.setTimeout(()=>endConversation('本轮聆听已结束'),30000)
+}
+function clearTimeouts(){
+  window.clearTimeout(silenceTimer)
+  window.clearTimeout(limitTimer)
+}
+function toggleConversation(){
+  if(continuous.value){
+    requestId++
+    endConversation()
+    stopSpeaking()
+    return
+  }
+  primeAudioPlayback()
+  speechHint.value=''
+  continuous.value=true
+  if(listening.value)armTimeout()
+  else if(!running.value && !isSpeaking.value && !startListening())continuous.value=false
+}
 const listening=ref(false)
 const holding=ref(false)
 const cancelling=ref(false)
@@ -72,6 +109,7 @@ const activeVoiceLabel=computed(() =>
 const headSubtitle=computed(() => {
   if (ttsPlayState.value === 'loading') return '正在合成播报…'
   if (ttsPlayState.value === 'playing') return '正在播报 · 点喇叭可打断'
+  if (continuous.value) return listening.value?'说「结束对话」退出':'连续对话中'
   if (!ttsEnabled.value) {
     return nativeReady.value ? '鸿蒙原生语音 · 本地解析' : '本地解析 · 不上传家庭数据'
   }
@@ -86,7 +124,6 @@ const headSubtitle=computed(() => {
 
 let session: SpeechSession | null = null
 let tailTimer: number | undefined
-let abortedByUser=false
 let activePointerId: number | null = null
 let pressStartTime=0
 let pressStartY=0
@@ -121,6 +158,18 @@ const barLabel=computed(() => {
   return '按住或轻点说话'
 })
 
+// 仅在前台、播报结束且上一轮已完成后重新开麦，避免识别到自己的回答。
+watch([continuous,running,isSpeaking,listening,stopping,()=>props.online],(_,__,cleanup)=>{
+  if(!continuous.value || running.value || isSpeaking.value || listening.value || stopping.value || !props.online)return
+  const timer=window.setTimeout(()=>{
+    if(disposed || document.hidden || !continuous.value || !props.online || running.value || session || getTtsPlayState()!=='idle')return
+    if(!startListening())continuous.value=false
+  },500)
+  cleanup(()=>window.clearTimeout(timer))
+})
+watch(()=>props.online,online=>{
+  if(!online){requestId++;endConversation();stopSpeaking()}
+})
 function scrollToBottom() {
   nextTick(() => {
     if (feedEl.value) feedEl.value.scrollTop = feedEl.value.scrollHeight
@@ -129,7 +178,14 @@ function scrollToBottom() {
 
 async function submit(raw: string) {
   const command=raw.trim()
-  if (!command || running.value) return
+  if (!command || running.value || disposed || document.hidden) return
+  if (continuous.value && /^(?:栖光)?(?:结束对话|退出对话|停止对话|停止聆听|不用了|没事了|再见|结束连续对话)$/.test(command.replace(/[，。！？,.!?\s]/g,''))){
+    endConversation('连续对话已结束')
+    stopSpeaking()
+    return
+  }
+  const id=++requestId
+  if(Date.now()-lastTurn>90000)lastContext=undefined
   primeAudioPlayback()
   cancelListening()
   stopSpeaking()
@@ -139,7 +195,9 @@ async function submit(raw: string) {
   running.value=true
   try {
     const reply=await runVoiceCommand(command, props.cards, props.rooms, lastContext)
-    if (reply.context || lastContext?.pendingPair) lastContext = reply.context
+    if(disposed || id!==requestId || document.hidden)return
+    lastTurn=Date.now()
+    lastContext=reply.tone==='warn'?undefined:reply.context
     messages.value.push({
       id: ++msgSeq,
       role: 'bot',
@@ -150,6 +208,8 @@ async function submit(raw: string) {
       drafts: reply.drafts ?? (reply.smartDraft ? [reply.smartDraft] : [])
     })
     if (ttsEnabled.value) speakText(reply.text, selectedVoice.value)
+  } catch {
+    if(!disposed && id===requestId)endConversation('暂时无法处理，请重试')
   } finally {
     running.value=false
     scrollToBottom()
@@ -166,14 +226,15 @@ function onTtsButtonClick() {
   localTtsEnabled.value = next
   setSavedTtsEnabled(next)
   emit('toggleTts', next)
-  if (next) speakText('已开启语音播报', selectedVoice.value)
+  if (next && !listening.value) speakText('已开启语音播报', selectedVoice.value)
   else stopSpeaking()
 }
 
 function clearMessages() {
+  requestId++
+  endConversation()
   stopSpeaking()
   messages.value = []
-  lastContext = undefined
 }
 
 function clearTailTimer() {
@@ -201,6 +262,8 @@ function finishListening(withTail = false) {
 }
 
 function cancelListening() {
+  micId++
+  clearTimeouts()
   clearTailTimer()
   holding.value=false
   cancelling.value=false
@@ -208,7 +271,6 @@ function cancelListening() {
   activePointerId=null
   tapStopping=false
   if (session) {
-    abortedByUser=true
     const current=session
     session=null
     current.cancel()
@@ -220,6 +282,8 @@ function cancelListening() {
 }
 
 function startListening(silentAuto = false): boolean {
+  if(disposed || document.hidden || !props.online || running.value || session)return false
+  const token=++micId
   stopSpeaking()
   nativeReady.value=hasNativeSpeech()
   if (!nativeReady.value && !hasWebSpeech()) {
@@ -228,38 +292,48 @@ function startListening(silentAuto = false): boolean {
   }
   speechHint.value=''
   liveTranscript.value=''
-  abortedByUser=false
   let finalText=''
   let latestText=''
   const useNative=nativeReady.value
   try {
     const active=startSpeechSession({
       onVolume(level, bars) {
+        if(token!==micId)return
         voiceLevel.value=level
         voiceBars.value=bars
       },
       onPartial(text) {
+        if(token!==micId)return
         latestText=text.trim()
+        if(latestText)window.clearTimeout(silenceTimer)
         liveTranscript.value=latestText
       },
       onFinal(text) {
+        if(token!==micId)return
         const cleaned=text.trim()
         if (!cleaned) return
+        window.clearTimeout(silenceTimer)
         finalText=cleaned
         latestText=cleaned
         liveTranscript.value=cleaned
       },
       onError(code, message) {
+        if(token!==micId)return
+        micId++
+        clearTimeouts()
+        const quietStart=silentAuto && !continuous.value
+        if(continuous.value)lastContext=undefined
+        continuous.value=false
+        session=null
         stopping.value=false
-        if (abortedByUser || code==='aborted') {
+        if (code==='aborted') {
           listening.value=false
           holding.value=false
           cancelling.value=false
           liveTranscript.value=''
-          if (session===active) session=null
           return
         }
-        const quietAutoError = silentAuto && (code==='no-speech' || code==='not-allowed' || code==='service-not-allowed' || code==='not-supported')
+        const quietAutoError = quietStart && (code==='no-speech' || code==='not-allowed' || code==='service-not-allowed' || code==='not-supported')
         if (!quietAutoError) {
           if (code==='not-allowed' || code==='service-not-allowed') {
             speechHint.value=useNative
@@ -279,22 +353,26 @@ function startListening(silentAuto = false): boolean {
         holding.value=false
         cancelling.value=false
         liveTranscript.value=''
-        if (session===active) session=null
       },
       onEnd() {
-        const wasAborted=abortedByUser || cancelling.value
+        if(token!==micId)return
+        micId++
+        clearTimeouts()
+        session=null
+        const wasAborted=cancelling.value
         const spoken=(finalText || latestText).trim()
-        abortedByUser=false
         stopping.value=false
         listening.value=false
         holding.value=false
         cancelling.value=false
         liveTranscript.value=''
-        if (session===active) session=null
         if (!wasAborted && spoken) void submit(spoken)
+        else if(continuous.value)endConversation('连续对话已结束')
       }
     }, 'zh-CN')
+    if(token!==micId)return false
     session=active
+    armTimeout()
     listening.value=true
     return true
   } catch {
@@ -309,7 +387,8 @@ function startListening(silentAuto = false): boolean {
 
 function onVisibilityChange() {
   if (document.hidden) {
-    if (listening.value) cancelListening()
+    requestId++
+    endConversation()
     stopSpeaking()
   }
 }
@@ -318,7 +397,11 @@ onMounted(() => {
   nativeReady.value=hasNativeSpeech()
   ttsAvailable.value=hasAnyTTS()
   offCloudTtsState=onCloudTtsState(s => { cloudTtsState.value = s })
-  offTtsPlayState=onTtsPlayState(s => { ttsPlayState.value = s })
+  offTtsPlayState=onTtsPlayState(s => {
+    ttsPlayState.value = s
+    // 计时器等外部播报插入时，丢弃正在识别的片段。
+    if(s!=='idle' && continuous.value && listening.value)cancelListening()
+  })
   document.addEventListener('visibilitychange', onVisibilityChange)
   if (props.online) {
     void fetchWeatherForecast()
@@ -377,7 +460,7 @@ function onBarPointerUp(event: PointerEvent) {
   cancelling.value=false
 
   if (shouldCancel) {
-    cancelListening()
+    endConversation()
   } else if (elapsed >= 420) {
     finishListening(true)
   }
@@ -391,10 +474,12 @@ function onBarPointerCancel(event: PointerEvent) {
   const shouldCancel=cancelling.value
   holding.value=false
   cancelling.value=false
-  if (shouldCancel) cancelListening()
+  if (shouldCancel) endConversation()
 }
 
 onBeforeUnmount(() => {
+  disposed=true
+  continuous.value=false
   offCloudTtsState?.()
   offTtsPlayState?.()
   document.removeEventListener('visibilitychange', onVisibilityChange)
@@ -414,6 +499,8 @@ onBeforeUnmount(() => {
           <b>语音控制</b>
           <small>{{headSubtitle}}</small>
         </div>
+        <button type="button" class="dialog-toggle" :aria-pressed="continuous" aria-label="连续对话"
+          :disabled="!online" @click="toggleConversation">{{continuous?'结束':'连续'}}</button>
         <button
           v-if="ttsAvailable"
           type="button"
@@ -525,6 +612,9 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.dialog-toggle{flex:none;min-height:34px;border:0;border-radius:18px;padding:0 12px;font-size:13px;font-weight:600;background:var(--surface-soft);color:var(--teal-800)}
+.dialog-toggle[aria-pressed=true]{background:var(--teal-50);box-shadow:inset 0 0 0 1px var(--teal-700)}
+.v-title small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .countdown-row{display:flex;align-items:center;gap:12px;padding:10px 14px;border-radius:16px;background:var(--surface-soft);color:var(--teal-700);flex:none}
 .countdown-row strong{font-size:22px;line-height:1.2;font-variant-numeric:tabular-nums}
 .countdown-row small{display:block;font-size:12px;color:var(--ink-muted)}

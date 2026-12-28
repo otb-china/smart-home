@@ -2197,7 +2197,7 @@ function choose(event:Event,id:string,current:string) {
             title="语音控制"
             @click="openVoiceAssistant"
           >
-            <SiriOrb :size="40" :active="inVoice" :disabled="!online"/>
+            <SiriOrb :size="48" :active="inVoice" :disabled="!online"/>
           </button>
         </div>
         <button class="tab-btn" :aria-current="tab==='me'?'page':undefined" @click="switchTab('me')">
@@ -3933,10 +3933,9 @@ button.setting-row:active:not(:disabled) {
   transform: translateX(-50%);
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   max-width: calc(100% - 24px);
-  height: 48px;
-  padding: 4px;
+  padding: 6px;
   border-radius: var(--radius-pill);
   background: rgba(255, 255, 255, 0.95);
   backdrop-filter: blur(20px);
@@ -3948,8 +3947,8 @@ button.setting-row:active:not(:disabled) {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  height: 40px;
-  padding: 0 13px;
+  height: 42px;
+  padding: 0 14px;
   border-radius: var(--radius-pill);
   font-size: 13.5px;
   font-weight: 600;
@@ -3975,8 +3974,8 @@ button.setting-row:active:not(:disabled) {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  height: 40px;
-  padding: 0 15px;
+  height: 42px;
+  padding: 0 16px;
   border-radius: var(--radius-pill);
   background: var(--teal-700);
   color: #ffffff;
@@ -3997,16 +3996,15 @@ button.setting-row:active:not(:disabled) {
 }
 
 .tabbar {
-  --side-w: 80px;
-  --orb-slot: 50px;
+  --side-w: 84px;
+  --orb-slot: 58px;
   --pill-w: 14px;
   --pad-x: 8px;
   position: relative;
   display: grid;
   grid-template-columns: var(--side-w) var(--orb-slot) var(--side-w);
   align-items: center;
-  height: 48px;
-  padding: 0 var(--pad-x);
+  padding: 4px var(--pad-x);
   border-radius: var(--radius-pill);
   background: rgba(255, 255, 255, 0.94);
   backdrop-filter: blur(22px);
@@ -4025,7 +4023,7 @@ button.setting-row:active:not(:disabled) {
 
 .tab-slider {
   position: absolute;
-  bottom: 4px;
+  bottom: 5px;
   left: calc(var(--pad-x) + (var(--side-w) - var(--pill-w)) / 2);
   width: var(--pill-w);
   height: 2.5px;
@@ -4051,8 +4049,8 @@ button.setting-row:active:not(:disabled) {
   position: relative;
   display: grid;
   place-items: center;
-  width: 40px;
-  height: 40px;
+  width: 48px;
+  height: 48px;
   border-radius: 50%;
   transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
 }
@@ -4076,19 +4074,19 @@ button.setting-row:active:not(:disabled) {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 2px;
+  gap: 2.5px;
   height: 48px;
-  padding-bottom: 5px;
+  padding-bottom: 4px;
   border-radius: var(--radius-pill);
-  font-size: 10px;
+  font-size: 10.5px;
   font-weight: 500;
   line-height: 1;
   color: var(--ink-muted);
 }
 
 .tab-glyph {
-  width: 19px;
-  height: 19px;
+  width: 21px;
+  height: 21px;
   display: block;
 }
 

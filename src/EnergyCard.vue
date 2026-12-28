@@ -97,6 +97,149 @@ const trendPeak = computed(() => Math.max(0.5, ...(trend.value?.bars.map(b => b.
 const focusedBar = computed(() => trend.value?.bars.find(b => b.day === focusDay.value))
 const fmtChange = (v?: number) => v === undefined ? '' : `${v > 0 ? '+' : ''}${fmt(v)}%`
 
+interface LinePoint {
+  day: string
+  label: number
+  value: number
+  x: number
+  y: number
+  xPct: number
+  yPct: number
+}
+
+function buildMonotonePath(pts: LinePoint[]): string {
+  if (!pts.length) return ''
+  if (pts.length === 1) return `M ${pts[0]!.x.toFixed(2)} ${pts[0]!.y.toFixed(2)}`
+  const n = pts.length
+  const d: number[] = []
+  for (let i = 0; i < n - 1; i++) {
+    const dx = pts[i + 1]!.x - pts[i]!.x || 1
+    d.push((pts[i + 1]!.y - pts[i]!.y) / dx)
+  }
+  const m: number[] = new Array(n).fill(0)
+  m[0] = d[0]!
+  m[n - 1] = d[n - 2]!
+  for (let i = 1; i < n - 1; i++) {
+    if (d[i - 1]! * d[i]! <= 0) m[i] = 0
+    else m[i] = (d[i - 1]! + d[i]!) / 2
+  }
+  for (let i = 0; i < n - 1; i++) {
+    if (Math.abs(d[i]!) < 1e-6) {
+      m[i] = 0
+      m[i + 1] = 0
+    } else {
+      const a = m[i]! / d[i]!
+      const b = m[i + 1]! / d[i]!
+      const s = Math.hypot(a, b)
+      if (s > 3) {
+        m[i] = (3 / s) * a * d[i]!
+        m[i + 1] = (3 / s) * b * d[i]!
+      }
+    }
+  }
+  let path = `M ${pts[0]!.x.toFixed(2)} ${pts[0]!.y.toFixed(2)}`
+  for (let i = 0; i < n - 1; i++) {
+    const p0 = pts[i]!
+    const p1 = pts[i + 1]!
+    const dx = (p1.x - p0.x) / 3
+    const c1x = p0.x + dx
+    const c1y = Math.max(4, Math.min(96, p0.y + m[i]! * dx))
+    const c2x = p1.x - dx
+    const c2y = Math.max(4, Math.min(96, p1.y - m[i + 1]! * dx))
+    path += ` C ${c1x.toFixed(2)} ${c1y.toFixed(2)}, ${c2x.toFixed(2)} ${c2y.toFixed(2)}, ${p1.x.toFixed(2)} ${p1.y.toFixed(2)}`
+  }
+  return path
+}
+
+const monthChart = computed(() => {
+  const t = trend.value
+  if (!t || period.value !== '月' || !t.detailDays) return null
+  const W = 320
+  const H = 100
+  const PAD_X = 8
+  const TOP = 12
+  const BOT = 94
+  const total = Math.max(2, t.bars.length)
+  const peak = trendPeak.value
+
+  const points: LinePoint[] = []
+  const segments: {line: string, area: string}[] = []
+  let run: LinePoint[] = []
+
+  const flush = () => {
+    if (run.length >= 2) {
+      const line = buildMonotonePath(run)
+      const first = run[0]!
+      const last = run[run.length - 1]!
+      segments.push({
+        line,
+        area: `${line} L ${last.x.toFixed(2)} ${BOT} L ${first.x.toFixed(2)} ${BOT} Z`
+      })
+    }
+    run = []
+  }
+
+  for (let i = 0; i < t.bars.length; i++) {
+    const b = t.bars[i]!
+    if (b.value === undefined) {
+      flush()
+      continue
+    }
+    const x = PAD_X + (i / (total - 1)) * (W - PAD_X * 2)
+    const y = BOT - (b.value / peak) * (BOT - TOP)
+    const pt: LinePoint = {day: b.day, label: b.label, value: b.value, x, y, xPct: (x / W) * 100, yPct: (y / H) * 100}
+    points.push(pt)
+    run.push(pt)
+  }
+  flush()
+
+  const activeDay = focusDay.value || t.last || points[points.length - 1]?.day || ''
+  const active = points.find(p => p.day === activeDay) ?? points[points.length - 1]
+  const avg = t.current.covered && t.current.value !== undefined ? t.current.value / t.current.covered : undefined
+  const avgY = avg !== undefined ? BOT - (avg / peak) * (BOT - TOP) : undefined
+  const axisTicks = t.bars
+    .map((b, i) => ({label: b.label, xPct: ((PAD_X + (i / (total - 1)) * (W - PAD_X * 2)) / W) * 100, idx: i}))
+    .filter((_, idx, arr) => idx === 0 || idx === arr.length - 1 || (idx % 5 === 0 && arr.length - 1 - idx >= 3))
+
+  return {W, H, BOT, points, segments, active, avg, avgY, avgYPct: avgY !== undefined ? (avgY / H) * 100 : undefined, axisTicks}
+})
+
+let scrubbing = false
+function pickMonthPoint(event: PointerEvent) {
+  const chart = monthChart.value
+  const el = event.currentTarget as HTMLElement | null
+  if (!chart || !el || !chart.points.length) return
+  const rect = el.getBoundingClientRect()
+  if (rect.width <= 0) return
+  const pct = Math.max(0, Math.min(100, ((event.clientX - rect.left) / rect.width) * 100))
+  let best = chart.points[0]!
+  let minDist = Math.abs(best.xPct - pct)
+  for (const pt of chart.points) {
+    const d = Math.abs(pt.xPct - pct)
+    if (d < minDist) {
+      minDist = d
+      best = pt
+    }
+  }
+  focusDay.value = best.day
+}
+
+function onLineDown(event: PointerEvent) {
+  if (!event.isPrimary) return
+  scrubbing = true
+  ;(event.currentTarget as HTMLElement).setPointerCapture(event.pointerId)
+  pickMonthPoint(event)
+}
+
+function onLineMove(event: PointerEvent) {
+  if (!scrubbing) return
+  pickMonthPoint(event)
+}
+
+function onLineUp() {
+  scrubbing = false
+}
+
 const allAlerts = computed(() =>
   props.accounts.flatMap(a => {
     const id = a.entityIds.find(k => energyData.value?.meters[k])
@@ -627,9 +770,95 @@ function onCardClick() {
             </button>
           </div>
 
-          <div v-if="trend.detailDays" class="trend-bars" :class="{dense: period === '月'}">
+          <!-- Month View: Smooth Gradient Area/Line Chart -->
+          <div v-if="period === '月' && monthChart" class="line-wrap" data-no-sheet-dismiss>
+            <div
+              class="line-stage"
+              role="img"
+              :aria-label="trend.label + '每日用电折线图'"
+              @pointerdown="onLineDown"
+              @pointermove="onLineMove"
+              @pointerup="onLineUp"
+              @pointercancel="onLineUp"
+            >
+              <svg
+                class="line-svg"
+                :viewBox="`0 0 ${monthChart.W} ${monthChart.H}`"
+                preserveAspectRatio="none"
+                aria-hidden="true"
+              >
+                <defs>
+                  <linearGradient id="ec-month-grad" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stop-color="var(--teal-600)" stop-opacity="0.24"/>
+                    <stop offset="100%" stop-color="var(--teal-600)" stop-opacity="0.01"/>
+                  </linearGradient>
+                </defs>
+
+                <!-- Subtle Daily Average Reference Line -->
+                <line
+                  v-if="monthChart.avgY !== undefined"
+                  x1="0"
+                  :x2="monthChart.W"
+                  :y1="monthChart.avgY"
+                  :y2="monthChart.avgY"
+                  class="line-avg"
+                  vector-effect="non-scaling-stroke"
+                />
+
+                <!-- Gradient Area Fill -->
+                <path
+                  v-for="(seg, idx) in monthChart.segments"
+                  :key="'a' + idx"
+                  :d="seg.area"
+                  fill="url(#ec-month-grad)"
+                />
+
+                <!-- Smooth Celadon Stroke -->
+                <path
+                  v-for="(seg, idx) in monthChart.segments"
+                  :key="'l' + idx"
+                  :d="seg.line"
+                  fill="none"
+                  class="line-stroke"
+                  vector-effect="non-scaling-stroke"
+                />
+              </svg>
+
+              <!-- Daily Average Label -->
+              <span
+                v-if="monthChart.avg !== undefined && monthChart.avgYPct !== undefined"
+                class="line-avg-tag"
+                :style="{top: `${monthChart.avgYPct.toFixed(2)}%`}"
+              >日均 {{fmt(monthChart.avg)}}</span>
+
+              <!-- Active Point Hairline & Crisp Circular Dot -->
+              <template v-if="monthChart.active">
+                <i
+                  class="line-guide"
+                  :style="{left: `${monthChart.active.xPct.toFixed(2)}%`, top: `${monthChart.active.yPct.toFixed(2)}%`}"
+                  aria-hidden="true"
+                ></i>
+                <i
+                  class="line-dot"
+                  :style="{left: `${monthChart.active.xPct.toFixed(2)}%`, top: `${monthChart.active.yPct.toFixed(2)}%`}"
+                  aria-hidden="true"
+                ></i>
+              </template>
+            </div>
+
+            <div class="line-axis" aria-hidden="true">
+              <span
+                v-for="tick in monthChart.axisTicks"
+                :key="tick.idx"
+                :style="{left: `${tick.xPct.toFixed(2)}%`}"
+              >{{tick.label}}日</span>
+            </div>
+          </div>
+
+          <!-- Week & Year Views: Crisp Bar Chart -->
+          <div v-else-if="trend.detailDays" class="trend-bars">
             <button
-              v-for="(b, i) in trend.bars"
+              v-for="b in trend.bars"
               :key="b.day"
               type="button"
               class="trend-col"
@@ -640,11 +869,11 @@ function onCardClick() {
               :aria-label="b.day + ' ' + fmt(b.value) + '度'"
               @click="focusDay = focusDay === b.day ? '' : b.day"
             >
-              <span v-if="period !== '月' && period !== '年'" class="trend-val">{{b.value !== undefined ? fmtCompactKwh(b.value) : ''}}</span>
+              <span v-if="period === '周'" class="trend-val">{{b.value !== undefined ? fmtCompactKwh(b.value) : ''}}</span>
               <span class="trend-well">
                 <i class="trend-bar" :style="{height: `${b.value !== undefined ? Math.max(8, Math.round((b.value / trendPeak) * 100)) : 4}%`}"></i>
               </span>
-              <span class="trend-lbl">{{period !== '月' || i % 5 === 0 ? b.label : ' '}}</span>
+              <span class="trend-lbl">{{period === '年' ? b.label + '月' : b.label}}</span>
             </button>
           </div>
           <p v-else class="trend-empty">该时段暂无逐日明细</p>
@@ -654,10 +883,13 @@ function onCardClick() {
               {{period === '年' ? focusedBar.day.slice(0, 7) : focusedBar.day}} ·
               <b>{{focusedBar.value === undefined ? '暂无数据' : fmt(focusedBar.value) + ' 度'}}</b>{{focusedBar.value !== undefined && !focusedBar.complete ? '（部分）' : ''}}
             </span>
+            <span v-else-if="period === '月' && monthChart?.active">
+              {{monthChart.active.day}} · <b>{{fmt(monthChart.active.value)}} 度</b>
+            </span>
             <span v-else-if="trend.current.covered && trend.current.value !== undefined">
               日均 <b>{{fmt(trend.current.value / trend.current.covered)}} 度</b>
             </span>
-            <span v-else>点击柱条查看具体用量</span>
+            <span v-else>点击查看具体用量</span>
 
             <span v-if="trend.prior !== undefined || trend.yearly !== undefined" class="trend-delta">
               <template v-if="trend.prior !== undefined">{{period === '年' ? '同比' : '环比'}} {{fmtChange(trend.prior)}}</template>
@@ -1817,7 +2049,7 @@ function onCardClick() {
 /* Multi-Period Trend Card */
 .trend-seg {
   display: inline-grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(3, 1fr);
   gap: 2px;
   padding: 2px;
   border-radius: 9px;
@@ -1887,16 +2119,109 @@ function onCardClick() {
   color: var(--ink-muted);
 }
 
+/* Smooth Area/Line Chart (Month View) */
+.line-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.line-stage {
+  position: relative;
+  width: 100%;
+  height: 112px;
+  touch-action: pan-y;
+  cursor: crosshair;
+}
+
+.line-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.line-avg {
+  stroke: var(--ink-muted);
+  stroke-opacity: 0.3;
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+}
+
+.line-stroke {
+  stroke: var(--teal-600);
+  stroke-width: 2.1;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.line-avg-tag {
+  position: absolute;
+  right: 2px;
+  transform: translateY(-115%);
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--surface);
+  color: var(--ink-muted);
+  font-size: 9.5px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+  opacity: 0.9;
+}
+
+.line-guide {
+  position: absolute;
+  bottom: 6%;
+  width: 1px;
+  transform: translateX(-0.5px);
+  background: linear-gradient(180deg, rgba(223, 142, 34, 0.55), rgba(223, 142, 34, 0.08));
+  pointer-events: none;
+}
+
+.line-dot {
+  position: absolute;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  background: var(--amber-500);
+  border: 2px solid var(--surface);
+  box-shadow: 0 0 0 3px rgba(223, 142, 34, 0.2);
+  pointer-events: none;
+}
+
+.line-axis {
+  position: relative;
+  height: 14px;
+  font-size: 10px;
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.line-axis span {
+  position: absolute;
+  top: 0;
+  transform: translateX(-50%);
+  white-space: nowrap;
+}
+
+.line-axis span:first-child {
+  transform: translateX(0);
+}
+
+.line-axis span:last-child {
+  transform: translateX(-100%);
+}
+
 .trend-bars {
   display: flex;
   align-items: stretch;
   gap: 4px;
   height: 116px;
   padding-top: 2px;
-}
-
-.trend-bars.dense {
-  gap: 2px;
 }
 
 .trend-col {

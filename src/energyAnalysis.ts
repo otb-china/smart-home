@@ -10,7 +10,7 @@ export interface MeterData {
 }
 export interface Wash {at:string,count:number,water:number,power:number}
 export interface EnergyData {meters:Record<string,MeterData>,washers:Record<string,Wash[]>}
-export const periods = ['日','周','月','年'] as const
+export const periods = ['周','月','年'] as const
 export type Period = typeof periods[number]
 const iso = (d:Date)=>d.toISOString().slice(0,10)
 export const todayCN = ()=>iso(new Date(Date.now()+8*3600000))
@@ -26,7 +26,6 @@ export function analyze(account:ElectricityAccount, meter:MeterData|undefined, p
   for(const d of account.daily) if(d.date<today && d.kwh>=0) days.set(d.date,d.kwh)
   const bills=new Map(account.monthly.filter(b=>b.month<monthKey(today)).map(b=>[b.month,b]))
   const start=(day:string,step:number)=>{
-    if(period==='日')return shift(day,step)
     if(period==='周')return shift(day,step*7-(new Date(day).getUTCDay()+6)%7)
     return period==='月'?monthStart(day,step):monthStart(day.slice(0,4)+'-01-01',step*12)
   }
@@ -65,14 +64,14 @@ export function analyze(account:ElectricityAccount, meter:MeterData|undefined, p
   const prior=compare(start(from,-1))
   const yearly=period==='年'||period==='周'||iso(new Date(previousYear))!==previousYear?undefined:compare(previousYear)
   const bars=Array.from({length:period==='年'?12:period==='月'?count(from,end):7},(_,i)=>{
-    const day=period==='年'?monthStart(from,i):shift(from,period==='日'?i-6:i)
+    const day=period==='年'?monthStart(from,i):shift(from,i)
     const next=period==='年'?monthStart(day,1):shift(day,1)
     const point=total(day,next)
     return {day,label:Number(period==='年'?day.slice(5,7):day.slice(8)),...point}
   })
-  const label=period==='年'?from.slice(0,4)+'年':period==='月'?from.slice(0,7):period==='周'?from+' 至 '+shift(end,-1).slice(5):from
+  const label=period==='年'?from.slice(0,4)+'年':period==='月'?from.slice(0,7):from+' 至 '+shift(end,-1).slice(5)
   const months=[...bills.keys()].map(m=>m.slice(0,4)+'-'+m.slice(4)+'-01')
-  const first=period==='日'||period==='周'?available[0]:[...available,...months].sort()[0]
+  const first=period==='周'?available[0]:[...available,...months].sort()[0]
   const detailDays=bars.filter(b=>b.value!==undefined).length
   const bill=period==='月'?bills.get(monthKey(from))?.bill:undefined
   const estimate=account.monthTierEstimate?.estimatedBill??account.monthFlatEstimate?.estimatedBill

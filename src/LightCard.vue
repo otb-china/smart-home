@@ -77,51 +77,52 @@ function input(event:Event,field:Adjustment,commit=false) {
     @pointerdown="start" @pointermove="moving" @pointercancel="cancelHold" @pointerup="cancelHold"
     @touchmove="held && editing && selected && $event.cancelable && $event.preventDefault()" @contextmenu.prevent @click="activate">
 
-    <div class="symbol" :class="glyph" aria-hidden="true">
-      <!-- Crescent moon (spot/room main light, Mi Home style) -->
+    <div class="symbol" :class="[glyph, {active: on}]" aria-hidden="true">
+      <!-- Crescent moon (spot/room main light) -->
       <svg v-if="glyph==='moon'" viewBox="0 0 40 40" fill="none">
         <path
-          d="M13.3 7.7A14 14 0 1 1 13.3 32.3A12.5 12.5 0 0 0 13.3 7.7Z"
-          :fill="on ? '#f6be3b' : '#d8dde2'"
+          d="M14.5 9.2A12.2 12.2 0 1 1 14.5 30.8A10.8 10.8 0 0 0 14.5 9.2Z"
+          :fill="on ? '#e7a122' : '#9fb0b6'"
         />
       </svg>
 
-      <!-- Ceiling / pendant minimal ring (Mi Home style) -->
+      <!-- Ceiling / pendant minimal ring -->
       <svg v-else-if="glyph==='ceiling'" viewBox="0 0 40 40" fill="none">
         <circle
-          cx="20" cy="20" r="14.5"
-          :fill="on ? '#fff8e2' : '#f4f5f6'"
-          :stroke="on ? '#f5b82e' : '#d5d7db'"
-          stroke-width="1.35"
+          cx="20" cy="20" r="13"
+          :fill="on ? '#fff9e6' : '#f7f9fa'"
+          :stroke="on ? '#e0981c' : '#aebcc2'"
+          stroke-width="1.5"
         />
-        <circle v-if="on" cx="20" cy="20" r="8" fill="#fde69b" opacity="0.65"/>
+        <circle v-if="on" cx="20" cy="20" r="6.8" fill="#f7c852" opacity="0.72"/>
+        <circle v-else cx="20" cy="20" r="4.5" fill="#dce4e7"/>
       </svg>
 
       <!-- Light strip -->
       <svg v-else-if="glyph==='strip'" viewBox="0 0 40 40" fill="none">
         <rect
           x="5.5" y="14" width="29" height="12" rx="6"
-          :fill="on ? '#fff5d1' : '#eff0f2'"
-          :stroke="on ? '#f5b82e' : '#d5d7db'"
-          stroke-width="1.35"
+          :fill="on ? '#fff6d8' : '#f7f9fa'"
+          :stroke="on ? '#e0981c' : '#aebcc2'"
+          stroke-width="1.5"
         />
-        <circle cx="12.5" cy="20" r="2.2" :fill="on ? '#f5b01e' : '#c8cbd0'"/>
-        <circle cx="20" cy="20" r="2.2" :fill="on ? '#f5b01e' : '#c8cbd0'"/>
-        <circle cx="27.5" cy="20" r="2.2" :fill="on ? '#f5b01e' : '#c8cbd0'"/>
+        <circle cx="12.5" cy="20" r="2.2" :fill="on ? '#e59c1a' : '#a4b3b9'"/>
+        <circle cx="20" cy="20" r="2.2" :fill="on ? '#e59c1a' : '#a4b3b9'"/>
+        <circle cx="27.5" cy="20" r="2.2" :fill="on ? '#e59c1a' : '#a4b3b9'"/>
       </svg>
 
       <!-- Desk lamp -->
       <svg v-else-if="glyph==='desk'" viewBox="0 0 40 40" fill="none">
-        <path d="M13 15.5L16.5 9h7L27 15.5a1 1 0 0 1-.88 1.5H13.88a1 1 0 0 1-.88-1.5Z"
-          :fill="on ? '#f8c346' : '#e6e8ec'" :stroke="on ? '#e5a317' : '#c4c7cc'" stroke-width="1.3"/>
-        <path d="M20 17v12M14.5 29h11" :stroke="on ? '#c98a12' : '#a8acb3'" stroke-width="1.6" stroke-linecap="round"/>
+        <path d="M13 16.5L16.5 10h7L27 16.5a1 1 0 0 1-.88 1.5H13.88a1 1 0 0 1-.88-1.5Z"
+          :fill="on ? '#f6c144' : '#e6edf0'" :stroke="on ? '#d98e14' : '#96a7ae'" stroke-width="1.4"/>
+        <path d="M20 18v11M14.5 29h11" :stroke="on ? '#c98210' : '#8a9ba2'" stroke-width="1.6" stroke-linecap="round"/>
       </svg>
 
       <!-- Minimal bulb -->
       <svg v-else viewBox="0 0 40 40" fill="none">
-        <path d="M20 7.5a9.5 9.5 0 0 0-5.4 17.32c.83.57 1.4 1.45 1.54 2.43h7.72c.14-.98.71-1.86 1.54-2.43A9.5 9.5 0 0 0 20 7.5Z"
-          :fill="on ? '#fde28a' : '#eff0f2'" :stroke="on ? '#f0ae1e' : '#c9ccd1'" stroke-width="1.4"/>
-        <path d="M16.8 30.8h6.4" :stroke="on ? '#d99614' : '#b2b6bc'" stroke-width="1.6" stroke-linecap="round"/>
+        <path d="M20 8.5a9 9 0 0 0-5.1 16.4c.78.54 1.32 1.38 1.45 2.3h7.3c.13-.92.67-1.76 1.45-2.3A9 9 0 0 0 20 8.5Z"
+          :fill="on ? '#fde28a' : '#f7f9fa'" :stroke="on ? '#e0981c' : '#a4b4ba'" stroke-width="1.5"/>
+        <path d="M16.8 30.8h6.4" :stroke="on ? '#cf8812' : '#94a5ac'" stroke-width="1.6" stroke-linecap="round"/>
       </svg>
     </div>
 
@@ -190,7 +191,7 @@ function input(event:Event,field:Adjustment,commit=false) {
 .lamp.on,
 .lamp.elevated.on {
   background: #ffffff;
-  box-shadow: inset 0 0 0 1px rgba(223, 142, 34, 0.18), 0 3px 10px rgba(223, 142, 34, 0.065), 0 1px 2px rgba(18, 42, 46, 0.02);
+  box-shadow: inset 0 0 0 1px rgba(25, 94, 90, 0.08), var(--shadow-sm);
 }
 
 .lamp.editing {
@@ -199,7 +200,7 @@ function input(event:Event,field:Adjustment,commit=false) {
 
 .lamp.editing.selected {
   touch-action: none;
-  box-shadow: inset 0 0 0 2px var(--teal-600), 0 4px 14px rgba(25, 110, 102, 0.12);
+  box-shadow: inset 0 0 0 2px var(--teal-600), 0 4px 16px rgba(25, 110, 102, 0.14);
 }
 
 .lamp button {
@@ -222,10 +223,20 @@ function input(event:Event,field:Adjustment,commit=false) {
 }
 
 .symbol {
-  top: 15px;
+  top: 16px;
   left: 14px;
-  width: 38px;
-  height: 38px;
+  width: 40px;
+  height: 40px;
+  padding: 4px;
+  border-radius: 12px;
+  background: linear-gradient(145deg, #f0f5f6, #e4edf0);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.85);
+  transition: background 200ms ease, box-shadow 200ms ease;
+}
+
+.symbol.active {
+  background: linear-gradient(145deg, #fdf3db, #f9e3b2);
+  box-shadow: 0 3px 10px rgba(224, 154, 34, 0.14);
 }
 
 .symbol svg {
@@ -236,9 +247,9 @@ function input(event:Event,field:Adjustment,commit=false) {
 
 .lamp .title {
   position: absolute;
-  left: 62px;
-  top: 16px;
-  right: 64px;
+  left: 64px;
+  top: 17px;
+  right: 60px;
   display: block;
   text-align: left;
   min-height: 36px;
@@ -256,14 +267,14 @@ small {
 }
 
 .title b {
-  font-size: 15px;
-  font-weight: 500;
+  font-size: 14.5px;
+  font-weight: 600;
   line-height: 1.3;
   color: var(--ink-primary);
 }
 
 small {
-  font-size: 12.5px;
+  font-size: 12px;
   line-height: 1.35;
   color: var(--ink-muted);
   margin-top: 2px;
@@ -275,14 +286,14 @@ small.lit {
 }
 
 .square .title {
-  left: 16px;
+  left: 14px;
   top: auto;
   bottom: 14px;
-  right: 16px;
+  right: 14px;
 }
 
 .mini .title {
-  right: 48px;
+  right: 50px;
   left: 52px;
   top: 0;
   bottom: 0;
@@ -304,26 +315,27 @@ small.lit {
   transform: translateY(-50%);
   width: 34px;
   height: 34px;
+  padding: 3.5px;
+  border-radius: 10px;
 }
 
 .mini b {
-  font-size: 14px;
+  font-size: 13.5px;
 }
 
 .lamp .power {
   width: 38px;
   height: 38px;
-  top: 15px;
-  right: 15px;
+  top: 17px;
+  right: 14px;
   border-radius: 50%;
   transition: transform 140ms var(--ease-out), background 180ms ease, color 180ms ease, box-shadow 180ms ease;
 }
 
 .mini .power {
-  top: 0;
-  bottom: 0;
-  margin: auto 0;
+  top: 50%;
   right: 10px;
+  transform: translateY(-50%);
   width: 32px;
   height: 32px;
 }
@@ -332,13 +344,17 @@ small.lit {
   transform: scale(0.91);
 }
 
+.mini .power:active:not(:disabled) {
+  transform: translateY(-50%) scale(0.91);
+}
+
 .switching .power {
   animation: lamp-pulse 0.9s ease-in-out infinite;
 }
 
 .lamp .tick {
-  top: 14px;
-  right: 14px;
+  top: 13px;
+  right: 13px;
   width: 22px;
   height: 22px;
   border-radius: 50%;
@@ -349,7 +365,7 @@ small.lit {
   top: 0;
   bottom: 0;
   margin: auto 0;
-  right: 12px;
+  right: 10px;
 }
 
 .selected .tick {

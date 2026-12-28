@@ -61,7 +61,7 @@ html[data-theme="dark"] body :is(
   background-color: rgba(16, 23, 25, 0.92) !important;
 }
 
-html[data-theme="dark"] body .sheet-box .sheet-sticky-top {
+html[data-theme="dark"] body :is(.sheet-box,.sheet,.env-sheet) .sheet-sticky-top {
   background-color: rgba(30, 45, 49, 0.94) !important;
 }
 
@@ -106,8 +106,17 @@ html[data-theme="dark"] body :is(
 html[data-theme="dark"] body .sensor-pill {
   background-color: rgba(255, 255, 255, 0.08) !important;
 }
-html[data-theme="dark"] body .slider-box.disabled .slider-thumb {
-  background-color: #556a70 !important;
+html[data-theme="dark"] body .slider-box.disabled .slider-thumb,
+html[data-theme="dark"] body :is(.bh-pill-slider.off .bh-pill-thumb,.hum-pill-slider.off .hum-pill-thumb,.pill-slider.disabled .pill-thumb) {
+  background-color: #93a7ad !important;
+  box-shadow: none !important;
+}
+html[data-theme="dark"] body :is(.bh-pill-slider.off .bh-pill-fill,.hum-pill-slider.off .hum-pill-fill,.pill-slider.disabled .pill-fill) {
+  background: #36494e !important;
+}
+html[data-theme="dark"] body .bh-gear-btn.active {
+  background: linear-gradient(135deg, #166a62, #208578) !important;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25) !important;
 }
 
 html[data-theme="dark"] body :is(.handle,.dcard .handle,.overview .handle,.lamp .handle) {

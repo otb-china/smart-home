@@ -274,6 +274,24 @@ async function saveMeterPush(patch: {enabled?: boolean, minimum?: number, limit?
 const anyLowBalance = computed(() => props.accounts.some(a => a.lowBalance))
 const lowBalanceNames = computed(() => props.accounts.filter(a => a.lowBalance).map(a => a.shortName))
 
+const totals = computed(() => {
+  const accs = props.accounts
+  if (accs.length <= 1) return null
+  const balances = accs.map(a => a.balance).filter((v): v is number => v !== undefined)
+  const balance = balances.length ? Math.round(balances.reduce((s, v) => s + v, 0) * 100) / 100 : undefined
+
+  const days = accs.map(a => a.latestDay).filter((d): d is NonNullable<ElectricityAccount['latestDay']> => !!d)
+  let dayKwh: number | undefined
+  if (days.length) {
+    const dated = days.filter(d => d.date).map(d => d.date).sort()
+    const latestDate = dated.length ? dated[dated.length - 1] : undefined
+    const matched = latestDate ? days.filter(d => d.date === latestDate) : days
+    dayKwh = Math.round(matched.reduce((s, d) => s + d.kwh, 0) * 100) / 100
+  }
+
+  return {balance, dayKwh}
+})
+
 const headerTitle = computed(() =>
   props.accounts.length === 1 ? `${props.accounts[0]!.shortName} · 用电` : '家庭用电'
 )
@@ -281,16 +299,35 @@ const headerTitle = computed(() =>
 const headerSub = computed(() => {
   if (props.syncing) return '同步电表数据中…'
   if (!props.online) return '连接中断，数据待刷新'
+  const tot = totals.value
   if (lowBalanceNames.value.length) {
-    return `${lowBalanceNames.value.join('、')}余额偏低`
+    const low = `${lowBalanceNames.value.join('、')}余额偏低`
+    if (props.cardSize === 'wide' && tot?.balance !== undefined) {
+      return `${low} · 合计 ¥${fmtMoney(tot.balance)}`
+    }
+    return low
   }
-  if (props.accounts.length > 1) return `内蒙电网 · ${props.accounts.length} 个电表`
+  if (tot) {
+    if (props.cardSize === 'wide') {
+      const parts: string[] = []
+      if (tot.balance !== undefined) parts.push(`合计 ¥${fmtMoney(tot.balance)}`)
+      if (tot.dayKwh !== undefined) parts.push(`日用 ${fmtKwh(tot.dayKwh)}度`)
+      if (parts.length) return parts.join(' · ')
+    } else if (tot.dayKwh !== undefined) {
+      return `日用 ${fmtKwh(tot.dayKwh)}度`
+    }
+    return `内蒙电网 · ${props.accounts.length} 个电表`
+  }
   const first = props.accounts[0]
   if (first?.latestDay?.date) return `内蒙电网 · 更新至 ${shortDate(first.latestDay.date)}`
   return '内蒙电网'
 })
 
 const squarePill = computed(() => {
+  const tot = totals.value
+  if (tot && tot.balance !== undefined) {
+    return {text: `¥${fmtMoney(tot.balance)}`, warn: anyLowBalance.value}
+  }
   const first = props.accounts[0]
   if (!first || first.balance === undefined) return null
   return {text: `¥${fmtMoney(first.balance)}`, warn: first.lowBalance}
@@ -1094,6 +1131,7 @@ function onCardClick() {
   font-size: 12px;
   line-height: 1.3;
   color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
 }
 
 .copy small.warn {

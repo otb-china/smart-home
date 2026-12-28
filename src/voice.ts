@@ -25,6 +25,7 @@ export interface VoiceSuggestion {
 }
 
 export interface VoiceContext {
+  recent?: Target[]
   pendingPair?: string
   pendingLightRoom?: 'on' | 'off'
   domain?: 'light' | 'vacuum' | 'appliance' | 'plug' | 'switch' | 'presence'
@@ -317,7 +318,7 @@ function findLampTargets(text: string, viewCards: readonly VoiceCard[], matchedR
     }
     const scoped = roomSet.size ? byName.filter(l => roomSet.has(l.roomKey)) : byName
     if (scoped.length) return {lamps: scoped, label: scoped.map(l => l.name).join('、')}
-    return {lamps: byName, label: byName.map(l => l.name).join('、')}
+    return {lamps: [] as typeof allLamps, label:''}
   }
 
   // 2. Fixture keyword + room (e.g. "主卧吊灯", "客厅灯带", "主卧射灯")
@@ -325,7 +326,7 @@ function findLampTargets(text: string, viewCards: readonly VoiceCard[], matchedR
   if (fixtureKeyword) {
     const pool = roomSet.size ? allLamps.filter(l => roomSet.has(l.roomKey)) : allLamps
     const hit = pool.filter(l => l.name.includes(fixtureKeyword))
-    if (hit.length) return {lamps: hit, label: hit.map(l => l.room + l.name.replace(l.room, '')).join('、')}
+    return {lamps: hit, label: hit.map(l => l.room + l.name.replace(l.room, '')).join('、')}
   }
 
   // 3. Whole-room lights
@@ -1595,7 +1596,8 @@ function handleEnergyQuery(text: string, viewCards: readonly VoiceCard[]): Local
 
   // 5. Smart Plugs query & control
   const plugCards = viewCards.filter(c => c.isPlug)
-  const namedPlug = plugCards.find(c => c.name.length >= 2 && text.includes(c.name))
+  const namedPlug = plugCards.find(c => c.name.length >= 2 && text.includes(c.name) &&
+    (!matchedRooms.length || matchedRooms.some(r=>r.key===c.roomKey)))
   if (namedPlug || /插座/.test(text)) {
     if (!plugCards.length) return {text: '当前未接入智能插座。', tone: 'info'}
     nextContext = {domain: 'plug', subject: namedPlug?.name, room: matchedRooms[0], action: action ?? undefined}
@@ -1742,6 +1744,10 @@ function handleEnergyQuery(text: string, viewCards: readonly VoiceCard[]): Local
       }
     }
     const {lamps, label} = found
+    if (!matchedRooms.length && lamps.length>1 && new Set(lamps.map(l=>l.name)).size<lamps.length &&
+        !/全屋|全部|所有|家里|全都|都/.test(text)) {
+      return {tone:'info',text:'有几盏灯同名，请带上房间名再说一次。'}
+    }
     if (lamps.length) {
       const only = lamps.length === 1 ? lamps[0]! : undefined
       nextContext = {
@@ -1823,7 +1829,7 @@ function handleEnergyQuery(text: string, viewCards: readonly VoiceCard[]): Local
         const lightRooms = Array.from(new Set(viewCards.filter(c => c.hasLamp).map(c => shortRoomName(c.room)))).slice(0, 3)
         return {
           context: {pendingLightRoom:action},
-          text: `请明确要${verb}哪个房间的灯光：`,
+          text: `要${verb}哪个房间的灯？`,
           tone: 'info',
           suggestions: [
             {label: `${verb}全屋灯光`, command: `${verb}全屋灯光`},
@@ -1843,7 +1849,9 @@ function handleEnergyQuery(text: string, viewCards: readonly VoiceCard[]): Local
       const forceSend = !isWholeHouse
       await fastAck(toggleRoomLights(controllable.map(l => l.item.id), action, forceSend), undefined)
       const count = forceSend ? controllable.length : needChange.length
-      return {text: `已${action === 'on' ? '开启' : '关闭'}${label}${count > 1 ? `（${count} 盏）` : ''}。`, tone: 'ok'}
+      const location=nextContext?.room?.label
+      const target=location && !label.includes(location) ? location+label : label
+      return {text: `${target}${count>1?'，共 '+count+' 盏':''}，已发送${action==='on'?'开灯':'关灯'}指令。`,tone:'ok'}
     }
   }
 
@@ -1934,7 +1942,7 @@ async function executeValidatedAiAction(
     await fastAck(toggleRoomLights(controllable.map(l => l.item.id), action.state, forceSend), undefined)
     const count = forceSend ? controllable.length : needChange.length
     const suffix = count > 1 ? `（${count} 盏）` : ''
-    return {text: `已${action.state === 'on' ? '开启' : '关闭'}${label}${suffix}。`, tone: 'ok', context: ctx}
+    return {text: `${label}${suffix}，已发送${action.state==='on'?'开灯':'关灯'}指令。`, tone:'ok',context:ctx}
   }
 
   if (action.type === 'light_brightness') {
@@ -2127,17 +2135,155 @@ function splitSimpleCompoundClauses(text: string): string[] {
   return parts.length >= 2 && parts.length <= 4 ? parts : []
 }
 
+// 只在当前对话中保留最近几个不同目标，不保存原话，也不把历史传给模型。
+type Target = Pick<VoiceContext,'domain'|'room'|'subject'>
+function sameTarget(a:Target,b:Target){
+  return a.domain===b.domain && a.room?.key===b.room?.key && a.subject===b.subject
+}
+
+function lightStatus(text:string, cards:readonly VoiceCard[], rooms:Map<string,string>, prev?:VoiceContext):VoiceReply {
+  const matched=findMatchingRooms(text,rooms)
+  const implicit=!matched.length && !/灯|全屋|全部|家里/.test(text) && prev?.domain==='light'
+  if(implicit && prev.room)matched.push(prev.room)
+  const query=implicit ? prev.subject || text : !matched.length && /哪些|哪[里儿]|几盏/.test(text) ? '全屋灯' : text
+  const {lamps}=findLampTargets(query,cards,matched)
+  const scoped=lamps.filter(l=>!matched.length || matched.some(r=>r.key===l.roomKey))
+  if(!scoped.length)return {tone:'info',text:'想查哪个房间的灯？'}
+  if(!matched.length && scoped.length>1 && new Set(scoped.map(l=>l.name)).size<scoped.length &&
+    !/全屋|全部|所有|家里|都|哪些|哪里|几盏/.test(query))
+    return {tone:'info',text:'有几盏灯同名，想查哪个房间？'}
+  const room=matched.length===1?matched[0]:undefined
+  const only=scoped.length===1?scoped[0]:undefined
+  const context:VoiceContext={domain:'light',room:room ?? (only?{key:only.roomKey,label:only.room}:undefined),
+    subject:only?.name ?? (room?room.label+'灯':undefined)}
+  const unknown=scoped.filter(l=>l.item.powerBusy || !['on','off'].includes(l.item.value)).length
+  const on=scoped.filter(l=>!l.item.powerBusy && l.item.value==='on')
+  const scope=room?.label ?? matched.map(r=>r.label).join('、')
+  if(only){
+    const name=only.name.includes(only.room)?only.name:only.room+only.name
+    const level=only.item.light.percent
+    const state=unknown?'的状态还没同步':!on.length?'关着':/亮度|多亮/.test(text) && level!=null?'亮度是 '+level+'%':'亮着'
+    return {tone:'info',text:name+state+'。',context}
+  }
+  const result=on.length?(scope||'家里')+'有 '+on.length+' 盏灯亮着，'+on.map(l=>l.name).join('、')
+    :unknown?'目前没有确认亮着的灯':(scope||'家里')+'的灯都关着'
+  return {tone:'info',text:result+(unknown?'，还有 '+unknown+' 盏状态待确认':'')+'。',context}
+}
+
 export async function runVoiceCommand(
+  rawInput:string, viewCards:readonly VoiceCard[], rooms:Map<string,string>, prev?:VoiceContext
+):Promise<VoiceReply>{
+  let text=normalize(rawInput).replace(/\s/g,'')
+  const stop=(message:string):VoiceReply=>({tone:'info',text:message})
+  const question=/[?？]|能不能|可不可以/.test(rawInput) || /吗|么$|呢$|是不是|有没有|是否|能否|可不可以|能不能|怎么|为何|为什么|了没|没[有]?$|开没开|关没关|开不开|关不关|多少|几度|多久|哪[里个些]|查一下|看一下|查下|查看|询问|确认一下|还是关着|还是开着|查一查|查查|看看|想知道|有没|关没|开没/.test(text)
+  const correction=/(?:不对|说错了?|搞错了?|改口|应该是|我是说|改成|换成)/
+  const guarded=/门锁|智能锁|开门|开锁|解锁|反锁|报警/
+  if(guarded.test(text)){
+    const {unmatched:_,...reply}=await runLocalVoiceCommand(text,viewCards,rooms)
+    return reply
+  }
+  const negated=/不要|不用|不必|不可以|不希望|没让|不许|不准|不想|禁止|先不|算了|取消操作|停止操作|先等等|等一下|还是取消|不需要|暂不|无需|撤回|(?<!能)不能|不(?:开|关|调|启动|执行)|(?<!分)别(?!名)/.test(text)
+  if(negated)return stop('好的，没有执行操作。')
+  // 整句话先纠正，再走一次正常控制流程，不能先执行前半句。
+  const parts=/灯|插座/.test(text) && parseAction(text) ? text.split(correction) : text.split(/不对|说错了?|搞错了?/)
+  if(parts.length>1){
+    const before=parts[0]!
+    const after=parts[parts.length-1]!.replace(/^(?:我说的是|我是说|应该是|改成|换成|是)/,'')
+    const target=findMatchingRooms(after,rooms)
+    const original=findMatchingRooms(before,rooms)
+    if(question || parts.length!==2 || target.length!==1 || original.length!==1 ||
+      !/灯|插座/.test(before) || !parseAction(before) || /和|再|然后|全屋|全部|所有/.test(before))
+      return stop('我没听准，能再说一遍完整指令吗？')
+    const room=target[0]!.label
+    if(after===room || after===room+'的' || after===room+'灯' && before.includes('灯')){
+      text=before.replace(original[0]!.label,room)
+    }else if(parseAction(after) && /灯|插座/.test(after) && !/和|再|然后|全屋|全部|所有/.test(after))text=after
+    else return stop('要改成哪个房间、哪台设备？')
+    rawInput=text
+  }
+  if(/不是|弄错了|改一下|搞反了/.test(text) && !question)return stop('我没听准，请再说一遍完整指令。')
+  if(/^(?:谢谢|谢谢你|好的|好哒|明白了|知道了|收到)$/.test(text))
+    return {tone:'info',text:text.startsWith('谢谢')?'不客气。':'好。',context:prev?.domain?prev:undefined}
+  const history=prev?.recent ?? []
+  if(/^(?:刚才|之前|前面)/.test(text)){
+    const named=findMatchingRooms(text,rooms)
+    const targets=history.filter(t=>t.room?.key===named[0]?.key && t.subject)
+    if(named.length===1 && /那个|那台|那盏/.test(text)){
+      if(targets.length!==1)return stop('你指的是哪台设备？')
+      prev={...targets[0],recent:history}
+      rawInput=text=text.replace(named[0]!.label,'').replace(/刚才|之前|前面|那个|那台|那盏|的/g,'')
+    }
+  }
+  if(/上一个房间|刚才那个房间|上一间/.test(text)){
+    const previous=history.find(t=>t.room && t.room.key!==(prev?.room ?? history[0]?.room)?.key)
+    const priorRoom=previous?.room
+    if(!priorRoom || rooms.get(priorRoom.key)===undefined ||
+      shortRoomName(rooms.get(priorRoom.key)!)!==priorRoom.label)return stop('你指的是哪个房间？')
+    text=text.replace(/上一个房间|刚才那个房间|上一间/,priorRoom.label)
+    rawInput=text
+    prev={...previous,recent:history}
+  }
+  if(/上一个设备|上一台|上一盏/.test(text)){
+    const previous=history.slice(1).find(t=>t.subject && (!text.includes('上一盏') || t.domain==='light'))
+    if(!previous)return stop('你指的是哪台设备？')
+    prev={...previous,recent:history}
+    rawInput=text=text.replace(/上一个设备|上一台|上一盏灯?/,'它')
+  }
+  if(!prev?.domain && !prev?.pendingLightRoom && /^(?:那就|那|再)?(?:把)?(?:它|这个|那个|那盏|这盏|上一台|关掉$|调暗一点$|调亮一点$)/.test(text)
+    && !explicitTargetRe.test(text) && !findMatchingRooms(text,rooms).length && !/灯|计时/.test(text))
+    return stop('你指的是哪个房间的哪台设备？')
+  const deviceQuestion=question && /开|关|亮|暗|(?<!空)调|设为|设置|启动|暂停|停止|打扫|清扫|回充|执行|切换|运行|加热|取消|灯|插座|它|播放|拉上|拉起|煮饭|烧水|换气|暖风|吸力|清空|集尘|模式|设成|断电|通电|熄灭|点亮|重启|开始|继续|切到|拉开/.test(text)
+  let reply:VoiceReply
+  if(deviceQuestion && !/为什么|为何|怎么没|怎么不|咋没|没触发|没自动/.test(text)){
+    if(status.value!=='已连接')return stop('中枢还没连接，暂时查不到状态。')
+    if((/灯/.test(text) || prev?.domain==='light' && !explicitTargetRe.test(text)) && !/浴霸|烟机|净化器|氛围灯开关/.test(text)){
+      reply=lightStatus(text,viewCards,rooms,prev)
+    }else if(/插座/.test(text) || prev?.domain==='plug' && !explicitTargetRe.test(text)){
+      const matches=findMatchingRooms(text,rooms)
+      const plugs=viewCards.filter(c=>c.isPlug && (!matches.length || matches.some(r=>r.key===c.roomKey)))
+      const named=plugs.filter(c=>text.includes(c.name))
+      const scope=named.length?named:plugs
+      if(!scope.length)return stop('没有找到对应的插座。')
+      reply=stop(scope.map(c=>c.name+(!c.plug?.toggle?'状态未知':c.active?'通着电':'已断电')).join('，')+'。')
+      if(scope.length===1)reply.context={domain:'plug',subject:scope[0]!.name,room:matches[0]}
+    }else{
+      const matches=findMatchingRooms(text,rooms)
+      const label=text.match(/热水器|洗衣机|干衣机|浴霸|风扇|净化器|加湿器|空调|电视|窗帘|烟机|水壶|冰箱|电饭锅/)?.[0]
+      const candidates=viewCards.filter(c=>!c.isLock && (c.isAppliance || c.isVacuum || c.isBathHeater)
+        && (!matches.length || matches.some(r=>r.key===c.roomKey))
+        && (text.includes(c.name) || (prev?.subject===c.name && !explicitTargetRe.test(text))
+          || (label && c.name.includes(label))))
+      if(candidates.length!==1)return stop('我没法确认这个状态，没有执行操作。')
+      const device=candidates[0]!
+      const details=device.highlights.slice(0,3).join('，')
+      reply=stop(details?device.name+'，'+details+'。':device.name+'的状态暂时查不到。')
+      reply.context={domain:device.isVacuum?'vacuum':'appliance',subject:device.name,room:{key:device.roomKey,label:shortRoomName(device.room)}}
+    }
+  }else if(deviceQuestion){
+    return await voiceHomeRequest(text,viewCards,rooms) ?? stop('暂时查不到原因，没有执行操作。')
+  }else{
+    reply=await routeCommand(rawInput,viewCards,rooms,prev,question)
+  }
+  if(!reply.context && history.length && reply.tone==='info')reply.context={recent:history}
+  const ctx=reply.context
+  if(ctx?.domain && (ctx.room || ctx.subject)){
+    const target={domain:ctx.domain,room:ctx.room,subject:ctx.subject}
+    ctx.recent=[target,...history.filter(t=>!sameTarget(t,target))].slice(0,4)
+  }
+  return reply
+}
+
+async function routeCommand(
   rawInput: string,
   viewCards: readonly VoiceCard[],
   rooms: Map<string, string>,
-  prevContext?: VoiceContext
+  prevContext?: VoiceContext,
+  question=false
 ): Promise<VoiceReply> {
   const baseText = normalize(rawInput)
   if (!baseText) return {text: '请说出一条指令，例如“打开客厅灯”或“哪些房间亮着灯”。', tone: 'info'}
 
-  if(prevContext && /^(?:算了|取消操作|不用了|别操作了|不需要了)$/.test(baseText))return {text:'好的。',tone:'info'}
-  const timerReply=await timerCommand(rawInput)
+  const timerReply=question && !/还剩|多久|剩余|几分钟/.test(baseText) ? undefined : await timerCommand(rawInput)
   if(timerReply)return timerReply
 
   if (status.value !== '已连接') {
@@ -2172,7 +2318,7 @@ export async function runVoiceCommand(
     }
   }
 
-  const compound = isCompoundCommand(baseText)
+  const compound = !question && isCompoundCommand(baseText)
 
   // 1. Simple single-action command: local rules first (0ms instant execution)
   let localMiss: LocalVoiceReply | undefined
@@ -2182,12 +2328,13 @@ export async function runVoiceCommand(
       const {unmatched: _, ...reply} = localReply
       return reply
     }
+    if(question)return {tone:'info',text:'暂时没有查到相关信息。'}
     localMiss = localReply
   }
 
   // 2. Compound sentence or local-rule miss: call GLM-4.7-Flash intent backend
   const catalog = buildAiCatalog(viewCards, rooms)
-  const actions = await requestAiIntent(baseText, catalog, prevContext)
+  const actions = await requestAiIntent(baseText, catalog, prevContext?.domain ? prevContext : undefined)
   if (actions?.length) {
     // Run independent device actions in parallel so multi-light / multi-device commands fire together.
     const sameLightAdjust = actions.some(a => a.type === 'light_power') &&

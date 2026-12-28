@@ -207,7 +207,14 @@ async function submit(raw: string) {
       viaAi: reply.viaAi,
       drafts: reply.drafts ?? (reply.smartDraft ? [reply.smartDraft] : [])
     })
-    if (ttsEnabled.value) speakText(reply.text, selectedVoice.value)
+    if (ttsEnabled.value) {
+      // 长回答保留在对话中，避免连续模式下一次播报占用太久。
+      const brief=reply.text.split(/[。！？；]/)[0]!
+      const spoken=continuous.value && reply.text.length>60
+        ? (brief.length<=36 ? brief+'。' : '')+'详细结果可以在对话里看。'
+        : reply.text
+      speakText(spoken, selectedVoice.value)
+    }
   } catch {
     if(!disposed && id===requestId)endConversation('暂时无法处理，请重试')
   } finally {
@@ -305,6 +312,7 @@ function startListening(silentAuto = false): boolean {
       onPartial(text) {
         if(token!==micId)return
         latestText=text.trim()
+        if(latestText && latestText!==finalText)finalText=''
         if(latestText)window.clearTimeout(silenceTimer)
         liveTranscript.value=latestText
       },
@@ -360,13 +368,15 @@ function startListening(silentAuto = false): boolean {
         clearTimeouts()
         session=null
         const wasAborted=cancelling.value
-        const spoken=(finalText || latestText).trim()
+        const spoken=finalText.trim()
+        const incomplete=!spoken && !!latestText
         stopping.value=false
         listening.value=false
         holding.value=false
         cancelling.value=false
         liveTranscript.value=''
         if (!wasAborted && spoken) void submit(spoken)
+        else if(!wasAborted && incomplete)endConversation('没听完整，请再说一遍')
         else if(continuous.value)endConversation('连续对话已结束')
       }
     }, 'zh-CN')

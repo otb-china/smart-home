@@ -1,0 +1,64 @@
+// node tests/voice-dialogue.cjs — no HA, microphone or cloud access
+const assert = require('node:assert/strict')
+const ts = require('typescript')
+const fs = require('node:fs')
+global.window = global
+const rooms = new Map([['a','客厅'],['b','厨房'],['c','卧室']])
+const cards = Array.from(rooms, ([roomKey,room]) => ({
+  id:roomKey,roomKey,room,name:'主灯',rockers:[],highlights:[],hasLamp:true,
+  items:[{id:roomKey,name:'主灯',light:{dimmable:true,percent:60},toggle:true,value:'on'}]
+}))
+const calls = []
+const mocks = {
+  haScenes:{value:[]},haScripts:{value:[]},status:{value:'已连接'},
+  timerCommand:()=>null,voiceHomeRequest:()=>null,isSmartCreationRequest:()=>false,
+  isCompoundCommand:()=>false,lampDisplayName:c=>c.name,
+  adjustLight:async(...args)=>calls.push(args),toggleRoomLights:async(...args)=>calls.push(args),
+  buildAiCatalog:()=>[],requestAiIntent:()=>assert.fail('意外转给云端')
+}
+const voice = {}
+const source = fs.readFileSync(require.resolve('../src/voice.ts'),'utf8')
+new Function('exports','require',ts.transpile(source,{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}))(voice,()=>mocks)
+async function test(){
+  let context
+  async function say(text){
+    const reply=await voice.runVoiceCommand(text,cards,rooms,context)
+    context=reply.context
+    return reply.text
+  }
+  for(const phrase of ['不要打开客厅灯','客厅灯打开了吗','别关掉客厅灯','客厅灯关了吗','打开客厅灯，算了','厨房灯调到50%了吗','别把客厅灯关了','打开客厅灯，不对，是书房','打开客厅灯，不对，是卧室吗']){
+    await say(phrase)
+    assert.equal(calls.length,0,phrase)
+  }
+  assert.match(await say('打开主灯'),/同名/)
+  assert.match(await say('打开厨房吊灯'),/房间/)
+  cards[0].items[0].value='unavailable'
+  assert.match(await say('客厅灯亮着吗'),/同步|确认/)
+  cards[0].items[0].value='on'
+  assert.equal(calls.length,0)
+  assert.match(await say('客厅灯打开了吗'),/亮|开着/)
+  await say('打开客厅灯，不对，是卧室')
+  assert.deepEqual(calls.shift(),[['c'],'on',true])
+  await say('谢谢')
+  await say('调到百分之五十')
+  assert.deepEqual(calls.shift(),['c','brightness',50])
+  await say('厨房呢')
+  assert.equal(context.room.key,'b')
+  await say('把上一个房间的灯关掉')
+  assert.deepEqual(calls.shift(),[['c'],'off',true])
+  await say('开灯')
+  await say('客厅')
+  assert.deepEqual(calls.shift(),[['a'],'on',true])
+  assert.match(await say('客厅灯亮度多少'),/60%/)
+  await say('厨房灯开着吗')
+  await say('刚才客厅那个关掉')
+  assert.deepEqual(calls.shift(),[['a'],'off',true])
+  context=undefined
+  assert.match(await say('把它关掉'),/哪/)
+  assert.match(await say('把上一个房间的灯关掉'),/哪个房间/)
+  await say('不要关掉它')
+  await say('开门')
+  assert.equal(calls.length,0)
+  console.log('语音对话回归通过')
+}
+test().catch(err=>{console.error(err);process.exitCode=1})

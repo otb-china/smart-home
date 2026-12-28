@@ -63,23 +63,46 @@ const labels = computed(() => {
   return result
 })
 
+function available(k: Kind) {
+  return reply.value?.targets[k].filter(id => labels.value.has(id)) ?? []
+}
+
 function options(k: Kind) {
-  const choices = reply.value?.targets[k].filter(id => labels.value.has(id)) ?? []
-  return [...new Set([...choices, ...(settings.value?.groups[k].targets ?? [])])]
+  const choices = available(k)
+  const g = settings.value?.groups[k]
+  return [...new Set([...choices, ...(g?.enabled ? g.targets : [])])]
+}
+
+type GroupState = 'none' | 'partial' | 'all'
+
+function groupState(k: Kind): GroupState {
+  const g = settings.value?.groups[k]
+  if (!g?.enabled || !g.targets.length) return 'none'
+  const choices = available(k)
+  if (choices.length > 0 && choices.every(id => g.targets.includes(id))) return 'all'
+  return 'partial'
+}
+
+function isTargetSelected(k: Kind, id: string) {
+  const g = settings.value?.groups[k]
+  return !!g?.enabled && g.targets.includes(id)
 }
 
 function fmtLimit(minutes: number) {
   return minutes < 60 ? `${minutes}分` : `${minutes / 60}小时`
 }
 
-function groupMeta(k: Kind): {text: string; warn?: boolean} | null {
+function groupMeta(k: Kind): {text: string; partial?: boolean} | null {
   if (!settings.value) return null
+  const state = groupState(k)
+  if (state === 'none') return null
   const g = settings.value.groups[k]
-  if (!g.enabled) return null
-  if (!g.targets.length) return {text: '未选设备', warn: true}
-  const count = `${g.targets.length} 台`
-  if (k === 'running' || k === 'offline') return {text: `${count} · ${fmtLimit(settings.value[k])}`}
-  return {text: count}
+  const total = available(k).length
+  const count = state === 'partial' && total > 0 ? `${g.targets.length}/${total} 台` : `${g.targets.length} 台`
+  if (k === 'running' || k === 'offline') {
+    return {text: `${count} · ${fmtLimit(settings.value[k])}`, partial: state === 'partial'}
+  }
+  return {text: count, partial: state === 'partial'}
 }
 
 async function sync(change?: (s: Config) => void) {
@@ -111,17 +134,34 @@ async function sync(change?: (s: Config) => void) {
 
 function toggle(k: Kind) {
   if (!settings.value) return
-  const group = settings.value.groups[k]
-  if (!group.enabled) expanded.value = k
-  void sync(s => { s.groups[k].enabled = !group.enabled })
+  const state = groupState(k)
+  const choices = available(k)
+  if (state === 'all') {
+    void sync(s => {
+      s.groups[k].enabled = false
+      s.groups[k].targets = []
+    })
+    return
+  }
+  if (!choices.length) {
+    expanded.value = k
+    return
+  }
+  void sync(s => {
+    s.groups[k].enabled = true
+    s.groups[k].targets = [...choices]
+  })
 }
 
 function select(k: Kind, id: string) {
   void sync(s => {
     const group = s.groups[k]
-    group.targets = group.targets.includes(id)
-      ? group.targets.filter(t => t !== id)
-      : [...group.targets, id]
+    const current = group.enabled ? group.targets : []
+    const next = current.includes(id)
+      ? current.filter(t => t !== id)
+      : [...current, id]
+    group.targets = next
+    group.enabled = next.length > 0
   })
 }
 
@@ -151,7 +191,7 @@ const summary = computed(() => {
   const s = settings.value
   if (!s) return '读取中…'
   if (!s.enabled) return '已关闭 · 家庭共享推送'
-  const active = Object.values(s.groups).filter(g => g.enabled).length
+  const active = (Object.keys(names) as Kind[]).filter(k => groupState(k) !== 'none').length
   const quiet = s.start === s.end ? '' : ` · 免打扰 ${s.start}–${s.end}`
   return active ? `已开 ${active} 项${quiet}` : '已开启 · 未选提醒项'
 })
@@ -206,7 +246,7 @@ watch(status, v => { if (v === '已连接') void sync() })
               :aria-expanded="expanded === k"
               @click="expanded = expanded === k ? undefined : k"
             >
-              <span class="pro-row-ico" :class="{on: settings.groups[k].enabled}" aria-hidden="true">
+              <span class="pro-row-ico" :class="{on: groupState(k) !== 'none'}" aria-hidden="true">
                 <WashingMachine v-if="k === 'done'" :size="14.5" :stroke-width="1.95"/>
                 <Clock v-else-if="k === 'running'" :size="14.5" :stroke-width="1.95"/>
                 <BatteryLow v-else-if="k === 'battery'" :size="14.5" :stroke-width="1.95"/>
@@ -218,7 +258,7 @@ watch(status, v => { if (v === '已连接') void sync() })
               <span
                 v-if="groupMeta(k)"
                 class="pro-row-meta"
-                :class="{warn: groupMeta(k)?.warn}"
+                :class="{partial: groupMeta(k)?.partial}"
               >{{groupMeta(k)?.text}}</span>
               <ChevronDown
                 :size="14"
@@ -231,9 +271,10 @@ watch(status, v => { if (v === '已连接') void sync() })
             <button
               type="button"
               class="pro-switch sub"
-              role="switch"
+              role="checkbox"
               :aria-label="name"
-              :aria-checked="settings.groups[k].enabled"
+              :aria-checked="groupState(k) === 'all' ? 'true' : groupState(k) === 'partial' ? 'mixed' : 'false'"
+              :data-state="groupState(k)"
               :disabled="busy"
               @click="toggle(k)"
             />
@@ -261,13 +302,13 @@ watch(status, v => { if (v === '已连接') void sync() })
                 :key="id"
                 type="button"
                 class="pro-target"
-                :class="{on: settings.groups[k].targets.includes(id)}"
+                :class="{on: isTargetSelected(k, id)}"
                 :disabled="busy"
-                :aria-pressed="settings.groups[k].targets.includes(id)"
+                :aria-pressed="isTargetSelected(k, id)"
                 @click="select(k, id)"
               >
                 <span class="pro-target-name">{{labels.get(id) ?? '已不可用，点击移除'}}</span>
-                <Check v-if="settings.groups[k].targets.includes(id)" :size="13.5" :stroke-width="2.5" class="pro-target-chk"/>
+                <Check v-if="isTargetSelected(k, id)" :size="13.5" :stroke-width="2.5" class="pro-target-chk"/>
               </button>
             </div>
             <p v-else class="pro-empty">暂无支持的设备</p>
@@ -502,8 +543,8 @@ watch(status, v => { if (v === '已连接') void sync() })
   flex: none;
 }
 
-.pro-row-meta.warn {
-  color: var(--warn-text);
+.pro-row-meta.partial {
+  color: var(--ink-secondary);
 }
 
 .pro-caret {
@@ -748,11 +789,19 @@ watch(status, v => { if (v === '已连接') void sync() })
   box-shadow: 0 1px 2.5px rgba(0, 0, 0, 0.14);
 }
 
-.pro-switch.sub[aria-checked="true"] {
+.pro-switch.sub[data-state="partial"] {
+  background: rgba(114, 168, 162, 0.46);
+}
+
+.pro-switch.sub[data-state="partial"]::after {
+  transform: translateX(8px);
+}
+
+.pro-switch.sub[data-state="all"] {
   background: #72a8a2;
 }
 
-.pro-switch.sub[aria-checked="true"]::after {
+.pro-switch.sub[data-state="all"]::after {
   transform: translateX(16px);
 }
 </style>

@@ -157,11 +157,15 @@ html[data-theme="dark"] body .pro-switch:not([aria-checked="true"]) {
 html[data-theme="dark"] body .pro-switch[aria-checked="true"] {
   background-color: #15665f;
 }
-html[data-theme="dark"] body .pro-switch.sub:not([aria-checked="true"]) {
+html[data-theme="dark"] body .pro-switch.sub[data-state="none"] {
   background-color: rgba(160, 184, 186, 0.22);
 }
-html[data-theme="dark"] body .pro-switch.sub[aria-checked="true"] {
-  background-color: rgba(118, 204, 190, 0.34);
+html[data-theme="dark"] body .pro-switch.sub[data-state="partial"] {
+  background-color: rgba(118, 204, 190, 0.2);
+  box-shadow: inset 0 0 0 1px rgba(118, 204, 190, 0.34);
+}
+html[data-theme="dark"] body .pro-switch.sub[data-state="all"] {
+  background-color: rgba(118, 204, 190, 0.38);
 }
 html[data-theme="dark"] body .pro-switch.sub::after {
   background-color: rgba(255, 255, 255, 0.9);

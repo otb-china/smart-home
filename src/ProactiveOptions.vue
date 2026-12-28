@@ -2,10 +2,14 @@
 import {computed, onMounted, ref, watch} from 'vue'
 import {
   BellRing, WashingMachine, Clock, BatteryLow, Wrench, WifiOff, Zap,
-  Moon, Repeat, Check, ChevronDown, RefreshCw
+  Moon, Repeat, Check, ChevronDown, ChevronRight, RefreshCw, Search, X
 } from 'lucide-vue-next'
 import {cards, electricityAccounts, haSendWsMessage, status} from './home'
 import {alertThresholds, type AlertThresholds} from './alertThresholds'
+import {vSheetDismiss} from './sheetDismiss'
+import {useBackLayer} from './backStack'
+
+const INLINE_LIMIT = 8
 
 const props = defineProps<{embedded?: boolean}>()
 const emit = defineEmits<{summary: [text: string]}>()
@@ -55,13 +59,116 @@ const busy = ref(false)
 const error = ref('')
 const expanded = ref<Kind>()
 
-const labels = computed(() => {
-  const result = new Map(cards.value.map(c => [c.id, c.room === '未分区' ? c.name : c.room + ' · ' + c.name]))
+interface DeviceMeta {
+  room: string
+  name: string
+  full: string
+}
+
+const deviceMap = computed(() => {
+  const result = new Map<string, DeviceMeta>()
+  for (const c of cards.value) {
+    const room = c.room || '未分区'
+    result.set(c.id, {room, name: c.name, full: room === '未分区' ? c.name : `${room} · ${c.name}`})
+  }
   for (const meter of electricityAccounts.value) {
-    for (const id of meter.entityIds) result.set(id, meter.shortName)
+    for (const id of meter.entityIds) {
+      result.set(id, {room: '家庭用电', name: meter.shortName, full: meter.shortName})
+    }
   }
   return result
 })
+
+const labels = computed(() => {
+  const result = new Map<string, string>()
+  for (const [id, meta] of deviceMap.value) result.set(id, meta.full)
+  return result
+})
+
+function metaOf(id: string): DeviceMeta {
+  return deviceMap.value.get(id) ?? {room: '已不可用', name: '已不可用，点击移除', full: '已不可用，点击移除'}
+}
+
+function sortedInlineOptions(k: Kind) {
+  return [...options(k)].sort((a, b) => Number(isTargetSelected(k, b)) - Number(isTargetSelected(k, a)))
+}
+
+function selectedIds(k: Kind) {
+  const g = settings.value?.groups[k]
+  return g?.enabled ? g.targets : []
+}
+
+// Multi-select bottom sheet for large device lists (> INLINE_LIMIT)
+const pickerKind = ref<Kind | null>(null)
+const pickerOpen = computed(() => pickerKind.value !== null)
+const pickerQuery = ref('')
+const draftSet = ref<Set<string>>(new Set())
+
+useBackLayer(pickerOpen, () => closePicker())
+
+function openPicker(k: Kind) {
+  if (busy.value) return
+  draftSet.value = new Set(selectedIds(k))
+  pickerQuery.value = ''
+  pickerKind.value = k
+}
+
+function toggleDraft(id: string) {
+  const next = new Set(draftSet.value)
+  if (next.has(id)) next.delete(id)
+  else next.add(id)
+  draftSet.value = next
+}
+
+const pickerChoices = computed(() => (pickerKind.value ? available(pickerKind.value) : []))
+const pickerAllIds = computed(() => {
+  if (!pickerKind.value) return []
+  return [...new Set([...pickerChoices.value, ...draftSet.value])]
+})
+const draftAllSelected = computed(() =>
+  pickerChoices.value.length > 0 && pickerChoices.value.every(id => draftSet.value.has(id))
+)
+
+function toggleDraftAll() {
+  draftSet.value = draftAllSelected.value ? new Set() : new Set(pickerChoices.value)
+}
+
+const pickerSelectedIds = computed(() => pickerAllIds.value.filter(id => draftSet.value.has(id)))
+
+const pickerGroups = computed(() => {
+  const q = pickerQuery.value.trim().toLowerCase()
+  const grouped = new Map<string, {room: string, items: {id: string, name: string, selected: boolean}[]}>()
+  for (const id of pickerAllIds.value) {
+    const meta = metaOf(id)
+    if (q && !meta.name.toLowerCase().includes(q) && !meta.room.toLowerCase().includes(q)) continue
+    let entry = grouped.get(meta.room)
+    if (!entry) {
+      entry = {room: meta.room, items: []}
+      grouped.set(meta.room, entry)
+    }
+    entry.items.push({id, name: meta.name, selected: draftSet.value.has(id)})
+  }
+  return [...grouped.values()].map(g => ({
+    room: g.room,
+    items: q ? [...g.items].sort((a, b) => Number(b.selected) - Number(a.selected)) : g.items,
+    selectedCount: g.items.filter(i => i.selected).length
+  }))
+})
+
+function closePicker() {
+  const k = pickerKind.value
+  if (!k) return
+  pickerKind.value = null
+  const prev = selectedIds(k)
+  const next = [...draftSet.value]
+  const changed = prev.length !== next.length || prev.some(id => !draftSet.value.has(id))
+  if (changed) {
+    void sync(s => {
+      s.groups[k].targets = next
+      s.groups[k].enabled = next.length > 0
+    })
+  }
+}
 
 function available(k: Kind) {
   return reply.value?.targets[k].filter(id => labels.value.has(id)) ?? []
@@ -296,21 +403,63 @@ watch(status, v => { if (v === '已连接') void sync() })
               >{{fmtLimit(n)}}</button>
             </div>
 
-            <div v-if="options(k).length" class="pro-targets">
-              <button
-                v-for="id in options(k)"
-                :key="id"
-                type="button"
-                class="pro-target"
-                :class="{on: isTargetSelected(k, id)}"
-                :disabled="busy"
-                :aria-pressed="isTargetSelected(k, id)"
-                @click="select(k, id)"
-              >
-                <span class="pro-target-name">{{labels.get(id) ?? '已不可用，点击移除'}}</span>
-                <Check v-if="isTargetSelected(k, id)" :size="13.5" :stroke-width="2.5" class="pro-target-chk"/>
-              </button>
-            </div>
+            <template v-if="options(k).length">
+              <div v-if="options(k).length <= INLINE_LIMIT" class="pro-targets">
+                <button
+                  v-for="id in sortedInlineOptions(k)"
+                  :key="id"
+                  type="button"
+                  class="pro-target"
+                  :class="{on: isTargetSelected(k, id)}"
+                  :disabled="busy"
+                  :aria-pressed="isTargetSelected(k, id)"
+                  @click="select(k, id)"
+                >
+                  <span class="pro-target-name">{{labels.get(id) ?? '已不可用，点击移除'}}</span>
+                  <Check v-if="isTargetSelected(k, id)" :size="13.5" :stroke-width="2.5" class="pro-target-chk"/>
+                </button>
+              </div>
+
+              <div v-else class="pro-large">
+                <div v-if="groupState(k) === 'all'" class="pro-all-note">
+                  已全选全部 {{available(k).length}} 台设备
+                </div>
+                <div v-else-if="selectedIds(k).length" class="pro-sel-wrap">
+                  <button
+                    v-for="id in selectedIds(k).slice(0, 6)"
+                    :key="id"
+                    type="button"
+                    class="pro-sel-chip"
+                    :disabled="busy"
+                    :aria-label="'取消提醒 ' + (labels.get(id) ?? '设备')"
+                    @click="select(k, id)"
+                  >
+                    <span>{{labels.get(id) ?? '已不可用'}}</span>
+                    <X :size="11.5" :stroke-width="2.4" class="pro-sel-x" aria-hidden="true"/>
+                  </button>
+                  <button
+                    v-if="selectedIds(k).length > 6"
+                    type="button"
+                    class="pro-sel-more"
+                    :disabled="busy"
+                    @click="openPicker(k)"
+                  >+{{selectedIds(k).length - 6}} 台</button>
+                </div>
+
+                <button
+                  type="button"
+                  class="pro-picker-btn"
+                  :disabled="busy"
+                  @click="openPicker(k)"
+                >
+                  <span>{{selectedIds(k).length ? '调整提醒设备' : '选择提醒设备'}}</span>
+                  <span class="pro-picker-meta">
+                    {{selectedIds(k).length ? `已选 ${selectedIds(k).length}/${available(k).length} 台` : `共 ${available(k).length} 台`}}
+                  </span>
+                  <ChevronRight :size="15" :stroke-width="2" class="pro-picker-chev" aria-hidden="true"/>
+                </button>
+              </div>
+            </template>
             <p v-else class="pro-empty">暂无支持的设备</p>
           </div>
         </div>
@@ -365,6 +514,98 @@ watch(status, v => { if (v === '已连接') void sync() })
         </div>
       </div>
     </template>
+
+    <!-- Full-Height Multi-Select Device Sheet -->
+    <Teleport to="body">
+      <div v-if="pickerKind" class="pm-mask device-sheet-mask" @click.self="closePicker">
+        <section
+          v-sheet-dismiss="closePicker"
+          class="pm-sheet"
+          role="dialog"
+          aria-modal="true"
+          :aria-label="names[pickerKind]"
+        >
+          <div class="sheet-sticky-top">
+            <div class="sheet-grabber" aria-hidden="true"></div>
+            <div class="pm-head">
+              <div class="pm-title">
+                <b>{{names[pickerKind]}}</b>
+                <small>{{draftSet.size}} / {{pickerChoices.length}} 台</small>
+              </div>
+              <div class="pm-actions">
+                <button type="button" class="pm-act-ghost" @click="toggleDraftAll">
+                  {{draftAllSelected ? '清空' : '全选'}}
+                </button>
+                <button type="button" class="pm-act-done" @click="closePicker">完成</button>
+              </div>
+            </div>
+            <label class="pm-search" data-no-sheet-dismiss>
+              <Search :size="14" aria-hidden="true"/>
+              <input v-model="pickerQuery" type="search" placeholder="搜索房间或设备名称"/>
+              <button
+                v-if="pickerQuery"
+                type="button"
+                class="pm-search-clear"
+                aria-label="清空搜索"
+                @click.prevent="pickerQuery = ''"
+              >
+                <X :size="13" :stroke-width="2.2"/>
+              </button>
+            </label>
+          </div>
+
+          <div class="pm-content">
+            <!-- Selected Items Pinned on Top -->
+            <div v-if="!pickerQuery.trim() && pickerSelectedIds.length" class="pm-group">
+              <h4 class="pm-group-title">
+                <span>已选</span>
+                <small>{{pickerSelectedIds.length}} 台</small>
+              </h4>
+              <div v-if="draftAllSelected && pickerChoices.length > INLINE_LIMIT" class="pm-all-banner">
+                已全选全部 {{pickerChoices.length}} 台设备，可在下方按房间单独取消
+              </div>
+              <div v-else class="pm-sel-card">
+                <button
+                  v-for="id in pickerSelectedIds"
+                  :key="id"
+                  type="button"
+                  class="pm-sel-chip"
+                  @click="toggleDraft(id)"
+                >
+                  <span>{{metaOf(id).full}}</span>
+                  <X :size="11.5" :stroke-width="2.4" aria-hidden="true"/>
+                </button>
+              </div>
+            </div>
+
+            <!-- All Devices Grouped by Room -->
+            <p v-if="!pickerGroups.length" class="pm-empty">没有匹配的设备</p>
+            <div v-for="g in pickerGroups" :key="g.room" class="pm-group">
+              <h4 class="pm-group-title">
+                <span>{{g.room}}</span>
+                <small>{{g.selectedCount ? `${g.selectedCount}/${g.items.length}` : g.items.length}}</small>
+              </h4>
+              <div class="pm-group-card">
+                <button
+                  v-for="item in g.items"
+                  :key="item.id"
+                  type="button"
+                  class="pm-row"
+                  :class="{on: item.selected}"
+                  :aria-pressed="item.selected"
+                  @click="toggleDraft(item.id)"
+                >
+                  <span class="pm-row-name">{{item.name}}</span>
+                  <span class="pm-check" :class="{on: item.selected}" aria-hidden="true">
+                    <Check v-if="item.selected" :size="12.5" :stroke-width="2.8"/>
+                  </span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+    </Teleport>
   </section>
 </template>
 
@@ -609,9 +850,90 @@ watch(status, v => { if (v === '已连接') void sync() })
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 6px;
-  max-height: 220px;
-  overflow-y: auto;
-  overscroll-behavior: contain;
+}
+
+.pro-large {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pro-all-note {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ok-text);
+  padding: 2px 2px 0;
+}
+
+.pro-sel-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.pro-sel-chip,
+.pro-sel-more {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  min-height: 28px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  background: var(--ok-bg);
+  color: var(--ok-text);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.pro-sel-chip span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pro-sel-x {
+  flex: none;
+  opacity: 0.72;
+}
+
+.pro-sel-more {
+  background: var(--surface-soft);
+  color: var(--ink-secondary);
+}
+
+.pro-picker-btn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 40px;
+  padding: 0 12px;
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--border-subtle);
+  color: var(--ink-primary);
+  font-size: 13px;
+  font-weight: 500;
+  text-align: left;
+}
+
+.pro-picker-btn:active {
+  transform: none;
+}
+
+.pro-picker-meta {
+  margin-left: auto;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.pro-picker-chev {
+  color: var(--ink-muted);
+  opacity: 0.65;
+  flex: none;
 }
 
 .pro-target {
@@ -803,5 +1125,294 @@ watch(status, v => { if (v === '已连接') void sync() })
 
 .pro-switch.sub[data-state="all"]::after {
   transform: translateX(16px);
+}
+
+/* Multi-Select Device Bottom Sheet */
+.pm-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 44;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.34);
+  animation: pm-fade 150ms ease;
+}
+
+.pm-sheet {
+  width: min(100%, 560px);
+  max-height: 82dvh;
+  display: flex;
+  flex-direction: column;
+  background: #f3f6f6;
+  border-radius: 24px 24px 0 0;
+  padding: 0 14px calc(22px + env(safe-area-inset-bottom));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  animation: pm-rise 200ms var(--ease-out);
+}
+
+.pm-sheet .sheet-sticky-top {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  margin: 0 -14px;
+  padding: 10px 14px 10px;
+  background: rgba(243, 246, 246, 0.92);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.pm-sheet .sheet-grabber {
+  width: 36px;
+  height: 4px;
+  border-radius: 4px;
+  background: rgba(18, 42, 46, 0.14);
+  margin: 0 auto;
+}
+
+.pm-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 0 2px;
+}
+
+.pm-title {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.pm-title b {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--ink-primary);
+  white-space: nowrap;
+}
+
+.pm-title small {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.pm-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+.pm-act-ghost,
+.pm-act-done {
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.pm-act-ghost {
+  background: var(--surface);
+  color: var(--ink-secondary);
+  box-shadow: inset 0 0 0 1px var(--border-subtle);
+}
+
+.pm-act-done {
+  background: var(--teal-700);
+  color: #ffffff;
+}
+
+.pm-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 11px;
+  border-radius: 11px;
+  background: var(--surface);
+  color: var(--ink-muted);
+  box-shadow: inset 0 0 0 1px var(--border-subtle);
+}
+
+.pm-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  font-size: 13.5px;
+  color: var(--ink-primary);
+}
+
+.pm-search-clear {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--surface-soft);
+  color: var(--ink-muted);
+  flex: none;
+}
+
+.pm-content {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-top: 2px;
+}
+
+.pm-empty {
+  margin: 0;
+  padding: 28px 0;
+  text-align: center;
+  font-size: 13px;
+  color: var(--ink-muted);
+}
+
+.pm-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.pm-group-title {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin: 0;
+  padding: 0 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-muted);
+}
+
+.pm-group-title small {
+  font-size: 11.5px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.pm-all-banner {
+  padding: 11px 14px;
+  border-radius: 14px;
+  background: var(--ok-bg);
+  color: var(--ok-text);
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.pm-sel-card {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: 16px;
+  background: var(--surface);
+  box-shadow: var(--card-ring);
+}
+
+.pm-sel-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  min-height: 28px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  background: var(--ok-bg);
+  color: var(--ok-text);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.pm-sel-chip span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pm-group-card {
+  display: flex;
+  flex-direction: column;
+  border-radius: 16px;
+  background: var(--surface);
+  box-shadow: var(--card-ring);
+  overflow: hidden;
+}
+
+.pm-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 46px;
+  padding: 10px 14px;
+  text-align: left;
+  color: var(--ink-primary);
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.pm-row:active {
+  transform: none;
+}
+
+.pm-row + .pm-row::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 14px;
+  right: 14px;
+  height: 1px;
+  background: var(--border-subtle);
+}
+
+.pm-row.on {
+  color: var(--ok-text);
+  font-weight: 600;
+}
+
+.pm-row-name {
+  flex: 1;
+  min-width: 0;
+  line-height: 1.35;
+}
+
+.pm-check {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 1.5px solid var(--border-default);
+  color: transparent;
+  flex: none;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.pm-check.on {
+  border-color: var(--teal-700);
+  background: var(--teal-700);
+  color: #ffffff;
+}
+
+@keyframes pm-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes pm-rise {
+  from { transform: translateY(20px); opacity: 0.75; }
+  to { transform: translateY(0); opacity: 1; }
 }
 </style>

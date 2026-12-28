@@ -39,8 +39,17 @@ def daily_rows(rows):
 
 
 def tier_rows(data, month):
+    rows = data["ydxx"]
+    # 非阶梯表会返回一行空档位。仅在整行与汇总均无计费值时沿用原版零占位。
+    if len(rows) == 1 and not data.get("djmc"):
+        row = rows[0]
+        fields = ("dqdj", "zsdl", "hjdf", "jtcedf")
+        if (all(number(row.get(k) or 0) == 0 for k in ("jtdw", "sdl", "zhdj", "zdf"))
+                and all(number(data.get(k) or 0) == 0 for k in fields)):
+            rows = [dict(row, jtdw=0, sdl=0, zhdj=0, zdf=0)]
+            data = {**data, **dict.fromkeys(fields, 0)}
     tiers = []
-    for row in data["ydxx"]:
+    for row in rows:
         tier = int(row["jtdw"])
         tiers.append({
             "tier": tier, "tier_name": {1: "第一阶梯", 2: "第二阶梯", 3: "第三阶梯"}.get(tier, f"第{tier}阶梯"),

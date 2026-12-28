@@ -49,6 +49,15 @@ class MeterTest(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError):
             await self.api.tiered_bill()
 
+    async def test_non_tier_meter(self):
+        data = {"ydxx": [{"month": "01", "jtdw": "", "sdl": None}], "djmc": "", "dqdw": "1"}
+        value, attrs = mdej.tier_rows(data, "202611")
+        self.assertEqual(value, 0)
+        self.assertEqual(attrs["tiers"][0]["tier"], 0)
+        self.assertEqual(attrs["current_price"], 0)
+        with self.assertRaises((ValueError, KeyError)):
+            mdej.tier_rows({**data, "hjdf": "1.2"}, "202611")
+
     async def test_history(self):
         self.respond({"df": list(range(12)), "dl": [1] * 12, "bqdf": "2", "bqdl": "3"})
         for month in (1, 7, 12):

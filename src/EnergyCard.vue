@@ -271,25 +271,45 @@ async function saveMeterPush(patch: {enabled?: boolean, minimum?: number, limit?
     archiveBusy.value = false
   }
 }
+function meterMonthEstimate(acc: ElectricityAccount): {amount: number, label: string, overBalance: boolean} | null {
+  if (acc.monthTierEstimate) {
+    return {
+      amount: acc.monthTierEstimate.estimatedBill,
+      label: `${acc.monthTierEstimate.monthLabel}预估`,
+      overBalance: acc.balance !== undefined && acc.monthTierEstimate.estimatedBill > acc.balance
+    }
+  }
+  if (acc.monthFlatEstimate) {
+    return {
+      amount: acc.monthFlatEstimate.estimatedBill,
+      label: `${acc.monthFlatEstimate.monthLabel}预估`,
+      overBalance: acc.balance !== undefined && acc.monthFlatEstimate.estimatedBill > acc.balance
+    }
+  }
+  if (acc.currentBill !== undefined) {
+    return {
+      amount: acc.currentBill,
+      label: '本期电费',
+      overBalance: acc.balance !== undefined && acc.currentBill > acc.balance
+    }
+  }
+  return null
+}
+
 const anyLowBalance = computed(() => props.accounts.some(a => a.lowBalance))
 const lowBalanceNames = computed(() => props.accounts.filter(a => a.lowBalance).map(a => a.shortName))
 
 const totals = computed(() => {
   const accs = props.accounts
   if (accs.length <= 1) return null
-  const balances = accs.map(a => a.balance).filter((v): v is number => v !== undefined)
-  const balance = balances.length ? Math.round(balances.reduce((s, v) => s + v, 0) * 100) / 100 : undefined
+  const ests = accs.map(a => meterMonthEstimate(a)).filter((e): e is NonNullable<ReturnType<typeof meterMonthEstimate>> => !!e)
+  const monthBill = ests.length ? Math.round(ests.reduce((s, e) => s + e.amount, 0) * 100) / 100 : undefined
+  const monthLabel = accs.find(a => a.monthDailyLabel)?.monthDailyLabel ?? '本月'
 
-  const days = accs.map(a => a.latestDay).filter((d): d is NonNullable<ElectricityAccount['latestDay']> => !!d)
-  let dayKwh: number | undefined
-  if (days.length) {
-    const dated = days.filter(d => d.date).map(d => d.date).sort()
-    const latestDate = dated.length ? dated[dated.length - 1] : undefined
-    const matched = latestDate ? days.filter(d => d.date === latestDate) : days
-    dayKwh = Math.round(matched.reduce((s, d) => s + d.kwh, 0) * 100) / 100
-  }
+  const months = accs.map(a => a.monthDailyKwh).filter((v): v is number => v !== undefined)
+  const monthKwh = months.length ? Math.round(months.reduce((s, v) => s + v, 0) * 100) / 100 : undefined
 
-  return {balance, dayKwh}
+  return {monthBill, monthLabel, monthKwh}
 })
 
 const headerTitle = computed(() =>
@@ -302,82 +322,67 @@ const headerSub = computed(() => {
   const tot = totals.value
   if (lowBalanceNames.value.length) {
     const low = `${lowBalanceNames.value.join('、')}余额偏低`
-    if (props.cardSize === 'wide' && tot?.balance !== undefined) {
-      return `${low} · 合计 ¥${fmtMoney(tot.balance)}`
+    if (props.cardSize === 'wide' && tot?.monthBill !== undefined) {
+      return `${low} · 预估 ¥${fmtMoney(tot.monthBill)}`
     }
     return low
   }
   if (tot) {
     if (props.cardSize === 'wide') {
       const parts: string[] = []
-      if (tot.balance !== undefined) parts.push(`合计 ¥${fmtMoney(tot.balance)}`)
-      if (tot.dayKwh !== undefined) parts.push(`日用 ${fmtKwh(tot.dayKwh)}度`)
+      if (tot.monthBill !== undefined) parts.push(`${tot.monthLabel}预估合计 ¥${fmtMoney(tot.monthBill)}`)
+      if (tot.monthKwh !== undefined) parts.push(`${fmtKwh(tot.monthKwh)}度`)
       if (parts.length) return parts.join(' · ')
-    } else if (tot.dayKwh !== undefined) {
-      return `日用 ${fmtKwh(tot.dayKwh)}度`
+    } else if (tot.monthBill !== undefined) {
+      return props.cardSize === 'square' && tot.monthKwh !== undefined
+        ? `${tot.monthLabel}预估 · ${fmtKwh(tot.monthKwh)}度`
+        : `${tot.monthLabel}预估合计`
     }
     return `内蒙电网 · ${props.accounts.length} 个电表`
   }
   const first = props.accounts[0]
+  const est = first ? meterMonthEstimate(first) : null
+  if (props.cardSize === 'wide' && est) return `${est.label} ¥${fmtMoney(est.amount)}`
   if (first?.latestDay?.date) return `内蒙电网 · 更新至 ${shortDate(first.latestDay.date)}`
   return '内蒙电网'
 })
 
 const squarePill = computed(() => {
   const tot = totals.value
-  if (tot && tot.balance !== undefined) {
-    return {text: `¥${fmtMoney(tot.balance)}`, warn: anyLowBalance.value}
+  if (tot && tot.monthBill !== undefined) {
+    return {text: `¥${fmtMoney(tot.monthBill)}`, warn: anyLowBalance.value}
   }
   const first = props.accounts[0]
-  if (!first || first.balance === undefined) return null
-  return {text: `¥${fmtMoney(first.balance)}`, warn: first.lowBalance}
+  if (!first) return null
+  const est = meterMonthEstimate(first)
+  if (est) return {text: `¥${fmtMoney(est.amount)}`, warn: first.lowBalance || est.overBalance}
+  if (first.balance !== undefined) return {text: `¥${fmtMoney(first.balance)}`, warn: first.lowBalance}
+  return null
 })
 
 const singleMeterMetrics = computed(() => {
   const a = props.accounts[0]
   if (!a) return []
+  const est = meterMonthEstimate(a)
   const cols: {label: string, value: string, warn?: boolean}[] = []
   if (a.balance !== undefined) {
-    cols.push({label: '电费余额', value: `¥${fmtMoney(a.balance)}`, warn: a.lowBalance})
+    cols.push({label: '电费余额', value: `¥${fmtMoney(a.balance)}`, warn: a.lowBalance || !!est?.overBalance})
   }
-  if (a.latestDay) {
+  if (est) {
+    cols.push({label: est.label, value: `¥${fmtMoney(est.amount)}`})
+  }
+  if (a.monthDailyKwh !== undefined && a.monthDailyLabel) {
+    cols.push({label: `${a.monthDailyLabel}已出`, value: `${fmtKwh(a.monthDailyKwh)} 度`})
+  } else if (a.latestDay) {
     cols.push({
       label: a.latestDay.date ? `${shortDate(a.latestDay.date)}用电` : '最近日用电',
       value: `${fmtKwh(a.latestDay.kwh)} 度`
     })
   }
-  if (a.monthDailyKwh !== undefined && a.monthDailyLabel) {
-    cols.push({label: `${a.monthDailyLabel}已出`, value: `${fmtKwh(a.monthDailyKwh)} 度`})
-  } else if (a.tier?.totalBill !== undefined) {
-    cols.push({label: a.tier.queryMonthLabel ? `${shortMonth(a.tier.queryMonthLabel)}电费` : '上期电费', value: `¥${fmtMoney(a.tier.totalBill)}`})
-  } else if (a.currentBill !== undefined) {
-    cols.push({label: '本期电费', value: `¥${fmtMoney(a.currentBill)}`})
-  }
   return cols.slice(0, 3)
 })
 
-const heroEstimate = computed(() => {
-  const a = activeAccount.value
-  if (!a) return null
-  if (a.monthTierEstimate) {
-    return {
-      label: `${a.monthTierEstimate.monthLabel}预估`,
-      amount: a.monthTierEstimate.estimatedBill,
-      overBalance: a.balance !== undefined && a.monthTierEstimate.estimatedBill > a.balance
-    }
-  }
-  if (a.monthFlatEstimate) {
-    return {
-      label: `${a.monthFlatEstimate.monthLabel}预估`,
-      amount: a.monthFlatEstimate.estimatedBill,
-      overBalance: a.balance !== undefined && a.monthFlatEstimate.estimatedBill > a.balance
-    }
-  }
-  if (a.currentBill !== undefined) {
-    return {label: '本期电费', amount: a.currentBill, overBalance: false}
-  }
-  return null
-})
+const heroEstimate = computed(() => (activeAccount.value ? meterMonthEstimate(activeAccount.value) : null))
 
 const tierProgress = computed(() => {
   const est = activeAccount.value?.monthTierEstimate
@@ -417,10 +422,6 @@ function shortDate(iso: string): string {
 function shortDateZh(iso: string): string {
   const m = iso.match(/^\d{4}-(\d{2})-(\d{2})$/)
   return m ? `${Number(m[1])}月${Number(m[2])}日` : iso
-}
-
-function shortMonth(label: string): string {
-  return label.replace(/^20\d{2}年/, '')
 }
 
 function openDetail(index?: number) {
@@ -573,8 +574,13 @@ function onCardClick() {
         >
           <span class="meter-name">{{acc.shortName}}</span>
           <span class="meter-nums">
-            <strong :class="{warn: acc.lowBalance}">{{acc.balance !== undefined ? `¥${fmtMoney(acc.balance)}` : '—'}}</strong>
-            <em v-if="acc.latestDay">{{fmtKwh(acc.latestDay.kwh)}}度</em>
+            <strong :class="{warn: acc.lowBalance || meterMonthEstimate(acc)?.overBalance}">
+              <span v-if="acc.balance !== undefined" class="m-tag">余</span>{{acc.balance !== undefined ? `¥${fmtMoney(acc.balance)}` : '—'}}
+            </strong>
+            <em v-if="meterMonthEstimate(acc)">
+              <span class="m-tag">估</span>¥{{fmtMoney(meterMonthEstimate(acc)!.amount)}}
+            </em>
+            <em v-else-if="acc.latestDay">{{fmtKwh(acc.latestDay.kwh)}}度</em>
           </span>
         </button>
       </div>
@@ -1245,6 +1251,13 @@ function onCardClick() {
   font-size: 11.5px;
   font-weight: 500;
   color: var(--ink-secondary);
+}
+
+.m-tag {
+  margin-right: 1.5px;
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--ink-muted);
 }
 
 /* Square layout */

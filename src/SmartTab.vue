@@ -45,6 +45,7 @@ const props = defineProps<{
   cards: readonly VoiceCard[]
   rooms: Map<string, string>
   online: boolean
+  editorOnly?: boolean
   deviceRule?:{cardId:string,rule?:HaAutomation}
   incomingDraft?: PendingSmartDraft | null
   incomingChoices?: PendingSmartDraft[]
@@ -52,6 +53,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   deviceConsumed: []
+  editorClosed: []
   back: []
   draftConsumed: []
 }>()
@@ -198,7 +200,7 @@ function roomLabelOf(c: VoiceCard): string {
 }
 
 const {groups: autoGroups, upgradeable, saved: updateGroup, pauseTime, reload, loading: grouping, presenceRule, ruleDraft} =
-  useAutomationGroups(() => props.online, () => safeCards.value, roomLabelOf, props.health)
+  useAutomationGroups(() => !props.editorOnly && props.online, () => safeCards.value, roomLabelOf, props.health)
 
 function qualifiedLampName(c: VoiceCard, item: LightItem): string {
   const room = roomLabelOf(c)
@@ -1579,13 +1581,20 @@ function initTriggerDefaults() {
   }
 }
 
+watch(editorOpen, (now, prev) => {
+  if (!now && prev && props.editorOnly) emit('editorClosed')
+})
+
 onMounted(()=>{
   const request=props.deviceRule
   if(!request)return
-  emit('deviceConsumed')
+  if(!props.editorOnly) emit('deviceConsumed')
   if(request.rule){void openEditAutomation(request.rule);return}
   const card=safeCards.value.find(c=>c.id===request.cardId)
-  if(!card)return
+  if(!card){
+    if(props.editorOnly) emit('editorClosed')
+    return
+  }
   const owns=(v:{id:string})=>card.items.some(i=>i.id===v.id.split('#')[0])
   const device=stateDeviceOptions.value.find(owns)
   const numeric=numericSensorOptions.value.find(owns)
@@ -2095,7 +2104,7 @@ async function removeInEditor() {
 </script>
 
 <template>
-  <div class="smart-view">
+  <div v-if="!editorOnly" class="smart-view">
     <div class="head-bar">
       <button type="button" class="back-icon" aria-label="返回我的" @click="emit('back')">
         <ChevronLeft :size="20" :stroke-width="2.1"/>
@@ -3881,7 +3890,7 @@ async function removeInEditor() {
 .smart-mask {
   position: fixed;
   inset: 0;
-  z-index: 24;
+  z-index: 40;
   display: flex;
   align-items: flex-end;
   justify-content: center;

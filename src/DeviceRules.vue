@@ -1,10 +1,12 @@
 <script lang="ts">
+import {ref as moduleRef} from 'vue'
 import {loadHaAutomation} from './automationApi'
 import {allActions} from './automationOptions'
 import type {HaAutomation} from './home'
 
 type CachedRule = {entities: Set<string>, unsupported: boolean}
 const ruleLinksCache = new Map<string, Promise<CachedRule>>()
+const ruleLinksRevision = moduleRef(0)
 
 function ruleCacheKey(r: HaAutomation) {
   return `${r.id}|${r.configId}|${r.name}`
@@ -35,6 +37,7 @@ function readRuleEntities(r: HaAutomation): Promise<CachedRule> {
 
 export function invalidateDeviceRulesCache() {
   ruleLinksCache.clear()
+  ruleLinksRevision.value++
 }
 </script>
 
@@ -43,11 +46,13 @@ import {computed, inject, ref, watch, onBeforeUnmount} from 'vue'
 import {Link2, ChevronRight, Plus} from 'lucide-vue-next'
 import {haAutomations, status, type cards} from './home'
 import {vSheetDismiss} from './sheetDismiss'
+import {useBackLayer} from './backStack'
 
 const props = defineProps<{card: (typeof cards.value)[number]}>()
 const navigate = inject<(cardId: string, rule?: HaAutomation) => void>('deviceRules')
 
 const open = ref(false)
+useBackLayer(open, () => { open.value = false })
 const loading = ref(false)
 const loaded = ref(false)
 const ids = ref<string[]>([])
@@ -66,7 +71,7 @@ watch(() => props.card.id, () => {
   open.value = false
 })
 
-watch([online, () => props.card.id, autoSig], async () => {
+watch([online, () => props.card.id, autoSig, ruleLinksRevision], async () => {
   const key = ++version
   if (!navigate || props.card.isLock || !online.value) {
     ids.value = []
@@ -223,7 +228,7 @@ function openRule(rule?: HaAutomation) {
 .dr-mask {
   position: fixed;
   inset: 0;
-  z-index: 38;
+  z-index: 36;
   display: flex;
   align-items: flex-end;
   justify-content: center;

@@ -2,6 +2,7 @@
 import {computed, ref} from 'vue'
 import {Check, ChevronDown, Search} from 'lucide-vue-next'
 import {vSheetDismiss} from './sheetDismiss'
+import {useBackLayer} from './backStack'
 
 export interface PickerOption {
   value: string
@@ -31,6 +32,7 @@ const emit = defineEmits<{
 }>()
 
 const open = ref(false)
+useBackLayer(open, () => { open.value = false })
 const query = ref('')
 
 const normalizedGroups = computed<PickerGroup[]>(() => {
@@ -175,7 +177,7 @@ function choose(opt: PickerOption) {
 .sp-mask {
   position: fixed;
   inset: 0;
-  z-index: 36;
+  z-index: 46;
   display: flex;
   align-items: flex-end;
   justify-content: center;

@@ -304,11 +304,9 @@ const inSubpage=computed(()=>inLights.value || (tab.value==='me' && (managing.va
 const inVoice=ref(false)
 const deviceRule=ref<{cardId:string,rule?:HaAutomation}>()
 provide('deviceRules',(cardId:string,rule?:HaAutomation)=>{
-  closeDetail()
   deviceRule.value={cardId,rule}
-  managingSmart.value=true
-  switchTab('me')
 })
+useBackLayer(computed(()=>!!deviceRule.value),()=>{ deviceRule.value=undefined })
 const pendingSmartDraft=ref<PendingSmartDraft | null>(null)
 const pendingDraftChoices=ref<PendingSmartDraft[]>()
 function openSmartDraft(draft: PendingSmartDraft, choices?: PendingSmartDraft[]){
@@ -1303,6 +1301,7 @@ function onEscape(event:KeyboardEvent){
   if(event.key!=='Escape' || event.defaultPrevented || inLights.value) return
   if(draggingCardId.value){ cancelCardDrag(); return }
   if(cardSizeSheet.value){ cardSizeSheet.value=false; return }
+  if(deviceRule.value){ deviceRule.value=undefined; return }
   if(detailCardId.value){ backFromDetail(); return }
   if(tool.value){ tool.value=null; return }
   if(inVoice.value){ inVoice.value=false; return }
@@ -1599,8 +1598,6 @@ function choose(event:Event,id:string,current:string) {
         :rooms="rooms"
         :online="online"
         :incoming-draft="pendingSmartDraft"
-        :device-rule="deviceRule"
-        @device-consumed="deviceRule=undefined"
         :incoming-choices="pendingDraftChoices"
         @back="managingSmart=false"
         @draft-consumed="pendingSmartDraft = null; pendingDraftChoices = undefined"
@@ -2573,6 +2570,17 @@ function choose(event:Event,id:string,current:string) {
         </div>
       </div>
     </div>
+
+    <SmartTab
+      v-if="deviceRule"
+      :health="health"
+      :cards="viewCards"
+      :rooms="rooms"
+      :online="online"
+      :device-rule="deviceRule"
+      :editor-only="true"
+      @editor-closed="deviceRule = undefined"
+    />
   </template>
 </main>
 </template>

@@ -190,10 +190,11 @@ function selectRoom(id:string){
     triggerRoomSlide(nextIdx>prevIdx ? 'from-right' : 'from-left')
   }
   room.value=id
-  if(roomsStuck.value && roomsSentinel.value){
-    const safeTop=roomsBar.value ? roomsBar.value.getBoundingClientRect().top : 0
-    window.scrollTo({top:Math.max(0,roomsSentinel.value.offsetTop - safeTop),behavior:'smooth'})
-  }
+  if(roomsStuck.value)nextTick(()=>{
+    if(room.value!==id || !roomsSentinel.value || !roomsBar.value)return
+    const delta=roomsSentinel.value.getBoundingClientRect().top-roomsBar.value.getBoundingClientRect().top
+    if(delta < -1)window.scrollTo(0,Math.max(0,window.scrollY+delta))
+  })
 }
 
 /* Horizontal swipe gesture to switch rooms on home tab */
@@ -201,12 +202,14 @@ const swipeOffset=ref(0)
 const swipingRoom=ref(false)
 const roomSlideAnim=ref<''|'from-right'|'from-left'>('')
 let roomSlideTimer:number|undefined
+let roomSlideFrame=0
 let roomSwipe:{startX:number,startY:number,startTime:number,lastDx:number,lock:''|'x'|'y'}|null=null
 
 function triggerRoomSlide(dir:'from-right'|'from-left'){
+  cancelAnimationFrame(roomSlideFrame)
   window.clearTimeout(roomSlideTimer)
   roomSlideAnim.value=''
-  requestAnimationFrame(()=>{
+  roomSlideFrame=requestAnimationFrame(()=>{
     roomSlideAnim.value=dir
     roomSlideTimer=window.setTimeout(()=>{roomSlideAnim.value=''},220)
   })
@@ -282,7 +285,6 @@ function onHomeTouchEnd(cancelled=false){
       const next=keys[idx+dir]
       if(next!==undefined){
         swipeOffset.value=0
-        triggerRoomSlide(dir>0 ? 'from-right' : 'from-left')
         selectRoom(next)
         return
       }
@@ -1338,6 +1340,7 @@ useBackLayer(managingSmart, () => { managingSmart.value = false })
 useBackLayer(managingReminder, () => { managingReminder.value = false })
 useBackLayer(cardEditing, () => { exitCardEdit() })
 onBeforeUnmount(()=>{
+  cancelAnimationFrame(roomSlideFrame)
   window.clearTimeout(roomSlideTimer)
   cancelCardDrag()
   window.removeEventListener('scroll',updateRoomsStuck)
@@ -4348,12 +4351,6 @@ button.setting-row:active:not(:disabled) {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-}
-
-.sheet-head b {
-  font-size: 16.5px;
-  font-weight: 600;
-  color: var(--ink-primary);
 }
 
 .size-options {

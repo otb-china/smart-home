@@ -119,16 +119,19 @@ function bind(el: HTMLElement, getHandler: () => CloseHandler) {
     return (end.y - ref.y) / dt
   }
 
+  let dragHeight=220
   function applyOffset(offset: number) {
     el.style.transform = `translate3d(0, ${offset}px, 0)`
     const mask = maskOf(el)
     if (mask) {
-      const ratio = Math.min(1, offset / Math.max(220, el.offsetHeight))
+      const ratio = Math.min(1, offset / dragHeight)
       mask.style.backgroundColor = `rgba(0, 0, 0, ${(0.34 * (1 - ratio * 0.78)).toFixed(3)})`
     }
   }
 
   function beginDrag(clientY: number) {
+    window.clearTimeout(timer)
+    dragHeight=Math.max(220,el.offsetHeight)
     dragging = true
     dragBaseY = clientY
     lastY = clientY

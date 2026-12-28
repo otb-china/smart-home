@@ -158,12 +158,6 @@ const headerSub = computed(() => {
   min-width: 0;
 }
 
-.sheet-title-group b {
-  font-size: 17px;
-  font-weight: 700;
-  color: var(--ink-primary);
-}
-
 .sheet-title-group small {
   font-size: 12.5px;
   color: var(--ink-muted);
@@ -176,26 +170,13 @@ const headerSub = computed(() => {
   flex: none;
 }
 
-.threshold-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 30px;
-  padding: 0 10px;
-  border-radius: 999px;
-  background: var(--ok-bg);
-  color: var(--ok-text);
-  font-size: 12px;
-  font-weight: 600;
-}
-
 .close-btn {
   display: grid;
   place-items: center;
   width: 32px;
   height: 32px;
   border-radius: 50%;
-  background: #f2f5f5;
+  background: var(--surface-soft);
   color: var(--ink-secondary);
   flex: none;
 }

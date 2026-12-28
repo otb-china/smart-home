@@ -13,7 +13,7 @@ const mocks = {
   haScenes:{value:[]},haScripts:{value:[]},status:{value:'已连接'},
   timerCommand:()=>null,voiceHomeRequest:()=>null,isSmartCreationRequest:()=>false,
   isCompoundCommand:()=>false,lampDisplayName:c=>c.name,
-  adjustLight:async(...args)=>calls.push(args),toggleRoomLights:async(...args)=>calls.push(args),
+  adjustLight:async(...args)=>{calls.push(args);return true},toggleRoomLights:async(...args)=>{calls.push(args);return true},
   buildAiCatalog:()=>[],requestAiIntent:()=>assert.fail('意外转给云端')
 }
 const voice = {}
@@ -59,6 +59,32 @@ async function test(){
   await say('不要关掉它')
   await say('开门')
   assert.equal(calls.length,0)
-  console.log('语音对话回归通过')
+  const run=()=>voice.runVoiceCommand('关闭客厅灯',cards,rooms)
+  for(const send of [()=>undefined,async()=>false,async()=>{throw Error('拒绝')}]) {
+    mocks.toggleRoomLights=send
+    assert.equal((await run()).tone,'warn')
+  }
+  const originalTimer=global.setTimeout
+  try {
+    let deadline,resolve
+    global.setTimeout=(fn,ms)=>{assert.equal(ms,4000);deadline=fn}
+    let sent=0
+    mocks.toggleRoomLights=()=>new Promise(done=>{sent++;resolve=done})
+    const delayed=run()
+    await new Promise(setImmediate)
+    resolve(true)
+    assert.equal((await delayed).tone,'ok')
+    const pending=run()
+    await new Promise(setImmediate)
+    deadline()
+    const reply=await pending
+    assert.equal(reply.tone,'warn')
+    assert.match(reply.text,/还没回复/)
+    resolve(true)
+    assert.equal(sent,2)
+  } finally { global.setTimeout=originalTimer }
+  mocks.adjustLight=async id=>id==='a'
+  assert.equal((await voice.runVoiceCommand('全屋灯调亮一点',cards,rooms)).tone,'warn')
+  console.log('语音对话与控制结果回归通过')
 }
 test().catch(err=>{console.error(err);process.exitCode=1})

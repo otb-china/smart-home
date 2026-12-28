@@ -3,12 +3,12 @@ import {voiceHomeRequest} from './voiceHome'
 import {
   status, conditions, outdoorWeather, electricityAccounts, fetchWeatherForecast, haScenes, haScripts, activateScene, toggleRoomLights, adjustLight, lampDisplayName,
   setWallGroupPower, setPlugPower, runVacuum, cleanVacuumRooms, resolveVacuumRooms,
-  pressButton as rawPressButton, toggle as rawToggle,
-  setNumberValue as rawSetNumberValue, controlClimate as rawControlClimate,
-  controlWaterHeater as rawControlWaterHeater, controlFan as rawControlFan,
-  controlHumidifier as rawControlHumidifier, controlCover as rawControlCover,
-  controlMedia as rawControlMedia, startRiceCooker as rawStartRiceCooker,
-  startKettleMode as rawStartKettleMode, hasHaService, setHaierWaterHeaterTemp as rawSetHaierWaterHeaterTemp,
+  pressButton, toggle,
+  setNumberValue, controlClimate,
+  controlWaterHeater, controlFan,
+  controlHumidifier, controlCover,
+  controlMedia, startRiceCooker,
+  startKettleMode, hasHaService, setHaierWaterHeaterTemp,
   type cards, type LightItem, type VacuumItem, type ApplianceType, type WeatherForecastDay
 } from './home'
 import {buildAiCatalog, isCompoundCommand, requestAiIntent, type AiAction} from './aiIntent'
@@ -71,45 +71,35 @@ function normalizeSpokenNumbers(text: string): string {
     })
 }
 
-const FAST_ACK_MS = 900
-
-function fastAck<T>(promise: Promise<T> | T, fallback: T, ms = FAST_ACK_MS): Promise<T> {
-  return new Promise(resolve => {
-    let settled = false
-    const timer = window.setTimeout(() => {
-      if (settled) return
-      settled = true
-      resolve(fallback)
-    }, ms)
-    Promise.resolve(promise).then(
-      val => {
-        if (settled) return
-        settled = true
-        window.clearTimeout(timer)
-        resolve(val)
-      },
-      () => {
-        if (settled) return
-        settled = true
-        window.clearTimeout(timer)
-        resolve(fallback)
-      }
-    )
+// 等到 HA 服务返回才确认请求。语音等待截止后不取消、不重发原指令。
+class ControlError extends Error {}
+async function waitForControl<T>(request:Promise<T> | T) {
+  let timer:number|undefined
+  const deadline=new Promise<never>((_,reject)=>{
+    timer=window.setTimeout(()=>reject(new ControlError('中枢还没回复，请先核对设备状态。')),4000)
   })
+  try{
+    return await Promise.race([request,deadline])
+  }catch(error){
+    if(error instanceof ControlError)throw error
+    throw new ControlError('请求失败，请检查中枢连接。')
+  }finally{
+    window.clearTimeout(timer)
+  }
 }
 
-const toggle: typeof rawToggle = (id, option) => fastAck(rawToggle(id, option), undefined)
-const pressButton: typeof rawPressButton = (id) => fastAck(rawPressButton(id), undefined)
-const setNumberValue: typeof rawSetNumberValue = (id, v) => fastAck(rawSetNumberValue(id, v), true)
-const controlClimate: typeof rawControlClimate = (id, a, v) => fastAck(rawControlClimate(id, a, v), true)
-const controlWaterHeater: typeof rawControlWaterHeater = (id, a, v) => fastAck(rawControlWaterHeater(id, a, v), true)
-const controlFan: typeof rawControlFan = (id, a, v) => fastAck(rawControlFan(id, a, v), true)
-const controlHumidifier: typeof rawControlHumidifier = (id, a, v) => fastAck(rawControlHumidifier(id, a, v), true)
-const controlCover: typeof rawControlCover = (id, a, v) => fastAck(rawControlCover(id, a, v), true)
-const controlMedia: typeof rawControlMedia = (id, a, v) => fastAck(rawControlMedia(id, a, v), true)
-const startRiceCooker: typeof rawStartRiceCooker = (id, m) => fastAck(rawStartRiceCooker(id, m), true)
-const startKettleMode: typeof rawStartKettleMode = (id, o) => fastAck(rawStartKettleMode(id, o), true)
-const setHaierWaterHeaterTemp: typeof rawSetHaierWaterHeaterTemp = (id, t) => fastAck(rawSetHaierWaterHeaterTemp(id, t), true, 1400)
+async function confirmRequest(request:Promise<boolean | undefined | (boolean | undefined)[]> | undefined) {
+  const result=await waitForControl(request)
+  if(Array.isArray(result)){
+    if(!result.length || !result.every(value=>value===true))
+      throw new ControlError('灯光调节未全部确认，请核对设备状态。')
+  }else if(result!==true)throw new ControlError('操作未确认，请检查设备状态。')
+}
+
+function controlWarning(error:unknown):LocalVoiceReply {
+  if(!(error instanceof ControlError))throw error
+  return {tone:'warn',text:error.message}
+}
 
 function normalizeHomophones(text: string): string {
   return text
@@ -400,9 +390,9 @@ async function runLocalVoiceCommand(
       ? [...allQuickScenes].sort((a, b) => b.name.length - a.name.length).find(s => s.name.length >= 2 && text.includes(normalize(s.name)))
       : undefined)
     if (matchedScene && !isQuery(text)) {
-      const ok = await fastAck(activateScene(matchedScene.id), true)
+      const ok = await waitForControl(activateScene(matchedScene.id))
       return ok
-        ? {text: `已执行「${matchedScene.name}」场景。`, tone: 'ok'}
+        ? {text: `已发送场景指令「${matchedScene.name}」。`, tone: 'ok'}
         : {text: `「${matchedScene.name}」场景执行失败，请检查 HA 连接。`, tone: 'warn'}
     }
   }
@@ -786,24 +776,24 @@ function handleEnergyQuery(text: string, viewCards: readonly VoiceCard[]): Local
     if (/(清空垃圾桶|集尘|倒垃圾)/.test(text)) {
       const btn = vacuumCard.items.find(i => i.pressable)
       if (!btn) return {text: `${vacuumCard.name}暂未找到可用的清空垃圾桶按钮。`, tone: 'warn'}
-      await fastAck(pressButton(btn.id), undefined)
+      await confirmRequest(pressButton(btn.id))
       return {text: `已向「${vacuumCard.name}」发送清空垃圾桶指令。`, tone: 'ok'}
     }
     if (/(回充|充电|回家|回去|结束并返回)/.test(text)) {
       if (vItem.value === 'docked') return {text: `${vacuumCard.name}已经在充电座上了。`, tone: 'info'}
-      await fastAck(runVacuum(vItem.id, 'stop_and_return'), undefined, 1400)
-      return {text: `已让「${vacuumCard.name}」返回充电座。`, tone: 'ok'}
+      await confirmRequest(runVacuum(vItem.id, 'stop_and_return'))
+      return {text: `已发送指令，让「${vacuumCard.name}」返回充电座。`, tone: 'ok'}
     }
     if (/(寻找|找一下|在哪|叫一声|发声)/.test(text)) {
-      await fastAck(runVacuum(vItem.id, 'locate'), undefined)
+      await confirmRequest(runVacuum(vItem.id, 'locate'))
       return {text: `已向「${vacuumCard.name}」发送定位发声指令。`, tone: 'ok'}
     }
     if (/暂停/.test(text)) {
-      await fastAck(runVacuum(vItem.id, 'pause'), undefined)
+      await confirmRequest(runVacuum(vItem.id, 'pause'))
       return {text: `已向「${vacuumCard.name}」发送暂停清扫指令。`, tone: 'ok'}
     }
     if (/停止|结束/.test(text)) {
-      await fastAck(runVacuum(vItem.id, 'stop'), undefined)
+      await confirmRequest(runVacuum(vItem.id, 'stop'))
       return {text: `已向「${vacuumCard.name}」发送停止任务指令。`, tone: 'ok'}
     }
 
@@ -836,7 +826,7 @@ function handleEnergyQuery(text: string, viewCards: readonly VoiceCard[]): Local
           suggestions: modeItem.choices.map(c => ({label: c, command: `${vacuumCard.name}模式设为${c}`}))
         }
       }
-      await fastAck(toggle(modeItem.id, targetMode), undefined)
+      await confirmRequest(toggle(modeItem.id, targetMode))
       return {text: `已向「${vacuumCard.name}」发送切换清洁模式指令。`, tone: 'ok'}
     }
 
@@ -848,15 +838,15 @@ function handleEnergyQuery(text: string, viewCards: readonly VoiceCard[]): Local
       if (waterItem.range && numMatch) {
         const val = Number(numMatch[1])
         if (val >= waterItem.range.min && val <= waterItem.range.max) {
-          await fastAck(toggle(waterItem.id, String(val)), undefined)
-          return {text: `已将「${vacuumCard.name}」水量调至 ${val}。`, tone: 'ok'}
+          await confirmRequest(toggle(waterItem.id, String(val)))
+          return {text: `已发送指令，将「${vacuumCard.name}」水量调至 ${val}。`, tone: 'ok'}
         }
         return {text: `水量范围应在 ${waterItem.range.min}～${waterItem.range.max} 之间。`, tone: 'warn'}
       }
       const targetWater = waterItem.choices.find(c => text.toLowerCase().includes(c.toLowerCase()))
       if (targetWater) {
-        await fastAck(toggle(waterItem.id, targetWater), undefined)
-        return {text: `已将「${vacuumCard.name}」水量设为 ${targetWater}。`, tone: 'ok'}
+        await confirmRequest(toggle(waterItem.id, targetWater))
+        return {text: `已发送指令，将「${vacuumCard.name}」水量设为 ${targetWater}。`, tone: 'ok'}
       }
       return {text: `请说明具体水量数值${waterItem.range ? `（${waterItem.range.min}～${waterItem.range.max}）` : ''}，例如“小科水量调到20”。`, tone: 'info'}
     }
@@ -887,8 +877,8 @@ function handleEnergyQuery(text: string, viewCards: readonly VoiceCard[]): Local
           suggestions: vItem.vacuum.fanSpeeds.map(s => ({label: `吸力${speedLabel(s)}`, command: `${vacuumCard.name}吸力设为${speedLabel(s)}`}))
         }
       }
-      await fastAck(runVacuum(vItem.id, 'set_fan_speed', targetSpeed), undefined)
-      return {text: `已将「${vacuumCard.name}」吸力切换为「${speedLabel(targetSpeed)}」。`, tone: 'ok'}
+      await confirmRequest(runVacuum(vItem.id, 'set_fan_speed', targetSpeed))
+      return {text: `已发送指令，将「${vacuumCard.name}」吸力切换为「${speedLabel(targetSpeed)}」。`, tone: 'ok'}
     }
 
     // Room-targeted or whole-house cleaning launch
@@ -906,9 +896,9 @@ function handleEnergyQuery(text: string, viewCards: readonly VoiceCard[]): Local
         if (!vItem.vacuum.sendCommand) {
           return {text: `「${vacuumCard.name}」暂未标记选区清扫能力。`, tone: 'warn'}
         }
-        const ok = await fastAck(cleanVacuumRooms(vItem.id, hitRooms.map(r => r.id), passes), true, 1600)
+        const ok = await waitForControl(cleanVacuumRooms(vItem.id, hitRooms.map(r => r.id), passes))
         if (!ok) return {text: `未能向「${vacuumCard.name}」发送区域清扫指令，请检查设备连接。`, tone: 'warn'}
-        return {text: `已让「${vacuumCard.name}」前往打扫${hitRooms.map(r => r.name).join('、')}（${passes} 遍）。`, tone: 'ok'}
+        return {text: `已发送指令，让「${vacuumCard.name}」前往打扫${hitRooms.map(r => r.name).join('、')}（${passes} 遍）。`, tone: 'ok'}
       }
 
       // Guard: if user clearly asked for a specific HA room that wasn't matched on the vacuum map, clarify instead of launching whole-house clean
@@ -921,8 +911,8 @@ function handleEnergyQuery(text: string, viewCards: readonly VoiceCard[]): Local
         }
       }
 
-      await fastAck(runVacuum(vItem.id, 'start'), undefined, 1400)
-      return {text: `已让「${vacuumCard.name}」开始全屋清扫。`, tone: 'ok'}
+      await confirmRequest(runVacuum(vItem.id, 'start'))
+      return {text: `已发送指令，让「${vacuumCard.name}」开始全屋清扫。`, tone: 'ok'}
     }
 
     return {
@@ -1005,14 +995,14 @@ function handleEnergyQuery(text: string, viewCards: readonly VoiceCard[]): Local
       if (/小夜灯|夜灯/.test(text) && night) {
         const want = action ?? (night.value === 'on' ? 'off' : 'on')
         if (night.value === want) return {text: `${device.name}小夜灯已经是${want === 'on' ? '开启' : '关闭'}状态。`, tone: 'info'}
-        await toggle(night.id)
-        return {text: `已${want === 'on' ? '开启' : '关闭'}${device.name}小夜灯。`, tone: 'ok'}
+        await confirmRequest(toggle(night.id))
+        return {text: `已发送${want === 'on' ? '开启' : '关闭'}${device.name}小夜灯指令。`, tone: 'ok'}
       }
       if (/(浴霸灯|照明|灯)/.test(text) && lamp) {
         const want = action ?? (lamp.value === 'on' ? 'off' : 'on')
         if (lamp.value === want) return {text: `${device.name}照明已经是${want === 'on' ? '开启' : '关闭'}状态。`, tone: 'info'}
-        await toggle(lamp.id)
-        return {text: `已${want === 'on' ? '开启' : '关闭'}${device.name}照明。`, tone: 'ok'}
+        await confirmRequest(toggle(lamp.id))
+        return {text: `已发送${want === 'on' ? '开启' : '关闭'}${device.name}照明指令。`, tone: 'ok'}
       }
       if (cli?.climate) {
         const presetMap: [RegExp, RegExp, string][] = [
@@ -1025,19 +1015,19 @@ function handleEnergyQuery(text: string, viewCards: readonly VoiceCard[]): Local
         for (const [zh, matchOpt, zhName] of presetMap) {
           if (zh.test(text)) {
             if (action === 'off') {
-              await controlClimate(cli.id, 'turn_off')
-              return {text: `已关闭${device.name}。`, tone: 'ok'}
+              await confirmRequest(controlClimate(cli.id, 'turn_off'))
+              return {text: `已发送关闭${device.name}指令。`, tone: 'ok'}
             }
             const opt = cli.climate.presetModes.find(m => matchOpt.test(m))
             if (opt) {
-              const ok = await controlClimate(cli.id, 'preset_mode', opt)
-              return ok ? {text: `已开启${device.name}「${opt}」。`, tone: 'ok'} : {text: `${device.name}切换「${zhName}」失败。`, tone: 'warn'}
+              const ok = await waitForControl(controlClimate(cli.id, 'preset_mode', opt))
+              return ok ? {text: `已发送开启${device.name}「${opt}」指令。`, tone: 'ok'} : {text: `${device.name}切换「${zhName}」失败。`, tone: 'warn'}
             }
           }
         }
         if (action === 'off') {
-          await controlClimate(cli.id, 'turn_off')
-          return {text: `已关闭${device.name}。`, tone: 'ok'}
+          await confirmRequest(controlClimate(cli.id, 'turn_off'))
+          return {text: `已发送关闭${device.name}指令。`, tone: 'ok'}
         }
       }
       const sum = device.highlights.length ? device.highlights.join('、') : '已关闭'
@@ -1061,8 +1051,8 @@ function handleEnergyQuery(text: string, viewCards: readonly VoiceCard[]): Local
       const startNotify = device.items.find(i => i.id.startsWith('notify.') && /(start_cook|开始烹饪)/i.test(i.id + ' ' + i.name))
 
       if (/(取消|停止|关掉|关闭)/.test(text) && cancelBtn) {
-        await pressButton(cancelBtn.id)
-        return {text: `已取消「${device.name}」烹饪。`, tone: 'ok'}
+        await confirmRequest(pressButton(cancelBtn.id))
+        return {text: `已发送取消「${device.name}」烹饪指令。`, tone: 'ok'}
       }
       const modeMatch: [RegExp, 1 | 2 | 3, string][] = [
         [/精煮/, 1, '精煮饭'],
@@ -1076,9 +1066,9 @@ function handleEnergyQuery(text: string, viewCards: readonly VoiceCard[]): Local
           return {text: `检测到${device.name}未放入内胆，请放好内胆后再启动。`, tone: 'warn'}
         }
         if (!startNotify) return {text: `未找到${device.name}启动服务实体。`, tone: 'warn'}
-        const ok = await startRiceCooker(startNotify.id, hitMode[1])
+        const ok = await waitForControl(startRiceCooker(startNotify.id, hitMode[1]))
         return ok
-          ? {text: `已启动${device.name}「${hitMode[2]}」。`, tone: 'ok'}
+          ? {text: `已发送启动${device.name}「${hitMode[2]}」指令。`, tone: 'ok'}
           : {text: `未能启动${device.name}，请检查连接或是否正在烹饪中。`, tone: 'warn'}
       }
       const leftMins = leftItem ? Number.parseFloat(leftItem.value) : 0
@@ -1106,8 +1096,8 @@ function handleEnergyQuery(text: string, viewCards: readonly VoiceCard[]): Local
       const stopBtn = device.items.find(i => i.pressable && /(stop_work|停止)/i.test(i.id + ' ' + i.name))
 
       if (/(停止|取消|关闭|关掉)/.test(text) && stopBtn) {
-        await pressButton(stopBtn.id)
-        return {text: `已停止${device.name}加热。`, tone: 'ok'}
+        await confirmRequest(pressButton(stopBtn.id))
+        return {text: `已发送停止${device.name}加热指令。`, tone: 'ok'}
       }
       const numMatch = text.match(/(\d{2,3})\s*(?:度|℃|°)/)
       const targetTemp = numMatch ? Number(numMatch[1]) : null
@@ -1119,15 +1109,15 @@ function handleEnergyQuery(text: string, viewCards: readonly VoiceCard[]): Local
           return {text: `检测到${device.name}已提壶离开底座，请放回底座后再启动。`, tone: 'warn'}
         }
         if (wantsBoil && boilText) {
-          const ok = await startKettleMode(boilText.id, {heatTemp: 99, keepWarm: /保温/.test(text), keepWarmTemp: 45, keepWarmMins: 720})
-          return ok ? {text: `已启动${device.name}煮沸烧水。`, tone: 'ok'} : {text: `${device.name}启动煮沸失败。`, tone: 'warn'}
+          const ok = await waitForControl(startKettleMode(boilText.id, {heatTemp: 99, keepWarm: /保温/.test(text), keepWarmTemp: 45, keepWarmMins: 720}))
+          return ok ? {text: `已发送启动${device.name}煮沸烧水指令。`, tone: 'ok'} : {text: `${device.name}启动煮沸失败。`, tone: 'warn'}
         }
         if (heatText) {
           const t = targetTemp ?? 70
           if (t < 40 || t > 99) return {text: '电水壶加热温度需在 40～99°C 之间。', tone: 'warn'}
           const kw = /保温/.test(text)
-          const ok = await startKettleMode(heatText.id, {heatTemp: t, keepWarm: kw, keepWarmTemp: t, keepWarmMins: 720})
-          return ok ? {text: `已启动${device.name}加热至 ${t}°C${kw ? '并保温' : ''}。`, tone: 'ok'} : {text: `${device.name}启动加热失败。`, tone: 'warn'}
+          const ok = await waitForControl(startKettleMode(heatText.id, {heatTemp: t, keepWarm: kw, keepWarmTemp: t, keepWarmMins: 720}))
+          return ok ? {text: `已发送启动${device.name}加热至 ${t}°C${kw ? '并保温' : ''}指令。`, tone: 'ok'} : {text: `${device.name}启动加热失败。`, tone: 'warn'}
         }
       }
       const stStr = liftItem?.value === 'on' ? '已提壶' : (statusItem?.display || '待机中')
@@ -1164,8 +1154,8 @@ function handleEnergyQuery(text: string, viewCards: readonly VoiceCard[]): Local
       for (const [re, sw, swLabel] of swPairs) {
         if (re.test(text) && sw && action) {
           if (sw.value === action) return {text: `电热水器${swLabel}已经是${action === 'on' ? '开启' : '关闭'}状态。`, tone: 'info'}
-          await toggle(sw.id)
-          return {text: `已${action === 'on' ? '开启' : '关闭'}电热水器「${swLabel}」。`, tone: 'ok'}
+          await confirmRequest(toggle(sw.id))
+          return {text: `已发送${action === 'on' ? '开启' : '关闭'}电热水器「${swLabel}」指令。`, tone: 'ok'}
         }
       }
 
@@ -1175,8 +1165,8 @@ function handleEnergyQuery(text: string, viewCards: readonly VoiceCard[]): Local
           : /双胆|整胆/.test(text) ? modeSel.choices.find(c => /整胆|双胆/.test(c))
             : modeSel.choices.find(c => /增容/.test(c))
         if (wantOpt) {
-          await toggle(modeSel.id, wantOpt)
-          return {text: `已将电热水器加热模式切换为「${wantOpt}」。`, tone: 'ok'}
+          await confirmRequest(toggle(modeSel.id, wantOpt))
+          return {text: `已发送指令，将电热水器加热模式切换为「${wantOpt}」。`, tone: 'ok'}
         }
       }
 
@@ -1195,17 +1185,17 @@ function handleEnergyQuery(text: string, viewCards: readonly VoiceCard[]): Local
         if (!(await hasHaService('haier', 'send_raw_command'))) {
           return {text: '当前 HA 海尔集成未开放调温服务接口，请在海尔智家 App 中调节。', tone: 'warn'}
         }
-        const ok = await setHaierWaterHeaterTemp(device.id, t)
+        const ok = await waitForControl(setHaierWaterHeaterTemp(device.id, t))
         return ok
-          ? {text: `已将电热水器目标水温设为 ${t}°C。`, tone: 'ok'}
+          ? {text: `已发送指令，将电热水器目标水温设为 ${t}°C。`, tone: 'ok'}
           : {text: '调温指令发送失败，请确认设备在线。', tone: 'warn'}
       }
 
       // Power toggle
       if (action && pwrSw) {
         if (pwrSw.value === action) return {text: `电热水器已经是${action === 'on' ? '开机' : '关机'}状态。`, tone: 'info'}
-        await toggle(pwrSw.id)
-        return {text: `已${action === 'on' ? '开启' : '关闭'}电热水器。`, tone: 'ok'}
+        await confirmRequest(toggle(pwrSw.id))
+        return {text: `已发送${action === 'on' ? '开启' : '关闭'}电热水器指令。`, tone: 'ok'}
       }
 
       const bits = [
@@ -1233,8 +1223,8 @@ function handleEnergyQuery(text: string, viewCards: readonly VoiceCard[]): Local
       if (/(净化|杀菌|除菌|净味)/.test(text) && action) {
         const btn = action === 'on' ? onBtn : offBtn
         if (!btn) return {text: `未找到冰箱${action === 'on' ? '开启' : '关闭'}净化按钮。`, tone: 'warn'}
-        await pressButton(btn.id)
-        return {text: `已${action === 'on' ? '手动开启' : '关闭'}冰箱冷藏室净化。`, tone: 'ok'}
+        await confirmRequest(pressButton(btn.id))
+        return {text: `已发送${action === 'on' ? '手动开启' : '关闭'}冰箱冷藏室净化指令。`, tone: 'ok'}
       }
       const refT = device.items.find(i => i.id.startsWith('sensor.') && isValidItem(i) && /冷藏室显示温度/.test(i.name))
       const varT = device.items.find(i => i.id.startsWith('sensor.') && isValidItem(i) && /珍品变温/.test(i.name))
@@ -1267,15 +1257,15 @@ function handleEnergyQuery(text: string, viewCards: readonly VoiceCard[]): Local
 
       if (/(照明|灯)/.test(text) && lightSw && action) {
         if (lightSw.value === action) return {text: `油烟机照明已经是${action === 'on' ? '开启' : '关闭'}状态。`, tone: 'info'}
-        await toggle(lightSw.id)
-        return {text: `已${action === 'on' ? '开启' : '关闭'}油烟机照明。`, tone: 'ok'}
+        await confirmRequest(toggle(lightSw.id))
+        return {text: `已发送${action === 'on' ? '开启' : '关闭'}油烟机照明指令。`, tone: 'ok'}
       }
       if (windSel && /(爆炒|智慧风|炖煮)/.test(text)) {
         const want = /爆炒/.test(text) ? '爆炒' : /炖煮/.test(text) ? '炖煮' : '智慧风'
         const opt = windSel.choices.find(c => c.includes(want))
         if (opt) {
-          await toggle(windSel.id, opt)
-          return {text: `已将油烟机风档切换为「${opt}」。`, tone: 'ok'}
+          await confirmRequest(toggle(windSel.id, opt))
+          return {text: `已发送指令，将油烟机风档切换为「${opt}」。`, tone: 'ok'}
         }
       }
       if (modeSel && /(静音|低噪音|标准|正常|自定义|定制)/.test(text)) {
@@ -1283,14 +1273,14 @@ function handleEnergyQuery(text: string, viewCards: readonly VoiceCard[]): Local
           : /自定义|定制/.test(text) ? modeSel.choices.find(c => /自定义|定制/.test(c))
             : modeSel.choices.find(c => /标准|正常/.test(c))
         if (opt) {
-          await toggle(modeSel.id, opt)
-          return {text: `已将油烟机模式切换为「${opt}」。`, tone: 'ok'}
+          await confirmRequest(toggle(modeSel.id, opt))
+          return {text: `已发送指令，将油烟机模式切换为「${opt}」。`, tone: 'ok'}
         }
       }
       if (action && pwrSw) {
         if (pwrSw.value === action) return {text: `吸油烟机已经是${action === 'on' ? '开启' : '关闭'}状态。`, tone: 'info'}
-        await toggle(pwrSw.id)
-        return {text: `已${action === 'on' ? '开启' : '关闭'}吸油烟机。`, tone: 'ok'}
+        await confirmRequest(toggle(pwrSw.id))
+        return {text: `已发送${action === 'on' ? '开启' : '关闭'}吸油烟机指令。`, tone: 'ok'}
       }
       return {
         text: `吸油烟机：${pwrSw?.value === 'on' ? '运行中' : '已关机'}，照明${lightSw?.value === 'on' ? '开启' : '关闭'}${modeSel && isValidItem(modeSel) ? `，${modeSel.display}` : ''}。`,
@@ -1324,8 +1314,8 @@ function handleEnergyQuery(text: string, viewCards: readonly VoiceCard[]): Local
               suggestions: [{label: `打开${device.name}`, command: `打开${device.name}`}]
             }
           }
-          await toggle(progSel.id, hitProg)
-          return {text: `已将${device.name}程序切换为「${hitProg}」。`, tone: 'ok'}
+          await confirmRequest(toggle(progSel.id, hitProg))
+          return {text: `已发送指令，将${device.name}程序切换为「${hitProg}」。`, tone: 'ok'}
         }
       }
 
@@ -1343,8 +1333,8 @@ function handleEnergyQuery(text: string, viewCards: readonly VoiceCard[]): Local
           const sw = device.items.find(i => i.toggle && entRe.test(i.id + ' ' + i.name))
           if (sw) {
             if (sw.value === action) return {text: `${device.name}${hLabel}已经是${action === 'on' ? '开启' : '关闭'}状态。`, tone: 'info'}
-            await toggle(sw.id)
-            return {text: `已${action === 'on' ? '开启' : '关闭'}${device.name}「${hLabel}」。`, tone: 'ok'}
+            await confirmRequest(toggle(sw.id))
+            return {text: `已发送${action === 'on' ? '开启' : '关闭'}${device.name}「${hLabel}」指令。`, tone: 'ok'}
           }
         }
       }
@@ -1364,7 +1354,7 @@ function handleEnergyQuery(text: string, viewCards: readonly VoiceCard[]): Local
         }
         const targetOpt = wantPause ? '暂停' : '启动'
         if (runSel.choices.includes(targetOpt)) {
-          await toggle(runSel.id, targetOpt)
+          await confirmRequest(toggle(runSel.id, targetOpt))
           return {text: `已向${device.name}发送「${wantPause ? '暂停' : '开始'}」指令。`, tone: 'ok'}
         }
       }
@@ -1372,8 +1362,8 @@ function handleEnergyQuery(text: string, viewCards: readonly VoiceCard[]): Local
       // Power on/off
       if (action && pwrSw) {
         if (pwrSw.value === action) return {text: `${device.name}已经是${action === 'on' ? '开机' : '关机'}状态。`, tone: 'info'}
-        await toggle(pwrSw.id)
-        return {text: `已${action === 'on' ? '开机' : '关机'}${device.name}。`, tone: 'ok'}
+        await confirmRequest(toggle(pwrSw.id))
+        return {text: `已发送${action === 'on' ? '开机' : '关机'}${device.name}指令。`, tone: 'ok'}
       }
 
       // Status query
@@ -1416,24 +1406,24 @@ function handleEnergyQuery(text: string, viewCards: readonly VoiceCard[]): Local
         const sw = device.items.find(i => i.toggle && /(uv|紫外|杀菌|除菌)/i.test(i.id + ' ' + i.name))
         if (sw) {
           if (sw.value === action) return {text: `${device.name} UV 杀菌已经是${action === 'on' ? '开启' : '关闭'}状态。`, tone: 'info'}
-          await toggle(sw.id)
-          return {text: `已${action === 'on' ? '开启' : '关闭'}${device.name} UV 杀菌。`, tone: 'ok'}
+          await confirmRequest(toggle(sw.id))
+          return {text: `已发送${action === 'on' ? '开启' : '关闭'}${device.name} UV 杀菌指令。`, tone: 'ok'}
         }
       }
       if (/氛围灯/.test(text) && action) {
         const sw = device.items.find(i => i.toggle && /氛围灯|氛围/.test(i.name))
         if (sw) {
           if (sw.value === action) return {text: `${device.name}氛围灯已经是${action === 'on' ? '开启' : '关闭'}状态。`, tone: 'info'}
-          await toggle(sw.id)
-          return {text: `已${action === 'on' ? '开启' : '关闭'}${device.name}氛围灯。`, tone: 'ok'}
+          await confirmRequest(toggle(sw.id))
+          return {text: `已发送${action === 'on' ? '开启' : '关闭'}${device.name}氛围灯指令。`, tone: 'ok'}
         }
       }
       if (/(灯光|指示灯|屏显|灯)/.test(text) && action) {
         const sw = device.items.find(i => i.toggle && /(指示灯|灯光|屏显|屏幕)/.test(i.name) && !/氛围/.test(i.name))
         if (sw) {
           if (sw.value === action) return {text: `${device.name}灯光已经是${action === 'on' ? '开启' : '关闭'}状态。`, tone: 'info'}
-          await toggle(sw.id)
-          return {text: `已${action === 'on' ? '开启' : '关闭'}${device.name}灯光。`, tone: 'ok'}
+          await confirmRequest(toggle(sw.id))
+          return {text: `已发送${action === 'on' ? '开启' : '关闭'}${device.name}灯光指令。`, tone: 'ok'}
         }
       }
       if (fan?.fan?.presetModes.length && /(自动|睡眠|强力|最爱|手动|静音)/.test(text)) {
@@ -1441,8 +1431,8 @@ function handleEnergyQuery(text: string, viewCards: readonly VoiceCard[]): Local
         const mapRe: Record<string, RegExp> = {自动: /auto|自动/i, 睡眠: /sleep|睡眠/i, 强力: /strong|turbo|high|强力/i, 最爱: /favorite|最爱/i, 手动: /manual|手动/i, 静音: /silent|quiet|静音/i}
         const opt = fan.fan.presetModes.find(m => mapRe[mWord]?.test(m))
         if (opt) {
-          await controlFan(fan.id, 'preset_mode', opt)
-          return {text: `已将${device.name}切换为「${mWord}」模式。`, tone: 'ok'}
+          await confirmRequest(controlFan(fan.id, 'preset_mode', opt))
+          return {text: `已发送指令，将${device.name}切换为「${mWord}」模式。`, tone: 'ok'}
         }
       }
       if (isQuery(text) && !action) {
@@ -1463,8 +1453,8 @@ function handleEnergyQuery(text: string, viewCards: readonly VoiceCard[]): Local
         const mapRe: Record<string, RegExp> = {恒湿: /const|恒湿/i, 强力: /strong|high|强力/i, 睡眠: /sleep|睡眠/i, 自动: /auto|自动/i, 静音: /silent|quiet|静音/i}
         const opt = hum.humidifier.modes.find(m => mapRe[mWord]?.test(m))
         if (opt) {
-          await controlHumidifier(hum.id, 'mode', opt)
-          return {text: `已将${device.name}切换为「${mWord}」模式。`, tone: 'ok'}
+          await confirmRequest(controlHumidifier(hum.id, 'mode', opt))
+          return {text: `已发送指令，将${device.name}切换为「${mWord}」模式。`, tone: 'ok'}
         }
       }
     }
@@ -1475,37 +1465,37 @@ function handleEnergyQuery(text: string, viewCards: readonly VoiceCard[]): Local
     if (targetNum !== null && /(调到|调成|设为|设置|温度|保温|湿度|风速|开到)/.test(text)) {
       const cli = device.items.find(i => i.climate)
       if (cli?.climate?.canTargetTemp && /度|℃|°|温度/.test(text)) {
-        const ok = await controlClimate(cli.id, 'temperature', targetNum)
+        const ok = await waitForControl(controlClimate(cli.id, 'temperature', targetNum))
         return ok
-          ? {text: `已将${device.name}目标温度设为 ${targetNum}°C。`, tone: 'ok'}
+          ? {text: `已发送指令，将${device.name}目标温度设为 ${targetNum}°C。`, tone: 'ok'}
           : {text: `目标温度需在 ${cli.climate.minTemp}～${cli.climate.maxTemp}°C 之间。`, tone: 'warn'}
       }
       const wh = device.items.find(i => i.waterHeater)
       if (wh?.waterHeater?.canTargetTemp && /度|℃|°|温度/.test(text)) {
-        const ok = await controlWaterHeater(wh.id, 'temperature', targetNum)
+        const ok = await waitForControl(controlWaterHeater(wh.id, 'temperature', targetNum))
         return ok
-          ? {text: `已将${device.name}目标水温设为 ${targetNum}°C。`, tone: 'ok'}
+          ? {text: `已发送指令，将${device.name}目标水温设为 ${targetNum}°C。`, tone: 'ok'}
           : {text: `目标水温需在 ${wh.waterHeater.minTemp}～${wh.waterHeater.maxTemp}°C 之间。`, tone: 'warn'}
       }
       const hum = device.items.find(i => i.humidifier)
       if (hum?.humidifier && /%|湿度/.test(text)) {
-        const ok = await controlHumidifier(hum.id, 'humidity', targetNum)
+        const ok = await waitForControl(controlHumidifier(hum.id, 'humidity', targetNum))
         return ok
-          ? {text: `已将${device.name}目标湿度设为 ${targetNum}%。`, tone: 'ok'}
+          ? {text: `已发送指令，将${device.name}目标湿度设为 ${targetNum}%。`, tone: 'ok'}
           : {text: `目标湿度需在 ${hum.humidifier.minHumidity}～${hum.humidifier.maxHumidity}% 之间。`, tone: 'warn'}
       }
       const fan = device.items.find(i => i.fan)
       if (fan?.fan?.canSpeed && /%|风速/.test(text)) {
-        const ok = await controlFan(fan.id, 'percentage', targetNum)
+        const ok = await waitForControl(controlFan(fan.id, 'percentage', targetNum))
         return ok
-          ? {text: `已将${device.name}风速调至 ${targetNum}%。`, tone: 'ok'}
+          ? {text: `已发送指令，将${device.name}风速调至 ${targetNum}%。`, tone: 'ok'}
           : {text: '风速需在 0～100% 之间。', tone: 'warn'}
       }
       const cv = device.items.find(i => i.cover)
       if (cv?.cover?.canPosition && /%|开到/.test(text)) {
-        const ok = await controlCover(cv.id, 'set_cover_position', targetNum)
+        const ok = await waitForControl(controlCover(cv.id, 'set_cover_position', targetNum))
         return ok
-          ? {text: `已将${device.name}位置调至 ${targetNum}%。`, tone: 'ok'}
+          ? {text: `已发送指令，将${device.name}位置调至 ${targetNum}%。`, tone: 'ok'}
           : {text: '位置需在 0～100% 之间。', tone: 'warn'}
       }
       const numItem = device.items.find(i =>
@@ -1517,9 +1507,9 @@ function handleEnergyQuery(text: string, viewCards: readonly VoiceCard[]): Local
         )
       ) ?? device.items.find(i => i.id.startsWith('number.') && !!i.range)
       if (numItem?.range) {
-        const ok = await setNumberValue(numItem.id, targetNum)
+        const ok = await waitForControl(setNumberValue(numItem.id, targetNum))
         return ok
-          ? {text: `已将「${numItem.name}」设为 ${targetNum}${numItem.range.unit}。`, tone: 'ok'}
+          ? {text: `已发送指令，将「${numItem.name}」设为 ${targetNum}${numItem.range.unit}。`, tone: 'ok'}
           : {text: `「${numItem.name}」可调范围为 ${numItem.range.min}～${numItem.range.max}${numItem.range.unit}。`, tone: 'warn'}
       }
     }
@@ -1528,7 +1518,7 @@ function handleEnergyQuery(text: string, viewCards: readonly VoiceCard[]): Local
     const coverItem = device.items.find(i => i.cover)
     if (coverItem && (action || /暂停|停止/.test(text))) {
       const act = /暂停|停止/.test(text) ? 'stop_cover' : action === 'on' ? 'open_cover' : 'close_cover'
-      const ok = await controlCover(coverItem.id, act)
+      const ok = await waitForControl(controlCover(coverItem.id, act))
       return ok
         ? {text: `已向「${device.name}」发送${act === 'stop_cover' ? '暂停' : act === 'open_cover' ? '打开' : '关闭'}指令。`, tone: 'ok'}
         : {text: `「${device.name}」当前无法执行该操作。`, tone: 'warn'}
@@ -1538,28 +1528,28 @@ function handleEnergyQuery(text: string, viewCards: readonly VoiceCard[]): Local
     if (action || /暂停|停止|取消/.test(text)) {
       const cli = device.items.find(i => i.climate)
       if (cli && action) {
-        const ok = await controlClimate(cli.id, action === 'on' ? 'turn_on' : 'turn_off')
-        return ok ? {text: `已${action === 'on' ? '开启' : '关闭'}「${device.name}」。`, tone: 'ok'} : {text: `「${device.name}」暂不支持此操作。`, tone: 'warn'}
+        const ok = await waitForControl(controlClimate(cli.id, action === 'on' ? 'turn_on' : 'turn_off'))
+        return ok ? {text: `已发送${action === 'on' ? '开启' : '关闭'}「${device.name}」指令。`, tone: 'ok'} : {text: `「${device.name}」暂不支持此操作。`, tone: 'warn'}
       }
       const wh = device.items.find(i => i.waterHeater)
       if (wh && action) {
-        const ok = await controlWaterHeater(wh.id, action === 'on' ? 'turn_on' : 'turn_off')
-        return ok ? {text: `已${action === 'on' ? '开启' : '关闭'}「${device.name}」。`, tone: 'ok'} : {text: `「${device.name}」暂不支持此操作。`, tone: 'warn'}
+        const ok = await waitForControl(controlWaterHeater(wh.id, action === 'on' ? 'turn_on' : 'turn_off'))
+        return ok ? {text: `已发送${action === 'on' ? '开启' : '关闭'}「${device.name}」指令。`, tone: 'ok'} : {text: `「${device.name}」暂不支持此操作。`, tone: 'warn'}
       }
       const fan = device.items.find(i => i.fan)
       if (fan && action) {
-        const ok = await controlFan(fan.id, action === 'on' ? 'turn_on' : 'turn_off')
-        return ok ? {text: `已${action === 'on' ? '开启' : '关闭'}「${device.name}」。`, tone: 'ok'} : {text: `「${device.name}」暂不支持此操作。`, tone: 'warn'}
+        const ok = await waitForControl(controlFan(fan.id, action === 'on' ? 'turn_on' : 'turn_off'))
+        return ok ? {text: `已发送${action === 'on' ? '开启' : '关闭'}「${device.name}」指令。`, tone: 'ok'} : {text: `「${device.name}」暂不支持此操作。`, tone: 'warn'}
       }
       const hum = device.items.find(i => i.humidifier)
       if (hum && action) {
-        const ok = await controlHumidifier(hum.id, action === 'on' ? 'turn_on' : 'turn_off')
-        return ok ? {text: `已${action === 'on' ? '开启' : '关闭'}「${device.name}」。`, tone: 'ok'} : {text: `「${device.name}」暂不支持此操作。`, tone: 'warn'}
+        const ok = await waitForControl(controlHumidifier(hum.id, action === 'on' ? 'turn_on' : 'turn_off'))
+        return ok ? {text: `已发送${action === 'on' ? '开启' : '关闭'}「${device.name}」指令。`, tone: 'ok'} : {text: `「${device.name}」暂不支持此操作。`, tone: 'warn'}
       }
       const mp = device.items.find(i => i.media)
       if (mp && (action || /暂停/.test(text))) {
         const act = /暂停/.test(text) ? 'media_play_pause' : action === 'on' ? 'turn_on' : 'turn_off'
-        const ok = await controlMedia(mp.id, act)
+        const ok = await waitForControl(controlMedia(mp.id, act))
         return ok ? {text: `已向「${device.name}」发送指令。`, tone: 'ok'} : {text: `「${device.name}」暂不支持此操作。`, tone: 'warn'}
       }
       const targetSwitch = (/照明|灯/.test(text) && device.items.find(i => i.toggle && i.name.includes('照明')))
@@ -1573,7 +1563,7 @@ function handleEnergyQuery(text: string, viewCards: readonly VoiceCard[]): Local
         if (targetSwitch.value === action) {
           return {text: `${targetSwitch.name}目前已经是${action === 'on' ? '开启' : '关闭'}状态。`, tone: 'info'}
         }
-        await toggle(targetSwitch.id)
+        await confirmRequest(toggle(targetSwitch.id))
         return {text: `已发送${action === 'on' ? '开启' : '关闭'}「${targetSwitch.name}」指令。`, tone: 'ok'}
       }
       const targetBtn = device.items.find(i => i.pressable && (
@@ -1582,8 +1572,8 @@ function handleEnergyQuery(text: string, viewCards: readonly VoiceCard[]): Local
         (action === 'on' && /开始|启动|烧水|烹饪/.test(i.name))
       ))
       if (targetBtn) {
-        await pressButton(targetBtn.id)
-        return {text: `已触发「${targetBtn.name}」。`, tone: 'ok'}
+        await confirmRequest(pressButton(targetBtn.id))
+        return {text: `已发送触发「${targetBtn.name}」指令。`, tone: 'ok'}
       }
     }
 
@@ -1643,9 +1633,10 @@ function handleEnergyQuery(text: string, viewCards: readonly VoiceCard[]): Local
     }
     const valid = targets.filter(c => c.plug?.toggle)
     if (!valid.length) return {text: '目标插座当前状态不可用，无法操作。', tone: 'warn'}
-    await fastAck(setPlugPower(valid.map(c => c.id), action), undefined)
+    if(valid.every(c=>c.plug?.value===action))return {tone:'info',text:action==='on'?'可用插座都通着电。':'可用插座都已断电。'}
+    await confirmRequest(setPlugPower(valid.map(c => c.id), action))
     const targetName = namedPlug ? namedPlug.name : matchedRooms.length ? matchedRooms.map(r => r.label).join('、') + '插座' : '全屋插座'
-    return {text: `已${action === 'on' ? '开启' : '关闭'}${targetName}${valid.length > 1 ? `（${valid.length} 台）` : ''}。`, tone: 'ok'}
+    return {text: `已发送${action === 'on' ? '开启' : '关闭'}${targetName}${valid.length > 1 ? `（${valid.length} 台）` : ''}指令。`, tone: 'ok'}
   }
 
   // 6. Wall Switches query & control (wired keys only)
@@ -1687,9 +1678,11 @@ function handleEnergyQuery(text: string, viewCards: readonly VoiceCard[]): Local
         ]
       }
     }
-    await fastAck(setWallGroupPower(targets.map(c => c.id), action), undefined)
+    const wired=targets.flatMap(c=>c.rockers).filter(r=>r.toggle)
+    if(wired.length && wired.every(r=>r.value===action))return {tone:'info',text:action==='on'?'可用开关都开着。':'可用开关都关着。'}
+    await confirmRequest(setWallGroupPower(targets.map(c => c.id), action))
     const label = matchedRooms.length ? matchedRooms.map(r => r.label).join('、') + '开关' : '全屋开关'
-    return {text: `已${action === 'on' ? '开启' : '关闭'}${label}。`, tone: 'ok'}
+    return {text: `已发送${action === 'on' ? '开启' : '关闭'}${label}指令。`, tone: 'ok'}
   }
 
   // 7. Lights query & control (power / brightness / color temp)
@@ -1782,8 +1775,7 @@ function handleEnergyQuery(text: string, viewCards: readonly VoiceCard[]): Local
         }
       }
       const explicit = parsePercent(text)
-      let done = 0
-      await fastAck(Promise.all(onLamps.map(l => {
+      await confirmRequest(Promise.all(onLamps.map(l => {
         const cur = l.item.light.percent ?? 50
         const next = explicit ?? (
           /最亮/.test(text) ? 100
@@ -1791,11 +1783,10 @@ function handleEnergyQuery(text: string, viewCards: readonly VoiceCard[]): Local
               : /亮/.test(text) ? Math.min(100, cur + 20)
                 : Math.max(5, cur - 20)
         )
-        done++
         return adjustLight(l.item.id, 'brightness', next)
-      })), undefined)
+      })))
       return {
-        text: explicit !== null ? `已将${label}${done > 1 ? `（${done} 盏）` : ''}亮度调至 ${explicit}%。` : `已调节${label}${done > 1 ? `（${done} 盏）` : ''}亮度。`,
+        text: explicit !== null ? `${label}，已发送调至 ${explicit}% 的指令。` : `已发送${label}亮度调节指令。`,
         tone: 'ok'
       }
     }
@@ -1808,7 +1799,7 @@ function handleEnergyQuery(text: string, viewCards: readonly VoiceCard[]): Local
       }
       const tempLamps = lamps.filter(l => l.item.light.temperature && l.item.toggle && l.item.value === 'on')
       if (!tempLamps.length) return {text: `${label}未开启或不支持调节色温。`, tone: 'warn'}
-      await fastAck(Promise.all(tempLamps.map(l => {
+      await confirmRequest(Promise.all(tempLamps.map(l => {
         const t = l.item.light.temperature!
         const cur = t.value ?? Math.round((t.min + t.max) / 2)
         const step = Math.round((t.max - t.min) * 0.25)
@@ -1818,8 +1809,8 @@ function handleEnergyQuery(text: string, viewCards: readonly VoiceCard[]): Local
               : /暖/.test(text) ? Math.max(t.min, cur - step)
                 : Math.min(t.max, cur + step)
         return adjustLight(l.item.id, 'color_temp_kelvin', Math.round(next))
-      })), undefined)
-      return {text: `已调节${label}色温。`, tone: 'ok'}
+      })))
+      return {text: `已发送${label}色温调节指令。`, tone: 'ok'}
     }
 
     // 7d. Light power on/off
@@ -1847,7 +1838,7 @@ function handleEnergyQuery(text: string, viewCards: readonly VoiceCard[]): Local
       // For specific lamp or room commands, always dispatch idempotent turn_on/turn_off
       // so stale HA states (e.g. missed BT Mesh status reports) still control the real lamp.
       const forceSend = !isWholeHouse
-      await fastAck(toggleRoomLights(controllable.map(l => l.item.id), action, forceSend), undefined)
+      await confirmRequest(toggleRoomLights(controllable.map(l => l.item.id), action, forceSend))
       const count = forceSend ? controllable.length : needChange.length
       const location=nextContext?.room?.label
       const target=location && !label.includes(location) ? location+label : label
@@ -1868,7 +1859,7 @@ function handleEnergyQuery(text: string, viewCards: readonly VoiceCard[]): Local
   }
   }
 
-  const reply = await handle()
+  const reply = await handle().catch(controlWarning)
   return nextContext && !reply.context ? {...reply, context: nextContext} : reply
 }
 
@@ -1939,7 +1930,7 @@ async function executeValidatedAiAction(
       return {text: `${label}已经是${action.state === 'on' ? '开启' : '关闭'}状态。`, tone: 'info', context: ctx}
     }
     const forceSend = !isWholeHouse
-    await fastAck(toggleRoomLights(controllable.map(l => l.item.id), action.state, forceSend), undefined)
+    await confirmRequest(toggleRoomLights(controllable.map(l => l.item.id), action.state, forceSend))
     const count = forceSend ? controllable.length : needChange.length
     const suffix = count > 1 ? `（${count} 盏）` : ''
     return {text: `${label}${suffix}，已发送${action.state==='on'?'开灯':'关灯'}指令。`, tone:'ok',context:ctx}
@@ -1952,7 +1943,7 @@ async function executeValidatedAiAction(
     if (!dimmable.length) return {text: `${label}暂不支持调节亮度。`, tone: 'warn'}
     const onLamps = dimmable.filter(l => l.item.value === 'on')
     if (!onLamps.length) return {text: `${label}未开启，请先打开再调亮度。`, tone: 'warn'}
-    await fastAck(Promise.all(onLamps.map(l => {
+    await confirmRequest(Promise.all(onLamps.map(l => {
       const cur = l.item.light.percent ?? 50
       const next = action.percent ?? (
         action.delta === 'max' ? 100
@@ -1961,14 +1952,14 @@ async function executeValidatedAiAction(
               : Math.max(5, cur - 20)
       )
       return adjustLight(l.item.id, 'brightness', next)
-    })), undefined)
+    })))
     const ctx: VoiceContext = {
       domain: 'light',
       room: room ?? (lamps.length === 1 ? {key: lamps[0]!.roomKey, label: lamps[0]!.room} : undefined),
       subject: lamps.length === 1 ? lamps[0]!.name : label
     }
     return {
-      text: action.percent !== undefined ? `已将${label}亮度调至 ${action.percent}%。` : `已调节${label}亮度。`,
+      text: action.percent !== undefined ? `${label}，已发送调至 ${action.percent}% 的指令。` : `已发送${label}亮度调节指令。`,
       tone: 'ok',
       context: ctx
     }
@@ -1979,7 +1970,7 @@ async function executeValidatedAiAction(
     if (!lamps.length) return {text: `未找到「${action.target || action.room || '目标'}」灯光。`, tone: 'warn'}
     const tempLamps = lamps.filter(l => l.item.light.temperature && l.item.toggle && l.item.value === 'on')
     if (!tempLamps.length) return {text: `${label}未开启或不支持调节色温。`, tone: 'warn'}
-    await fastAck(Promise.all(tempLamps.map(l => {
+    await confirmRequest(Promise.all(tempLamps.map(l => {
       const t = l.item.light.temperature!
       const cur = t.value ?? Math.round((t.min + t.max) / 2)
       const step = Math.round((t.max - t.min) * 0.25)
@@ -1989,13 +1980,13 @@ async function executeValidatedAiAction(
             : action.mode === 'warmer' ? Math.max(t.min, cur - step)
               : Math.min(t.max, cur + step)
       return adjustLight(l.item.id, 'color_temp_kelvin', Math.round(next))
-    })), undefined)
+    })))
     const ctx: VoiceContext = {
       domain: 'light',
       room: room ?? (lamps.length === 1 ? {key: lamps[0]!.roomKey, label: lamps[0]!.room} : undefined),
       subject: lamps.length === 1 ? lamps[0]!.name : label
     }
-    return {text: `已调节${label}色温。`, tone: 'ok', context: ctx}
+    return {text: `已发送${label}色温调节指令。`, tone: 'ok', context: ctx}
   }
 
   if (action.type === 'switch_power') {
@@ -2013,8 +2004,8 @@ async function executeValidatedAiAction(
     const allQuick = [...haScripts.value.map(s => ({id: s.id, name: s.name})), ...haScenes.value]
     const target = allQuick.find(s => s.name === action.name || normalize(s.name) === normalize(action.name))
     if (!target) return {text: `未找到「${action.name}」场景。`, tone: 'warn'}
-    const ok = await fastAck(activateScene(target.id), true)
-    return ok ? {text: `已执行「${target.name}」场景。`, tone: 'ok'} : {text: `「${target.name}」场景执行失败。`, tone: 'warn'}
+    const ok = await waitForControl(activateScene(target.id))
+    return ok ? {text: `已发送场景指令「${target.name}」。`, tone: 'ok'} : {text: `「${target.name}」场景执行失败。`, tone: 'warn'}
   }
 
   if (action.type === 'vacuum') {
@@ -2342,10 +2333,11 @@ async function routeCommand(
     const results = sameLightAdjust
       ? await actions.reduce<Promise<LocalVoiceReply[]>>(async (accP, act) => {
           const acc = await accP
-          acc.push(await executeValidatedAiAction(act, baseText, viewCards, rooms))
+          if(acc.some(r=>r.tone==='warn'))return acc
+          acc.push(await executeValidatedAiAction(act, baseText, viewCards, rooms).catch(controlWarning))
           return acc
         }, Promise.resolve([]))
-      : await Promise.all(actions.map(act => executeValidatedAiAction(act, baseText, viewCards, rooms)))
+      : await Promise.all(actions.map(act => executeValidatedAiAction(act, baseText, viewCards, rooms).catch(controlWarning)))
     return {...summarizeActionReplies(results), viaAi: true}
   }
 
@@ -2354,7 +2346,8 @@ async function routeCommand(
     const clauses = splitSimpleCompoundClauses(baseText)
     if (clauses.length >= 2) {
       const results = await Promise.all(clauses.map(clause => runLocalVoiceCommand(clause, viewCards, rooms, prevContext)))
-      if (results.every(r => !r.unmatched)) return summarizeActionReplies(results)
+      // 已拆分执行过的部分不能再随原句重复发送。
+      return summarizeActionReplies(results.map(r=>r.unmatched?{tone:'warn',text:'有一条指令没听清，请单独说一次。'}:r))
     }
     const {unmatched: _, ...fallback} = await runLocalVoiceCommand(rawInput, viewCards, rooms, prevContext)
     return fallback

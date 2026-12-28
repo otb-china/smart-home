@@ -52,14 +52,17 @@ export function createControlFeedback(read:()=>HassEntities, warn:(text:string)=
     }
     function check() {
       if(!active.has(task)) return
-      for(const id of waiting) {
+      // 多设备回报可能分批到达，早先已满足的设备也可能再次改变。
+      for(const id of ids) {
         if(latest.get(id)!==sample) {
           if(sample.response!==undefined) finish('已被后续操作替代')
           return
         }
         const state=read()[id]
-        if(state && matches?.(state)) waiting.delete(id)
+        if(matches && (!state || !matches(state))) waiting.add(id)
+        else waiting.delete(id)
       }
+      if(waiting.size) sample.confirmed=undefined
       if(!waiting.size && sample.confirmed===undefined && matches && ids.length && needsChange) sample.confirmed=elapsed()
       if(sample.response!==undefined && !waiting.size) finish(sample.confirmed===undefined?'服务返回':'状态确认')
     }

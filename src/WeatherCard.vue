@@ -699,12 +699,6 @@ function onCardClick() {
   padding: 0 2px;
 }
 
-.sheet-head b {
-  font-size: 18px;
-  font-weight: 700;
-  color: var(--ink-primary);
-}
-
 .source-pill {
   display: inline-flex;
   align-items: center;

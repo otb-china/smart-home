@@ -378,7 +378,8 @@ function speakLocalFallback(text: string, seq: number): boolean {
       native.speak(text)
       setTtsPlayState('playing')
       if (nativePlayTimer !== undefined) window.clearTimeout(nativePlayTimer)
-      const estMs = Math.min(14000, Math.max(1800, text.length * 240))
+      // 原生桥没有结束事件。短句预留启动时间，长句避免在 14 秒时提前开麦。
+      const estMs = Math.min(60000, Math.max(1800, 550 + text.length * 255))
       nativePlayTimer = window.setTimeout(() => {
         nativePlayTimer = undefined
         if (seq === speakSeq) setTtsPlayState('idle')

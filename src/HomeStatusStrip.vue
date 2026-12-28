@@ -1500,12 +1500,6 @@ onBeforeUnmount(clearHold)
   justify-content: space-between;
 }
 
-.sheet-head b {
-  font-size: 16.5px;
-  font-weight: 700;
-  color: var(--ink-primary);
-}
-
 .env-list {
   display: flex;
   flex-direction: column;

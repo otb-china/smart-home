@@ -62,18 +62,21 @@ export function createLightCommands(fail:(message:string)=>void, send:typeof cal
       byDomain.set(domain,group)
     }
     const service=target==='on'?'turn_on':'turn_off'
-    await Promise.all(Array.from(byDomain, async ([domain, groupIds]) => {
+    const results=await Promise.all(Array.from(byDomain, async ([domain, groupIds]) => {
       try {
         await send(c,domain,service,{}, {entity_id:groupIds})
         if(states) reconcile(states())
+        return true
       } catch {
         for(const id of groupIds) {
           if(pending.get(id)!==commands.get(id)) continue
           clear(id)
           fail('灯光操作失败，请检查设备连接')
         }
+        return false
       }
     }))
+    return results.every(Boolean)
   }
 
   // Keep only the latest unsent value for each slider while HA is busy.
@@ -102,6 +105,7 @@ export function createLightCommands(fail:(message:string)=>void, send:typeof cal
     }
     set(id,{...command,sending:false})
     reconcile(states())
+    return true
   }
 
   return {pending,power,adjust,reconcile,reset:()=>Array.from(pending.keys()).forEach(clear)}

@@ -247,6 +247,34 @@ a:hover {
   touch-action: none;
 }
 
+.sheet-sticky-top .sheet-head > b,
+.sheet-head > .sheet-title-group > b {
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1.35;
+  color: var(--ink-primary);
+  overflow-wrap: anywhere;
+}
+
+.sheet-head {
+  gap: 10px;
+  min-height: 32px;
+}
+
+.sheet-sticky-top .sheet-head .alias-btn:not(.active),
+.sheet-head .threshold-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 999px;
+  background: var(--surface-soft);
+  color: var(--teal-800);
+  font-size: 12px;
+  font-weight: 600;
+}
+
 .sheet-head,
 .v-head,
 .l-head,

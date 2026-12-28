@@ -2370,7 +2370,7 @@ export async function toggleRoomLights(ids:string[], target?:'on'|'off', force =
       : target && lights.length<=6 ? lights.map(item=>item.id) : []
   if(!targets.length || lights.some(item=>item.powerBusy)) return
   notice.value=''
-  await lightCommands.power(connection,targets,desired,()=>states.value)
+  return lightCommands.power(connection,targets,desired,()=>states.value)
 }
 
 export async function adjustLight(id:string, field:Adjustment, value:number) {
@@ -2384,7 +2384,7 @@ export async function adjustLight(id:string, field:Adjustment, value:number) {
   } else if (!temperature || value<temperature.min || value>temperature.max) return
   if (lightCommands.pending.get(id)?.settings[field]===value) return
   notice.value=''
-  await lightCommands.adjust(connection,id,{[field]:value},()=>states.value)
+  return lightCommands.adjust(connection,id,{[field]:value},()=>states.value)
 }
 
 export type Rocker=(typeof cards.value)[number]['rockers'][number]
@@ -2415,6 +2415,7 @@ async function sendSwitchPower(targets:{id:string}[],target:'on'|'off'){
   notice.value=''
   try{
     await feedback.send(connection,'switch',target==='on'?'turn_on':'turn_off',{}, {entity_id:targets.map(i=>i.id)})
+    return true
   }catch{notice.value='操作失败，请检查设备连接'}
   finally{busy.value=''}
 }
@@ -2924,6 +2925,7 @@ export async function runVacuum(id:string, action:VacuumAction, fanSpeed?:string
       const data=action==='set_fan_speed' ? {fan_speed:fanSpeed} : {}
       await feedback.send(connection,'vacuum',action,data,{entity_id:id})
     }
+    return true
   } catch { notice.value='操作失败，请检查设备连接' }
   finally { busy.value='' }
 }
@@ -3128,6 +3130,7 @@ export async function pressButton(id:string) {
   notice.value=''
   try {
     await feedback.send(connection,'button','press',{},{entity_id:id})
+    return true
   } catch { notice.value='操作失败，请检查设备连接' }
   finally { busy.value='' }
 }
@@ -3302,6 +3305,7 @@ export async function toggle(id:string, choice?:string) {
   notice.value=''
   try {
     await feedback.send(connection,domain,service,data, {entity_id:id})
+    return true
   } catch { notice.value='操作失败，请检查设备连接' }
   finally {busy.value=''}
 }

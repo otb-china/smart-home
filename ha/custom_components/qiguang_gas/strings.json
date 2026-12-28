@@ -1,0 +1,27 @@
+{
+  "config": {
+    "step": {
+      "user": {"title": "栖光 · 中燃在线", "data": {"mobile": "中燃绑定手机号"}},
+      "captcha": {
+        "title": "图形验证",
+        "description": "[查看验证码图片]({url})，输入后提交以发送短信。",
+        "data": {"captcha": "图形验证码"}
+      },
+      "sms": {"title": "短信验证", "data": {"sms": "短信验证码"}},
+      "account": {"title": "选择燃气户", "data": {"index": "已绑定的燃气户"}}
+    },
+    "error": {
+      "invalid_mobile": "请填写 11 位手机号",
+      "sms_failed": "短信发送失败，请查看新图片后重试",
+      "invalid_sms": "登录失败，请核对短信验证码"
+    },
+    "abort": {
+      "expired": "验证已过期，请重新开始",
+      "cannot_connect": "暂时无法查询中燃在线，请稍后重试",
+      "no_accounts": "未找到燃气户，请先在中燃在线绑定",
+      "wrong_account": "账号未绑定原燃气户",
+      "already_configured": "该燃气户已添加",
+      "reauth_successful": "已重新登录"
+    }
+  }
+}

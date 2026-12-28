@@ -98,8 +98,8 @@ onBeforeUnmount(cancelOverviewHold)
     </span>
     <span v-else class="fixture-icon lighting-well" :class="{active}" aria-hidden="true">
       <svg viewBox="0 0 40 40" fill="none">
-        <path d="M20 5v5" :stroke="active ? '#6f6659' : '#7b858c'" stroke-width="1.8" stroke-linecap="round"/>
-        <path d="M9 26.5C9 18.5 13.8 11.5 20 11.5s11 7 11 15H9Z" :fill="active ? '#3a342c' : '#5b656c'"/>
+        <path class="lamp-cord" d="M20 5v5" :stroke="active ? '#6f6659' : '#7b858c'" stroke-width="1.8" stroke-linecap="round"/>
+        <path class="lamp-shade" d="M9 26.5C9 18.5 13.8 11.5 20 11.5s11 7 11 15H9Z" :fill="active ? '#3a342c' : '#5b656c'"/>
         <ellipse cx="20" cy="27" rx="10.5" ry="2.6" :fill="active ? '#ffcf5c' : '#d5dbe0'"/>
         <ellipse v-if="active" cx="20" cy="29.5" rx="7.5" ry="2.2" fill="#ffe699" opacity="0.78"/>
       </svg>

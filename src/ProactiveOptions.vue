@@ -1,159 +1,704 @@
 <script setup lang="ts">
-import {computed,onMounted,ref,watch} from 'vue'
-import {Check,ChevronDown} from 'lucide-vue-next'
-import {cards,electricityAccounts,haSendWsMessage,status} from './home'
+import {computed, onMounted, ref, watch} from 'vue'
+import {
+  BellRing, WashingMachine, Clock, BatteryLow, Wrench, WifiOff, Zap,
+  Moon, Repeat, Check, ChevronDown, RefreshCw
+} from 'lucide-vue-next'
+import {cards, electricityAccounts, haSendWsMessage, status} from './home'
 
 const names = {
-  done:'洗衣、干衣完成', running:'家电长时间运行', battery:'设备低电量',
-  supply:'耗材到期', offline:'设备长时间离线', energy:'异常耗电'
+  done: '洗衣、干衣完成',
+  running: '家电长时间运行',
+  battery: '设备低电量',
+  supply: '耗材到期',
+  offline: '设备长时间离线',
+  energy: '异常耗电'
 }
-type Kind=keyof typeof names
-type Config={
-  enabled:boolean
-  start:string
-  end:string
-  interval:number
-  running:number
-  offline:number
-  groups:Record<Kind,{enabled:boolean;targets:string[]}>
+type Kind = keyof typeof names
+
+type Config = {
+  enabled: boolean
+  start: string
+  end: string
+  interval: number
+  running: number
+  offline: number
+  groups: Record<Kind, {enabled: boolean; targets: string[]}>
 }
-interface Reply {config:Config; targets:Record<Kind,string[]>; revision:number}
-const limits={running:[60,120,180,240],offline:[30,60,120,360]}
-const hints:Partial<Record<Kind,string>>={
-  battery:'电量不高于 20% 或设备报告低电量',
-  supply:'寿命不高于 15% 或设备提示需更换',
-  energy:'沿用能耗页阈值，已单独开启推送的电表不重复提醒'
+
+interface Reply {
+  config: Config
+  targets: Record<Kind, string[]>
+  revision: number
 }
-const reply=ref<Reply>()
-const settings=computed(()=>reply.value?.config)
-const busy=ref(false)
-const error=ref('')
-const expanded=ref<Kind>()
-const labels=computed(()=>{
-  const result=new Map(cards.value.map(c=>[c.id,c.room==='未分区'?c.name:c.room+' · '+c.name]))
-  for(const meter of electricityAccounts.value)for(const id of meter.entityIds)result.set(id,meter.shortName)
+
+const limits = {running: [60, 120, 180, 240], offline: [30, 60, 120, 360]}
+const hints: Partial<Record<Kind, string>> = {
+  battery: '电量 ≤ 20% 或设备报告低电量时推送',
+  supply: '寿命 ≤ 15% 或设备提示更换时推送',
+  energy: '沿用能耗页阈值，已单独开启推送的电表不重复提醒'
+}
+
+const reply = ref<Reply>()
+const settings = computed(() => reply.value?.config)
+const busy = ref(false)
+const error = ref('')
+const expanded = ref<Kind>()
+
+const labels = computed(() => {
+  const result = new Map(cards.value.map(c => [c.id, c.room === '未分区' ? c.name : c.room + ' · ' + c.name]))
+  for (const meter of electricityAccounts.value) {
+    for (const id of meter.entityIds) result.set(id, meter.shortName)
+  }
   return result
 })
-function options(k:Kind){
-  const choices=reply.value?.targets[k].filter(id=>labels.value.has(id))??[]
-  return [...new Set([...choices,...(settings.value?.groups[k].targets??[])])]
+
+function options(k: Kind) {
+  const choices = reply.value?.targets[k].filter(id => labels.value.has(id)) ?? []
+  return [...new Set([...choices, ...(settings.value?.groups[k].targets ?? [])])]
 }
-async function sync(change?:(s:Config)=>void){
-  if(busy.value)return
-  busy.value=true
-  error.value=''
-  const request:Record<string,unknown>={type:'qiguang_energy/proactive'}
-  if(change && settings.value){
-    const draft:Config=JSON.parse(JSON.stringify(settings.value))
+
+function fmtLimit(minutes: number) {
+  return minutes < 60 ? `${minutes}分` : `${minutes / 60}小时`
+}
+
+function groupMeta(k: Kind): {text: string; warn?: boolean} | null {
+  if (!settings.value) return null
+  const g = settings.value.groups[k]
+  if (!g.enabled) return null
+  if (!g.targets.length) return {text: '未选设备', warn: true}
+  const count = `${g.targets.length} 台`
+  if (k === 'running' || k === 'offline') return {text: `${count} · ${fmtLimit(settings.value[k])}`}
+  return {text: count}
+}
+
+async function sync(change?: (s: Config) => void) {
+  if (busy.value) return
+  busy.value = true
+  error.value = ''
+  const request: Record<string, unknown> = {type: 'qiguang_energy/proactive'}
+  if (change && settings.value) {
+    const draft: Config = JSON.parse(JSON.stringify(settings.value))
     change(draft)
-    request.config=draft
-    request.revision=reply.value?.revision
+    request.config = draft
+    request.revision = reply.value?.revision
   }
-  try{
-    reply.value=await haSendWsMessage<Reply>(request)
-  }catch(e){
-    error.value=(e as {code?:string})?.code==='unauthorized'?'仅家庭管理员可设置':change?'保存未确认，请重新读取':'主动提醒暂不可用'
-  }finally{busy.value=false}
+  try {
+    reply.value = await haSendWsMessage<Reply>(request)
+  } catch (e) {
+    error.value = (e as {code?: string})?.code === 'unauthorized'
+      ? '仅家庭管理员可设置'
+      : change ? '保存未确认，请重新读取' : '主动提醒暂不可用'
+  } finally {
+    busy.value = false
+  }
 }
-function toggle(k:Kind){
-  if(!settings.value)return
-  const group=settings.value.groups[k]
-  if(!group.enabled)expanded.value=k
-  void sync(s=>{s.groups[k].enabled=!group.enabled})
+
+function toggle(k: Kind) {
+  if (!settings.value) return
+  const group = settings.value.groups[k]
+  if (!group.enabled) expanded.value = k
+  void sync(s => { s.groups[k].enabled = !group.enabled })
 }
-function select(k:Kind,id:string){
-  void sync(s=>{
-    const group=s.groups[k]
-    group.targets=group.targets.includes(id)?group.targets.filter(t=>t!==id):[...group.targets,id]
+
+function select(k: Kind, id: string) {
+  void sync(s => {
+    const group = s.groups[k]
+    group.targets = group.targets.includes(id)
+      ? group.targets.filter(t => t !== id)
+      : [...group.targets, id]
   })
 }
-function time(field:'start'|'end',event:Event){
-  const input=event.target as HTMLInputElement
-  const value=input.value
-  input.value=settings.value![field]
-  if(value)void sync(s=>{s[field]=value})
+
+function time(field: 'start' | 'end', event: Event) {
+  const input = event.target as HTMLInputElement
+  const value = input.value
+  input.value = settings.value![field]
+  if (value) void sync(s => { s[field] = value })
 }
-onMounted(()=>void sync())
-watch(status,v=>{if(v==='已连接')void sync()})
+
+onMounted(() => void sync())
+watch(status, v => { if (v === '已连接') void sync() })
 </script>
 
 <template>
   <section class="proactive">
-    <div class="line">
-      <b>主动提醒 <small v-if="!error">家庭共享</small></b>
-      <button v-if="error" class="retry" :disabled="busy" @click="sync()">{{error}} · 重试</button>
-      <button v-else-if="settings" class="switch" role="switch" aria-label="主动提醒"
-        :aria-checked="settings.enabled" :disabled="busy" @click="sync(s=>s.enabled=!s.enabled)"/>
-      <small v-else>读取中…</small>
+    <!-- Master Card -->
+    <div class="pro-card pro-master">
+      <div class="pro-master-left">
+        <span class="pro-master-ico" :class="{on: !!settings?.enabled && !error}" aria-hidden="true">
+          <BellRing :size="14.5" :stroke-width="2"/>
+        </span>
+        <div class="pro-master-copy">
+          <b>主动提醒</b>
+          <small v-if="!error">家庭共享 · 仅推至随手开手机</small>
+        </div>
+      </div>
+
+      <button v-if="error" type="button" class="pro-retry" :disabled="busy" @click="sync()">
+        <RefreshCw :size="12" :stroke-width="2.2"/>
+        <span>{{error}}</span>
+      </button>
+      <button
+        v-else-if="settings"
+        type="button"
+        class="pro-switch"
+        role="switch"
+        aria-label="主动提醒"
+        :aria-checked="settings.enabled"
+        :disabled="busy"
+        @click="sync(s => s.enabled = !s.enabled)"
+      />
+      <small v-else class="pro-loading">读取中…</small>
     </div>
+
     <template v-if="settings?.enabled && !error">
-      <p>仅推送至已配置的随手开手机，按设备开启</p>
-      <div v-for="(name,k) in names" :key="k" class="group">
-        <div class="line">
-          <button :aria-expanded="expanded===k" class="expand" @click="expanded=expanded===k?undefined:k">
-            {{name}}
-            <small v-if="settings.groups[k].enabled">{{settings.groups[k].targets.length?settings.groups[k].targets.length+' 台':'请选择设备'}}</small>
-            <ChevronDown :size="14" :class="{up:expanded===k}"/>
-          </button>
-          <button class="switch" role="switch" :aria-label="name" :aria-checked="settings.groups[k].enabled"
-            :disabled="busy" @click="toggle(k)"/>
-        </div>
-        <template v-if="expanded===k">
-          <p v-if="hints[k]">{{hints[k]}}</p>
-          <div v-if="k==='running'||k==='offline'" class="pills">
-            <button v-for="n in limits[k]" :key="n" :disabled="busy" :aria-pressed="settings[k]===n"
-              @click="sync(s=>{if(k==='running'||k==='offline')s[k]=n})">{{n<60?n+'分':n/60+'小时'}}</button>
-          </div>
-          <div v-if="options(k).length" class="targets">
-            <button v-for="id in options(k)" :key="id" :disabled="busy"
-              :aria-pressed="settings.groups[k].targets.includes(id)" @click="select(k,id)">
-              {{labels.get(id)??'已不可用，点击移除'}}
-              <Check v-if="settings.groups[k].targets.includes(id)" :size="15"/>
+      <!-- Grouped Categories Card -->
+      <div class="pro-card pro-list-card">
+        <div v-for="(name, k) in names" :key="k" class="pro-item">
+          <div class="pro-row">
+            <button
+              type="button"
+              class="pro-expand"
+              :aria-expanded="expanded === k"
+              @click="expanded = expanded === k ? undefined : k"
+            >
+              <span class="pro-row-ico" :class="{on: settings.groups[k].enabled}" aria-hidden="true">
+                <WashingMachine v-if="k === 'done'" :size="14.5" :stroke-width="1.95"/>
+                <Clock v-else-if="k === 'running'" :size="14.5" :stroke-width="1.95"/>
+                <BatteryLow v-else-if="k === 'battery'" :size="14.5" :stroke-width="1.95"/>
+                <Wrench v-else-if="k === 'supply'" :size="14" :stroke-width="1.95"/>
+                <WifiOff v-else-if="k === 'offline'" :size="14" :stroke-width="1.95"/>
+                <Zap v-else :size="14.5" :stroke-width="1.95"/>
+              </span>
+              <span class="pro-row-title">{{name}}</span>
+              <span
+                v-if="groupMeta(k)"
+                class="pro-row-meta"
+                :class="{warn: groupMeta(k)?.warn}"
+              >{{groupMeta(k)?.text}}</span>
+              <ChevronDown
+                :size="14"
+                :stroke-width="2"
+                class="pro-caret"
+                :class="{open: expanded === k}"
+                aria-hidden="true"
+              />
             </button>
+            <button
+              type="button"
+              class="pro-switch sub"
+              role="switch"
+              :aria-label="name"
+              :aria-checked="settings.groups[k].enabled"
+              :disabled="busy"
+              @click="toggle(k)"
+            />
           </div>
-          <p v-else>暂无支持的设备</p>
-        </template>
-      </div>
-      <div class="line group">
-        <span>推送免打扰</span>
-        <div class="times">
-          <input type="time" :disabled="busy" aria-label="主动免打扰开始" :value="settings.start" @change="time('start',$event)"/>
-          至
-          <input type="time" :disabled="busy" aria-label="主动免打扰结束" :value="settings.end" @change="time('end',$event)"/>
+
+          <div v-if="expanded === k" class="pro-drawer">
+            <p v-if="hints[k]" class="pro-hint">{{hints[k]}}</p>
+
+            <div v-if="k === 'running' || k === 'offline'" class="pro-pills">
+              <button
+                v-for="n in limits[k]"
+                :key="n"
+                type="button"
+                class="pro-pill"
+                :class="{on: settings[k] === n}"
+                :disabled="busy"
+                :aria-pressed="settings[k] === n"
+                @click="sync(s => { if (k === 'running' || k === 'offline') s[k] = n })"
+              >{{fmtLimit(n)}}</button>
+            </div>
+
+            <div v-if="options(k).length" class="pro-targets">
+              <button
+                v-for="id in options(k)"
+                :key="id"
+                type="button"
+                class="pro-target"
+                :class="{on: settings.groups[k].targets.includes(id)}"
+                :disabled="busy"
+                :aria-pressed="settings.groups[k].targets.includes(id)"
+                @click="select(k, id)"
+              >
+                <span class="pro-target-name">{{labels.get(id) ?? '已不可用，点击移除'}}</span>
+                <Check v-if="settings.groups[k].targets.includes(id)" :size="13.5" :stroke-width="2.5" class="pro-target-chk"/>
+              </button>
+            </div>
+            <p v-else class="pro-empty">暂无支持的设备</p>
+          </div>
         </div>
       </div>
-      <p v-if="settings.start===settings.end">免打扰已关闭</p>
-      <div class="line">持续异常重复间隔</div>
-      <div class="pills">
-        <button v-for="n in [6,12,24,72]" :key="n" :disabled="busy" :aria-pressed="settings.interval===n"
-          @click="sync(s=>s.interval=n)">{{n<24?n+'小时':n/24+'天'}}</button>
+
+      <!-- Quiet Hours & Repeat Interval Card -->
+      <div class="pro-card pro-pref-card">
+        <div class="pro-quiet-row">
+          <span class="pro-pref-head">
+            <Moon :size="14" :stroke-width="2" class="pro-pref-ico" aria-hidden="true"/>
+            <b>推送免打扰</b>
+            <small v-if="settings.start === settings.end" class="pro-muted-tag">已关闭</small>
+          </span>
+          <div class="pro-time-range">
+            <input
+              type="time"
+              class="pro-time-input"
+              :disabled="busy"
+              aria-label="主动免打扰开始"
+              :value="settings.start"
+              @change="time('start', $event)"
+            />
+            <span class="pro-time-sep" aria-hidden="true">–</span>
+            <input
+              type="time"
+              class="pro-time-input"
+              :disabled="busy"
+              aria-label="主动免打扰结束"
+              :value="settings.end"
+              @change="time('end', $event)"
+            />
+          </div>
+        </div>
+
+        <div class="pro-interval-block">
+          <span class="pro-pref-head">
+            <Repeat :size="13.5" :stroke-width="2" class="pro-pref-ico" aria-hidden="true"/>
+            <b>持续异常重复提醒</b>
+          </span>
+          <div class="pro-pills">
+            <button
+              v-for="n in [6, 12, 24, 72]"
+              :key="n"
+              type="button"
+              class="pro-pill"
+              :class="{on: settings.interval === n}"
+              :disabled="busy"
+              :aria-pressed="settings.interval === n"
+              @click="sync(s => s.interval = n)"
+            >{{n < 24 ? `${n}小时` : `${n / 24}天`}}</button>
+          </div>
+        </div>
       </div>
     </template>
   </section>
 </template>
 
 <style scoped>
-.proactive{margin-top:12px;padding-top:6px;border-top:1px solid var(--border-default);font-size:13px;color:var(--ink-primary)}
-.line,.times,.expand,.targets button{display:flex;align-items:center;gap:6px}
-.line,.targets button{justify-content:space-between;min-height:46px}
-button,input{font:inherit;color:inherit;border:none;background:none;padding:0}
-button{cursor:pointer}
-button:disabled,input:disabled{opacity:.55}
-.group{border-top:1px solid var(--border-subtle)}
-.expand{flex:1;min-height:44px;text-align:left}
-.up{transform:rotate(180deg)}
-.switch{position:relative;width:42px;height:24px;border-radius:24px;background:var(--border-default);flex:none}
-.switch::before{content:'';position:absolute;inset:-9px 0}
-.switch::after{content:'';position:absolute;left:3px;top:3px;width:18px;height:18px;background:white;border-radius:50%;box-shadow:0 1px 3px #0002;transition:transform .16s}
-.switch[aria-checked=true],.proactive button[aria-pressed=true]{background:#25645e;color:white}
-.switch[aria-checked=true]::after{transform:translateX(18px)}
-p,small,.retry,.times{color:var(--ink-muted);font-size:12px}
-p{margin:0 0 10px;line-height:1.5}
-.pills,.targets{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin-bottom:10px}
-.targets{grid-template-columns:repeat(2,minmax(0,1fr));max-height:240px;overflow:auto;overscroll-behavior:contain}
-.pills button,.targets button,input{background:var(--surface-solid);border-radius:13px;min-height:36px;font-size:12px}
-.targets button{padding:7px 10px;text-align:left;overflow-wrap:anywhere}
-.targets svg{flex:none}
-.times input{width:74px;padding:0 5px;text-align:center;color:var(--ink-primary)}
-input::-webkit-calendar-picker-indicator{display:none}
+.proactive {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-subtle);
+  min-width: 0;
+}
+
+.pro-card {
+  border-radius: 13px;
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--border-subtle);
+  overflow: hidden;
+}
+
+/* Master Toggle Card */
+.pro-master {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+}
+
+.pro-master-left {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+
+.pro-master-ico {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 9px;
+  background: var(--surface-soft);
+  color: var(--ink-muted);
+  flex: none;
+  transition: background-color 160ms ease, color 160ms ease;
+}
+
+.pro-master-ico.on {
+  background: var(--ok-bg);
+  color: var(--ok-text);
+}
+
+.pro-master-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.pro-master-copy b {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ink-primary);
+  line-height: 1.25;
+}
+
+.pro-master-copy small {
+  font-size: 11px;
+  color: var(--ink-muted);
+  line-height: 1.3;
+}
+
+.pro-retry {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: var(--warn-bg);
+  color: var(--warn-text);
+  font-size: 11.5px;
+  font-weight: 600;
+  flex: none;
+}
+
+.pro-loading {
+  font-size: 12px;
+  color: var(--ink-muted);
+  flex: none;
+}
+
+/* Grouped Categories Card */
+.pro-item {
+  position: relative;
+}
+
+.pro-item + .pro-item::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 36px;
+  right: 12px;
+  height: 1px;
+  background: var(--border-subtle);
+}
+
+.pro-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-right: 12px;
+}
+
+.pro-expand {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 8px 2px 8px 12px;
+  text-align: left;
+  color: var(--ink-primary);
+}
+
+.pro-expand:active {
+  transform: none;
+}
+
+.pro-row-ico {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  color: var(--ink-muted);
+  opacity: 0.78;
+  flex: none;
+  transition: color 160ms ease, opacity 160ms ease;
+}
+
+.pro-row-ico.on {
+  color: var(--ok-text);
+  opacity: 1;
+}
+
+.pro-row-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ink-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pro-row-meta {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--ok-text);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex: none;
+}
+
+.pro-row-meta.warn {
+  color: var(--warn-text);
+}
+
+.pro-caret {
+  color: var(--ink-muted);
+  opacity: 0.52;
+  flex: none;
+  transition: transform 180ms var(--ease-out);
+}
+
+.pro-caret.open {
+  transform: rotate(180deg);
+}
+
+/* Expanded Sub-Drawer */
+.pro-drawer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px 12px;
+  border-top: 1px solid var(--border-subtle);
+  background: rgba(18, 42, 46, 0.018);
+}
+
+.pro-hint,
+.pro-empty {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--ink-muted);
+}
+
+.pro-pills {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.pro-pill {
+  height: 32px;
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--border-subtle);
+  color: var(--ink-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  transition: background-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
+}
+
+.pro-pill:active {
+  transform: none;
+}
+
+.pro-pill.on {
+  background: var(--ok-bg);
+  color: var(--ok-text);
+  font-weight: 600;
+  box-shadow: inset 0 0 0 1.5px rgba(25, 94, 90, 0.34);
+}
+
+.pro-targets {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  max-height: 220px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.pro-target {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-height: 36px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--border-subtle);
+  color: var(--ink-primary);
+  font-size: 12px;
+  font-weight: 500;
+  text-align: left;
+  transition: background-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
+}
+
+.pro-target:active {
+  transform: none;
+}
+
+.pro-target.on {
+  background: var(--ok-bg);
+  color: var(--ok-text);
+  font-weight: 600;
+  box-shadow: inset 0 0 0 1.5px rgba(25, 94, 90, 0.34);
+}
+
+.pro-target-name {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  line-height: 1.3;
+}
+
+.pro-target-chk {
+  flex: none;
+}
+
+/* Quiet Hours & Repeat Interval Card (unified with ReminderOptions) */
+.pro-quiet-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 44px;
+  padding: 6px 8px 6px 12px;
+}
+
+.pro-pref-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ink-primary);
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.pro-pref-head b {
+  font-weight: 500;
+}
+
+.pro-pref-ico {
+  flex: none;
+  opacity: 0.78;
+}
+
+.pro-muted-tag {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--ink-muted);
+}
+
+.pro-time-range {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 6px;
+  border-radius: 9px;
+  background: var(--surface-soft);
+}
+
+.pro-time-input {
+  width: 58px;
+  padding: 3px 4px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--teal-700);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.pro-time-input::-webkit-calendar-picker-indicator {
+  display: none;
+  -webkit-appearance: none;
+}
+
+.pro-time-sep {
+  color: var(--ink-muted);
+  font-size: 12px;
+}
+
+.pro-interval-block {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px 12px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.pro-interval-block .pro-pill:not(.on) {
+  background: var(--surface-soft);
+  box-shadow: none;
+}
+
+/* Master vs Child Switch Hierarchy */
+.pro-switch {
+  position: relative;
+  width: 42px;
+  height: 24px;
+  border-radius: 999px;
+  background: #dfe5e6;
+  flex: none;
+  transition: background-color 180ms ease;
+}
+
+.pro-switch:active {
+  transform: none;
+}
+
+.pro-switch::before {
+  content: '';
+  position: absolute;
+  inset: -8px -4px;
+}
+
+.pro-switch::after {
+  content: '';
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.16);
+  transition: transform 180ms var(--ease-out);
+}
+
+.pro-switch[aria-checked="true"] {
+  background: var(--teal-700);
+}
+
+.pro-switch[aria-checked="true"]::after {
+  transform: translateX(18px);
+}
+
+.pro-switch.sub {
+  width: 36px;
+  height: 20px;
+  background: #e3e9e9;
+}
+
+.pro-switch.sub::after {
+  top: 2.5px;
+  left: 2.5px;
+  width: 15px;
+  height: 15px;
+  box-shadow: 0 1px 2.5px rgba(0, 0, 0, 0.14);
+}
+
+.pro-switch.sub[aria-checked="true"] {
+  background: #72a8a2;
+}
+
+.pro-switch.sub[aria-checked="true"]::after {
+  transform: translateX(16px);
+}
 </style>

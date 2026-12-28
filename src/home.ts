@@ -1,3 +1,4 @@
+import {fryerStatus} from './mideaFryer'
 import {createRoute,probeConnection} from './haRoute'
 import {clearVacuumMapCache} from './vacuumMap'
 import {clearPreferences,connectPreferences,preloadCachedPreferences,refreshPreferences,accountName,preferenceWarning,extras,savedVacuumMaps,savedMeterAliases,savePreference} from './preferences'
@@ -1540,14 +1541,21 @@ export const cards = computed(() => devices.value.flatMap(device => {
       entries.map(e => e.entity_id.match(/^[^.]+\.haier_([0-9a-f]{8,})_/i)?.[1]).find(Boolean)?.toUpperCase() ||
       '')
     : ''
-  return [{isPlug,plug,presence,isWirelessSwitch,isVacuum:!!vacuumItem,isLock,isGateway,isThermometer,isGasGuard,isBathHeater,isAppliance,applianceType,model:device.model || '',haierDeviceId,disabledEntities,id:device.id, name:deviceLabel,
+  const fryerLink = first.platform==='midea_auto_cloud' && items.find(i=>
+    i.deviceClass==='connectivity' && i.id.startsWith('binary_sensor.') &&
+    (device.model==='MF-KZC6502XM' || states.value[i.id]?.attributes.category==='air-fryer')
+  )
+  const fryer = fryerLink && status.value==='已连接'
+    ? fryerStatus(fryerLink.value,states.value[fryerLink.id]?.attributes ?? {})
+    : null
+  return [{fryer,isPlug,plug,presence,isWirelessSwitch,isVacuum:!!vacuumItem,isLock,isGateway,isThermometer,isGasGuard,isBathHeater,isAppliance,applianceType,model:device.model || '',haierDeviceId,disabledEntities,id:device.id, name:deviceLabel,
     rockers,
     isLamp,
     hasLamp,
     areaId:device.area_id || first.area_id,
     room:areas.value.find(a=>a.area_id === (device.area_id || first.area_id))?.name || '未分区',
     brandKey:first.platform, brand:platformNames.value.get(first.platform) || first.platform, items,
-    active:vacuumItem
+    active:fryer ? fryer.active : vacuumItem
       ? statesVisible.value && ['cleaning','returning'].includes(vacuumItem.value)
       : isGasGuard
         ? gasGuardActive

@@ -413,6 +413,7 @@ const online=computed(()=>status.value==='已连接')
 const syncingStates=computed(()=>!statesLoaded.value && (status.value==='连接中' || status.value==='重连中' || status.value==='已连接'))
 const rawCards=computed(()=>cards.value.map(card=>{
   const glyph=resolveDeviceGlyph(card)
+  if(card.fryer) return {...card,icon:CookingPot,glyph:'cooker' as const,highlights:card.fryer.highlights}
   if(card.brand==='美的' && /炸锅|air[ _-]?fryer/i.test(card.name+' '+card.model)){
     const link=card.items.find(i=>i.id.startsWith('binary_sensor.') && i.deviceClass==='connectivity')
     const highlights=online.value && link ? [link.display] : []
@@ -2425,7 +2426,7 @@ function choose(event:Event,id:string,current:string) {
             </span>
             <div class="detail-meta">
               <h3>{{detailLamp ? lampDisplayName(detailCard, detailLamp) : detailCard.name}}</h3>
-              <small>{{detailCard.room}} · {{detailCard.brand}} · {{detailCard.items.length}} 项</small>
+              <small>{{detailCard.room}} · {{detailCard.brand}} · {{detailCard.items.length + (detailCard.fryer?.rows.length ?? 0)}} 项</small>
             </div>
           </div>
         </div>
@@ -2535,6 +2536,10 @@ function choose(event:Event,id:string,current:string) {
         </details>
 
         <div v-else class="entity-list">
+          <div class="entity-row" v-for="row in detailCard.fryer?.rows" :key="row.name">
+            <div class="entity-label"><span class="entity-name">{{row.name}}</span></div>
+            <b class="entity-val">{{row.display}}</b>
+          </div>
           <div class="entity-row" v-for="i in detailCard.items" :key="i.id">
             <div class="entity-label">
               <span class="entity-name">{{i.name}}</span>

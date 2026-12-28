@@ -42,6 +42,7 @@ function readableItems(c:Card) {
 }
 
 function isDeviceOffline(c:Card) {
+  if(c.fryer?.offline) return true
   const readings=readableItems(c)
   return readings.some(i=>i.lastChanged) && readings.every(i=>i.value==='unavailable')
 }

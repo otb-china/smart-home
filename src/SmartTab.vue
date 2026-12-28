@@ -1456,7 +1456,7 @@ onMounted(()=>{
   const presence=presenceSensorOptions.value.find(owns)
   const app=applianceOptions.value.find(a=>card.items.some(i=>i.id===a.entityId))
   openNewAutomation()
-  editName.value=card.name+'联动'
+  editName.value=card.fryerEntityId ? card.name+'提醒' : card.name+'联动'
   if(app){chooseAppliance(app.key);actTab.value='appliance'}
   const lamp=lightTargetOptions.value.find(o=>o.key.startsWith('one:')&&o.entityIds.some(id=>owns({id})))
   const sw=switchTargetOptions.value.find(o=>o.entityIds.length===1&&owns({id:o.entityIds[0]!}))
@@ -1467,6 +1467,15 @@ onMounted(()=>{
     openTriggerAdder()
     fryerId.value=card.fryerEntityId
     trigTab.value='fryer'
+    actTab.value='notify'
+    actNotifyTitle.value=card.name+'提醒'
+    actNotifyBody.value=card.name+'烹饪已完成'
+    editActions.value=[{
+      type:'notify',
+      title:card.name+'提醒',
+      body:card.name+'烹饪已完成',
+      route:makeRoute(notifySettings.value)
+    }]
   }else if(presence||device||numeric){
     openTriggerAdder()
     if(device){trigDevId.value=device.id;onSelectTrigDevice()}

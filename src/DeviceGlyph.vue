@@ -128,6 +128,20 @@ defineProps<{
       <circle cx="20" cy="26" r="1.2" :fill="active ? '#f5b942' : '#6ec3b5'"/>
     </svg>
 
+    <!-- 9b. Air Fryer (空气炸锅) -->
+    <svg v-else-if="kind==='air_fryer'" viewBox="0 0 40 40" fill="none">
+      <!-- Upright rounded fryer body -->
+      <rect x="9.5" y="7" width="21" height="26.5" rx="6.5" fill="#f7f9fa" :stroke="active ? '#d88a22' : '#aebcc2'" stroke-width="1.5"/>
+      <!-- Top touch control strip -->
+      <rect x="14.2" y="10.2" width="11.6" height="4.2" rx="2.1" fill="#2f3e43"/>
+      <circle cx="20" cy="12.3" r="1.1" :fill="active ? '#f5b942' : '#6ec3b5'"/>
+      <!-- Pull-out basket seam -->
+      <path d="M10.5 18.2h19" stroke="#cfd8dc" stroke-width="1.3"/>
+      <!-- Viewing window & basket handle -->
+      <rect x="13" y="20.6" width="14" height="7.4" rx="2.6" :fill="active ? '#fce4b0' : '#e8eef0'" :stroke="active ? '#df9727' : '#c6d1d6'" stroke-width="1.1"/>
+      <path d="M17.2 29.8h5.6" :stroke="active ? '#c97b16' : '#6d8087'" stroke-width="2" stroke-linecap="round"/>
+    </svg>
+
     <!-- 10. Air Conditioner (空调) -->
     <svg v-else-if="kind==='climate'" viewBox="0 0 40 40" fill="none">
       <rect x="5.5" y="10" width="29" height="13.5" rx="4" fill="#f7f9fa" :stroke="active ? '#1f8578' : '#b4c2c7'" stroke-width="1.5"/>

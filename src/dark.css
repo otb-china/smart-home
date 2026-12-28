@@ -53,7 +53,7 @@ html[data-theme="dark"] body :is(
   .room-chip:not(.bright),.bulb:not(.lit),.card-power-btn:not(.on),.lamp:not(.on) .power,.keys button:not(.on),
   .scene-ico-well,.metric-tray,.source-pill,.sq-pill,
   .spark-well,.square-pill,.summary-tray,.meter-strip,.history-row,.fc-row,.meter-tab,.alias-input,
-  .env-metrics,.env-row,.env-tag:not(.warn),.env-wide-badge,.env-sq-badge,.env-mini-badge,.env-sq-pill:not(.warn),.w-badge:not(.warn),.icon-well:not(.warn),.all-entities,.entity-search,.info-tile,.metric-tile,.sensor-tile,
+  .env-metrics,.env-row,.env-tag:not(.warn),.env-wide-badge,.env-sq-badge,.env-mini-badge,.env-sq-pill:not(.warn),.w-badge:not(.warn),.icon-well:not(.warn),.all-entities,.entity-search,.info-tile,.metric-tile,.sensor-tile,.af-metric,.dr-card,
   .slider-group,.lamp-slider-group,.pl-runtime,.bat-card,.life-item,.life-details,.step-btn,.dock-orb,.zone,
   .sheet-item,.sheet-back,.icon-btn,.name-input,.speech-hint,.prompt-chip,.sug-btn,.auto-chip,.msg-input,
   .ai-spoken,.ed-input,.ed-select,.lux-toggle-row,.lux-sensor-chip:not(.on),.lux-num-input,.empty-chip,.inline-adder,.rule-item,.rule-ico,.seg-pair,.seg-triple,
@@ -139,11 +139,32 @@ html[data-theme="dark"] body .connection.offline {color:var(--danger-text)}
 html[data-theme="dark"] body .tabbar {background-color:var(--surface-glass-strong)!important}
 
 html[data-theme="dark"] .sheet-box :is(
-  .hero-card,.pl-hero,.h-hero,.ws-hero,.c-hero,.g-hero,.f-hero,.purify-card,.hum-hero,.media-hero,
+  .hero-card,.pl-hero,.h-hero,.ws-hero,.c-hero,.g-hero,.f-hero,.af-hero,.purify-card,.hum-hero,.media-hero,
   .pur-hero,.w-hero,.bh-hero,.ht-hero,.k-hero,.s-hero,.p-hero,.d-hero
 ) {background:linear-gradient(155deg,var(--surface-soft),var(--teal-50))}
-html[data-theme="dark"] .sheet-box :is(.hero-card.warn,.g-hero.alert,.f-hero.alert,.w-hero.warn,.d-hero.warn,.c-hero.error,.pur-hero.bad) {
+html[data-theme="dark"] .sheet-box :is(.hero-card.warn,.g-hero.alert,.f-hero.alert,.w-hero.warn,.d-hero.warn,.c-hero.error,.pur-hero.bad,.af-hero.working,.af-hero.paused) {
   background:var(--warn-bg);
+}
+html[data-theme="dark"] .sheet-box .af-hero.offline {
+  background:var(--surface-soft);
+}
+html[data-theme="dark"] .sheet-box .af-badge {
+  background:var(--ok-bg);
+  color:var(--ok-text);
+}
+html[data-theme="dark"] .sheet-box .af-badge:is(.working,.paused) {
+  background:rgba(248,190,118,0.16);
+  color:var(--warn-text);
+}
+html[data-theme="dark"] .sheet-box .af-badge.offline {
+  background:rgba(255,255,255,0.06);
+  color:var(--ink-muted);
+}
+html[data-theme="dark"] .sheet-box .af-icon {
+  background:rgba(239,186,113,0.14);
+}
+html[data-theme="dark"] .sheet-box .af-icon.active {
+  background:rgba(239,186,113,0.22);
 }
 html[data-theme="dark"] .sheet-box :is(.hero-card.warn .hero-state,.w-alert,.d-alert) {color:var(--warn-text)}
 html[data-theme="dark"] .sheet-box :is(.opt-pill,.vol-chip,.mode-btn,.p-btn,.act-btn,.opt-chip,.hour-chip,.chip-order,.calib-input-wrap,.diag-box,.bh-mode-tile,.trans-btn,.msg-btn,.dur-pill,.life-bar,.power-pill,.media-side-btn,.vol-row,.h-pill,.k-pill,.w-pill,.f-pill,.c-pill,.d-pill,.bh-pill,.g-pill,.s-pill):not(.active,.on,.selected,.warn) {

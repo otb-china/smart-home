@@ -570,6 +570,7 @@ function splitChip(text:string){
 
 .glyph-box.kettle,
 .glyph-box.cooker,
+.glyph-box.air_fryer,
 .glyph-box.dryer,
 .glyph-box.water_heater,
 .glyph-box.bathheater,

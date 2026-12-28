@@ -2,7 +2,7 @@ import type {ApplianceType} from './home'
 
 export type DeviceGlyphKind =
   | 'vacuum' | 'lock' | 'fridge' | 'washer' | 'dryer' | 'water_heater'
-  | 'hood' | 'kettle' | 'cooker' | 'climate' | 'bathheater' | 'fan'
+  | 'hood' | 'kettle' | 'cooker' | 'air_fryer' | 'climate' | 'bathheater' | 'fan'
   | 'purifier' | 'humidifier' | 'cover' | 'tv' | 'speaker' | 'gateway'
   | 'plug' | 'presence' | 'wireless_switch' | 'gas' | 'sensor' | 'generic'
 
@@ -44,7 +44,8 @@ export function resolveDeviceGlyph(card: {
   if (/热水器/.test(name)) return 'water_heater'
   if (/油烟机|烟机/.test(name)) return 'hood'
   if (/水壶|烧水|饮水|茶吧|净水/.test(name)) return 'kettle'
-  if (/电饭|饭煲|饭锅|压力锅|电炖|炖锅|炸锅|微波|烤箱/.test(name)) return 'cooker'
+  if (/炸锅|air[ _-]?fryer/i.test(name + ' ' + (card.model ?? ''))) return 'air_fryer'
+  if (/电饭|饭煲|饭锅|压力锅|电炖|炖锅|微波|烤箱/.test(name)) return 'cooker'
   if (/空调|取暖|暖风|地暖/.test(name)) return 'climate'
   if (/风扇|落地扇|循环扇/.test(name)) return 'fan'
   if (/加湿|除湿/.test(name)) return 'humidifier'

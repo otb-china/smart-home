@@ -63,8 +63,8 @@ function valid(k:Section,data:unknown):boolean{
   const validAlerts=(v:unknown)=>{
     if(!record(v)) return false
     const t=v as Record<string,unknown>
-    const pct=(n:unknown)=>typeof n==='number' && Number.isInteger(n) && n>=1 && n<=50
-    return pct(t.lithium) && pct(t.dry) && pct(t.supply)
+    const pct=(n:unknown,min=1)=>typeof n==='number' && Number.isInteger(n) && n>=min && n<=50
+    return pct(t.lithium) && pct(t.dry) && pct(t.supply,0)
   }
   return validIds(d.order) && validSizes(d.sizes) &&
     (k==='cards'

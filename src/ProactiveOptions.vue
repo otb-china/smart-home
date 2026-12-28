@@ -41,7 +41,7 @@ const hints = computed<Partial<Record<Kind, string>>>(() => {
   const t = alertThresholds.value
   return {
     battery: `锂电池 ≤ ${t.lithium}%、干电池 ≤ ${t.dry}% 时推送`,
-    supply: `耗材余量 ≤ ${t.supply}% 或设备提示更换时推送`,
+    supply: `耗材余量 ${t.supply === 0 ? '归零' : `≤ ${t.supply}%`} 或设备提示更换时推送`,
     energy: '沿用能耗页阈值，已单独开启推送的电表不重复提醒'
   }
 })

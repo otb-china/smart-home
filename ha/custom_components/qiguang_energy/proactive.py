@@ -25,8 +25,8 @@ SCHEMA = {
     vol.Required("running"): vol.In([60, 120, 180, 240]),
     vol.Required("offline"): vol.In([30, 60, 120, 360]),
     vol.Optional("lithium", default=20): vol.In([10, 15, 20, 30]),
-    vol.Optional("dry", default=5): vol.In([3, 5, 10, 15]),
-    vol.Optional("supply", default=15): vol.In([5, 10, 15, 20]),
+    vol.Optional("dry", default=5): vol.In([1, 3, 5, 10, 15]),
+    vol.Optional("supply", default=15): vol.In([0, 5, 10, 15, 20]),
 }
 TITLES = dict(done="程序完成", running="运行时间较长", battery="电量偏低",
               supply="耗材提醒", offline="设备离线", energy="用电异常")

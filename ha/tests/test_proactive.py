@@ -69,6 +69,11 @@ class ReminderTest(unittest.TestCase):
         self.assertTrue(rules.condition("battery", [("电池电量", "10")], config=custom))
         self.assertEqual(rules.condition("supply", [("滤芯寿命", "12")], config=custom), "")
         self.assertTrue(rules.condition("supply", [("滤芯寿命", "10")], config=custom))
+        strict = {**self.config, "dry": 1, "supply": 0}
+        self.assertEqual(rules.condition("battery", [("干电池", "2")], config=strict), "")
+        self.assertTrue(rules.condition("battery", [("干电池", "1")], config=strict))
+        self.assertEqual(rules.condition("supply", [("滤芯寿命", "3")], config=strict), "")
+        self.assertTrue(rules.condition("supply", [("滤芯寿命", "0")], config=strict))
         self.assertTrue(rules.condition("supply", [("", "15")]))
         self.assertFalse(rules.condition("supply", [("", "16")]))
         self.assertIsNone(rules.condition("battery", [("", "unavailable")]))

@@ -13,7 +13,7 @@ const isOffline = computed(() => props.tool === 'offline')
 const title = computed(() => isOffline.value ? '离线设备' : '异常设备')
 const thresholdSummary = computed(() => {
   const t = props.thresholds
-  return t ? `锂电 ≤ ${t.lithium}% · 干电池 ≤ ${t.dry}% · 耗材 ≤ ${t.supply}%` : '低电量、耗材与故障检查通过'
+  return t ? `锂电 ≤ ${t.lithium}% · 干电池 ≤ ${t.dry}% · 耗材 ${t.supply === 0 ? '0%' : `≤ ${t.supply}%`}` : '低电量、耗材与故障检查通过'
 })
 const headerSub = computed(() => {
   if (!props.ready) return '正在等待中枢同步状态…'

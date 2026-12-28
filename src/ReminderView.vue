@@ -95,7 +95,7 @@ function pickThreshold(key: keyof AlertThresholds, value: number) {
               <b>耗材余量</b>
               <small>滤芯 / 刷头 / 滤网</small>
             </span>
-            <span class="thr-val">≤ {{alertThresholds.supply}}%</span>
+            <span class="thr-val">{{alertThresholds.supply === 0 ? '0% 用尽' : `≤ ${alertThresholds.supply}%`}}</span>
           </div>
           <div class="thr-pills">
             <button

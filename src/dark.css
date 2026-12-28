@@ -62,7 +62,24 @@ html[data-theme="dark"] body :is(
 }
 
 html[data-theme="dark"] body .sheet-box .sheet-sticky-top {
-  background-color: rgba(27, 40, 43, 0.94) !important;
+  background-color: rgba(30, 45, 49, 0.94) !important;
+}
+
+/* 2b. 深色弹窗遮罩与前景抬升（加深压暗 + 轻雾化背景 + 顶部微光描边与上投阴影） */
+html[data-theme="dark"] body :is(.device-sheet-mask:not(.switch-panel),.sheet-mask,.env-mask,.panel .mask) {
+  background: rgba(3, 8, 10, 0.72) !important;
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+}
+
+html[data-theme="dark"] body :is(.sheet-box,.sheet,.env-sheet) {
+  background-color: #1e2d31 !important;
+}
+
+html[data-theme="dark"] body :is(
+  .sheet-box,.sheet,.env-sheet,.sp-sheet,.dr-sheet,.pm-sheet,.tr-sheet,.w-sheet,.energy-sheet,.smart-sheet,.upg-sheet,.acc-sheet
+) {
+  box-shadow: inset 0 1px 0 rgba(208, 236, 235, 0.18), 0 -14px 38px rgba(0, 0, 0, 0.56) !important;
 }
 
 /* 3. 次级柔和表面 / 托盘 / 未选控件 */

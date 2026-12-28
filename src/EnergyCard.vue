@@ -316,40 +316,39 @@ const headerTitle = computed(() =>
   props.accounts.length === 1 ? `${props.accounts[0]!.shortName} · 用电` : '家庭用电'
 )
 
-const wideTotal = computed(() => {
-  const tot = totals.value
-  if (tot && tot.monthBill !== undefined) {
-    return {amount: tot.monthBill, label: `${tot.monthLabel}预估`}
-  }
-  if (props.accounts.length === 1) {
-    const est = meterMonthEstimate(props.accounts[0]!)
-    if (est) return {amount: est.amount, label: est.label}
-  }
-  return null
-})
-
 const headerSub = computed(() => {
   if (props.syncing) return '同步电表数据中…'
   if (!props.online) return '连接中断，数据待刷新'
   const tot = totals.value
   if (lowBalanceNames.value.length) {
-    return `${lowBalanceNames.value.join('、')}余额偏低`
+    const low = `${lowBalanceNames.value.join('、')}余额偏低`
+    if (props.cardSize === 'wide' && tot?.monthBill !== undefined) {
+      return `${low} · 预估 ¥${fmtMoney(tot.monthBill)}`
+    }
+    return low
   }
   if (tot) {
     if (props.cardSize === 'wide') {
-      if (tot.monthKwh !== undefined) return `${tot.monthLabel} · ${fmtCompactKwh(tot.monthKwh)}度`
+      const parts: string[] = []
+      if (tot.monthBill !== undefined) parts.push(`${tot.monthLabel}预估 ¥${fmtMoney(tot.monthBill)}`)
+      if (tot.monthKwh !== undefined) parts.push(`${fmtCompactKwh(tot.monthKwh)}度`)
+      if (parts.length) return parts.join(' · ')
       return `内蒙电网 · ${props.accounts.length} 个电表`
     }
     if (tot.monthBill !== undefined) {
       return props.cardSize === 'square' && tot.monthKwh !== undefined
         ? `${tot.monthLabel}预估 · ${fmtCompactKwh(tot.monthKwh)}度`
-        : `${tot.monthLabel}预估合计`
+        : `${tot.monthLabel}预估`
     }
     return `内蒙电网 · ${props.accounts.length} 个电表`
   }
   const first = props.accounts[0]
-  if (props.cardSize === 'wide' && first?.monthDailyKwh !== undefined && first.monthDailyLabel) {
-    return `${first.monthDailyLabel} · ${fmtCompactKwh(first.monthDailyKwh)}度`
+  if (props.cardSize === 'wide' && first) {
+    const est = meterMonthEstimate(first)
+    const parts: string[] = []
+    if (est) parts.push(`${est.label} ¥${fmtMoney(est.amount)}`)
+    if (first.monthDailyKwh !== undefined) parts.push(`${fmtCompactKwh(first.monthDailyKwh)}度`)
+    if (parts.length) return parts.join(' · ')
   }
   if (first?.latestDay?.date) return `内蒙电网 · 更新至 ${shortDate(first.latestDay.date)}`
   return '内蒙电网'
@@ -565,11 +564,6 @@ function onCardClick() {
     >
       <Check v-if="cardSelected" :size="13" :stroke-width="3"/>
     </button>
-
-    <span v-else-if="cardSize === 'wide' && wideTotal" class="wide-total">
-      <strong><small>¥</small>{{fmtMoney(wideTotal.amount)}}</strong>
-      <span class="wide-total-label">{{wideTotal.label}}</span>
-    </span>
 
     <span v-else-if="cardSize === 'wide'" class="more-badge" aria-hidden="true">
       <ChevronRight :size="15" :stroke-width="2.2"/>
@@ -1120,16 +1114,12 @@ function onCardClick() {
 
 .copy {
   position: absolute;
-  top: 15px;
+  top: 16px;
   left: 62px;
-  right: 118px;
+  right: 54px;
   min-width: 0;
   overflow: hidden;
   text-align: left;
-}
-
-.energy-card.editing .copy {
-  right: 46px;
 }
 
 .copy b,
@@ -1158,41 +1148,6 @@ function onCardClick() {
 .copy small.warn {
   color: var(--amber-600);
   font-weight: 500;
-}
-
-.wide-total {
-  position: absolute;
-  top: 13px;
-  right: 16px;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 1px;
-  text-align: right;
-  pointer-events: none;
-}
-
-.wide-total strong {
-  font-size: 18px;
-  font-weight: 700;
-  line-height: 1.15;
-  letter-spacing: -0.02em;
-  color: var(--ink-primary);
-  font-variant-numeric: tabular-nums;
-}
-
-.wide-total strong small {
-  margin-right: 1px;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--ink-secondary);
-}
-
-.wide-total-label {
-  font-size: 11px;
-  font-weight: 500;
-  line-height: 1.25;
-  color: var(--ink-muted);
 }
 
 .more-badge {

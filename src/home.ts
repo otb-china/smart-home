@@ -226,7 +226,7 @@ export const electricityAccounts = computed<ElectricityAccount[]>(() => {
     const regName = (reg?.name || reg?.original_name || '').trim()
     const displayName = friendly || regName
 
-    const idMatch = id.match(/^sensor\.impc_energy_(.+?)_(balance|daily_consumption|history|tier_bill)$/)
+    const idMatch = id.match(/^sensor\.impc_energy_(.+?)_(balance|daily_consumption|history|tier_bill|tiered_bill)$/)
     const accNum = attrs.account_number !== undefined && attrs.account_number !== null ? String(attrs.account_number).trim() : ''
     const suffixName = displayName.includes('_') ? displayName.slice(displayName.indexOf('_') + 1).trim() : ''
     const accName = typeof attrs.account_name === 'string' && attrs.account_name.trim() ? attrs.account_name.trim() : suffixName

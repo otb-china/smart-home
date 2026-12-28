@@ -134,6 +134,14 @@ git push origin master
 - 判断只依据当前状态，断线或重启期间缺失的持续时间不推算。不会重放错过的定时任务、通知或家电动作。主机休眠或停机期间 HA 无法执行。
 - 进入「我的」后自动只读检查启用中的栖光规则。「智能」显示异常规则数，打开后可在对应规则下查看原因。开发者工具保留手动复查和控制耗时，设备结构导出仅本机开发环境可见。控制耗时取当前页面最近 50 次设备服务调用。中枢回报表示实体状态变化，不能测量灯具实际通电时间。
 
+### 蒙电 e 家栖光维护版（本地，未替换在用组件）
+
+- 源自 [NiaoBlush/impc_energy 1.2.0](https://github.com/NiaoBlush/impc_energy/tree/d8c1425041f2164cbbd93600476fc8619412bd4a)，保留 MIT LICENSE。仅保留蒙电 e 家登录、绑定电表、结算余额、近 30 日用电、近 12 个月账单和上月阶梯明细。每 8 小时轮询。运行依赖蒙电云、HA 和 pycryptodome，接口变化由本仓库跟进。
+- 保留域名 impc_energy、配置版本 1 和传感器唯一标识。先备份 HA 配置、原组件和日归档，核对在用版本、双表实体与最近读数。暂停 HACS 对原组件的自动更新，勿删除 HA 配置条目或并装两份组件。
+- 首次切换前，在受信任环境运行 `python3 ha/prepare_impc.py 原组件目录/mdej_api.py HA配置目录`，从原版 1.2.0 生成私有文件。使用本地暂存目录时，单独安全复制隐藏文件到 HA 配置根目录，确保 HA 可读。文件存在时拒绝覆盖，格式不匹配时停止切换。此步骤只做一次，后续保留私有文件即可。
+- 将原目录移出 custom_components，再将仓库 ha/custom_components/impc_energy 整目录放入 /config/custom_components/。执行 ha core check，通过后重启。确认无重复实体，逐表核对余额、日期、月账单、居民阶梯，以及栖光别名、能源统计和下次轮询。车位表无阶梯时允许该项不可用。避免用 HACS 更新覆盖维护版。
+- 回退时还原原组件目录，校验后重启。若已重新认证，按原版提示重新登录。保留新增日归档，运维结束停止临时 SSH。
+
 ### 蒙电日用量接入 HA 能源
 
 - 备份 HA 配置，将 `ha/custom_components/qiguang_energy` 复制到 `/config/custom_components/`，在 `configuration.yaml` 顶层添加 `qiguang_energy:`。执行 `ha core check` 通过后重启 Core。运维结束停止 Terminal & SSH。

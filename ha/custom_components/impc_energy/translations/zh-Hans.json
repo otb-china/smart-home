@@ -1,0 +1,29 @@
+{
+  "config": {
+    "abort": {
+      "already_configured": "这些户号都已经配置过了。",
+      "initialization_completed": "初始化完成。",
+      "reauth_successful": "重新认证成功。"
+    },
+    "error": {
+      "login_failed": "登录失败，请检查用户名和密码后重试。"
+    },
+    "step": {
+      "user": {
+        "title": "栖光 · 蒙电e家",
+        "description": "登录后自动添加账号下的全部电表。",
+        "data": {
+          "username": "手机/账号/身份证号",
+          "password": "密码"
+        }
+      },
+      "reauth_confirm": {
+        "title": "重新认证蒙电e家",
+        "description": "登录凭证可能已失效，请重新输入密码以刷新 token。",
+        "data": {
+          "password": "密码"
+        }
+      }
+    }
+  }
+}

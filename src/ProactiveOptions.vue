@@ -5,6 +5,7 @@ import {
   Moon, Repeat, Check, ChevronDown, RefreshCw
 } from 'lucide-vue-next'
 import {cards, electricityAccounts, haSendWsMessage, status} from './home'
+import {alertThresholds, type AlertThresholds} from './alertThresholds'
 
 const names = {
   done: '洗衣、干衣完成',
@@ -23,6 +24,9 @@ type Config = {
   interval: number
   running: number
   offline: number
+  lithium?: number
+  dry?: number
+  supply?: number
   groups: Record<Kind, {enabled: boolean; targets: string[]}>
 }
 
@@ -33,11 +37,14 @@ interface Reply {
 }
 
 const limits = {running: [60, 120, 180, 240], offline: [30, 60, 120, 360]}
-const hints: Partial<Record<Kind, string>> = {
-  battery: '电量 ≤ 20% 或设备报告低电量时推送',
-  supply: '寿命 ≤ 15% 或设备提示更换时推送',
-  energy: '沿用能耗页阈值，已单独开启推送的电表不重复提醒'
-}
+const hints = computed<Partial<Record<Kind, string>>>(() => {
+  const t = alertThresholds.value
+  return {
+    battery: `锂电池 ≤ ${t.lithium}%、干电池 ≤ ${t.dry}% 时推送`,
+    supply: `耗材余量 ≤ ${t.supply}% 或设备提示更换时推送`,
+    energy: '沿用能耗页阈值，已单独开启推送的电表不重复提醒'
+  }
+})
 
 const reply = ref<Reply>()
 const settings = computed(() => reply.value?.config)
@@ -79,6 +86,11 @@ async function sync(change?: (s: Config) => void) {
   const request: Record<string, unknown> = {type: 'qiguang_energy/proactive'}
   if (change && settings.value) {
     const draft: Config = JSON.parse(JSON.stringify(settings.value))
+    if (typeof draft.lithium === 'number') {
+      draft.lithium = alertThresholds.value.lithium
+      draft.dry = alertThresholds.value.dry
+      draft.supply = alertThresholds.value.supply
+    }
     change(draft)
     request.config = draft
     request.revision = reply.value?.revision
@@ -116,6 +128,22 @@ function time(field: 'start' | 'end', event: Event) {
   input.value = settings.value![field]
   if (value) void sync(s => { s[field] = value })
 }
+
+function syncThresholds(next: AlertThresholds) {
+  if (!settings.value || typeof settings.value.lithium !== 'number') return
+  if (
+    settings.value.lithium === next.lithium &&
+    settings.value.dry === next.dry &&
+    settings.value.supply === next.supply
+  ) return
+  void sync(s => {
+    s.lithium = next.lithium
+    s.dry = next.dry
+    s.supply = next.supply
+  })
+}
+
+defineExpose({syncThresholds})
 
 onMounted(() => void sync())
 watch(status, v => { if (v === '已连接') void sync() })

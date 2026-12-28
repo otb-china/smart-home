@@ -5,7 +5,7 @@ from math import isfinite
 KINDS = ("done", "running", "battery", "supply", "offline", "energy")
 DEFAULTS = {
     "enabled": False, "start": "22:00", "end": "07:00", "interval": 24,
-    "running": 120, "offline": 60,
+    "running": 120, "offline": 60, "lithium": 20, "dry": 5, "supply": 15,
     "groups": {k: {"enabled": False, "targets": []} for k in KINDS},
 }
 DONE = {"结束", "程序结束", "洗衣程序运行完烘干结束", "洗衣程序运行完抖散结束"}
@@ -58,7 +58,17 @@ def classify(platform, entity, name, attributes):
     return kinds
 
 
-def condition(kind, items):
+def is_lithium(name, device_name="", platform=""):
+    if re.search("干电池|纽扣|碱性", name):
+        return False
+    if re.search("锂|猫眼|充电|lithium", name, re.I):
+        return True
+    if platform == "ecovacs" or re.search("扫地|吸尘|门铃|摄像|音箱|平板|手机|台灯|感应灯", device_name):
+        return True
+    return False
+
+
+def condition(kind, items, config=None, device_name="", platform=""):
     """None means indeterminate, empty string means recovered."""
     if not items:
         return None
@@ -66,8 +76,14 @@ def condition(kind, items):
         if all(value == "unavailable" for _, value in items):
             return "设备持续不可用"
         return ""
+    cfg = config or DEFAULTS
+    lithium_limit = cfg.get("lithium", DEFAULTS["lithium"])
+    dry_limit = cfg.get("dry", DEFAULTS["dry"])
+    supply_limit = cfg.get("supply", DEFAULTS["supply"])
     valid = False
     warnings = []
+    numeric_battery = False
+    binary_warnings = []
     for name, value in items:
         if value in INVALID:
             continue
@@ -78,7 +94,10 @@ def condition(kind, items):
         elif value in ("on", "off"):
             valid = True
             if value == "on":
-                warnings.append(name)
+                if kind == "battery":
+                    binary_warnings.append(name)
+                else:
+                    warnings.append(name)
         else:
             try:
                 n = float(value)
@@ -87,8 +106,15 @@ def condition(kind, items):
             if not isfinite(n) or not 0 <= n <= 100:
                 continue
             valid = True
-            if n <= (20 if kind == "battery" else 15):
+            if kind == "battery":
+                numeric_battery = True
+                limit = lithium_limit if is_lithium(name, device_name, platform) else dry_limit
+            else:
+                limit = supply_limit
+            if n <= limit:
                 warnings.append(f"{name} {n:g}%")
+    if kind == "battery" and not numeric_battery:
+        warnings.extend(binary_warnings)
     return "、".join(warnings) if valid else None
 
 

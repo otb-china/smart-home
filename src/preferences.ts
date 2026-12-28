@@ -6,7 +6,7 @@ import type {Group,Source} from './rooms'
 export type Size='wide'|'square'|'mini'
 export type VacuumRoomMeta={x?:number,y?:number,name?:string,poly?:number[],ar?:number}
 export type VacuumMaps=Record<string,Record<string,VacuumRoomMeta>>
-type Layout={reminder?:import('./reminders').ReminderSettings,sizes:Record<string,Size>,order:string[],homeSizes?:Record<string,Size>,homeOrder?:string[],hidden?:string[],pinned?:string[],theme?:'dark'|'light',voiceOrb?:boolean,ttsEnabled?:boolean,ttsVoice?:string,meterAliases?:Record<string,string>}
+type Layout={reminder?:import('./reminders').ReminderSettings,alerts?:import('./alertThresholds').AlertThresholds,sizes:Record<string,Size>,order:string[],homeSizes?:Record<string,Size>,homeOrder?:string[],hidden?:string[],pinned?:string[],theme?:'dark'|'light',voiceOrb?:boolean,ttsEnabled?:boolean,ttsVoice?:string,meterAliases?:Record<string,string>}
 type Lamps={sizes:Record<string,Size>,order:string[],rooms:Record<string,string>,custom:Record<string,string>}
 type Values={cards:Layout,lamps:Lamps,rooms:Group[]|null,platforms:string[],vacuum:VacuumMaps}
 type Section=keyof Values
@@ -60,6 +60,12 @@ function valid(k:Section,data:unknown):boolean{
   const validIds=(arr:unknown)=>Array.isArray(arr) && arr.every(id)
   const validAliases=(obj:unknown)=>record(obj) && Object.entries(obj as Record<string,unknown>).every(([key,v])=>typeof key==='string' && !!key && typeof v==='string' && v.length<=24)
   const validTtsVoice=(v:unknown)=>typeof v==='string' && ['claire','diana','anna','bella','charles','alex','david','benjamin','system'].includes(v)
+  const validAlerts=(v:unknown)=>{
+    if(!record(v)) return false
+    const t=v as Record<string,unknown>
+    const pct=(n:unknown)=>typeof n==='number' && Number.isInteger(n) && n>=1 && n<=50
+    return pct(t.lithium) && pct(t.dry) && pct(t.supply)
+  }
   return validIds(d.order) && validSizes(d.sizes) &&
     (k==='cards'
       ? ((d.homeSizes===undefined || validSizes(d.homeSizes)) &&
@@ -70,6 +76,7 @@ function valid(k:Section,data:unknown):boolean{
          (d.voiceOrb===undefined || typeof d.voiceOrb==='boolean') &&
          (d.ttsEnabled===undefined || typeof d.ttsEnabled==='boolean') &&
          (d.ttsVoice===undefined || validTtsVoice(d.ttsVoice)) &&
+         (d.alerts===undefined || validAlerts(d.alerts)) &&
          (d.meterAliases===undefined || validAliases(d.meterAliases)))
       : (record(d.rooms) && record(d.custom) &&
         Object.entries(d.rooms).every(([key,v])=>id(key) && typeof v==='string') &&

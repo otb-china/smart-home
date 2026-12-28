@@ -24,6 +24,9 @@ SCHEMA = {
     vol.Required("interval"): vol.In([6, 12, 24, 72]),
     vol.Required("running"): vol.In([60, 120, 180, 240]),
     vol.Required("offline"): vol.In([30, 60, 120, 360]),
+    vol.Optional("lithium", default=20): vol.In([10, 15, 20, 30]),
+    vol.Optional("dry", default=5): vol.In([3, 5, 10, 15]),
+    vol.Optional("supply", default=15): vol.In([5, 10, 15, 20]),
 }
 TITLES = dict(done="程序完成", running="运行时间较长", battery="电量偏低",
               supply="耗材提醒", offline="设备离线", energy="用电异常")
@@ -32,7 +35,7 @@ TITLES = dict(done="程序完成", running="运行时间较长", battery="电量
 async def setup_proactive(hass, registry, is_daily):
     store = Store(hass, 1, "qiguang_proactive")
     saved = await store.async_load() or {}
-    config = saved.get("config", deepcopy(DEFAULTS))
+    config = {**deepcopy(DEFAULTS), **saved.get("config", {})}
     revision = saved.get("revision", 0)
     history = saved.get("history", {})
     for record in history.values():
@@ -106,12 +109,15 @@ async def setup_proactive(hass, registry, is_daily):
                 if not allowed(config, kind, key):
                     continue
                 items = []
+                platform = ""
                 for eid in sources[kind].get(key, []):
                     state = hass.states.get(eid)
                     entry = registry.async_get(eid)
                     if state and entry:
+                        if not platform:
+                            platform = entry.platform or ""
                         items.append((entry.original_name or TITLES[kind], state.state))
-                message = condition(kind, items)
+                message = condition(kind, items, config=config, device_name=label(key), platform=platform)
                 if kind == "running" and message and key in sources["offline"]:
                     power = [eid for eid in sources["offline"][key]
                              if eid.startswith("switch.") and eid.endswith("_onoffstatus")]

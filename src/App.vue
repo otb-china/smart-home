@@ -3,6 +3,7 @@ import {provide,ref,computed,watch,nextTick,onMounted,onBeforeUnmount} from 'vue
 import {accountName,preferenceWarning} from './preferences'
 import HomeToolsSheet from './HomeToolsSheet.vue'
 import {homeIssues, homeOfflineDevices, lockState} from './homeTools'
+import {alertThresholds} from './alertThresholds'
 import ReminderView from './ReminderView.vue'
 import {reminderSettings,saveReminder,speakers as reminderSpeakers} from './reminders'
 import NetworkBadge from './NetworkBadge.vue'
@@ -41,8 +42,6 @@ import VoiceAssistant from './VoiceAssistant.vue'
 import SiriOrb from './SiriOrb.vue'
 import HomeStatusStrip from './HomeStatusStrip.vue'
 import WeatherCard from './WeatherCard.vue'
-import HealthView from './HealthView.vue'
-import {HeartPulse} from 'lucide-vue-next'
 import EnergyView from './EnergyView.vue'
 import {ChartNoAxesCombined} from 'lucide-vue-next'
 import EnergyCard from './EnergyCard.vue'
@@ -305,18 +304,6 @@ const managing=ref(false)
 const managingDisplay=ref(false)
 const managingSmart=ref(false)
 const managingReminder=ref(false)
-const healthOpen=ref(false)
-let healthScroll=0
-function openHealth(){
-  healthScroll=window.scrollY
-  healthOpen.value=true
-  nextTick(()=>window.scrollTo(0,0))
-}
-function closeHealth(){
-  healthOpen.value=false
-  nextTick(()=>window.scrollTo(0,healthScroll))
-}
-useBackLayer(healthOpen,closeHealth)
 const energyOpen=ref(false)
 const initialMeter=ref('')
 let energyScroll=0
@@ -330,7 +317,7 @@ function closeEnergy(){
   nextTick(()=>window.scrollTo(0,energyScroll))
 }
 useBackLayer(energyOpen,closeEnergy)
-const inSubpage=computed(()=>healthOpen.value || energyOpen.value || inLights.value || (tab.value==='me' && (managing.value || managingDisplay.value || managingSmart.value || managingReminder.value)))
+const inSubpage=computed(()=>energyOpen.value || inLights.value || (tab.value==='me' && (managing.value || managingDisplay.value || managingSmart.value || managingReminder.value)))
 const inVoice=ref(false)
 const deviceRule=ref<{cardId:string,rule?:HaAutomation}>()
 provide('deviceRules',(cardId:string,rule?:HaAutomation)=>{
@@ -835,8 +822,19 @@ const defaultHomeDeviceIds=computed(()=>new Set(homeDeviceCards.value.map(c=>c.i
 const shown=computed(()=>room.value ? viewCards.value.filter(c=>room.value===c.roomKey) : homeDeviceCards.value)
 
 const checksReady=computed(()=>online.value && registryLoaded.value && statesLoaded.value && viewCards.value.length>0)
-const issues=computed(()=>homeIssues(checksReady.value ? viewCards.value : []))
-const offlineDevices=computed(()=>homeOfflineDevices(checksReady.value ? viewCards.value : []))
+const offlineNow=ref(Date.now())
+let offlineTimer:number|undefined
+watch(tool, next => {
+  window.clearInterval(offlineTimer)
+  offlineTimer=undefined
+  if(next==='offline'){
+    offlineNow.value=Date.now()
+    offlineTimer=window.setInterval(()=>{ offlineNow.value=Date.now() }, 60000)
+  }
+})
+onBeforeUnmount(()=>window.clearInterval(offlineTimer))
+const issues=computed(()=>homeIssues(checksReady.value ? viewCards.value : [], alertThresholds.value))
+const offlineDevices=computed(()=>homeOfflineDevices(checksReady.value ? viewCards.value : [], offlineNow.value))
 const issueSummary=computed(()=>{
   if(!checksReady.value) return '等待同步'
   if(!issues.value.length) return '状态良好'
@@ -1336,7 +1334,6 @@ function onEscape(event:KeyboardEvent){
   if(inPlugs.value){ inPlugs.value=false; return }
   if(inPresence.value){ inPresence.value=false; return }
   if(inSwitches.value){ inSwitches.value=false; return }
-  if(healthOpen.value){ closeHealth(); return }
   if(energyOpen.value){ closeEnergy(); return }
   if(managingSmart.value){ managingSmart.value=false; return }
   if(managingReminder.value){ managingReminder.value=false; return }
@@ -1387,7 +1384,6 @@ watch(hasSession, active=>{
   if(cardEditing.value) exitCardEdit()
   closeDetail()
   tool.value=null
-  healthOpen.value=false
   energyOpen.value=false
   managing.value=managingDisplay.value=managingSmart.value=managingReminder.value=brandsOpen.value=themeOpen.value=voiceOpen.value=inVoice.value=inPlugs.value=inPresence.value=inSwitches.value=inLights.value=false
   tab.value='home'
@@ -1399,11 +1395,6 @@ const quickScenes=computed(()=>[
   ...haScenes.value
 ])
 const health=useRuleHealth(()=>tab.value==='me')
-const healthSummary=computed(()=>{
-  if(!checksReady.value || health.checking)return '检查中'
-  const count=new Set([...issues.value,...offlineDevices.value].map(row=>row.id)).size
-  return [count && count+' 台设备',health.report.issues.size && health.report.issues.size+' 条规则'].filter(Boolean).join(' · ') || '设备与自动化'
-})
 const smartSummary=computed(()=>{
   if(health.report.issues.size) return health.report.issues.size+' 条异常'
   const sc=quickScenes.value.length
@@ -1621,9 +1612,6 @@ function choose(event:Event,id:string,current:string) {
 
     <!-- Profile / Me tab -->
     <EnergyView v-if="energyOpen" :initial="initialMeter" @back="closeEnergy"/>
-    <HealthView v-else-if="healthOpen" :devices="viewCards" :ready="checksReady" :health="health"
-      :issues="issues" :offline="offlineDevices" @open="openDeviceDetail" @back="closeHealth"
-      @smart="healthOpen=false; managingSmart=true"/>
     <div v-else-if="tab==='me'" class="me-view">
       <RoomManager v-if="managing" :groups="groups" :sources="sources" @save="save" @back="managing=false"/>
       <HomeDisplayManager
@@ -1731,12 +1719,6 @@ function choose(event:Event,id:string,current:string) {
             <ChevronRight :size="16" class="chevron"/>
           </button>
 
-          <button class="setting-row" :disabled="!online" @click="openHealth">
-            <span class="setting-icon tone-teal"><HeartPulse :size="17"/></span>
-            <span class="setting-title">健康</span>
-            <span class="setting-meta">{{healthSummary}}</span>
-            <ChevronRight :size="16" class="chevron"/>
-          </button>
           <button class="setting-row" :disabled="!online" @click="openEnergy()">
             <span class="setting-icon tone-amber"><ChartNoAxesCombined :size="17"/></span>
             <span class="setting-title">能耗</span>
@@ -2207,7 +2189,7 @@ function choose(event:Event,id:string,current:string) {
     </div>
 
     <!-- Floating Centered Symmetric Dock: 栖光 · 居中语音光环 · 我的 -->
-    <div v-else-if="!healthOpen && !energyOpen && !managing && !managingDisplay && !managingSmart && !managingReminder && !inLights" class="bottom-dock">
+    <div v-else-if="!energyOpen && !managing && !managingDisplay && !managingSmart && !managingReminder && !inLights" class="bottom-dock">
       <nav class="tabbar" :class="{'no-orb': !showVoiceOrb}" :data-tab="tab" aria-label="主导航">
         <span class="tab-slider" aria-hidden="true"></span>
         <button class="tab-btn" :aria-current="tab==='home'?'page':undefined" @click="switchTab('home')">
@@ -2372,8 +2354,16 @@ function choose(event:Event,id:string,current:string) {
       </div>
     </div>
 
-    <HomeToolsSheet v-if="tool && !detailCard" :tool="tool" :rows="tool==='offline'?offlineDevices:issues" :ready="checksReady"
-      @open="openDeviceDetail" @close="tool=null"/>
+    <HomeToolsSheet
+      v-if="tool && !detailCard"
+      :tool="tool"
+      :rows="tool==='offline'?offlineDevices:issues"
+      :ready="checksReady"
+      :thresholds="alertThresholds"
+      @open="openDeviceDetail"
+      @thresholds="tool=null; openReminderPage(); switchTab('me')"
+      @close="tool=null"
+    />
 
     <div v-if="inPresence && !detailCard" class="sheet-mask device-sheet-mask" @click.self="inPresence=false">
       <section v-sheet-dismiss="() => { inPresence = false }" class="sheet-box" role="dialog" aria-modal="true" aria-label="人在传感器">

@@ -135,7 +135,7 @@ html[data-theme="dark"] body :is(.sp-sheet,.dr-sheet) {
 html[data-theme="dark"] body :is(.sp-sheet,.dr-sheet) .sheet-sticky-top {
   background-color: rgba(16, 23, 25, 0.92) !important;
 }
-html[data-theme="dark"] body :is(.pill-choice.on,.conflict-opt.on,.pro-pill.on,.pro-target.on) {
+html[data-theme="dark"] body :is(.pill-choice.on,.conflict-opt.on,.pro-pill.on,.pro-target.on,.thr-pill.on) {
   background-color: var(--ok-bg) !important;
   color: var(--ok-text);
   box-shadow: inset 0 0 0 1.5px rgba(123, 220, 204, 0.35);

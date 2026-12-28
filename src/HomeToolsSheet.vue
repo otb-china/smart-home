@@ -1,21 +1,26 @@
 <script setup lang="ts">
 import {computed} from 'vue'
-import {ChevronRight, ShieldCheck, Wifi, X} from 'lucide-vue-next'
+import {ChevronRight, ShieldCheck, SlidersHorizontal, Wifi, X} from 'lucide-vue-next'
 import DeviceGlyph from './DeviceGlyph.vue'
 import {vSheetDismiss} from './sheetDismiss'
 import type {DeviceRow} from './homeTools'
+import type {AlertThresholds} from './alertThresholds'
 
-const props = defineProps<{tool: 'issues' | 'offline', rows: DeviceRow[], ready: boolean}>()
-const emit = defineEmits<{close: [], open: [id: string]}>()
+const props = defineProps<{tool: 'issues' | 'offline', rows: DeviceRow[], ready: boolean, thresholds?: AlertThresholds}>()
+const emit = defineEmits<{close: [], open: [id: string], thresholds: []}>()
 
 const isOffline = computed(() => props.tool === 'offline')
 const title = computed(() => isOffline.value ? '离线设备' : '异常设备')
+const thresholdSummary = computed(() => {
+  const t = props.thresholds
+  return t ? `锂电 ≤ ${t.lithium}% · 干电池 ≤ ${t.dry}% · 耗材 ≤ ${t.supply}%` : '低电量、耗材与故障检查通过'
+})
 const headerSub = computed(() => {
   if (!props.ready) return '正在等待中枢同步状态…'
-  if (!props.rows.length) return isOffline.value ? '全部设备连接正常' : '低电量、耗材与故障检查通过'
+  if (!props.rows.length) return isOffline.value ? '全部设备连接正常' : thresholdSummary.value
   return isOffline.value
     ? `${props.rows.length} 台离线 · 状态不可用`
-    : `${props.rows.length} 台需关注 · 低电量、耗材或故障`
+    : `${props.rows.length} 台需关注 · ${thresholdSummary.value}`
 })
 </script>
 
@@ -35,9 +40,20 @@ const headerSub = computed(() => {
             <b>{{title}}</b>
             <small>{{headerSub}}</small>
           </div>
-          <button type="button" class="close-btn" aria-label="关闭" @click="emit('close')">
-            <X :size="16" :stroke-width="2.2"/>
-          </button>
+          <div class="sheet-head-actions">
+            <button
+              v-if="!isOffline"
+              type="button"
+              class="threshold-btn"
+              @click="emit('thresholds')"
+            >
+              <SlidersHorizontal :size="13" :stroke-width="2.1"/>
+              <span>阈值</span>
+            </button>
+            <button type="button" class="close-btn" aria-label="关闭" @click="emit('close')">
+              <X :size="16" :stroke-width="2.2"/>
+            </button>
+          </div>
         </div>
       </div>
 
@@ -151,6 +167,26 @@ const headerSub = computed(() => {
 .sheet-title-group small {
   font-size: 12.5px;
   color: var(--ink-muted);
+}
+
+.sheet-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+
+.threshold-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 999px;
+  background: var(--ok-bg);
+  color: var(--ok-text);
+  font-size: 12px;
+  font-weight: 600;
 }
 
 .close-btn {

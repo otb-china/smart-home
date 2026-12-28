@@ -507,7 +507,18 @@ onBeforeUnmount(() => {
       <div class="v-head">
         <SiriOrb :size="36" :active="listening || running || isSpeaking" :level="listening ? voiceLevel : (isSpeaking ? 0.45 : 0)" :disabled="!online"/>
         <div class="v-title">
-          <b>语音控制</b>
+          <div class="v-title-row">
+            <b>语音控制</b>
+            <button
+              type="button"
+              role="switch"
+              aria-checked="true"
+              aria-label="关闭底部光环"
+              class="orb-switch"
+              :disabled="listening || running"
+              @click="emit('hideOrb')"
+            ></button>
+          </div>
           <small>{{headSubtitle}}</small>
         </div>
         <button type="button" class="dialog-toggle" :aria-pressed="continuous" aria-label="连续对话"
@@ -617,12 +628,6 @@ onBeforeUnmount(() => {
           <Mic v-else :size="19" :stroke-width="2.1"/>
           <span>{{barLabel}}</span>
         </button>
-        <button
-          type="button"
-          class="hide-orb-btn"
-          :disabled="listening || running"
-          @click="emit('hideOrb')"
-        >隐藏底部光环</button>
       </div>
     </div>
   </div>
@@ -655,7 +660,7 @@ onBeforeUnmount(() => {
   flex-direction: column;
   background: #ffffff;
   border-radius: 24px 24px 0 0;
-  padding: 10px 16px calc(12px + env(safe-area-inset-bottom));
+  padding: 10px 16px calc(16px + env(safe-area-inset-bottom));
   animation: sheet-rise 220ms var(--ease-out);
 }
 
@@ -673,7 +678,7 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 10px;
   padding-bottom: 10px;
-  border-bottom: 1px solid #f0f3f4;
+  border-bottom: 1px solid var(--border-subtle);
   flex: none;
 }
 
@@ -682,11 +687,54 @@ onBeforeUnmount(() => {
   min-width: 0;
 }
 
+.v-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .v-title b {
-  display: block;
   font-size: 16px;
   font-weight: 700;
+  line-height: 1.25;
   color: var(--ink-primary);
+  white-space: nowrap;
+}
+
+.orb-switch {
+  position: relative;
+  flex: none;
+  width: 30px;
+  height: 17px;
+  border-radius: 999px;
+  background: #72a8a2;
+  transition: background-color 160ms ease, opacity 160ms ease;
+}
+
+.orb-switch::before {
+  content: '';
+  position: absolute;
+  inset: -7px -6px;
+}
+
+.orb-switch::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.16);
+}
+
+.orb-switch:active:not(:disabled) {
+  opacity: 0.78;
+}
+
+.orb-switch:disabled {
+  opacity: 0.4;
 }
 
 .v-title small {
@@ -878,28 +926,6 @@ onBeforeUnmount(() => {
   padding-top: 10px;
   border-top: 1px solid var(--border-subtle);
   flex: none;
-}
-
-.hide-orb-btn {
-  display: block;
-  margin: 8px auto 0;
-  padding: 6px 14px;
-  border-radius: 999px;
-  background: transparent;
-  color: var(--ink-muted);
-  font-size: 12px;
-  font-weight: 500;
-  letter-spacing: 0.01em;
-  transition: color 140ms ease, opacity 140ms ease;
-}
-
-.hide-orb-btn:active:not(:disabled) {
-  color: var(--ink-secondary);
-  opacity: 0.7;
-}
-
-.hide-orb-btn:disabled {
-  opacity: 0.35;
 }
 
 .voice-bar {

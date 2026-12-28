@@ -29,6 +29,7 @@ const props=defineProps<{
 }>()
 const emit=defineEmits<{
   close: []
+  hideOrb: []
   openDraft: [draft: PendingSmartDraft, choices?: PendingSmartDraft[]]
   toggleTts: [enabled: boolean]
 }>()
@@ -616,6 +617,12 @@ onBeforeUnmount(() => {
           <Mic v-else :size="19" :stroke-width="2.1"/>
           <span>{{barLabel}}</span>
         </button>
+        <button
+          type="button"
+          class="hide-orb-btn"
+          :disabled="listening || running"
+          @click="emit('hideOrb')"
+        >隐藏底部光环</button>
       </div>
     </div>
   </div>
@@ -648,7 +655,7 @@ onBeforeUnmount(() => {
   flex-direction: column;
   background: #ffffff;
   border-radius: 24px 24px 0 0;
-  padding: 10px 16px calc(16px + env(safe-area-inset-bottom));
+  padding: 10px 16px calc(12px + env(safe-area-inset-bottom));
   animation: sheet-rise 220ms var(--ease-out);
 }
 
@@ -869,8 +876,30 @@ onBeforeUnmount(() => {
 
 .voice-bar-wrap {
   padding-top: 10px;
-  border-top: 1px solid #f0f3f4;
+  border-top: 1px solid var(--border-subtle);
   flex: none;
+}
+
+.hide-orb-btn {
+  display: block;
+  margin: 8px auto 0;
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink-muted);
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  transition: color 140ms ease, opacity 140ms ease;
+}
+
+.hide-orb-btn:active:not(:disabled) {
+  color: var(--ink-secondary);
+  opacity: 0.7;
+}
+
+.hide-orb-btn:disabled {
+  opacity: 0.35;
 }
 
 .voice-bar {

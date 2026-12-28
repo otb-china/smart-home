@@ -397,6 +397,7 @@ function setVoiceOrb(visible:boolean){
     if(visible) delete next.voiceOrb
     else next.voiceOrb=false
   })
+  if(!visible) notice.value='已隐藏光环，可在「我的 → 偏好设置」重新开启'
 }
 function openVoiceAssistant(){
   if(!online.value) return
@@ -1800,7 +1801,7 @@ function choose(event:Event,id:string,current:string) {
             <ChevronRight :size="16" class="chevron"/>
           </button>
 
-          <div class="setting-row setting-toggle" :class="{disabled:!online || !accountName}">
+          <div v-if="!showVoiceOrb" class="setting-row setting-toggle" :class="{disabled:!online || !accountName}">
             <span class="setting-icon tone-sand"><AudioLines :size="17" :stroke-width="1.9"/></span>
             <span class="setting-title">光环</span>
             <span class="switch-wrap">
@@ -2298,6 +2299,7 @@ function choose(event:Event,id:string,current:string) {
       :tts-enabled="ttsEnabled"
       :tts-voice="ttsVoice"
       @close="inVoice=false"
+      @hide-orb="setVoiceOrb(false)"
       @open-draft="openSmartDraft"
       @toggle-tts="setTtsEnabled"
     />

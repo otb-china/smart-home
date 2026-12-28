@@ -139,8 +139,8 @@ function input(event:Event,field:Adjustment,commit=false) {
     <button v-if="editing" class="tick" :aria-label="'选择'+name" :aria-pressed="selected" @click.stop="activate">
       <Check v-if="selected" :size="13" :stroke-width="3"/>
     </button>
-    <button v-else class="power" :disabled="disabled || item.powerBusy" :aria-busy="item.switching" :aria-label="(on?'关闭':'开启')+name" :aria-pressed="on" @click.stop="toggle(item.id)">
-      <Power :size="17" :stroke-width="2"/>
+    <button v-else class="power card-power-btn" :class="{on}" :disabled="disabled || item.powerBusy" :aria-busy="item.switching" :aria-label="(on?'关闭':'开启')+name" :aria-pressed="on" @click.stop="toggle(item.id)">
+      <Power :size="size==='mini'?15:18" :stroke-width="2.1"/>
     </button>
 
     <!-- Custom inset pill slider matching Mi Home proportions -->
@@ -316,8 +316,6 @@ small.lit {
   top: 15px;
   right: 15px;
   border-radius: 50%;
-  background: #f1f4f4;
-  color: var(--ink-primary);
   transition: transform 140ms var(--ease-out), background 180ms ease, color 180ms ease, box-shadow 180ms ease;
 }
 
@@ -332,12 +330,6 @@ small.lit {
 
 .lamp .power:active:not(:disabled) {
   transform: scale(0.91);
-}
-
-.on .power {
-  background: linear-gradient(145deg, #eba63e, #df8e22);
-  color: #ffffff;
-  box-shadow: 0 4px 12px rgba(223, 142, 34, 0.28);
 }
 
 .switching .power {

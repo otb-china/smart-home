@@ -396,6 +396,23 @@ a:hover {
   }
 }
 
+/* 灯光与家电共用电源按钮状态色 */
+:is(.lamp, .dcard) button.card-power-btn:not(.on) {
+  background: #f0f3f4;
+  color: var(--ink-primary);
+}
+
+:is(.lamp, .dcard) button.card-power-btn.on {
+  background: linear-gradient(135deg, var(--teal-700), var(--teal-600));
+  color: #ffffff;
+  box-shadow: var(--shadow-teal);
+}
+
+button.card-power-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

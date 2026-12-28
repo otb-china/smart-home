@@ -671,8 +671,6 @@ function splitChip(text:string){
   width: 38px;
   height: 38px;
   border-radius: 50%;
-  background: #f0f3f4;
-  color: var(--ink-primary);
   transition: transform 140ms var(--ease-out), background-color 180ms ease, color 180ms ease, box-shadow 180ms ease;
 }
 
@@ -695,17 +693,6 @@ function splitChip(text:string){
 
 .dcard.mini .card-power-btn:active:not(:disabled) {
   transform: translateY(-50%) scale(0.91);
-}
-
-.dcard .card-power-btn.on {
-  background: linear-gradient(135deg, var(--teal-700), var(--teal-600));
-  color: #ffffff;
-  box-shadow: var(--shadow-teal);
-}
-
-.dcard .card-power-btn:disabled {
-  opacity: 0.45;
-  cursor: default;
 }
 
 .mini .title-block b {

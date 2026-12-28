@@ -2061,7 +2061,7 @@ async function removeInEditor() {
                   <input
                     type="checkbox"
                     role="switch"
-                    class="switch-input sm"
+                    class="switch-input sub"
                     :checked="row.auto.enabled"
                     :disabled="!online || togglingAuto.has(row.auto.id)"
                     :aria-label="(row.auto.enabled ? '停用' : '启用') + row.auto.name"
@@ -3366,6 +3366,29 @@ async function removeInEditor() {
 
 .switch-input:checked::after {
   transform: translateX(18px);
+}
+
+.switch-input.sub {
+  width: 36px;
+  height: 20px;
+  margin-right: 4px;
+  background: #e3e9e9;
+}
+
+.switch-input.sub::after {
+  top: 2.5px;
+  left: 2.5px;
+  width: 15px;
+  height: 15px;
+  box-shadow: 0 1px 2.5px rgba(0, 0, 0, 0.14);
+}
+
+.switch-input.sub:checked {
+  background: #72a8a2;
+}
+
+.switch-input.sub:checked::after {
+  transform: translateX(16px);
 }
 
 /* Editor Bottom Sheet */

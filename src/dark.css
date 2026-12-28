@@ -130,6 +130,9 @@ html[data-theme="dark"] body :is(.btn-primary,.save-btn,.adder-commit,.scene-pil
   --teal-600: #218477;
 }
 html[data-theme="dark"] body .switch-input:not(:checked) {background-color:#455456}
+html[data-theme="dark"] body .switch-input.sub:checked {background-color:rgba(118,204,190,0.34)}
+html[data-theme="dark"] body .switch-input.sub:not(:checked) {background-color:rgba(160,184,186,0.22)}
+html[data-theme="dark"] body .switch-input.sub::after {background-color:rgba(255,255,255,0.9)}
 html[data-theme="dark"] body .hero-btn-main {background:var(--surface-soft)}
 html[data-theme="dark"] body .connection.online {color:var(--ok-text)}
 html[data-theme="dark"] body .connection.offline {color:var(--danger-text)}

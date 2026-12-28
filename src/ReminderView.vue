@@ -1,6 +1,9 @@
 <script setup lang="ts">
-import {ref} from 'vue'
-import {ChevronLeft, BatteryCharging, BatteryMedium, Layers} from 'lucide-vue-next'
+import {computed, ref, watch} from 'vue'
+import {
+  ChevronLeft, ChevronDown, Bell, SlidersHorizontal, BellRing,
+  BatteryCharging, BatteryMedium, Layers
+} from 'lucide-vue-next'
 import ReminderOptions from './ReminderOptions.vue'
 import ProactiveOptions from './ProactiveOptions.vue'
 import {
@@ -8,12 +11,37 @@ import {
   LITHIUM_PRESETS, DRY_PRESETS, SUPPLY_PRESETS,
   type AlertThresholds
 } from './alertThresholds'
-import type {ReminderSettings} from './reminders'
+import {speakers, type ReminderSettings} from './reminders'
 
+export type ReminderSection = 'way' | 'thresholds' | 'proactive'
+
+const props = defineProps<{initialSection?: ReminderSection | null}>()
 const settings = defineModel<ReminderSettings>({required: true})
 const emit = defineEmits<{back: []}>()
 
+const open = ref<ReminderSection | null>(props.initialSection ?? null)
+watch(() => props.initialSection, v => { open.value = v ?? null })
+
 const proactiveRef = ref<{syncThresholds: (t: AlertThresholds) => void} | null>(null)
+const proactiveSummary = ref('读取中…')
+
+function toggle(sec: ReminderSection) {
+  open.value = open.value === sec ? null : sec
+}
+
+const waySummary = computed(() => {
+  const s = settings.value
+  const quiet = s.start === s.end ? '' : ` · 免打扰 ${s.start}–${s.end}`
+  if (s.mode === 'phone') return '仅手机推送'
+  if (s.mode === 'smart') return `智能提醒${quiet}`
+  const sp = speakers.value.find(item => item.target.notify === s.speaker)
+  return sp ? `手机 + ${sp.label}${quiet}` : '原音箱不可用，请重选'
+})
+
+const thresholdSummary = computed(() => {
+  const t = alertThresholds.value
+  return `锂电 ${t.lithium}% · 干电 ${t.dry}% · 耗材 ${t.supply}%`
+})
 
 function pickThreshold(key: keyof AlertThresholds, value: number) {
   const next: AlertThresholds = {...alertThresholds.value, [key]: value}
@@ -31,93 +59,160 @@ function pickThreshold(key: keyof AlertThresholds, value: number) {
       <h2>提醒</h2>
     </div>
 
-    <section class="rem-section">
-      <div class="sec-head">
-        <h3>提醒方式</h3>
-      </div>
-      <ReminderOptions v-model="settings"/>
-    </section>
+    <div class="acc-list">
+      <!-- 1. 提醒方式 -->
+      <section class="acc-card" :class="{open: open === 'way'}">
+        <button
+          type="button"
+          class="acc-head"
+          :aria-expanded="open === 'way'"
+          @click="toggle('way')"
+        >
+          <span class="acc-ico tone-teal" aria-hidden="true">
+            <Bell :size="17" :stroke-width="1.95"/>
+          </span>
+          <span class="acc-copy">
+            <b>提醒方式</b>
+            <small>{{waySummary}}</small>
+          </span>
+          <ChevronDown
+            :size="16"
+            :stroke-width="2"
+            class="acc-caret"
+            :class="{open: open === 'way'}"
+            aria-hidden="true"
+          />
+        </button>
 
-    <section class="rem-section">
-      <div class="sec-head">
-        <h3>预警阈值</h3>
-        <small>首页异常与手机推送共用</small>
-      </div>
-      <div class="thr-card">
-        <div class="thr-block">
-          <div class="thr-row-head">
-            <span class="thr-label">
-              <BatteryCharging :size="14.5" :stroke-width="2" class="thr-ico" aria-hidden="true"/>
-              <b>锂电池</b>
-              <small>充电类 · 门锁 / 扫地机</small>
-            </span>
-            <span class="thr-val">≤ {{alertThresholds.lithium}}%</span>
-          </div>
-          <div class="thr-pills">
-            <button
-              v-for="n in LITHIUM_PRESETS"
-              :key="n"
-              type="button"
-              class="thr-pill"
-              :class="{on: alertThresholds.lithium === n}"
-              :aria-pressed="alertThresholds.lithium === n"
-              @click="pickThreshold('lithium', n)"
-            >{{n}}%</button>
-          </div>
+        <div v-if="open === 'way'" class="acc-body way-body">
+          <ReminderOptions v-model="settings"/>
         </div>
+      </section>
 
-        <div class="thr-block">
-          <div class="thr-row-head">
-            <span class="thr-label">
-              <BatteryMedium :size="14.5" :stroke-width="2" class="thr-ico" aria-hidden="true"/>
-              <b>干电池</b>
-              <small>消耗类 · 传感器 / 开关</small>
-            </span>
-            <span class="thr-val">≤ {{alertThresholds.dry}}%</span>
+      <!-- 2. 预警阈值 -->
+      <section class="acc-card" :class="{open: open === 'thresholds'}">
+        <button
+          type="button"
+          class="acc-head"
+          :aria-expanded="open === 'thresholds'"
+          @click="toggle('thresholds')"
+        >
+          <span class="acc-ico tone-amber" aria-hidden="true">
+            <SlidersHorizontal :size="16.5" :stroke-width="1.95"/>
+          </span>
+          <span class="acc-copy">
+            <b>预警阈值</b>
+            <small>{{thresholdSummary}}</small>
+          </span>
+          <ChevronDown
+            :size="16"
+            :stroke-width="2"
+            class="acc-caret"
+            :class="{open: open === 'thresholds'}"
+            aria-hidden="true"
+          />
+        </button>
+
+        <div v-if="open === 'thresholds'" class="acc-body thr-body">
+          <div class="thr-block">
+            <div class="thr-row-head">
+              <span class="thr-label">
+                <BatteryCharging :size="14.5" :stroke-width="2" class="thr-ico" aria-hidden="true"/>
+                <b>锂电池</b>
+                <small>充电类 · 门锁 / 扫地机</small>
+              </span>
+              <span class="thr-val">≤ {{alertThresholds.lithium}}%</span>
+            </div>
+            <div class="thr-pills">
+              <button
+                v-for="n in LITHIUM_PRESETS"
+                :key="n"
+                type="button"
+                class="thr-pill"
+                :class="{on: alertThresholds.lithium === n}"
+                :aria-pressed="alertThresholds.lithium === n"
+                @click="pickThreshold('lithium', n)"
+              >{{n}}%</button>
+            </div>
           </div>
-          <div class="thr-pills">
-            <button
-              v-for="n in DRY_PRESETS"
-              :key="n"
-              type="button"
-              class="thr-pill"
-              :class="{on: alertThresholds.dry === n}"
-              :aria-pressed="alertThresholds.dry === n"
-              @click="pickThreshold('dry', n)"
-            >{{n}}%</button>
+
+          <div class="thr-block">
+            <div class="thr-row-head">
+              <span class="thr-label">
+                <BatteryMedium :size="14.5" :stroke-width="2" class="thr-ico" aria-hidden="true"/>
+                <b>干电池</b>
+                <small>消耗类 · 传感器 / 开关</small>
+              </span>
+              <span class="thr-val">≤ {{alertThresholds.dry}}%</span>
+            </div>
+            <div class="thr-pills">
+              <button
+                v-for="n in DRY_PRESETS"
+                :key="n"
+                type="button"
+                class="thr-pill"
+                :class="{on: alertThresholds.dry === n}"
+                :aria-pressed="alertThresholds.dry === n"
+                @click="pickThreshold('dry', n)"
+              >{{n}}%</button>
+            </div>
           </div>
+
+          <div class="thr-block">
+            <div class="thr-row-head">
+              <span class="thr-label">
+                <Layers :size="14" :stroke-width="2" class="thr-ico" aria-hidden="true"/>
+                <b>耗材余量</b>
+                <small>滤芯 / 刷头 / 滤网</small>
+              </span>
+              <span class="thr-val">{{alertThresholds.supply === 0 ? '0% 用尽' : `≤ ${alertThresholds.supply}%`}}</span>
+            </div>
+            <div class="thr-pills">
+              <button
+                v-for="n in SUPPLY_PRESETS"
+                :key="n"
+                type="button"
+                class="thr-pill"
+                :class="{on: alertThresholds.supply === n}"
+                :aria-pressed="alertThresholds.supply === n"
+                @click="pickThreshold('supply', n)"
+              >{{n}}%</button>
+            </div>
+          </div>
+
+          <p class="thr-foot">首页异常与手机推送共用此阈值</p>
         </div>
+      </section>
 
-        <div class="thr-block">
-          <div class="thr-row-head">
-            <span class="thr-label">
-              <Layers :size="14" :stroke-width="2" class="thr-ico" aria-hidden="true"/>
-              <b>耗材余量</b>
-              <small>滤芯 / 刷头 / 滤网</small>
-            </span>
-            <span class="thr-val">{{alertThresholds.supply === 0 ? '0% 用尽' : `≤ ${alertThresholds.supply}%`}}</span>
-          </div>
-          <div class="thr-pills">
-            <button
-              v-for="n in SUPPLY_PRESETS"
-              :key="n"
-              type="button"
-              class="thr-pill"
-              :class="{on: alertThresholds.supply === n}"
-              :aria-pressed="alertThresholds.supply === n"
-              @click="pickThreshold('supply', n)"
-            >{{n}}%</button>
-          </div>
+      <!-- 3. 主动提醒 -->
+      <section class="acc-card" :class="{open: open === 'proactive'}">
+        <button
+          type="button"
+          class="acc-head"
+          :aria-expanded="open === 'proactive'"
+          @click="toggle('proactive')"
+        >
+          <span class="acc-ico tone-teal" aria-hidden="true">
+            <BellRing :size="16.5" :stroke-width="1.95"/>
+          </span>
+          <span class="acc-copy">
+            <b>主动提醒</b>
+            <small>{{proactiveSummary}}</small>
+          </span>
+          <ChevronDown
+            :size="16"
+            :stroke-width="2"
+            class="acc-caret"
+            :class="{open: open === 'proactive'}"
+            aria-hidden="true"
+          />
+        </button>
+
+        <div v-show="open === 'proactive'" class="acc-body pro-body">
+          <ProactiveOptions ref="proactiveRef" embedded @summary="proactiveSummary = $event"/>
         </div>
-      </div>
-    </section>
-
-    <section class="rem-section">
-      <div class="sec-head">
-        <h3>主动提醒</h3>
-      </div>
-      <ProactiveOptions ref="proactiveRef"/>
-    </section>
+      </section>
+    </div>
   </div>
 </template>
 
@@ -127,7 +222,7 @@ function pickThreshold(key: keyof AlertThresholds, value: number) {
   max-width: 640px;
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 12px;
 }
 
 .head-bar {
@@ -137,7 +232,7 @@ function pickThreshold(key: keyof AlertThresholds, value: number) {
   display: flex;
   align-items: center;
   gap: 10px;
-  margin: 0 -12px -4px;
+  margin: 0 -12px -2px;
   padding: calc(14px + env(safe-area-inset-top)) 12px 10px;
   background: rgba(237, 242, 242, 0.88);
   backdrop-filter: blur(18px);
@@ -165,39 +260,131 @@ function pickThreshold(key: keyof AlertThresholds, value: number) {
   color: var(--ink-primary);
 }
 
-.rem-section {
+.acc-list {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 12px;
 }
 
-.sec-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 0 4px;
-}
-
-.sec-head h3 {
-  margin: 0;
-  font-size: 12.5px;
-  font-weight: 600;
-  color: var(--ink-muted);
-}
-
-.sec-head small {
-  font-size: 11.5px;
-  color: var(--ink-muted);
-}
-
-.thr-card {
+.acc-card {
   border-radius: 20px;
   background: var(--surface);
   box-shadow: var(--card-ring), var(--shadow-sm);
   overflow: hidden;
 }
 
+.acc-head {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 15px 16px;
+  text-align: left;
+  color: var(--ink-primary);
+}
+
+.acc-head:active {
+  transform: none;
+}
+
+.acc-ico {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 11px;
+  flex: none;
+}
+
+.acc-ico.tone-teal {
+  background: rgba(25, 110, 102, 0.1);
+  color: var(--ok-text);
+}
+
+.acc-ico.tone-amber {
+  background: rgba(214, 146, 52, 0.12);
+  color: #b5741d;
+}
+
+.acc-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.acc-copy b {
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--ink-primary);
+}
+
+.acc-copy small {
+  font-size: 12px;
+  line-height: 1.35;
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.acc-caret {
+  color: var(--ink-muted);
+  opacity: 0.56;
+  flex: none;
+  transition: transform 200ms var(--ease-out);
+}
+
+.acc-caret.open {
+  transform: rotate(180deg);
+}
+
+.acc-body {
+  border-top: 1px solid var(--border-subtle);
+}
+
+/* 1. 提醒方式 embedded inside accordion card */
+.way-body {
+  padding: 14px 16px 15px;
+}
+
+.way-body :deep(.reminder-options) {
+  gap: 10px;
+}
+
+.way-body :deep(.rem-opt) {
+  height: 40px;
+  padding: 0 12px;
+  border-radius: 11px;
+  background: var(--surface-soft);
+  box-shadow: none;
+  font-size: 13px;
+}
+
+.way-body :deep(.rem-opt.on) {
+  background: var(--ok-bg);
+  color: var(--ok-text);
+  box-shadow: inset 0 0 0 1.5px rgba(25, 94, 90, 0.34);
+}
+
+.way-body :deep(.rem-quiet-card) {
+  min-height: 0;
+  padding: 12px 0 2px;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.way-body :deep(.rem-hint) {
+  margin: 0;
+  padding: 0;
+}
+
+/* 2. 预警阈值 embedded inside accordion card */
 .thr-block {
   display: flex;
   flex-direction: column;
@@ -281,26 +468,10 @@ function pickThreshold(key: keyof AlertThresholds, value: number) {
   box-shadow: inset 0 0 0 1.5px rgba(25, 94, 90, 0.34);
 }
 
-.rem-page :deep(.rem-opt) {
-  height: 46px;
-  padding: 0 14px;
-  border-radius: 16px;
-  font-size: 13.5px;
-  box-shadow: var(--card-ring), var(--shadow-sm);
-}
-
-.rem-page :deep(.rem-opt.on) {
-  box-shadow: inset 0 0 0 1.5px rgba(25, 94, 90, 0.34), var(--shadow-xs);
-}
-
-.rem-page :deep(.rem-quiet-card) {
-  min-height: 48px;
-  padding: 7px 10px 7px 14px;
-  border-radius: 16px;
-  box-shadow: var(--card-ring), var(--shadow-sm);
-}
-
-.rem-page :deep(.rem-hint) {
-  padding: 0 4px;
+.thr-foot {
+  margin: 0;
+  padding: 0 16px 13px;
+  font-size: 11.5px;
+  color: var(--ink-muted);
 }
 </style>

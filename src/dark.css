@@ -84,11 +84,13 @@ html[data-theme="dark"] body .smart-feature-pill:not(.has-issues) {
   color: var(--ok-text);
 }
 html[data-theme="dark"] body .setting-icon.tone-sky { background: rgba(148, 199, 255, 0.14); color: #8ec5ff; }
-html[data-theme="dark"] body .setting-icon.tone-teal { background: rgba(120, 214, 198, 0.14); color: #78d6c6; }
+html[data-theme="dark"] body .setting-icon.tone-teal,
+html[data-theme="dark"] body .acc-ico.tone-teal { background: rgba(120, 214, 198, 0.14); color: #78d6c6; }
 html[data-theme="dark"] body .setting-icon.tone-violet { background: rgba(182, 166, 255, 0.14); color: #b9a9ff; }
 html[data-theme="dark"] body .setting-icon.tone-indigo { background: rgba(154, 174, 240, 0.14); color: #a4b8f5; }
 html[data-theme="dark"] body .setting-icon.tone-cyan { background: rgba(116, 212, 222, 0.14); color: #7fd6df; }
-html[data-theme="dark"] body .setting-icon.tone-amber { background: rgba(242, 179, 102, 0.15); color: #f2b974; }
+html[data-theme="dark"] body .setting-icon.tone-amber,
+html[data-theme="dark"] body .acc-ico.tone-amber { background: rgba(242, 179, 102, 0.15); color: #f2b974; }
 html[data-theme="dark"] body .setting-icon.tone-sand { background: rgba(239, 186, 113, 0.14); color: #ebba73; }
 
 html[data-theme="dark"] body :is(.rooms-sticky.stuck,.anchor,.top),
@@ -135,7 +137,7 @@ html[data-theme="dark"] body :is(.sp-sheet,.dr-sheet) {
 html[data-theme="dark"] body :is(.sp-sheet,.dr-sheet) .sheet-sticky-top {
   background-color: rgba(16, 23, 25, 0.92) !important;
 }
-html[data-theme="dark"] body :is(.pill-choice.on,.conflict-opt.on,.pro-pill.on,.pro-target.on,.thr-pill.on,.push-pill.on) {
+html[data-theme="dark"] body :is(.pill-choice.on,.conflict-opt.on,.pro-pill.on,.pro-target.on,.thr-pill.on,.push-pill.on,.rem-opt.on) {
   background-color: var(--ok-bg) !important;
   color: var(--ok-text);
   box-shadow: inset 0 0 0 1.5px rgba(123, 220, 204, 0.35);

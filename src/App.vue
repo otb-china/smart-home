@@ -4,7 +4,7 @@ import {accountName,preferenceWarning} from './preferences'
 import HomeToolsSheet from './HomeToolsSheet.vue'
 import {homeIssues, homeOfflineDevices, lockState} from './homeTools'
 import {alertThresholds} from './alertThresholds'
-import ReminderView from './ReminderView.vue'
+import ReminderView, {type ReminderSection} from './ReminderView.vue'
 import {reminderSettings,saveReminder,speakers as reminderSpeakers} from './reminders'
 import NetworkBadge from './NetworkBadge.vue'
 import RoomManager from "./RoomManager.vue"
@@ -304,6 +304,7 @@ const managing=ref(false)
 const managingDisplay=ref(false)
 const managingSmart=ref(false)
 const managingReminder=ref(false)
+const reminderSection=ref<ReminderSection | null>(null)
 const inSubpage=computed(()=>inLights.value || (tab.value==='me' && (managing.value || managingDisplay.value || managingSmart.value || managingReminder.value)))
 const inVoice=ref(false)
 const deviceRule=ref<{cardId:string,rule?:HaAutomation}>()
@@ -376,9 +377,10 @@ function toggleVoicePanel(){
   voiceOpen.value=!voiceOpen.value
   if(voiceOpen.value){ themeOpen.value=false }
 }
-function openReminderPage(){
+function openReminderPage(section: ReminderSection | null = null){
   themeOpen.value=false
   if(voiceOpen.value){ voiceOpen.value=false; stopSpeaking() }
+  reminderSection.value=section
   managingReminder.value=true
 }
 function pickAppearance(mode:'system'|'light'|'dark'){
@@ -1611,6 +1613,7 @@ function choose(event:Event,id:string,current:string) {
       <ReminderView
         v-else-if="managingReminder"
         :model-value="reminderSettings"
+        :initial-section="reminderSection"
         @update:model-value="saveReminder"
         @back="managingReminder=false"
       />
@@ -1794,7 +1797,7 @@ function choose(event:Event,id:string,current:string) {
             </div>
           </template>
 
-          <button class="setting-row" :disabled="!online || !accountName" @click="openReminderPage">
+          <button class="setting-row" :disabled="!online || !accountName" @click="openReminderPage()">
             <span class="setting-icon tone-amber"><Bell :size="17" :stroke-width="1.9"/></span>
             <span class="setting-title">提醒</span>
             <span class="setting-meta">{{reminderLabel}}</span>
@@ -2341,7 +2344,7 @@ function choose(event:Event,id:string,current:string) {
       :ready="checksReady"
       :thresholds="alertThresholds"
       @open="openDeviceDetail"
-      @thresholds="tool=null; openReminderPage(); switchTab('me')"
+      @thresholds="tool=null; openReminderPage('thresholds'); switchTab('me')"
       @close="tool=null"
     />
 

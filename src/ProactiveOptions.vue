@@ -7,6 +7,9 @@ import {
 import {cards, electricityAccounts, haSendWsMessage, status} from './home'
 import {alertThresholds, type AlertThresholds} from './alertThresholds'
 
+const props = defineProps<{embedded?: boolean}>()
+const emit = defineEmits<{summary: [text: string]}>()
+
 const names = {
   done: '洗衣、干衣完成',
   running: '家电长时间运行',
@@ -143,6 +146,18 @@ function syncThresholds(next: AlertThresholds) {
   })
 }
 
+const summary = computed(() => {
+  if (error.value) return '读取失败 · 展开重试'
+  const s = settings.value
+  if (!s) return '读取中…'
+  if (!s.enabled) return '已关闭 · 家庭共享推送'
+  const active = Object.values(s.groups).filter(g => g.enabled).length
+  const quiet = s.start === s.end ? '' : ` · 免打扰 ${s.start}–${s.end}`
+  return active ? `已开 ${active} 项${quiet}` : '已开启 · 未选提醒项'
+})
+
+watch(summary, text => emit('summary', text), {immediate: true})
+
 defineExpose({syncThresholds})
 
 onMounted(() => void sync())
@@ -150,15 +165,15 @@ watch(status, v => { if (v === '已连接') void sync() })
 </script>
 
 <template>
-  <section class="proactive">
+  <section class="proactive" :class="{embedded: props.embedded}">
     <!-- Master Card -->
     <div class="pro-card pro-master">
       <div class="pro-master-left">
-        <span class="pro-master-ico" :class="{on: !!settings?.enabled && !error}" aria-hidden="true">
+        <span v-if="!props.embedded" class="pro-master-ico" :class="{on: !!settings?.enabled && !error}" aria-hidden="true">
           <BellRing :size="14.5" :stroke-width="2"/>
         </span>
         <div class="pro-master-copy">
-          <b>主动提醒</b>
+          <b>{{props.embedded ? '开启主动提醒' : '主动提醒'}}</b>
           <small v-if="!error">家庭共享 · 仅推至随手开手机</small>
         </div>
       </div>
@@ -320,11 +335,25 @@ watch(status, v => { if (v === '已连接') void sync() })
   min-width: 0;
 }
 
+.proactive.embedded {
+  gap: 0;
+}
+
 .pro-card {
   border-radius: 20px;
   background: var(--surface);
   box-shadow: var(--card-ring), var(--shadow-sm);
   overflow: hidden;
+}
+
+.proactive.embedded .pro-card {
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.proactive.embedded .pro-card + .pro-card {
+  border-top: 1px solid var(--border-subtle);
 }
 
 /* Master Toggle Card */

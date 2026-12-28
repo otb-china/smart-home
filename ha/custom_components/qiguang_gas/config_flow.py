@@ -80,9 +80,11 @@ class GasFlow(config_entries.ConfigFlow, domain=DOMAIN):
         if not self.session:
             return self.async_abort(reason="expired")
         errors = {}
-        if user_input is not None:
+        # 可选输入允许用户留空换图，不触发短信。
+        code = ((user_input or {}).get("captcha") or "").strip()
+        if code:
             try:
-                await self.client.send_sms(self.mobile, user_input["captcha"].strip())
+                await self.client.send_sms(self.mobile, code)
             except Exception:
                 errors["base"] = "sms_failed"
             else:
@@ -102,7 +104,7 @@ class GasFlow(config_entries.ConfigFlow, domain=DOMAIN):
         return self.async_show_form(
             step_id="captcha", errors=errors,
             description_placeholders={"url": CaptchaView.url.format(ticket=self.ticket)},
-            data_schema=vol.Schema({vol.Required("captcha"): str}),
+            data_schema=vol.Schema({vol.Optional("captcha"): str}),
         )
 
     async def async_step_sms(self, user_input=None):

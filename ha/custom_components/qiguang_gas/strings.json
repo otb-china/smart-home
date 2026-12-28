@@ -4,7 +4,7 @@
       "user": {"title": "栖光 · 中燃在线", "data": {"mobile": "中燃绑定手机号"}},
       "captcha": {
         "title": "图形验证",
-        "description": "[查看验证码图片]({url})，输入后提交以发送短信。",
+        "description": "![中燃图形验证码]({url})\n\n输入图中字符后提交以发送短信，留空提交可换图。",
         "data": {"captcha": "图形验证码"}
       },
       "sms": {"title": "短信验证", "data": {"sms": "短信验证码"}},

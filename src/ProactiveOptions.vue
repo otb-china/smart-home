@@ -288,17 +288,14 @@ watch(status, v => { if (v === '已连接') void sync() })
 .proactive {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  margin-top: 12px;
-  padding-top: 12px;
-  border-top: 1px solid var(--border-subtle);
+  gap: 10px;
   min-width: 0;
 }
 
 .pro-card {
-  border-radius: 13px;
+  border-radius: 20px;
   background: var(--surface);
-  box-shadow: inset 0 0 0 1px var(--border-subtle);
+  box-shadow: var(--card-ring), var(--shadow-sm);
   overflow: hidden;
 }
 
@@ -307,23 +304,23 @@ watch(status, v => { if (v === '已连接') void sync() })
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  padding: 10px 12px;
+  gap: 12px;
+  padding: 13px 16px;
 }
 
 .pro-master-left {
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: 11px;
   min-width: 0;
 }
 
 .pro-master-ico {
   display: grid;
   place-items: center;
-  width: 28px;
-  height: 28px;
-  border-radius: 9px;
+  width: 34px;
+  height: 34px;
+  border-radius: 11px;
   background: var(--surface-soft);
   color: var(--ink-muted);
   flex: none;
@@ -338,19 +335,19 @@ watch(status, v => { if (v === '已连接') void sync() })
 .pro-master-copy {
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 2px;
   min-width: 0;
 }
 
 .pro-master-copy b {
-  font-size: 13.5px;
+  font-size: 14.5px;
   font-weight: 600;
   color: var(--ink-primary);
   line-height: 1.25;
 }
 
 .pro-master-copy small {
-  font-size: 11px;
+  font-size: 11.5px;
   color: var(--ink-muted);
   line-height: 1.3;
 }
@@ -383,8 +380,8 @@ watch(status, v => { if (v === '已连接') void sync() })
   content: '';
   position: absolute;
   top: 0;
-  left: 36px;
-  right: 12px;
+  left: 44px;
+  right: 16px;
   height: 1px;
   background: var(--border-subtle);
 }
@@ -392,8 +389,8 @@ watch(status, v => { if (v === '已连接') void sync() })
 .pro-row {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding-right: 12px;
+  gap: 10px;
+  padding-right: 16px;
 }
 
 .pro-expand {
@@ -401,9 +398,9 @@ watch(status, v => { if (v === '已连接') void sync() })
   min-width: 0;
   display: flex;
   align-items: center;
-  gap: 8px;
-  min-height: 44px;
-  padding: 8px 2px 8px 12px;
+  gap: 10px;
+  min-height: 50px;
+  padding: 10px 2px 10px 16px;
   text-align: left;
   color: var(--ink-primary);
 }
@@ -431,7 +428,7 @@ watch(status, v => { if (v === '已连接') void sync() })
 .pro-row-title {
   flex: 1;
   min-width: 0;
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 500;
   color: var(--ink-primary);
   overflow: hidden;
@@ -467,8 +464,8 @@ watch(status, v => { if (v === '已连接') void sync() })
 .pro-drawer {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 10px 12px 12px;
+  gap: 9px;
+  padding: 12px 16px 14px;
   border-top: 1px solid var(--border-subtle);
   background: rgba(18, 42, 46, 0.018);
 }
@@ -564,16 +561,16 @@ watch(status, v => { if (v === '已连接') void sync() })
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  min-height: 44px;
-  padding: 6px 8px 6px 12px;
+  min-height: 50px;
+  padding: 8px 12px 8px 16px;
 }
 
 .pro-pref-head {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 7px;
   color: var(--ink-primary);
-  font-size: 13px;
+  font-size: 14px;
   white-space: nowrap;
 }
 
@@ -628,8 +625,8 @@ watch(status, v => { if (v === '已连接') void sync() })
 .pro-interval-block {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 10px 12px 12px;
+  gap: 9px;
+  padding: 12px 16px 14px;
   border-top: 1px solid var(--border-subtle);
 }
 

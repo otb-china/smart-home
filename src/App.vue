@@ -3,8 +3,7 @@ import {provide,ref,computed,watch,nextTick,onMounted,onBeforeUnmount} from 'vue
 import {accountName,preferenceWarning} from './preferences'
 import HomeToolsSheet from './HomeToolsSheet.vue'
 import {homeIssues, homeOfflineDevices, lockState} from './homeTools'
-import ProactiveOptions from './ProactiveOptions.vue'
-import ReminderOptions from './ReminderOptions.vue'
+import ReminderView from './ReminderView.vue'
 import {reminderSettings,saveReminder,speakers as reminderSpeakers} from './reminders'
 import NetworkBadge from './NetworkBadge.vue'
 import RoomManager from "./RoomManager.vue"
@@ -305,6 +304,7 @@ const roomStageStyle=computed(()=>{
 const managing=ref(false)
 const managingDisplay=ref(false)
 const managingSmart=ref(false)
+const managingReminder=ref(false)
 const healthOpen=ref(false)
 let healthScroll=0
 function openHealth(){
@@ -330,7 +330,7 @@ function closeEnergy(){
   nextTick(()=>window.scrollTo(0,energyScroll))
 }
 useBackLayer(energyOpen,closeEnergy)
-const inSubpage=computed(()=>healthOpen.value || energyOpen.value || inLights.value || (tab.value==='me' && (managing.value || managingDisplay.value || managingSmart.value)))
+const inSubpage=computed(()=>healthOpen.value || energyOpen.value || inLights.value || (tab.value==='me' && (managing.value || managingDisplay.value || managingSmart.value || managingReminder.value)))
 const inVoice=ref(false)
 const deviceRule=ref<{cardId:string,rule?:HaAutomation}>()
 provide('deviceRules',(cardId:string,rule?:HaAutomation)=>{
@@ -344,6 +344,7 @@ function openSmartDraft(draft: PendingSmartDraft, choices?: PendingSmartDraft[])
   inVoice.value=false
   managing.value=false
   managingDisplay.value=false
+  managingReminder.value=false
   pendingSmartDraft.value=draft
   managingSmart.value=true
   switchTab('me')
@@ -369,7 +370,6 @@ const appearanceOptions = [
 ]
 const appearanceLabel=computed(()=>appearanceOptions.find(o=>o.id===appearance.value)?.label ?? '跟随系统')
 const themeOpen=ref(false)
-const reminderOpen=ref(false)
 const accountSheetOpen=ref(false)
 async function switchAccount(){
   accountSheetOpen.value=false
@@ -396,18 +396,16 @@ const reminderLabel=computed(()=>{
 })
 function toggleThemePanel(){
   themeOpen.value=!themeOpen.value
-  if(themeOpen.value){ voiceOpen.value=false; reminderOpen.value=false }
+  if(themeOpen.value){ voiceOpen.value=false }
 }
 function toggleVoicePanel(){
   voiceOpen.value=!voiceOpen.value
-  if(voiceOpen.value){ themeOpen.value=false; reminderOpen.value=false }
+  if(voiceOpen.value){ themeOpen.value=false }
 }
-function toggleReminderPanel(){
-  reminderOpen.value=!reminderOpen.value
-  if(reminderOpen.value){
-    themeOpen.value=false
-    if(voiceOpen.value){ voiceOpen.value=false; stopSpeaking() }
-  }
+function openReminderPage(){
+  themeOpen.value=false
+  if(voiceOpen.value){ voiceOpen.value=false; stopSpeaking() }
+  managingReminder.value=true
 }
 function pickAppearance(mode:'system'|'light'|'dark'){
   appearance.value=mode
@@ -1341,6 +1339,7 @@ function onEscape(event:KeyboardEvent){
   if(healthOpen.value){ closeHealth(); return }
   if(energyOpen.value){ closeEnergy(); return }
   if(managingSmart.value){ managingSmart.value=false; return }
+  if(managingReminder.value){ managingReminder.value=false; return }
   if(managingDisplay.value){ managingDisplay.value=false; return }
   if(cardEditing.value){ exitCardEdit() }
 }
@@ -1355,6 +1354,7 @@ useBackLayer(inSwitches, () => { inSwitches.value = false })
 useBackLayer(managing, () => { managing.value = false })
 useBackLayer(managingDisplay, () => { managingDisplay.value = false })
 useBackLayer(managingSmart, () => { managingSmart.value = false })
+useBackLayer(managingReminder, () => { managingReminder.value = false })
 useBackLayer(cardEditing, () => { exitCardEdit() })
 onBeforeUnmount(()=>{
   window.clearTimeout(roomSlideTimer)
@@ -1389,7 +1389,7 @@ watch(hasSession, active=>{
   tool.value=null
   healthOpen.value=false
   energyOpen.value=false
-  managing.value=managingDisplay.value=managingSmart.value=brandsOpen.value=themeOpen.value=voiceOpen.value=inVoice.value=inPlugs.value=inPresence.value=inSwitches.value=inLights.value=false
+  managing.value=managingDisplay.value=managingSmart.value=managingReminder.value=brandsOpen.value=themeOpen.value=voiceOpen.value=inVoice.value=inPlugs.value=inPresence.value=inSwitches.value=inLights.value=false
   tab.value='home'
   room.value=''
   homeScroll=0
@@ -1454,7 +1454,7 @@ function setTtsEnabled(enabled:boolean){
 watch(tab, next=>{
   if(next!=='me'){
     themeOpen.value=false
-    reminderOpen.value=false
+    managingReminder.value=false
     accountSheetOpen.value=false
     if(voiceOpen.value){
       voiceOpen.value=false
@@ -1633,6 +1633,12 @@ function choose(event:Event,id:string,current:string) {
         @toggle="setHomeCardVisible"
         @restore-all="restoreAllAggregates"
         @back="managingDisplay=false"
+      />
+      <ReminderView
+        v-else-if="managingReminder"
+        :model-value="reminderSettings"
+        @update:model-value="saveReminder"
+        @back="managingReminder=false"
       />
       <SmartTab
         v-else-if="managingSmart"
@@ -1826,17 +1832,12 @@ function choose(event:Event,id:string,current:string) {
             </div>
           </template>
 
-          <button class="setting-row" :disabled="!online || !accountName" :aria-expanded="reminderOpen" @click="toggleReminderPanel">
+          <button class="setting-row" :disabled="!online || !accountName" @click="openReminderPage">
             <span class="setting-icon tone-amber"><Bell :size="17" :stroke-width="1.9"/></span>
             <span class="setting-title">提醒</span>
             <span class="setting-meta">{{reminderLabel}}</span>
-            <ChevronDown :size="16" class="chevron" :class="{expanded:reminderOpen}"/>
+            <ChevronRight :size="16" class="chevron"/>
           </button>
-
-          <div v-if="reminderOpen" class="voice-panel">
-            <ReminderOptions :model-value="reminderSettings" @update:model-value="saveReminder"/>
-            <ProactiveOptions/>
-          </div>
 
           <div class="setting-row setting-toggle" :class="{disabled:!online || !accountName}">
             <span class="setting-icon tone-sand"><AudioLines :size="17" :stroke-width="1.9"/></span>
@@ -2206,7 +2207,7 @@ function choose(event:Event,id:string,current:string) {
     </div>
 
     <!-- Floating Centered Symmetric Dock: 栖光 · 居中语音光环 · 我的 -->
-    <div v-else-if="!healthOpen && !energyOpen && !managing && !managingDisplay && !managingSmart && !inLights" class="bottom-dock">
+    <div v-else-if="!healthOpen && !energyOpen && !managing && !managingDisplay && !managingSmart && !managingReminder && !inLights" class="bottom-dock">
       <nav class="tabbar" :class="{'no-orb': !showVoiceOrb}" :data-tab="tab" aria-label="主导航">
         <span class="tab-slider" aria-hidden="true"></span>
         <button class="tab-btn" :aria-current="tab==='home'?'page':undefined" @click="switchTab('home')">

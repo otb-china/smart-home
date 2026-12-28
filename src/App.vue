@@ -2197,7 +2197,7 @@ function choose(event:Event,id:string,current:string) {
             title="语音控制"
             @click="openVoiceAssistant"
           >
-            <SiriOrb :size="48" :active="inVoice" :disabled="!online"/>
+            <SiriOrb :size="40" :active="inVoice" :disabled="!online"/>
           </button>
         </div>
         <button class="tab-btn" :aria-current="tab==='me'?'page':undefined" @click="switchTab('me')">
@@ -3928,14 +3928,15 @@ button.setting-row:active:not(:disabled) {
 .edit-dock {
   position: fixed;
   z-index: 9;
-  bottom: calc(28px + env(safe-area-inset-bottom));
+  bottom: calc(20px + env(safe-area-inset-bottom));
   left: 50%;
   transform: translateX(-50%);
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   max-width: calc(100% - 24px);
-  padding: 6px;
+  height: 48px;
+  padding: 4px;
   border-radius: var(--radius-pill);
   background: rgba(255, 255, 255, 0.95);
   backdrop-filter: blur(20px);
@@ -3947,8 +3948,8 @@ button.setting-row:active:not(:disabled) {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  height: 42px;
-  padding: 0 14px;
+  height: 40px;
+  padding: 0 13px;
   border-radius: var(--radius-pill);
   font-size: 13.5px;
   font-weight: 600;
@@ -3974,8 +3975,8 @@ button.setting-row:active:not(:disabled) {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  height: 42px;
-  padding: 0 16px;
+  height: 40px;
+  padding: 0 15px;
   border-radius: var(--radius-pill);
   background: var(--teal-700);
   color: #ffffff;
@@ -3988,7 +3989,7 @@ button.setting-row:active:not(:disabled) {
 .bottom-dock {
   position: fixed;
   z-index: 5;
-  bottom: calc(22px + env(safe-area-inset-bottom));
+  bottom: calc(20px + env(safe-area-inset-bottom));
   left: 50%;
   transform: translateX(-50%);
   display: flex;
@@ -3996,15 +3997,16 @@ button.setting-row:active:not(:disabled) {
 }
 
 .tabbar {
-  --side-w: 84px;
-  --orb-slot: 58px;
+  --side-w: 80px;
+  --orb-slot: 50px;
   --pill-w: 14px;
   --pad-x: 8px;
   position: relative;
   display: grid;
   grid-template-columns: var(--side-w) var(--orb-slot) var(--side-w);
   align-items: center;
-  padding: 4px var(--pad-x);
+  height: 48px;
+  padding: 0 var(--pad-x);
   border-radius: var(--radius-pill);
   background: rgba(255, 255, 255, 0.94);
   backdrop-filter: blur(22px);
@@ -4023,7 +4025,7 @@ button.setting-row:active:not(:disabled) {
 
 .tab-slider {
   position: absolute;
-  bottom: 5px;
+  bottom: 4px;
   left: calc(var(--pad-x) + (var(--side-w) - var(--pill-w)) / 2);
   width: var(--pill-w);
   height: 2.5px;
@@ -4049,8 +4051,8 @@ button.setting-row:active:not(:disabled) {
   position: relative;
   display: grid;
   place-items: center;
-  width: 48px;
-  height: 48px;
+  width: 40px;
+  height: 40px;
   border-radius: 50%;
   transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
 }
@@ -4074,19 +4076,19 @@ button.setting-row:active:not(:disabled) {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 2.5px;
+  gap: 2px;
   height: 48px;
-  padding-bottom: 4px;
+  padding-bottom: 5px;
   border-radius: var(--radius-pill);
-  font-size: 10.5px;
+  font-size: 10px;
   font-weight: 500;
   line-height: 1;
   color: var(--ink-muted);
 }
 
 .tab-glyph {
-  width: 21px;
-  height: 21px;
+  width: 19px;
+  height: 19px;
   display: block;
 }
 

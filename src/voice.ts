@@ -333,14 +333,48 @@ function findLampTargets(text: string, viewCards: readonly VoiceCard[], matchedR
   return {lamps: [] as typeof allLamps, label: '', allLamps}
 }
 
+const cancelled:VoiceReply={text:'本次语音操作已结束。',tone:'info'}
+function inactive(signal?:AbortSignal){
+  return signal?.aborted || (typeof document!=='undefined' && document.hidden)
+}
+
 type LocalVoiceReply = VoiceReply & {unmatched?: boolean}
+
+// 本地解析与 AI 解析共用同一套灯组筛选、发送和反馈逻辑。
+function availableLamp(lamp:{item:LightItem}){
+  const item=lamp.item
+  return item.toggle && !item.powerBusy && (item.value==='on'||item.value==='off')
+}
+
+function batchReply(message:string, skipped:number, unit:string, reason='状态未确认'):LocalVoiceReply {
+  return skipped ? {text:message+'另有 '+skipped+' '+unit+reason+'，已跳过。',tone:'warn'}
+    : {text:message,tone:'ok'}
+}
+
+async function sendLightPower(lamps:{item:LightItem}[], label:string, action:'on'|'off', whole:boolean):Promise<LocalVoiceReply>{
+  const available=lamps.filter(availableLamp)
+  const skipped=lamps.length-available.length
+  if(!available.length)return {tone:'warn',text:label+'的 '+skipped+' 盏灯状态未确认，没有发送指令。'}
+  // 全屋只操作需要改变的灯。单灯和指定房间仍可强制发送，以应对状态延迟。
+  const targets=whole ? available.filter(l=>l.item.value!==action) : available
+  if(!targets.length){
+    const state=action==='on'?'开着':'关着'
+    return skipped ? batchReply('已确认的 '+available.length+' 盏灯都'+state+'。',skipped,'盏')
+      : {tone:'info',text:label+'已经都'+state+'。'}
+  }
+  await confirmRequest(toggleRoomLights(targets.map(l=>l.item.id),action,!whole))
+  const count=lamps.length>1?'向 '+targets.length+' 盏灯':''
+  return batchReply(label+'，已'+count+'发送'+(action==='on'?'开灯':'关灯')+'指令。',skipped,'盏')
+}
 
 async function runLocalVoiceCommand(
   rawInput: string,
   viewCards: readonly VoiceCard[],
   rooms: Map<string, string>,
-  prevContext?: VoiceContext
+  prevContext?: VoiceContext,
+  signal?:AbortSignal
 ): Promise<LocalVoiceReply> {
+  if(inactive(signal))return cancelled
   const baseText = normalize(rawInput)
   if (!baseText) return {text: '请说出一条指令，例如“打开客厅灯”或“哪些房间亮着灯”。', tone: 'info'}
   const text = expandWithContext(baseText, rooms, prevContext)
@@ -781,7 +815,7 @@ function handleEnergyQuery(text: string, viewCards: readonly VoiceCard[]): Local
     }
     if (/(回充|充电|回家|回去|结束并返回)/.test(text)) {
       if (vItem.value === 'docked') return {text: `${vacuumCard.name}已经在充电座上了。`, tone: 'info'}
-      await confirmRequest(runVacuum(vItem.id, 'stop_and_return'))
+      await confirmRequest(runVacuum(vItem.id, 'stop_and_return',undefined,signal))
       return {text: `已发送指令，让「${vacuumCard.name}」返回充电座。`, tone: 'ok'}
     }
     if (/(寻找|找一下|在哪|叫一声|发声)/.test(text)) {
@@ -896,7 +930,7 @@ function handleEnergyQuery(text: string, viewCards: readonly VoiceCard[]): Local
         if (!vItem.vacuum.sendCommand) {
           return {text: `「${vacuumCard.name}」暂未标记选区清扫能力。`, tone: 'warn'}
         }
-        const ok = await waitForControl(cleanVacuumRooms(vItem.id, hitRooms.map(r => r.id), passes))
+        const ok = await waitForControl(cleanVacuumRooms(vItem.id, hitRooms.map(r => r.id), passes,signal))
         if (!ok) return {text: `未能向「${vacuumCard.name}」发送区域清扫指令，请检查设备连接。`, tone: 'warn'}
         return {text: `已发送指令，让「${vacuumCard.name}」前往打扫${hitRooms.map(r => r.name).join('、')}（${passes} 遍）。`, tone: 'ok'}
       }
@@ -1185,6 +1219,7 @@ function handleEnergyQuery(text: string, viewCards: readonly VoiceCard[]): Local
         if (!(await hasHaService('haier', 'send_raw_command'))) {
           return {text: '当前 HA 海尔集成未开放调温服务接口，请在海尔智家 App 中调节。', tone: 'warn'}
         }
+        if(inactive(signal))return cancelled
         const ok = await waitForControl(setHaierWaterHeaterTemp(device.id, t))
         return ok
           ? {text: `已发送指令，将电热水器目标水温设为 ${t}°C。`, tone: 'ok'}
@@ -1631,12 +1666,17 @@ function handleEnergyQuery(text: string, viewCards: readonly VoiceCard[]): Local
         ]
       }
     }
-    const valid = targets.filter(c => c.plug?.toggle)
+    const valid = targets.filter(c => c.plug?.toggle && ['on','off'].includes(c.plug.value))
+    const skipped=targets.length-valid.length
     if (!valid.length) return {text: '目标插座当前状态不可用，无法操作。', tone: 'warn'}
-    if(valid.every(c=>c.plug?.value===action))return {tone:'info',text:action==='on'?'可用插座都通着电。':'可用插座都已断电。'}
+    const changed=valid.filter(c=>c.plug?.value!==action)
+    if(!changed.length){
+      const text=action==='on'?'可用插座都通着电。':'可用插座都已断电。'
+      return skipped?batchReply(text,skipped,'台'):{tone:'info',text}
+    }
     await confirmRequest(setPlugPower(valid.map(c => c.id), action))
     const targetName = namedPlug ? namedPlug.name : matchedRooms.length ? matchedRooms.map(r => r.label).join('、') + '插座' : '全屋插座'
-    return {text: `已发送${action === 'on' ? '开启' : '关闭'}${targetName}${valid.length > 1 ? `（${valid.length} 台）` : ''}指令。`, tone: 'ok'}
+    return batchReply(`${targetName}，已向 ${changed.length} 台发送${action==='on'?'通电':'断电'}指令。`,skipped,'台')
   }
 
   // 6. Wall Switches query & control (wired keys only)
@@ -1645,11 +1685,13 @@ function handleEnergyQuery(text: string, viewCards: readonly VoiceCard[]): Local
     if (!wallCards.length) return {text: '当前未接入墙壁开关。', tone: 'info'}
     nextContext = {domain: 'switch', room: matchedRooms[0], action: action ?? undefined}
     if (isQuery(text) && !action) {
+      const unavailable=wallCards.flatMap(c=>c.rockers).filter(k=>!k.toggle && k.rocker?.mode!=='无线开关').length
       const onKeys = wallCards.flatMap(c =>
         c.rockers.filter(k => k.toggle && k.value === 'on').map(k => `${shortRoomName(c.room)}·${k.rocker!.title || k.rocker!.label}`)
       )
       return {
-        text: onKeys.length ? `当前开启的开关按键：${onKeys.join('、')}。` : '全部可控墙壁开关目前均为关闭状态。',
+        text: (onKeys.length ? `当前开启的开关按键：${onKeys.join('、')}。` : '未检测到已开启的有线按键。')
+          +(unavailable ? `${unavailable} 个按键状态未确认。` : ''),
         tone: 'info'
       }
     }
@@ -1678,11 +1720,17 @@ function handleEnergyQuery(text: string, viewCards: readonly VoiceCard[]): Local
         ]
       }
     }
-    const wired=targets.flatMap(c=>c.rockers).filter(r=>r.toggle)
-    if(wired.length && wired.every(r=>r.value===action))return {tone:'info',text:action==='on'?'可用开关都开着。':'可用开关都关着。'}
+    const keys=targets.flatMap(c=>c.rockers).filter(r=>r.rocker?.mode!=='无线开关')
+    const wired=keys.filter(r=>r.toggle)
+    const skipped=keys.length-wired.length
+    if(!wired.length)return {tone:'warn',text:'没有可操作的有线按键。'}
+    if(wired.every(r=>r.value===action)){
+      const text=action==='on'?'可用开关都开着。':'可用开关都关着。'
+      return skipped?batchReply(text,skipped,'个按键','不可控'):{tone:'info',text}
+    }
     await confirmRequest(setWallGroupPower(targets.map(c => c.id), action))
     const label = matchedRooms.length ? matchedRooms.map(r => r.label).join('、') + '开关' : '全屋开关'
-    return {text: `已发送${action === 'on' ? '开启' : '关闭'}${label}指令。`, tone: 'ok'}
+    return batchReply(`已发送${action === 'on' ? '开启' : '关闭'}${label}指令。`,skipped,'个按键','不可控')
   }
 
   // 7. Lights query & control (power / brightness / color temp)
@@ -1705,8 +1753,9 @@ function handleEnergyQuery(text: string, viewCards: readonly VoiceCard[]): Local
         })) : []
       )
       const scope = matchedRooms.length ? lamps.filter(l => matchedRooms.some(r => r.key === l.roomKey)) : lamps
-      const onList = scope.filter(l => l.item.value === 'on')
-      const unknown = scope.filter(l => !l.item.toggle).length
+      if(!scope.length)return {text:'没有找到可查询的灯。',tone:'info'}
+      const onList = scope.filter(l => availableLamp(l) && l.item.value === 'on')
+      const unknown = scope.filter(l => !availableLamp(l)).length
       if (!onList.length && !unknown) {
         return {text: matchedRooms.length ? `${matchedRooms.map(r => r.label).join('、')}的灯都关着。` : '全屋灯光目前都关着。', tone: 'info'}
       }
@@ -1718,7 +1767,7 @@ function handleEnergyQuery(text: string, viewCards: readonly VoiceCard[]): Local
       }
       const desc = Array.from(grouped, ([r, names]) => `${r}（${names.join('、')}）`).join('，')
       const msg = [
-        onList.length ? `当前有 ${grouped.size} 个房间亮灯：${desc}` : '当前没有亮着的灯',
+        onList.length ? `当前有 ${grouped.size} 个房间亮灯：${desc}` : '目前没有确认亮着的灯',
         unknown ? `${unknown} 盏状态未知` : ''
       ].filter(Boolean).join('；')
       return {
@@ -1764,7 +1813,7 @@ function handleEnergyQuery(text: string, viewCards: readonly VoiceCard[]): Local
           ]
         }
       }
-      const dimmable = lamps.filter(l => l.item.light.dimmable && l.item.toggle)
+      const dimmable = lamps.filter(l => l.item.light.dimmable && availableLamp(l))
       if (!dimmable.length) return {text: `${label}暂不支持调节亮度。`, tone: 'warn'}
       const onLamps = dimmable.filter(l => l.item.value === 'on')
       if (!onLamps.length) {
@@ -1785,10 +1834,8 @@ function handleEnergyQuery(text: string, viewCards: readonly VoiceCard[]): Local
         )
         return adjustLight(l.item.id, 'brightness', next)
       })))
-      return {
-        text: explicit !== null ? `${label}，已发送调至 ${explicit}% 的指令。` : `已发送${label}亮度调节指令。`,
-        tone: 'ok'
-      }
+      return batchReply(explicit !== null ? `${label}，已发送调至 ${explicit}% 的指令。` : `已发送${label}亮度调节指令。`,
+        lamps.length-onLamps.length,'盏','未开启或不可调')
     }
 
     // 7c. Color temperature adjustment
@@ -1797,7 +1844,7 @@ function handleEnergyQuery(text: string, viewCards: readonly VoiceCard[]): Local
       if (!lamps.length) {
         return {text: '请说明要调节哪个房间或哪盏灯的色温，例如“客厅灯调暖一点”。', tone: 'info'}
       }
-      const tempLamps = lamps.filter(l => l.item.light.temperature && l.item.toggle && l.item.value === 'on')
+      const tempLamps = lamps.filter(l => l.item.light.temperature && availableLamp(l) && l.item.value === 'on')
       if (!tempLamps.length) return {text: `${label}未开启或不支持调节色温。`, tone: 'warn'}
       await confirmRequest(Promise.all(tempLamps.map(l => {
         const t = l.item.light.temperature!
@@ -1810,7 +1857,7 @@ function handleEnergyQuery(text: string, viewCards: readonly VoiceCard[]): Local
                 : Math.min(t.max, cur + step)
         return adjustLight(l.item.id, 'color_temp_kelvin', Math.round(next))
       })))
-      return {text: `已发送${label}色温调节指令。`, tone: 'ok'}
+      return batchReply(`已发送${label}色温调节指令。`,lamps.length-tempLamps.length,'盏','未开启或不可调')
     }
 
     // 7d. Light power on/off
@@ -1828,21 +1875,9 @@ function handleEnergyQuery(text: string, viewCards: readonly VoiceCard[]): Local
           ]
         }
       }
-      const controllable = lamps.filter(l => l.item.toggle)
-      if (!controllable.length) return {text: `${label}当前状态不可用。`, tone: 'warn'}
-      const isWholeHouse = label === '全屋灯光'
-      const needChange = controllable.filter(l => l.item.value !== action)
-      if (isWholeHouse && !needChange.length) {
-        return {text: `${label}目前已经是${action === 'on' ? '开启' : '关闭'}状态。`, tone: 'info'}
-      }
-      // For specific lamp or room commands, always dispatch idempotent turn_on/turn_off
-      // so stale HA states (e.g. missed BT Mesh status reports) still control the real lamp.
-      const forceSend = !isWholeHouse
-      await confirmRequest(toggleRoomLights(controllable.map(l => l.item.id), action, forceSend))
-      const count = forceSend ? controllable.length : needChange.length
       const location=nextContext?.room?.label
       const target=location && !label.includes(location) ? location+label : label
-      return {text: `${target}${count>1?'，共 '+count+' 盏':''}，已发送${action==='on'?'开灯':'关灯'}指令。`,tone:'ok'}
+      return sendLightPower(lamps,target,action,label==='全屋灯光')
     }
   }
 
@@ -1884,14 +1919,19 @@ function resolveAiLightTargets(
   const roomSet = new Set(matchedRooms.map(r => r.key))
   const pool = roomSet.size ? allLamps.filter(l => roomSet.has(l.roomKey)) : allLamps
 
+  const missing={lamps:[] as typeof allLamps,label:'',room:undefined}
+  if(action.room && !roomSet.size && !/^(全屋|全部|家里)$/.test(action.room))return missing
   if (action.target) {
     const t = normalize(action.target)
     const exactInRoom = pool.filter(l => l.name === t || l.name === action.target || (action.room && l.name === `${action.room}${t}`))
+    if(exactInRoom.length>1 && !action.all && !roomSet.size)return missing
     if (exactInRoom.length) return {lamps: exactInRoom, label: exactInRoom.map(l => l.name).join('、'), room: matchedRooms[0]}
-    const exactAny = allLamps.filter(l => l.name === t || l.name === action.target)
-    if (exactAny.length) return {lamps: exactAny, label: exactAny.map(l => l.name).join('、'), room: matchedRooms[0]}
-    const fuzzy = findLampTargets(action.room ? `${action.room}${t}` : t, viewCards, matchedRooms)
-    if (fuzzy.lamps.length) return {lamps: fuzzy.lamps, label: fuzzy.label, room: matchedRooms[0]}
+    // 指定灯具匹配失败时不能扩大到其他房间或整屋。
+    if(!/^(灯|灯光|所有灯|全部灯光|全屋灯光)$/.test(t) && !matchedRooms.some(r=>t===r.label+'灯' || t===r.label+'灯光')){
+      const named=pool.filter(l=>t.length>=2 && l.name.includes(t))
+      if(!named.length || (!roomSet.size && !action.all && named.length>1))return missing
+      return {lamps:named,label:named.map(l=>l.name).join('、'),room:matchedRooms[0]}
+    }
   }
 
   if (roomSet.size) {
@@ -1907,8 +1947,10 @@ async function executeValidatedAiAction(
   action: AiAction,
   query: string,
   viewCards: readonly VoiceCard[],
-  rooms: Map<string, string>
+  rooms: Map<string, string>,
+  signal?:AbortSignal
 ): Promise<LocalVoiceReply> {
+  if(inactive(signal))return cancelled
   if (action.type === 'clarify') {
     return {text: action.message, tone: 'info'}
   }
@@ -1916,30 +1958,20 @@ async function executeValidatedAiAction(
   if (action.type === 'light_power') {
     const {lamps, label, room} = resolveAiLightTargets(action, viewCards, rooms)
     if (!lamps.length) return {text: `未找到「${action.target || action.room || '目标'}」灯光。`, tone: 'warn'}
-    const controllable = lamps.filter(l => l.item.toggle)
-    if (!controllable.length) return {text: `${label}当前状态不可用。`, tone: 'warn'}
-    const isWholeHouse = !!action.all || label === '全屋灯光'
-    const needChange = controllable.filter(l => l.item.value !== action.state)
     const ctx: VoiceContext = {
       domain: 'light',
       room: room ?? (lamps.length === 1 ? {key: lamps[0]!.roomKey, label: lamps[0]!.room} : undefined),
       subject: lamps.length === 1 ? lamps[0]!.name : label,
       action: action.state
     }
-    if (isWholeHouse && !needChange.length) {
-      return {text: `${label}已经是${action.state === 'on' ? '开启' : '关闭'}状态。`, tone: 'info', context: ctx}
-    }
-    const forceSend = !isWholeHouse
-    await confirmRequest(toggleRoomLights(controllable.map(l => l.item.id), action.state, forceSend))
-    const count = forceSend ? controllable.length : needChange.length
-    const suffix = count > 1 ? `（${count} 盏）` : ''
-    return {text: `${label}${suffix}，已发送${action.state==='on'?'开灯':'关灯'}指令。`, tone:'ok',context:ctx}
+    const result=await sendLightPower(lamps,label,action.state,!!action.all || label==='全屋灯光')
+    return {...result,context:ctx}
   }
 
   if (action.type === 'light_brightness') {
     const {lamps, label, room} = resolveAiLightTargets(action, viewCards, rooms)
     if (!lamps.length) return {text: `未找到「${action.target || action.room || '目标'}」灯光。`, tone: 'warn'}
-    const dimmable = lamps.filter(l => l.item.light.dimmable && l.item.toggle)
+    const dimmable = lamps.filter(l => l.item.light.dimmable && availableLamp(l))
     if (!dimmable.length) return {text: `${label}暂不支持调节亮度。`, tone: 'warn'}
     const onLamps = dimmable.filter(l => l.item.value === 'on')
     if (!onLamps.length) return {text: `${label}未开启，请先打开再调亮度。`, tone: 'warn'}
@@ -1958,17 +1990,14 @@ async function executeValidatedAiAction(
       room: room ?? (lamps.length === 1 ? {key: lamps[0]!.roomKey, label: lamps[0]!.room} : undefined),
       subject: lamps.length === 1 ? lamps[0]!.name : label
     }
-    return {
-      text: action.percent !== undefined ? `${label}，已发送调至 ${action.percent}% 的指令。` : `已发送${label}亮度调节指令。`,
-      tone: 'ok',
-      context: ctx
-    }
+    const message=action.percent!==undefined ? `${label}，已发送调至 ${action.percent}% 的指令。` : `已发送${label}亮度调节指令。`
+    return {...batchReply(message,lamps.length-onLamps.length,'盏','未开启或不可调'),context:ctx}
   }
 
   if (action.type === 'light_temp') {
     const {lamps, label, room} = resolveAiLightTargets(action, viewCards, rooms)
     if (!lamps.length) return {text: `未找到「${action.target || action.room || '目标'}」灯光。`, tone: 'warn'}
-    const tempLamps = lamps.filter(l => l.item.light.temperature && l.item.toggle && l.item.value === 'on')
+    const tempLamps = lamps.filter(l => l.item.light.temperature && availableLamp(l) && l.item.value === 'on')
     if (!tempLamps.length) return {text: `${label}未开启或不支持调节色温。`, tone: 'warn'}
     await confirmRequest(Promise.all(tempLamps.map(l => {
       const t = l.item.light.temperature!
@@ -1986,18 +2015,18 @@ async function executeValidatedAiAction(
       room: room ?? (lamps.length === 1 ? {key: lamps[0]!.roomKey, label: lamps[0]!.room} : undefined),
       subject: lamps.length === 1 ? lamps[0]!.name : label
     }
-    return {text: `已发送${label}色温调节指令。`, tone: 'ok', context: ctx}
+    return {...batchReply(`已发送${label}色温调节指令。`,lamps.length-tempLamps.length,'盏','未开启或不可调'),context:ctx}
   }
 
   if (action.type === 'switch_power') {
     const verb = action.state === 'on' ? '打开' : '关闭'
-    return runLocalVoiceCommand(`${verb}${action.all ? '全屋' : (action.room || '')}开关`, viewCards, rooms)
+    return runLocalVoiceCommand(`${verb}${action.all ? '全屋' : (action.room || '')}开关`, viewCards, rooms,undefined,signal)
   }
 
   if (action.type === 'plug_power') {
     const verb = action.state === 'on' ? '打开' : '关闭'
     const scope = action.target || (action.all ? '全屋插座' : `${action.room || ''}插座`)
-    return runLocalVoiceCommand(`${verb}${scope}`, viewCards, rooms)
+    return runLocalVoiceCommand(`${verb}${scope}`, viewCards, rooms,undefined,signal)
   }
 
   if (action.type === 'scene') {
@@ -2023,7 +2052,7 @@ async function executeValidatedAiAction(
       set_mode: `${vacName}模式设为${action.value || ''}`,
       set_water: `${vacName}水量调到${action.value || ''}`
     }
-    return runLocalVoiceCommand(map[action.command], viewCards, rooms)
+    return runLocalVoiceCommand(map[action.command], viewCards, rooms,undefined,signal)
   }
 
   if (action.type === 'appliance') {
@@ -2051,7 +2080,7 @@ async function executeValidatedAiAction(
       case 'heat': cmd = `${t}加热到${v || '70'}度`; break
       case 'cook': cmd = `${t}${v || '精煮饭'}`; break
     }
-    return runLocalVoiceCommand(cmd, viewCards, rooms)
+    return runLocalVoiceCommand(cmd, viewCards, rooms,undefined,signal)
   }
 
   if (action.type === 'create_scene' || action.type === 'create_automation') {
@@ -2084,7 +2113,7 @@ async function executeValidatedAiAction(
     switches: '哪些开关开着',
     appliance: `${action.target || r}状态怎么样`
   }
-  return runLocalVoiceCommand(queryMap[action.topic], viewCards, rooms)
+  return runLocalVoiceCommand(queryMap[action.topic], viewCards, rooms,undefined,signal)
 }
 
 function summarizeActionReplies(results: LocalVoiceReply[]): VoiceReply {
@@ -2147,8 +2176,9 @@ function lightStatus(text:string, cards:readonly VoiceCard[], rooms:Map<string,s
   const only=scoped.length===1?scoped[0]:undefined
   const context:VoiceContext={domain:'light',room:room ?? (only?{key:only.roomKey,label:only.room}:undefined),
     subject:only?.name ?? (room?room.label+'灯':undefined)}
-  const unknown=scoped.filter(l=>l.item.powerBusy || !['on','off'].includes(l.item.value)).length
-  const on=scoped.filter(l=>!l.item.powerBusy && l.item.value==='on')
+  const available=scoped.filter(availableLamp)
+  const unknown=scoped.length-available.length
+  const on=available.filter(l=>l.item.value==='on')
   const scope=room?.label ?? matched.map(r=>r.label).join('、')
   if(only){
     const name=only.name.includes(only.room)?only.name:only.room+only.name
@@ -2162,8 +2192,9 @@ function lightStatus(text:string, cards:readonly VoiceCard[], rooms:Map<string,s
 }
 
 export async function runVoiceCommand(
-  rawInput:string, viewCards:readonly VoiceCard[], rooms:Map<string,string>, prev?:VoiceContext
+  rawInput:string, viewCards:readonly VoiceCard[], rooms:Map<string,string>, prev?:VoiceContext, signal?:AbortSignal
 ):Promise<VoiceReply>{
+  if(inactive(signal))return cancelled
   let text=normalize(rawInput).replace(/\s/g,'')
   const stop=(message:string):VoiceReply=>({tone:'info',text:message})
   const question=/[?？]|能不能|可不可以/.test(rawInput) || /吗|么$|呢$|是不是|有没有|是否|能否|可不可以|能不能|怎么|为何|为什么|了没|没[有]?$|开没开|关没关|开不开|关不关|多少|几度|多久|哪[里个些]|查一下|看一下|查下|查看|询问|确认一下|还是关着|还是开着|查一查|查查|看看|想知道|有没|关没|开没/.test(text)
@@ -2172,6 +2203,15 @@ export async function runVoiceCommand(
   if(guarded.test(text)){
     const {unmatched:_,...reply}=await runLocalVoiceCommand(text,viewCards,rooms)
     return reply
+  }
+  // 描述故障或否认指令时，不能把其中的动作词当成新的控制请求。
+  const fault=/失败|没反应|没有反应|没成功|没生效|没执行|未生效|没动静|无响应|没响应|未响应|没起作用|没能|无法(?:打开|关闭|启动|执行)|[开关]不了/.test(text)
+  const denied=/(?:没|没有|并未|从未)(?:说|叫|要求|想要|让)|没(?:有)?(?:能|被)?(?:打开|开启|关闭|关掉|启动|停止|调到|执行|开灯|关灯)|未(?:打开|开启|关闭|启动|执行)/.test(text)
+  if(fault || denied){
+    if(/灯/.test(text) && /为什么|为何|怎么没|咋没/.test(text))
+      return await voiceHomeRequest(text,viewCards,rooms) ?? stop('暂时查不到原因，没有执行操作。')
+    if(!question || fault || /说|叫|要求|想要|让/.test(text))
+      return stop(fault?'听起来上次操作没成功，我没有重试。':'好的，没有执行操作。')
   }
   const negated=/不要|不用|不必|不可以|不希望|没让|不许|不准|不想|禁止|先不|算了|取消操作|停止操作|先等等|等一下|还是取消|不需要|暂不|无需|撤回|(?<!能)不能|不(?:开|关|调|启动|执行)|(?<!分)别(?!名)/.test(text)
   if(negated)return stop('好的，没有执行操作。')
@@ -2253,7 +2293,7 @@ export async function runVoiceCommand(
   }else if(deviceQuestion){
     return await voiceHomeRequest(text,viewCards,rooms) ?? stop('暂时查不到原因，没有执行操作。')
   }else{
-    reply=await routeCommand(rawInput,viewCards,rooms,prev,question)
+    reply=await routeCommand(rawInput,viewCards,rooms,prev,question,signal)
   }
   if(!reply.context && history.length && reply.tone==='info')reply.context={recent:history}
   const ctx=reply.context
@@ -2269,12 +2309,14 @@ async function routeCommand(
   viewCards: readonly VoiceCard[],
   rooms: Map<string, string>,
   prevContext?: VoiceContext,
-  question=false
+  question=false,
+  signal?:AbortSignal
 ): Promise<VoiceReply> {
   const baseText = normalize(rawInput)
   if (!baseText) return {text: '请说出一条指令，例如“打开客厅灯”或“哪些房间亮着灯”。', tone: 'info'}
 
   const timerReply=question && !/还剩|多久|剩余|几分钟/.test(baseText) ? undefined : await timerCommand(rawInput)
+  if(inactive(signal))return cancelled
   if(timerReply)return timerReply
 
   if (status.value !== '已连接') {
@@ -2283,12 +2325,13 @@ async function routeCommand(
 
   // Hard security guard before any LLM call
   if (/(门锁|智能锁|开门|开锁|解锁|反锁|报警)/.test(baseText)) {
-    const {unmatched: _, ...reply} = await runLocalVoiceCommand(rawInput, viewCards, rooms, prevContext)
+    const {unmatched: _, ...reply} = await runLocalVoiceCommand(rawInput, viewCards, rooms, prevContext,signal)
     return reply
   }
 
   // 在动作解析、复合句拆分之前拦截问句与草稿请求。
   const homeReply = await voiceHomeRequest(baseText, viewCards, rooms, prevContext?.pendingPair)
+  if(inactive(signal))return cancelled
   if (homeReply) return homeReply
 
   // 0. Smart scene / automation creation intent (always preview & confirm, never silent-save)
@@ -2314,7 +2357,7 @@ async function routeCommand(
   // 1. Simple single-action command: local rules first (0ms instant execution)
   let localMiss: LocalVoiceReply | undefined
   if (!compound) {
-    const localReply = await runLocalVoiceCommand(rawInput, viewCards, rooms, prevContext)
+    const localReply = await runLocalVoiceCommand(rawInput, viewCards, rooms, prevContext,signal)
     if (!localReply.unmatched) {
       const {unmatched: _, ...reply} = localReply
       return reply
@@ -2324,8 +2367,10 @@ async function routeCommand(
   }
 
   // 2. Compound sentence or local-rule miss: call GLM-4.7-Flash intent backend
+  if(inactive(signal))return cancelled
   const catalog = buildAiCatalog(viewCards, rooms)
-  const actions = await requestAiIntent(baseText, catalog, prevContext?.domain ? prevContext : undefined)
+  const actions = await requestAiIntent(baseText, catalog, prevContext?.domain ? prevContext : undefined,signal)
+  if(inactive(signal))return cancelled
   if (actions?.length) {
     // Run independent device actions in parallel so multi-light / multi-device commands fire together.
     const sameLightAdjust = actions.some(a => a.type === 'light_power') &&
@@ -2333,11 +2378,12 @@ async function routeCommand(
     const results = sameLightAdjust
       ? await actions.reduce<Promise<LocalVoiceReply[]>>(async (accP, act) => {
           const acc = await accP
+          if(inactive(signal))return [cancelled]
           if(acc.some(r=>r.tone==='warn'))return acc
-          acc.push(await executeValidatedAiAction(act, baseText, viewCards, rooms).catch(controlWarning))
+          acc.push(await executeValidatedAiAction(act, baseText, viewCards, rooms,signal).catch(controlWarning))
           return acc
         }, Promise.resolve([]))
-      : await Promise.all(actions.map(act => executeValidatedAiAction(act, baseText, viewCards, rooms).catch(controlWarning)))
+      : await Promise.all(actions.map(act => executeValidatedAiAction(act, baseText, viewCards, rooms,signal).catch(controlWarning)))
     return {...summarizeActionReplies(results), viaAi: true}
   }
 
@@ -2345,14 +2391,14 @@ async function routeCommand(
   if (compound) {
     const clauses = splitSimpleCompoundClauses(baseText)
     if (clauses.length >= 2) {
-      const results = await Promise.all(clauses.map(clause => runLocalVoiceCommand(clause, viewCards, rooms, prevContext)))
+      const results = await Promise.all(clauses.map(clause => runLocalVoiceCommand(clause, viewCards, rooms, prevContext,signal)))
       // 已拆分执行过的部分不能再随原句重复发送。
       return summarizeActionReplies(results.map(r=>r.unmatched?{tone:'warn',text:'有一条指令没听清，请单独说一次。'}:r))
     }
-    const {unmatched: _, ...fallback} = await runLocalVoiceCommand(rawInput, viewCards, rooms, prevContext)
+    const {unmatched: _, ...fallback} = await runLocalVoiceCommand(rawInput, viewCards, rooms, prevContext,signal)
     return fallback
   }
 
-  const {unmatched: _, ...reply} = localMiss ?? await runLocalVoiceCommand(rawInput, viewCards, rooms, prevContext)
+  const {unmatched: _, ...reply} = localMiss ?? await runLocalVoiceCommand(rawInput, viewCards, rooms, prevContext,signal)
   return reply
 }

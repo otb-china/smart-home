@@ -152,7 +152,8 @@ function resolveAiEndpoint(): string | null {
 export async function requestAiIntent(
   query: string,
   catalog: AiHomeCatalog,
-  prevContext?: VoiceContext
+  prevContext?: VoiceContext,
+  signal?:AbortSignal
 ): Promise<AiAction[] | null> {
   const endpoint = resolveAiEndpoint()
   if (!endpoint) return null
@@ -173,7 +174,7 @@ export async function requestAiIntent(
           }
         } : {})
       }),
-      signal: AbortSignal.timeout(8500)
+      signal: signal && typeof AbortSignal.any==='function' ? AbortSignal.any([signal,AbortSignal.timeout(8500)]) : AbortSignal.timeout(8500)
     })
     if (!response.ok) return null
     const data = await response.json() as AiIntentResponse

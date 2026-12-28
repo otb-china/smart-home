@@ -26,7 +26,7 @@ async function test(){
     context=reply.context
     return reply.text
   }
-  for(const phrase of ['不要打开客厅灯','客厅灯打开了吗','别关掉客厅灯','客厅灯关了吗','打开客厅灯，算了','厨房灯调到50%了吗','别把客厅灯关了','打开客厅灯，不对，是书房','打开客厅灯，不对，是卧室吗']){
+  for(const phrase of ['我没说打开客厅灯','客厅灯没打开','客厅灯打开失败','没让你关闭厨房灯','打开客厅灯没反应','不要打开客厅灯','客厅灯打开了吗','别关掉客厅灯','客厅灯关了吗','打开客厅灯，算了','厨房灯调到50%了吗','别把客厅灯关了','打开客厅灯，不对，是书房','打开客厅灯，不对，是卧室吗']){
     await say(phrase)
     assert.equal(calls.length,0,phrase)
   }
@@ -59,6 +59,42 @@ async function test(){
   await say('不要关掉它')
   await say('开门')
   assert.equal(calls.length,0)
+  const group=cards.map((c,i)=>({...c,items:[{...c.items[0],toggle:i!==0,value:i?'off':'unavailable'}]}))
+  const closeAll=()=>voice.runVoiceCommand('关闭全屋灯光',group,rooms)
+  assert.match((await closeAll()).text,/1 盏状态未确认/)
+  assert.equal(calls.length,0)
+  group[1].items[0].value='on'
+  assert.match((await closeAll()).text,/跳过/)
+  assert.deepEqual(calls.shift(),[['b'],'off',false])
+  mocks.isCompoundCommand=()=>true
+  mocks.requestAiIntent=async()=>[{type:'light_power',state:'off',all:true}]
+  assert.match((await closeAll()).text,/跳过/)
+  assert.deepEqual(calls.shift(),[['b'],'off',false])
+  mocks.requestAiIntent=async()=>[{type:'light_power',state:'on',room:'客厅',target:'不存在的台灯'}]
+  assert.equal((await closeAll()).tone,'warn')
+  assert.equal(calls.length,0)
+  for(const mode of ['hidden','cancel','fallback']){
+    const controller=new AbortController()
+    let finish
+    mocks.requestAiIntent=()=>new Promise(resolve=>{finish=resolve})
+    const task=voice.runVoiceCommand('关闭全屋灯光',cards,rooms,undefined,controller.signal)
+    await new Promise(setImmediate)
+    if(mode==='hidden')global.document={hidden:true}
+    else controller.abort()
+    finish(mode==='fallback'?null:[{type:'light_power',state:'off',all:true}])
+    await task
+    delete global.document
+    assert.equal(calls.length,0,mode)
+  }
+  const controller=new AbortController()
+  const send=mocks.toggleRoomLights
+  mocks.toggleRoomLights=async(...args)=>{controller.abort();return send(...args)}
+  mocks.requestAiIntent=async()=>[{type:'light_power',state:'on',room:'厨房'},{type:'light_brightness',room:'厨房',percent:70}]
+  await voice.runVoiceCommand('打开厨房灯再调亮',cards,rooms,undefined,controller.signal)
+  assert.equal(calls.length,1)
+  assert.deepEqual(calls.shift(),[['b'],'on',true])
+  mocks.isCompoundCommand=()=>false
+  mocks.toggleRoomLights=send
   const run=()=>voice.runVoiceCommand('关闭客厅灯',cards,rooms)
   for(const send of [()=>undefined,async()=>false,async()=>{throw Error('拒绝')}]) {
     mocks.toggleRoomLights=send

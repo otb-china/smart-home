@@ -2852,7 +2852,7 @@ export async function enableVacuumEntities(entityIds:string[]):Promise<boolean> 
 
 export const ECOVACS_V2_FREECLEAN_MODEL = /(?:^|\b)(?:X[2-9]|X1\d|T[2-9]0|N[2-9]0|YIKO)/i
 
-export async function cleanVacuumRooms(id:string, roomIds:string[], cleanings=1):Promise<boolean> {
+export async function cleanVacuumRooms(id:string, roomIds:string[], cleanings=1, signal?:AbortSignal):Promise<boolean> {
   const card = cards.value.find(c=>c.items.some(i=>i.id===id))
   const item = card?.items.find((i):i is VacuumItem=>i.id===id && !!i.vacuum)
   if (!connection || !card || !item || status.value!=='已连接' || busy.value || item.value==='unavailable') return false
@@ -2877,6 +2877,7 @@ export async function cleanVacuumRooms(id:string, roomIds:string[], cleanings=1)
       if (countItem && countItem.choices.includes(String(passes)) && Number(countItem.value)!==passes) {
         await feedback.send(connection,'number','set_value',{value:passes},{entity_id:countItem.id})
       }
+      if(signal?.aborted)return false
       await feedback.send(connection,'vacuum','send_command',{
         command:'clean_V2',
         params:{
@@ -2900,7 +2901,7 @@ export async function cleanVacuumRooms(id:string, roomIds:string[], cleanings=1)
   } finally { busy.value='' }
 }
 
-export async function runVacuum(id:string, action:VacuumAction, fanSpeed?:string) {
+export async function runVacuum(id:string, action:VacuumAction, fanSpeed?:string, signal?:AbortSignal) {
   const card = cards.value.find(c=>c.items.some(i=>i.id===id))
   const item = card?.items.find((i):i is VacuumItem=>i.id===id && !!i.vacuum)
   if (!connection || !card || !item || status.value!=='已连接' || busy.value || item.value==='unavailable') return
@@ -2920,6 +2921,7 @@ export async function runVacuum(id:string, action:VacuumAction, fanSpeed?:string
         await feedback.send(connection,'vacuum','stop',{},{entity_id:id})
         await new Promise(resolve=>window.setTimeout(resolve,450))
       }
+      if(signal?.aborted)return false
       await feedback.send(connection,'vacuum','return_to_base',{},{entity_id:id})
     } else {
       const data=action==='set_fan_speed' ? {fan_speed:fanSpeed} : {}

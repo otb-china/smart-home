@@ -42,7 +42,12 @@ const messages=ref<Message[]>([])
 const running=ref(false)
 const continuous=ref(false)
 let disposed=false
-let requestId=0
+let currentTurn:AbortController|undefined
+function cancelTurn(){
+  currentTurn?.abort()
+  currentTurn=undefined
+  running.value=false
+}
 let micId=0
 let lastTurn=0
 let silenceTimer:number|undefined
@@ -66,7 +71,7 @@ function clearTimeouts(){
 }
 function toggleConversation(){
   if(continuous.value){
-    requestId++
+    cancelTurn()
     endConversation()
     stopSpeaking()
     return
@@ -169,7 +174,7 @@ watch([continuous,running,isSpeaking,listening,stopping,()=>props.online],(_,__,
   cleanup(()=>window.clearTimeout(timer))
 })
 watch(()=>props.online,online=>{
-  if(!online){requestId++;endConversation();stopSpeaking()}
+  if(!online){cancelTurn();endConversation();stopSpeaking()}
 })
 function scrollToBottom() {
   nextTick(() => {
@@ -185,7 +190,8 @@ async function submit(raw: string) {
     stopSpeaking()
     return
   }
-  const id=++requestId
+  const turn=new AbortController()
+  currentTurn=turn
   if(Date.now()-lastTurn>90000)lastContext=undefined
   primeAudioPlayback()
   cancelListening()
@@ -195,8 +201,8 @@ async function submit(raw: string) {
   scrollToBottom()
   running.value=true
   try {
-    const reply=await runVoiceCommand(command, props.cards, props.rooms, lastContext)
-    if(disposed || id!==requestId || document.hidden)return
+    const reply=await runVoiceCommand(command, props.cards, props.rooms, lastContext,turn.signal)
+    if(disposed || turn.signal.aborted || document.hidden)return
     lastTurn=Date.now()
     lastContext=reply.tone==='warn'?undefined:reply.context
     messages.value.push({
@@ -217,10 +223,13 @@ async function submit(raw: string) {
       speakText(spoken, selectedVoice.value)
     }
   } catch {
-    if(!disposed && id===requestId)endConversation('暂时无法处理，请重试')
+    if(!disposed && !turn.signal.aborted)endConversation('暂时无法处理，请重试')
   } finally {
-    running.value=false
-    scrollToBottom()
+    if(currentTurn===turn){
+      currentTurn=undefined
+      running.value=false
+      scrollToBottom()
+    }
   }
 }
 
@@ -239,7 +248,7 @@ function onTtsButtonClick() {
 }
 
 function clearMessages() {
-  requestId++
+  cancelTurn()
   endConversation()
   stopSpeaking()
   messages.value = []
@@ -398,7 +407,7 @@ function startListening(silentAuto = false): boolean {
 
 function onVisibilityChange() {
   if (document.hidden) {
-    requestId++
+    cancelTurn()
     endConversation()
     stopSpeaking()
   }
@@ -490,6 +499,7 @@ function onBarPointerCancel(event: PointerEvent) {
 
 onBeforeUnmount(() => {
   disposed=true
+  cancelTurn()
   continuous.value=false
   offCloudTtsState?.()
   offTtsPlayState?.()

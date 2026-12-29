@@ -2,7 +2,7 @@
 import {features} from './features'
 import {computed, ref, watch} from 'vue'
 import {
-  ChevronLeft, ChevronDown, ChevronRight, Bell, SlidersHorizontal, BellRing, Moon
+  ChevronLeft, ChevronDown, Bell, SlidersHorizontal, BellRing, Moon
 } from 'lucide-vue-next'
 import ReminderOptions from './ReminderOptions.vue'
 import ProactiveOptions, {type ProactiveHeaderState} from './ProactiveOptions.vue'
@@ -14,7 +14,7 @@ import {
 } from './alertThresholds'
 import {selectedSpeakers, speakers, type ReminderSettings} from './reminders'
 
-export type ReminderSection = 'way' | 'thresholds' | 'proactive'
+export type ReminderSection = 'way' | 'thresholds' | 'proactive' | 'quiet'
 
 const props = defineProps<{
   initialSection?: ReminderSection | null
@@ -90,6 +90,12 @@ function pickThreshold(key: keyof AlertThresholds, value: number) {
   proactiveRef.value?.syncThresholds(next)
 }
 
+const QUIET_PRESETS = [
+  {label: '22:00–07:00', start: '22:00', end: '07:00'},
+  {label: '23:00–07:00', start: '23:00', end: '07:00'},
+  {label: '23:00–08:00', start: '23:00', end: '08:00'}
+] as const
+
 const quietSheetRef = ref<{open: () => void} | null>(null)
 const lastQuietRange = ref<{start: string; end: string}>({
   start: settings.value.start && settings.value.start !== settings.value.end ? settings.value.start : '22:00',
@@ -99,6 +105,10 @@ watch(() => [settings.value.start, settings.value.end] as const, ([s, e]) => {
   if (s && e && s !== e) lastQuietRange.value = {start: s, end: e}
 })
 const quietEnabled = computed(() => !!settings.value.start && settings.value.start !== settings.value.end)
+const isCustomQuiet = computed(() =>
+  quietEnabled.value &&
+  !QUIET_PRESETS.some(p => p.start === settings.value.start && p.end === settings.value.end)
+)
 
 function setUnifiedQuiet(start: string, end: string) {
   if (start && end && start !== end) lastQuietRange.value = {start, end}
@@ -109,9 +119,11 @@ function setUnifiedQuiet(start: string, end: string) {
 function toggleUnifiedQuiet() {
   if (proactiveState.value.busy) return
   if (quietEnabled.value) {
+    if (open.value === 'quiet') open.value = null
     const anchor = settings.value.start || lastQuietRange.value.start
     setUnifiedQuiet(anchor, anchor)
   } else {
+    open.value = 'quiet'
     setUnifiedQuiet(lastQuietRange.value.start, lastQuietRange.value.end)
   }
 }
@@ -122,7 +134,7 @@ function onTapQuietHead() {
     toggleUnifiedQuiet()
     return
   }
-  quietSheetRef.value?.open()
+  toggle('quiet')
 }
 </script>
 
@@ -271,16 +283,18 @@ function onTapQuietHead() {
             </span>
             <span class="acc-copy">
               <b>主动提醒</b>
-              <small>{{proactiveState.summary}}</small>
+              <small class="acc-sub-line">
+                <span class="acc-sub-text">{{proactiveState.summary}}</span>
+                <ChevronDown
+                  v-if="proactiveState.enabled"
+                  :size="12.5"
+                  :stroke-width="2.15"
+                  class="sub-caret"
+                  :class="{open: open === 'proactive'}"
+                  aria-hidden="true"
+                />
+              </small>
             </span>
-            <ChevronDown
-              v-if="proactiveState.enabled"
-              :size="16"
-              :stroke-width="2"
-              class="acc-caret"
-              :class="{open: open === 'proactive'}"
-              aria-hidden="true"
-            />
           </button>
 
           <button
@@ -305,11 +319,12 @@ function onTapQuietHead() {
       </section>
 
       <!-- 4. 统一免打扰时段 -->
-      <section v-if="features.phonePush" class="acc-item quiet-item">
+      <section v-if="features.phonePush" class="acc-item quiet-item" :class="{open: open === 'quiet' && quietEnabled}">
         <div class="acc-head-row">
           <button
             type="button"
             class="acc-head"
+            :aria-expanded="open === 'quiet' && quietEnabled"
             :disabled="proactiveState.busy"
             @click="onTapQuietHead"
           >
@@ -318,15 +333,18 @@ function onTapQuietHead() {
             </span>
             <span class="acc-copy">
               <b>免打扰</b>
-              <small>{{quietEnabled ? `${settings.start} – ${settings.end}` : '已关闭'}}</small>
+              <small class="acc-sub-line">
+                <span class="acc-sub-text">{{quietEnabled ? `${settings.start} – ${settings.end}` : '已关闭'}}</span>
+                <ChevronDown
+                  v-if="quietEnabled"
+                  :size="12.5"
+                  :stroke-width="2.15"
+                  class="sub-caret"
+                  :class="{open: open === 'quiet'}"
+                  aria-hidden="true"
+                />
+              </small>
             </span>
-            <ChevronRight
-              v-if="quietEnabled"
-              :size="16"
-              :stroke-width="2"
-              class="acc-caret"
-              aria-hidden="true"
-            />
           </button>
 
           <button
@@ -338,6 +356,38 @@ function onTapQuietHead() {
             :disabled="proactiveState.busy"
             @click="toggleUnifiedQuiet"
           />
+        </div>
+
+        <div class="acc-collapse" :class="{open: open === 'quiet' && quietEnabled}" :inert="open !== 'quiet' || !quietEnabled">
+          <div class="acc-collapse-inner">
+            <div class="acc-body quiet-body">
+              <div class="seg-track three" role="radiogroup" aria-label="常用免打扰时段">
+                <button
+                  v-for="p in QUIET_PRESETS"
+                  :key="p.label"
+                  type="button"
+                  role="radio"
+                  class="thr-pill quiet-pill"
+                  :class="{on: settings.start === p.start && settings.end === p.end}"
+                  :aria-checked="settings.start === p.start && settings.end === p.end"
+                  :disabled="proactiveState.busy"
+                  @click="setUnifiedQuiet(p.start, p.end)"
+                >{{p.label}}</button>
+              </div>
+
+              <button
+                type="button"
+                class="quiet-custom-row"
+                :disabled="proactiveState.busy"
+                @click="quietSheetRef?.open()"
+              >
+                <span class="quiet-custom-label">自定义时段</span>
+                <span class="quiet-custom-pill" :class="{active: isCustomQuiet}">
+                  {{isCustomQuiet ? `${settings.start} – ${settings.end}` : '调整'}}
+                </span>
+              </button>
+            </div>
+          </div>
         </div>
 
         <TimeRangePill
@@ -567,6 +617,31 @@ function onTapQuietHead() {
   white-space: nowrap;
 }
 
+.acc-copy small.acc-sub-line {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  max-width: 100%;
+  overflow: visible;
+}
+
+.acc-sub-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sub-caret {
+  flex: none;
+  color: var(--ink-muted);
+  opacity: 0.72;
+  transition: transform 200ms var(--ease-out);
+}
+
+.sub-caret.open {
+  transform: rotate(180deg);
+}
+
 .acc-caret {
   color: var(--ink-muted);
   opacity: 0.56;
@@ -670,5 +745,64 @@ function onTapQuietHead() {
   color: var(--ok-text);
   font-weight: 600;
   box-shadow: 0 1px 3px rgba(18, 42, 46, 0.08);
+}
+
+/* 4. 免打扰原地展开 */
+.quiet-body {
+  padding: 13px 16px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+
+.seg-track.three {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.quiet-pill {
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.quiet-custom-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 11px 2px 0;
+  border-top: 1px solid var(--border-subtle);
+  text-align: left;
+  color: var(--ink-primary);
+}
+
+.quiet-custom-row:active {
+  transform: none;
+}
+
+.quiet-custom-label {
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--ink-primary);
+}
+
+.quiet-custom-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 28px;
+  padding: 0 11px;
+  border-radius: 9px;
+  background: #ffffff;
+  color: var(--ink-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  box-shadow: 0 1px 3px rgba(18, 42, 46, 0.08);
+}
+
+.quiet-custom-pill.active {
+  background: var(--ok-bg);
+  color: var(--ok-text);
+  box-shadow: inset 0 0 0 1px rgba(20, 102, 94, 0.22);
 }
 </style>

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {computed, onMounted, ref, watch} from 'vue'
 import {
-  Check, Minus, ChevronRight, RefreshCw, Search, X
+  Check, ChevronRight, RefreshCw, Search, X
 } from 'lucide-vue-next'
 import {haSendWsMessage, status} from './home'
 import {alertThresholds, type AlertThresholds} from './alertThresholds'
@@ -110,17 +110,17 @@ function fmtLimit(minutes: number) {
   return minutes < 60 ? `${minutes}分` : `${minutes / 60}小时`
 }
 
-function groupMeta(k: VisibleKind): {text: string; partial?: boolean} | null {
-  if (!settings.value) return null
+function groupMeta(k: VisibleKind): {text: string; state: GroupState} {
+  if (!settings.value) return {text: '已关闭', state: 'none'}
   const state = groupState(k)
-  if (state === 'none') return null
+  if (state === 'none') return {text: '已关闭', state}
   const g = settings.value.groups[k]
   const total = available(k).length
   const count = state === 'partial' && total > 0 ? `${g.targets.length}/${total} 台` : `${g.targets.length} 台`
   if (k === 'offline') {
-    return {text: `${count} · ${fmtLimit(settings.value.offline)}`, partial: state === 'partial'}
+    return {text: `${count} · ${fmtLimit(settings.value.offline)}`, state}
   }
-  return {text: count, partial: state === 'partial'}
+  return {text: count, state}
 }
 
 function clearRetired(draft: Config) {
@@ -181,27 +181,6 @@ function toggleMaster() {
   if (!settings.value || busy.value) return
   const nextEnabled = !settings.value.enabled
   void sync(s => { s.enabled = nextEnabled })
-}
-
-function toggleGroup(k: VisibleKind) {
-  if (!settings.value || busy.value) return
-  const state = groupState(k)
-  const choices = available(k)
-  if (state === 'all') {
-    void sync(s => {
-      s.groups[k].enabled = false
-      s.groups[k].targets = []
-    })
-    return
-  }
-  if (!choices.length) {
-    openPicker(k)
-    return
-  }
-  void sync(s => {
-    s.groups[k].enabled = true
-    s.groups[k].targets = [...choices]
-  })
 }
 
 function setQuietRange(start: string, end: string) {
@@ -414,38 +393,21 @@ watch(status, v => { if (v === '已连接') void sync() })
     <template v-else>
       <!-- Clean 3-Row Guardrail List -->
       <div class="pro-list">
-        <div v-for="(name, k) in names" :key="k" class="pro-row">
-          <button
-            type="button"
-            class="pro-row-main"
-            :disabled="busy"
-            @click="openPicker(k)"
-          >
-            <span class="pro-row-title">{{name}}</span>
-            <span
-              v-if="groupMeta(k)"
-              class="pro-row-meta"
-              :class="{partial: groupMeta(k)?.partial}"
-            >{{groupMeta(k)?.text}}</span>
-            <ChevronRight :size="14.5" :stroke-width="2" class="pro-chev" aria-hidden="true"/>
-          </button>
-
-          <span class="pro-sw-slot">
-            <button
-              type="button"
-              class="pro-check"
-              role="checkbox"
-              :aria-label="name"
-              :aria-checked="groupState(k) === 'all' ? 'true' : groupState(k) === 'partial' ? 'mixed' : 'false'"
-              :data-state="groupState(k)"
-              :disabled="busy"
-              @click="toggleGroup(k)"
-            >
-              <Check v-if="groupState(k) === 'all'" :size="13" :stroke-width="2.8" aria-hidden="true"/>
-              <Minus v-else-if="groupState(k) === 'partial'" :size="12.5" :stroke-width="2.8" aria-hidden="true"/>
-            </button>
-          </span>
-        </div>
+        <button
+          v-for="(name, k) in names"
+          :key="k"
+          type="button"
+          class="pro-row"
+          :disabled="busy"
+          @click="openPicker(k)"
+        >
+          <span class="pro-row-title">{{name}}</span>
+          <span
+            class="pro-row-meta"
+            :class="groupMeta(k).state"
+          >{{groupMeta(k).text}}</span>
+          <ChevronRight :size="15" :stroke-width="2" class="pro-chev" aria-hidden="true"/>
+        </button>
       </div>
 
       <!-- Repeat Interval -->
@@ -625,13 +587,21 @@ watch(status, v => { if (v === '已连接') void sync() })
   flex: none;
 }
 
-/* Uniform 6-Row List */
+/* Uniform 3-Row List */
 .pro-row {
   position: relative;
+  width: 100%;
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding-right: 16px;
+  gap: 6px;
+  min-height: 46px;
+  padding: 9px 16px;
+  text-align: left;
+  color: var(--ink-primary);
+}
+
+.pro-row:active {
+  transform: none;
 }
 
 .pro-row + .pro-row::before {
@@ -642,22 +612,6 @@ watch(status, v => { if (v === '已连接') void sync() })
   right: 16px;
   height: 1px;
   background: var(--border-subtle);
-}
-
-.pro-row-main {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 46px;
-  padding: 9px 2px 9px 16px;
-  text-align: left;
-  color: var(--ink-primary);
-}
-
-.pro-row-main:active {
-  transform: none;
 }
 
 .pro-row-title {
@@ -684,18 +638,14 @@ watch(status, v => { if (v === '已连接') void sync() })
   color: var(--ink-secondary);
 }
 
+.pro-row-meta.none {
+  color: var(--ink-muted);
+  font-weight: 400;
+}
+
 .pro-chev {
   color: var(--ink-muted);
   opacity: 0.48;
-  flex: none;
-}
-
-/* Align 36px sub-switch center with 42px master switch above */
-.pro-sw-slot {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 42px;
   flex: none;
 }
 
@@ -752,43 +702,6 @@ watch(status, v => { if (v === '已连接') void sync() })
   color: var(--ok-text);
   font-weight: 600;
   box-shadow: 0 1px 3px rgba(18, 42, 46, 0.08);
-}
-
-/* Tri-State Circular Selector (empty / dash partial / checked all) */
-.pro-check {
-  position: relative;
-  display: grid;
-  place-items: center;
-  width: 22px;
-  height: 22px;
-  border-radius: 50%;
-  border: 1.5px solid rgba(18, 42, 46, 0.22);
-  background: transparent;
-  color: transparent;
-  flex: none;
-  transition: background-color 160ms ease, border-color 160ms ease, color 160ms ease, transform 120ms var(--ease-out);
-}
-
-.pro-check::before {
-  content: '';
-  position: absolute;
-  inset: -10px;
-}
-
-.pro-check:active:not(:disabled) {
-  transform: scale(0.9);
-}
-
-.pro-check[data-state="partial"] {
-  border-color: rgba(25, 94, 90, 0.42);
-  background: var(--ok-bg);
-  color: var(--teal-700);
-}
-
-.pro-check[data-state="all"] {
-  border-color: var(--teal-700);
-  background: var(--teal-700);
-  color: #ffffff;
 }
 
 /* Unified Multi-Select Bottom Sheet */

@@ -565,20 +565,6 @@ html[data-theme="dark"] body .switch-input.sub:checked {
 html[data-theme="dark"] body .switch-input.sub::after {
   background-color: rgba(255, 255, 255, 0.9);
 }
-html[data-theme="dark"] body .pro-check[data-state="none"] {
-  border-color: rgba(199, 232, 231, 0.24);
-  background: transparent;
-}
-html[data-theme="dark"] body .pro-check[data-state="partial"] {
-  border-color: rgba(123, 220, 204, 0.42);
-  background: var(--ok-bg);
-  color: var(--ok-text);
-}
-html[data-theme="dark"] body .pro-check[data-state="all"] {
-  border-color: #15665f;
-  background: #15665f;
-  color: #f0faf8;
-}
 html[data-theme="dark"] body .v-menu {
   background-color: #243539 !important;
   box-shadow: inset 0 0 0 1px var(--border-default), 0 12px 28px rgba(0, 0, 0, 0.46) !important;

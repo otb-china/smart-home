@@ -6,6 +6,7 @@ import {
   AlertTriangle, ChevronDown, Search
 } from 'lucide-vue-next'
 import DeviceGlyph from './DeviceGlyph.vue'
+import SmartPicker from './SmartPicker.vue'
 import type {DeviceGlyphKind} from './deviceGlyph'
 import {busy, status, toggle, type cards} from './home'
 import {vSheetDismiss} from './sheetDismiss'
@@ -203,22 +204,20 @@ const filteredItems = computed(() => {
         </p>
       </section>
 
-      <!-- Favorite Programs + Full Dropdown -->
+      <!-- Favorite Programs + Full Picker -->
       <section v-if="dryCycleSelect" class="d-card">
         <div class="prog-head">
           <h4>常用程序</h4>
-          <label class="more-select" data-no-sheet-dismiss>
-            <span>全部 ({{dryCycleSelect.choices.length}})</span>
-            <ChevronDown :size="13"/>
-            <select
-              :value="dryCycleSelect.value"
-              :disabled="locked || !isOn || isRunning"
-              aria-label="选择全部干燥程序"
-              @change="toggle(dryCycleSelect.id, ($event.target as HTMLSelectElement).value)"
-            >
-              <option v-for="opt in dryCycleSelect.choices" :key="opt" :value="opt">{{opt}}</option>
-            </select>
-          </label>
+          <SmartPicker
+            compact
+            :model-value="dryCycleSelect.value"
+            :options="dryCycleSelect.choices.map(opt => ({value: opt, label: opt}))"
+            title="选择干燥程序"
+            :trigger-text="`全部 (${dryCycleSelect.choices.length})`"
+            aria-label="选择全部干燥程序"
+            :disabled="locked || !isOn || isRunning"
+            @change="val => toggle(dryCycleSelect!.id, val)"
+          />
         </div>
 
         <div class="prog-grid">

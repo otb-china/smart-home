@@ -7,6 +7,7 @@ import {
   Wand2, Route
 } from 'lucide-vue-next'
 import DeviceGlyph from './DeviceGlyph.vue'
+import SmartPicker from './SmartPicker.vue'
 import {
   busy, status, signPath, runVacuum, cleanVacuumRooms, enableVacuumEntities, toggle,
   fetchVacuumSegments, resolveVacuumRooms, translateRoomLabel, vacuumSegments, vacuumMapKey,
@@ -1004,13 +1005,6 @@ const rawSegmentsSummary = computed(() => {
 function selectedChoice(item:{id:string,value:string,choices:string[]}) {
   return item.choices.find(c => c === item.value || (item.id.startsWith('number.') && Number(c) === Number(item.value))) ?? item.value
 }
-
-function chooseOption(event: Event, id: string, current: string) {
-  const select = event.target as HTMLSelectElement
-  const next = select.value
-  select.value = current
-  void toggle(id, next)
-}
 </script>
 
 <template>
@@ -1052,16 +1046,16 @@ function chooseOption(event: Event, id: string, current: string) {
       <section v-if="online && (mapEntity || displayRooms.length)" class="map-card" :class="{calibrating}">
         <div class="map-head">
           <div class="map-title">
-            <select
+            <SmartPicker
               v-if="activeMap && activeMap.choices.length > 1"
-              class="map-select"
+              compact
+              :model-value="selectedChoice(activeMap)"
+              :options="activeMap.choices.map(m => ({value: m, label: m}))"
+              title="切换地图"
               aria-label="切换地图"
               :disabled="locked"
-              :value="selectedChoice(activeMap)"
-              @change="chooseOption($event, activeMap.id, selectedChoice(activeMap))"
-            >
-              <option v-for="m in activeMap.choices" :key="m" :value="m">{{m}}</option>
-            </select>
+              @change="val => toggle(activeMap!.id, val)"
+            />
             <b v-else>{{activeMap ? activeMap.display : '清扫地图'}}</b>
             <small v-if="mapUpdatedLabel">{{mapUpdatedLabel}}</small>
           </div>

@@ -22,6 +22,8 @@ const props = defineProps<{
   groups?: PickerGroup[]
   title?: string
   placeholder?: string
+  triggerText?: string
+  compact?: boolean
   disabled?: boolean
   ariaLabel?: string
 }>()
@@ -77,13 +79,13 @@ function choose(opt: PickerOption) {
   <button
     type="button"
     class="sp-trigger"
-    :class="{empty: !selectedOption}"
+    :class="{empty: !selectedOption && !triggerText, compact}"
     :disabled="disabled"
     :aria-label="ariaLabel || title || placeholder"
     @click="openSheet"
   >
-    <span class="sp-value">{{selectedOption?.label || placeholder || '请选择'}}</span>
-    <ChevronDown :size="15" :stroke-width="2" class="sp-caret" aria-hidden="true"/>
+    <span class="sp-value">{{triggerText || selectedOption?.label || placeholder || '请选择'}}</span>
+    <ChevronDown :size="compact ? 13 : 15" :stroke-width="2" class="sp-caret" aria-hidden="true"/>
   </button>
 
   <Teleport to="body">
@@ -158,6 +160,20 @@ function choose(opt: PickerOption) {
 
 .sp-trigger.empty {
   color: var(--ink-muted);
+}
+
+.sp-trigger.compact {
+  width: auto;
+  max-width: 176px;
+  min-height: 30px;
+  padding: 4px 9px 4px 11px;
+  gap: 4px;
+  border-radius: 999px;
+  background: var(--surface-soft);
+  box-shadow: none;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink-secondary);
 }
 
 .sp-value {

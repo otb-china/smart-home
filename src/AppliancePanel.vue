@@ -7,6 +7,7 @@ import {
   Droplets, Moon, Sparkles, Clock, Hand, Fan, Lightbulb, Sun
 } from 'lucide-vue-next'
 import DeviceGlyph from './DeviceGlyph.vue'
+import SmartPicker from './SmartPicker.vue'
 import type {DeviceGlyphKind} from './deviceGlyph'
 import {
   busy, status, toggle, pressButton, setNumberValue,
@@ -756,13 +757,6 @@ function stepNumber(item: Item, delta: number) {
   const base = Number.isFinite(cur) ? cur : item.range.min
   const next = Math.max(item.range.min, Math.min(item.range.max, Number((base + delta * item.range.step).toFixed(4))))
   void setNumberValue(item.id, next)
-}
-
-function chooseSelect(event: Event, item: Item) {
-  const select = event.target as HTMLSelectElement
-  const next = select.value
-  select.value = item.value
-  if (next && next !== item.value) void toggle(item.id, next)
 }
 
 // Read-only key sensors (not already controlled)
@@ -1711,17 +1705,15 @@ const filteredItems = computed(() => {
               @click="toggle(item.id, opt)"
             >{{labelFor(opt)}}</button>
           </div>
-          <select
+          <SmartPicker
             v-else
-            class="full-select"
-            :aria-label="shortLabel(item.name)"
+            :model-value="item.value"
+            :options="item.choices.map(opt => ({value: opt, label: labelFor(opt)}))"
+            :title="shortLabel(item.name)"
+            :placeholder="labelFor(item.display)"
             :disabled="locked"
-            :value="item.value"
-            @change="chooseSelect($event, item)"
-          >
-            <option v-if="!item.choices.includes(item.value)" disabled :value="item.value">{{labelFor(item.display)}}</option>
-            <option v-for="opt in item.choices" :key="opt" :value="opt">{{labelFor(opt)}}</option>
-          </select>
+            @change="val => val !== item.value && toggle(item.id, val)"
+          />
         </div>
       </section>
 

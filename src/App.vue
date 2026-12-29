@@ -49,6 +49,7 @@ import {useRuleHealth} from './ruleHealth'
 import DeviceRules from './DeviceRules.vue'
 import type {HaAutomation} from './home'
 import SmartTab from './SmartTab.vue'
+import SmartPicker from './SmartPicker.vue'
 import type {PendingSmartDraft} from './smartDraft'
 import {vSheetDismiss} from './sheetDismiss'
 import {useBackLayer} from './backStack'
@@ -443,7 +444,7 @@ const reminderLabel=computed(()=>{
   if(s.mode==='phone') return '仅手机'
   if(s.mode==='smart') return '智能提醒'
   const match=reminderSpeakers.value.find(item=>item.target.notify===s.speaker)
-  return match ? `手机 + ${match.label}` : '指定音箱'
+  return match ? match.label : '固定音箱'
 })
 function toggleThemePanel(){
   themeOpen.value=!themeOpen.value
@@ -1642,12 +1643,6 @@ watch(notice, msg=>{
   noticeTimer=window.setTimeout(()=>{notice.value=''}, urgent ? 5000 : 2600)
 },{immediate:true})
 onBeforeUnmount(()=>window.clearTimeout(noticeTimer))
-function choose(event:Event,id:string,current:string) {
-  const select=event.target as HTMLSelectElement
-  const next=select.value
-  select.value=current
-  void toggle(id,next)
-}
 </script>
 
 <template>
@@ -1922,23 +1917,27 @@ function choose(event:Event,id:string,current:string) {
               <ChevronDown :size="16" class="chevron" :class="{expanded:brandsOpen}"/>
             </button>
 
-            <div v-if="online && brandsOpen" class="brands-panel">
-              <div class="platform-list">
-                <div class="platform-row" v-for="p in extraPlatforms" :key="p.id">
-                  <span class="platform-info">
-                    <b>{{p.name}}</b>
-                    <small>{{p.count}} 台设备</small>
-                  </span>
-                  <span class="switch-wrap">
-                    <input
-                      class="switch-input"
-                      type="checkbox"
-                      role="switch"
-                      :aria-label="p.name"
-                      :checked="extras.includes(p.id)"
-                      @change="showPlatform(p.id, !extras.includes(p.id))"
-                    >
-                  </span>
+            <div class="panel-collapse" :class="{open: online && brandsOpen}" :inert="!(online && brandsOpen)">
+              <div class="panel-collapse-inner">
+                <div class="brands-panel">
+                  <div class="platform-list">
+                    <div class="platform-row" v-for="p in extraPlatforms" :key="p.id">
+                      <span class="platform-info">
+                        <b>{{p.name}}</b>
+                        <small>{{p.count}} 台设备</small>
+                      </span>
+                      <span class="switch-wrap">
+                        <input
+                          class="switch-input"
+                          type="checkbox"
+                          role="switch"
+                          :aria-label="p.name"
+                          :checked="extras.includes(p.id)"
+                          @change="showPlatform(p.id, !extras.includes(p.id))"
+                        >
+                      </span>
+                    </div>
+                  </div>
                 </div>
               </div>
             </div>
@@ -1955,23 +1954,27 @@ function choose(event:Event,id:string,current:string) {
             <ChevronDown :size="16" class="chevron" :class="{expanded:themeOpen}"/>
           </button>
 
-          <div v-if="themeOpen" class="voice-panel" role="radiogroup" aria-label="外观模式">
-            <div class="theme-grid">
-              <button
-                v-for="opt in appearanceOptions"
-                :key="opt.id"
-                type="button"
-                role="radio"
-                class="voice-option theme-option"
-                :class="{on:appearance===opt.id}"
-                :aria-checked="appearance===opt.id"
-                @click="pickAppearance(opt.id)"
-              >
-                <Monitor v-if="opt.id==='system'" :size="15" :stroke-width="1.9"/>
-                <Sun v-else-if="opt.id==='light'" :size="15" :stroke-width="1.9"/>
-                <Moon v-else :size="15" :stroke-width="1.9"/>
-                <span>{{opt.label}}</span>
-              </button>
+          <div class="panel-collapse" :class="{open: themeOpen}" :inert="!themeOpen">
+            <div class="panel-collapse-inner">
+              <div class="voice-panel" role="radiogroup" aria-label="外观模式">
+                <div class="theme-grid">
+                  <button
+                    v-for="opt in appearanceOptions"
+                    :key="opt.id"
+                    type="button"
+                    role="radio"
+                    class="voice-option theme-option"
+                    :class="{on:appearance===opt.id}"
+                    :aria-checked="appearance===opt.id"
+                    @click="pickAppearance(opt.id)"
+                  >
+                    <Monitor v-if="opt.id==='system'" :size="15" :stroke-width="1.9"/>
+                    <Sun v-else-if="opt.id==='light'" :size="15" :stroke-width="1.9"/>
+                    <Moon v-else :size="15" :stroke-width="1.9"/>
+                    <span>{{opt.label}}</span>
+                  </button>
+                </div>
+              </div>
             </div>
           </div>
 
@@ -1983,21 +1986,25 @@ function choose(event:Event,id:string,current:string) {
               <ChevronDown :size="16" class="chevron" :class="{expanded:voiceOpen}"/>
             </button>
 
-            <div v-if="voiceOpen" class="voice-panel" role="radiogroup" aria-label="播报音色">
-              <div class="voice-grid">
-                <button
-                  v-for="v in ttsVoiceOptions"
-                  :key="v.id"
-                  type="button"
-                  role="radio"
-                  class="voice-option"
-                  :class="{on:ttsVoice===v.id}"
-                  :aria-checked="ttsVoice===v.id"
-                  @click="pickTtsVoice(v.id)"
-                >
-                  <span>{{v.label}}</span>
-                  <Check v-if="ttsVoice===v.id" :size="14" :stroke-width="2.4"/>
-                </button>
+            <div class="panel-collapse" :class="{open: voiceOpen}" :inert="!voiceOpen">
+              <div class="panel-collapse-inner">
+                <div class="voice-panel" role="radiogroup" aria-label="播报音色">
+                  <div class="voice-grid">
+                    <button
+                      v-for="v in ttsVoiceOptions"
+                      :key="v.id"
+                      type="button"
+                      role="radio"
+                      class="voice-option"
+                      :class="{on:ttsVoice===v.id}"
+                      :aria-checked="ttsVoice===v.id"
+                      @click="pickTtsVoice(v.id)"
+                    >
+                      <span>{{v.label}}</span>
+                      <Check v-if="ttsVoice===v.id" :size="14" :stroke-width="2.4"/>
+                    </button>
+                  </div>
+                </div>
               </div>
             </div>
           </template>
@@ -2777,17 +2784,16 @@ function choose(event:Event,id:string,current:string) {
                 <Power :size="14" :stroke-width="2.3"/>
                 <span>{{i.value==='on'?'关闭':'开启'}}</span>
               </button>
-              <select
+              <SmartPicker
                 v-else-if="i.choices.length"
-                class="entity-select"
-                :aria-label="i.name"
+                compact
+                :model-value="i.value"
+                :options="i.choices.map(choice => ({value: choice, label: choice}))"
+                :title="i.name"
+                :placeholder="i.display"
                 :disabled="!!busy||!online"
-                :value="i.value"
-                @change="choose($event,i.id,i.value)"
-              >
-                <option v-if="!i.choices.includes(i.value)" disabled :value="i.value">{{i.display}}</option>
-                <option v-for="choice in i.choices" :key="choice" :value="choice">{{choice}}</option>
-              </select>
+                @change="val => toggle(i.id, val)"
+              />
               <b v-else class="entity-val">{{i.display}}</b>
             </div>
           </div>
@@ -2813,17 +2819,16 @@ function choose(event:Event,id:string,current:string) {
               <Power :size="14" :stroke-width="2.3"/>
               <span>{{i.value==='on'?'关闭':'开启'}}</span>
             </button>
-            <select
+            <SmartPicker
               v-else-if="i.choices.length"
-              class="entity-select"
-              :aria-label="i.name"
+              compact
+              :model-value="i.value"
+              :options="i.choices.map(choice => ({value: choice, label: choice}))"
+              :title="i.name"
+              :placeholder="i.display"
               :disabled="!!busy||!online"
-              :value="i.value"
-              @change="choose($event,i.id,i.value)"
-            >
-              <option v-if="!i.choices.includes(i.value)" disabled :value="i.value">{{i.display}}</option>
-              <option v-for="choice in i.choices" :key="choice" :value="choice">{{choice}}</option>
-            </select>
+              @change="val => toggle(i.id, val)"
+            />
             <b v-else class="entity-val">{{i.display}}</b>
           </div>
         </div>
@@ -3594,8 +3599,7 @@ function choose(event:Event,id:string,current:string) {
 }
 
 .setting-row + .setting-row::before,
-.brands-panel + .setting-row::before,
-.voice-panel + .setting-row::before {
+.panel-collapse + .setting-row::before {
   content: '';
   position: absolute;
   top: 0;
@@ -3603,6 +3607,28 @@ function choose(event:Event,id:string,current:string) {
   right: 16px;
   height: 1px;
   background: rgba(18, 42, 46, 0.06);
+}
+
+.panel-collapse.open + .setting-row::before {
+  left: 0;
+  right: 0;
+}
+
+.panel-collapse {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition: grid-template-rows 210ms var(--ease-out), opacity 170ms ease;
+}
+
+.panel-collapse.open {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.panel-collapse-inner {
+  min-height: 0;
+  overflow: hidden;
 }
 
 button.setting-row:active:not(:disabled) {
@@ -4759,10 +4785,14 @@ button.setting-row:active:not(:disabled) {
   }
 
   .setting-row + .setting-row::before,
-  .brands-panel + .setting-row::before,
-  .voice-panel + .setting-row::before {
+  .panel-collapse + .setting-row::before {
     left: 55px;
     right: 14px;
+  }
+
+  .panel-collapse.open + .setting-row::before {
+    left: 0;
+    right: 0;
   }
 
   .setting-icon {

@@ -16,7 +16,7 @@ const online = computed(() => status.value === '已连接')
 const locked = computed(() => !online.value || !!busy.value)
 
 function isValid(i?: Item) {
-  return !!i && !['unknown', 'unavailable'].includes(i.value)
+  return !!i && !!i.value.trim() && !!i.display.trim() && !['unknown', 'unavailable'].includes(i.value)
 }
 
 function shortLabel(raw: string) {
@@ -41,18 +41,28 @@ const heroStatus = computed(() => {
   )
   const ipSensor = props.card.items.find(i =>
     !i.id.startsWith('event.') && isValid(i) &&
-    (/(ip|地址)/i.test(shortLabel(i.name)) || /^\d{1,3}(?:\.\d{1,3}){3}$/.test(i.value.trim()))
+    /^\d{1,3}(?:\.\d{1,3}){3}$/.test(i.value.trim())
+  ) ?? props.card.items.find(i =>
+    !i.id.startsWith('event.') && isValid(i) &&
+    /(?:ip|地址)/i.test(shortLabel(i.name)) &&
+    !/mac/i.test(shortLabel(i.name))
   )
   const connTypeSensor = props.card.items.find(i =>
     !i.id.startsWith('event.') && isValid(i) &&
-    /(联网方式|连接方式|网络类型|有线|网线|wifi)/i.test(shortLabel(i.name)) &&
+    /(接入方式|联网方式|连接方式|网络类型)/.test(shortLabel(i.name)) &&
+    !/密码|开关/.test(shortLabel(i.name))
+  ) ?? props.card.items.find(i =>
+    !i.id.startsWith('event.') && isValid(i) &&
+    /(有线|网线|wifi)/i.test(shortLabel(i.name)) &&
     !/密码|开关/.test(shortLabel(i.name))
   )
 
+  const connLabel = connTypeSensor?.display.trim() || ''
+  const ipLabel = ipSensor?.display.trim() || ''
   const subParts: string[] = []
-  if (connTypeSensor && ipSensor) subParts.push(`${connTypeSensor.display}：${ipSensor.display}`)
-  else if (ipSensor) subParts.push(`局域网地址：${ipSensor.display}`)
-  else if (connTypeSensor) subParts.push(connTypeSensor.display)
+  if (connLabel && ipLabel) subParts.push(`${connLabel} · ${ipLabel}`)
+  else if (ipLabel) subParts.push(`局域网 · ${ipLabel}`)
+  else if (connLabel) subParts.push(connLabel)
   else if (miotLink.value === 'gateway') subParts.push('本地米家网关通道已连通')
   else if (miotLink.value === 'cloud') subParts.push('当前经米家云端通信')
   else if (props.card.model) subParts.push(props.card.model)

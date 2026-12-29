@@ -355,7 +355,9 @@ const utilityHeroRight = computed(() => {
   const latest = u.monthly[0]
   if (latest?.amount !== undefined) {
     return {
-      label: u.water ? '最近账期水费' : `${shortGasMonth(latest.month)}气费`,
+      label: u.water
+        ? (latest.start && latest.end ? `${formatWaterPeriod(latest, true)}水费` : '最近账期水费')
+        : `${shortGasMonth(latest.month)}气费`,
       amount: latest.amount,
       warn: false
     }
@@ -389,14 +391,25 @@ const utilityTrayCells = computed(() => {
       label: u.reportedAt ? `余气 ${shortDate(u.reportedAt.slice(0, 10))}` : '表内余气'
     })
   } else {
-    const withUsage = u.monthly.slice(0, 12).filter(b => b.usage !== undefined)
+    const recent = u.monthly.slice(0, 12)
+    const withUsage = recent.filter(b => b.usage !== undefined)
     if (withUsage.length >= 2) {
       const total = Math.round(withUsage.reduce((s, b) => s + (b.usage ?? 0), 0) * 100) / 100
       const years = new Set(withUsage.map(b => b.month.slice(0, 4)))
-      cells.push({
-        value: `${fmtKwh(total)}${unit}`,
-        label: years.size === 1 ? `${withUsage[0]!.month.slice(0, 4)}年累计` : `近${withUsage.length}期累计`
-      })
+      const withCost = recent.filter(b => b.amount !== undefined)
+      if (u.reading !== undefined && total === u.reading && withCost.length >= 2) {
+        const totalCost = Math.round(withCost.reduce((s, b) => s + (b.amount ?? 0), 0) * 100) / 100
+        const feeKind = u.water ? '水费' : '气费'
+        cells.push({
+          value: `¥${fmtMoney(totalCost)}`,
+          label: years.size === 1 ? `${withUsage[0]!.month.slice(0, 4)}年${feeKind}` : `近${withCost.length}期${feeKind}`
+        })
+      } else {
+        cells.push({
+          value: `${fmtKwh(total)}${unit}`,
+          label: years.size === 1 ? `${withUsage[0]!.month.slice(0, 4)}年累计` : `近${withUsage.length}期累计`
+        })
+      }
     }
   }
   return cells
@@ -868,9 +881,9 @@ function onCardClick() {
           <div v-if="utilityChart" class="sheet-card">
             <div class="block-head">
               <b>{{activeUtility.water ? '账期用水趋势' : '月度用气趋势'}}</b>
-              <small v-if="utilityChart.hasUsage">近 {{utilityChart.bars.length}} 期 · {{fmtKwh(utilityChart.totalUsage)}}{{utilityUnit}}</small>
+              <small v-if="utilityChart.hasUsage">{{activeUtility.monthly.length > 12 ? '近' : '共'}} {{utilityChart.bars.length}} 期 · {{fmtKwh(utilityChart.totalUsage)}}{{utilityUnit}}</small>
             </div>
-            <div class="trend-bars">
+            <div class="trend-bars" :class="{sparse: utilityChart.bars.length <= 5}">
               <button
                 v-for="b in utilityChart.bars"
                 :key="b.key"
@@ -880,7 +893,7 @@ function onCardClick() {
                 :aria-label="b.fullLabel + ' ' + (b.usage === undefined ? '暂无' : fmtKwh(b.usage) + utilityUnit)"
                 @click="utilityFocus = utilityFocus === b.key ? '' : b.key"
               >
-                <span v-if="utilityChart.showVals" class="trend-val">{{b.usage !== undefined ? fmtCompactKwh(b.usage) : ''}}</span>
+                <span v-if="utilityChart.showVals" class="trend-val">{{b.usage !== undefined ? fmtCompactKwh(b.usage) + (activeUtility.water ? '吨' : '') : ''}}</span>
                 <span class="trend-well">
                   <i class="trend-bar" :style="{height: `${b.usage === undefined ? 4 : b.usage === 0 ? 6 : Math.max(10, Math.round((b.usage / utilityChart.peak) * 100))}%`}"></i>
                 </span>
@@ -2613,6 +2626,11 @@ function onCardClick() {
 .trend-bars.dense .trend-bar {
   width: 82%;
   border-radius: 3px;
+}
+
+.trend-bars.sparse .trend-bar {
+  max-width: 30px;
+  border-radius: 7px;
 }
 
 .trend-col.hot .trend-bar {

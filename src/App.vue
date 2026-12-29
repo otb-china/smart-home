@@ -942,13 +942,13 @@ const aggregateOptions=computed<AggregateOption[]>(()=>[
     subtitle:[...electricityAccounts.value.map(a=>a.shortName), ...utilityAccounts.value.map(a=>a.label)].join(' / '),
     visible:!hiddenHomeIds.value.has(ENERGY_CARD_ID)
   }] : []),
-  {id:LIGHTING_CARD_ID,name:'灯光',kind:'lighting',count:lampCount.value,unit:'盏灯',visible:!hiddenHomeIds.value.has(LIGHTING_CARD_ID)},
+  {id:LIGHTING_CARD_ID,name:'灯光',kind:'lighting',count:lampCount.value,unit:'盏',visible:!hiddenHomeIds.value.has(LIGHTING_CARD_ID)},
   {
     id:SWITCHES_CARD_ID,
     name:'开关',
     kind:'switches',
     count:wallCards.value.length+wirelessSwitches.value.length,
-    unit:wirelessSwitches.value.length ? `个开关（含 ${wirelessSwitches.value.length} 个无线）` : '个面板',
+    unit:wirelessSwitches.value.length ? `个（含 ${wirelessSwitches.value.length} 个无线）` : '个',
     visible:!hiddenHomeIds.value.has(SWITCHES_CARD_ID)
   },
   {id:PLUGS_CARD_ID,name:'插座',kind:'plugs',count:plugs.value.length,unit:'台',visible:!hiddenHomeIds.value.has(PLUGS_CARD_ID)},

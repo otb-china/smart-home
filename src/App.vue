@@ -63,11 +63,12 @@ import {
   CookingPot, Coffee, AirVent, Blinds, Speaker, Download
 } from 'lucide-vue-next'
 import {securePage,hubAddress} from './hub'
+import {usingLan} from './haRoute'
 import {
   TTS_VOICES, getSavedTtsEnabled, setSavedTtsEnabled, getSavedTtsVoice, setSavedTtsVoice,
   hasCloudTtsEndpoint, primeAudioPlayback, speakText, stopSpeaking, type TtsVoiceId
 } from './nativeSpeech'
-import {home,cards,outdoorWeather,electricityAccounts,utilityAccounts,haScenes,haScripts,haAutomations,activateScene,login,platforms,extras,showPlatform,logout,remember,hasSession,storageWarning,status,registryLoaded,statesLoaded,statesVisible,syncOnReturn,syncError,recoveryWarning,subscriptionWarning,syncing,manualSync,setPlugPower,toggle,adjustLight,lampDisplayName,notice,busy,exportDevDeviceSnapshot,type LightItem} from './home'
+import {home,miotLink,cards,outdoorWeather,electricityAccounts,utilityAccounts,haScenes,haScripts,haAutomations,activateScene,login,platforms,extras,showPlatform,logout,remember,hasSession,storageWarning,status,registryLoaded,statesLoaded,statesVisible,syncOnReturn,syncError,recoveryWarning,subscriptionWarning,syncing,manualSync,setPlugPower,toggle,adjustLight,lampDisplayName,notice,busy,exportDevDeviceSnapshot,type LightItem} from './home'
 
 const runningSceneId=ref('')
 let scenePulseTimer:number|undefined
@@ -411,6 +412,16 @@ const appearanceOptions = [
 const appearanceLabel=computed(()=>appearanceOptions.find(o=>o.id===appearance.value)?.label ?? '跟随系统')
 const themeOpen=ref(false)
 const accountSheetOpen=ref(false)
+const hubRouteText=computed(()=>{
+  if(status.value!=='已连接') return status.value
+  const route=!usingLan.value && home==='https://ha.otblab.cc'
+    ? '远程连接'
+    : (home==='http://homeassistant.local:8123' || usingLan.value) ? '本地直连' : '已连接'
+  const miot=miotLink.value==='gateway' ? '米家中枢网关'
+    : miotLink.value==='cloud' ? '米家云端'
+    : miotLink.value==='offline' ? '米家离线' : ''
+  return miot ? `${route} · ${miot}` : route
+})
 async function switchAccount(){
   accountSheetOpen.value=false
   await logout()
@@ -1710,20 +1721,7 @@ function choose(event:Event,id:string,current:string) {
               <Home :size="20" :stroke-width="2"/>
             </span>
             <div class="house-copy">
-              <div class="house-title-row">
-                <h1>我的家<ChevronRight :size="15" :stroke-width="2.2" class="house-chevron" aria-hidden="true"/></h1>
-                <a
-                  v-if="home"
-                  class="hero-ha-link"
-                  :href="home+'/config/integrations'"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  @click.stop
-                >
-                  <span>管理 HA</span>
-                  <ExternalLink :size="11"/>
-                </a>
-              </div>
+              <h1>我的家<ChevronRight :size="15" :stroke-width="2.2" class="house-chevron" aria-hidden="true"/></h1>
               <p class="house-meta">
                 <span>{{accountName || 'Home Assistant'}}</span>
                 <template v-if="brandCounts.length">
@@ -2312,10 +2310,27 @@ function choose(event:Event,id:string,current:string) {
             <div class="acc-info-copy">
               <b>{{accountName || 'Home Assistant'}}</b>
               <small v-if="home">{{home}}</small>
+              <small class="acc-route-meta">{{hubRouteText}}</small>
             </div>
           </div>
 
           <div class="acc-actions-card">
+            <a
+              v-if="home"
+              class="acc-row"
+              :href="home+'/config/integrations'"
+              target="_blank"
+              rel="noopener noreferrer"
+              @click="accountSheetOpen=false"
+            >
+              <span class="setting-icon tone-indigo"><ExternalLink :size="16" :stroke-width="2"/></span>
+              <span class="acc-row-copy">
+                <b>管理 HA</b>
+                <small>打开 Home Assistant 集成与设备页</small>
+              </span>
+              <ChevronRight :size="16" class="chevron"/>
+            </a>
+
             <button
               type="button"
               class="acc-row"
@@ -3052,13 +3067,6 @@ function choose(event:Event,id:string,current:string) {
   min-width: 0;
 }
 
-.house-title-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
 .house-copy h1 {
   display: inline-flex;
   align-items: center;
@@ -3093,28 +3101,6 @@ function choose(event:Event,id:string,current:string) {
 
 .meta-dot {
   opacity: 0.55;
-}
-
-.hero-ha-link {
-  display: inline-flex;
-  align-items: center;
-  gap: 3.5px;
-  height: 25px;
-  padding: 0 9px;
-  border-radius: var(--radius-pill);
-  background: rgba(255, 255, 255, 0.15);
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14);
-  color: #ffffff;
-  font-size: 11px;
-  font-weight: 600;
-  white-space: nowrap;
-  flex: none;
-  transition: background-color var(--t-fast) ease;
-}
-
-.hero-ha-link:hover {
-  background: rgba(255, 255, 255, 0.24);
-  text-decoration: none;
 }
 
 .house-brand-strip {
@@ -3577,6 +3563,7 @@ button.setting-row:active:not(:disabled) {
 }
 
 .acc-info-card {
+  flex: none;
   display: flex;
   align-items: center;
   gap: 12px;
@@ -3619,7 +3606,15 @@ button.setting-row:active:not(:disabled) {
   white-space: nowrap;
 }
 
+.acc-info-copy small.acc-route-meta {
+  margin-top: 2px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--ok-text);
+}
+
 .acc-actions-card {
+  flex: none;
   border-radius: 18px;
   background: #ffffff;
   box-shadow: var(--card-ring), var(--shadow-sm);
@@ -3634,7 +3629,13 @@ button.setting-row:active:not(:disabled) {
   width: 100%;
   padding: 13px 14px;
   text-align: left;
+  text-decoration: none;
+  color: inherit;
   transition: background-color 140ms ease;
+}
+
+.acc-row:hover {
+  text-decoration: none;
 }
 
 .acc-row + .acc-row::before {

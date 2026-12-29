@@ -1583,7 +1583,7 @@ export const registryLoaded = ref(false)
 export const statesLoaded = ref(false)
 export const syncing = ref(false)
 export const lastSynced = ref(0)
-const REGISTRY_STALE_MS = 24 * 60 * 60 * 1000
+const REGISTRY_STALE_MS = 2 * 60 * 1000
 let pendingSync: number | undefined
 let syncRetryTimer: number | undefined
 let syncRetryCount = 0
@@ -2342,9 +2342,8 @@ export async function login(input = home) {
         if (!accountName.value || !!preferenceWarning.value) {
           void refreshPreferences(c).catch(() => {})
         }
-        if (!registryLoaded.value || !!syncError.value || Date.now() - lastSynced.value >= REGISTRY_STALE_MS) {
-          await sync()
-        }
+        // Always reconcile registries after reconnect (e.g. HA restarted or integrations changed while away).
+        await sync()
       })()
     })
     c.addEventListener('reconnect-error',()=>{if (connection === c) expired()})
@@ -2410,11 +2409,11 @@ export async function login(input = home) {
     watchRegistries(c)
     void connectPreferences(c).catch(() => {})
     if (!fullStarted) startFull()
-    const needRegistry = !registryLoaded.value || !!syncError.value || Date.now() - lastSynced.value >= REGISTRY_STALE_MS
-    if (needRegistry) {
+    // Always refresh registries on every page load/reload (stale-while-revalidate over instant cache paint).
+    if (!registryLoaded.value || !!syncError.value) {
       await sync()
-    } else if (!Object.keys(vacuumSegments.value).length) {
-      void refreshAllVacuumSegments(c)
+    } else {
+      void sync()
     }
   } catch (error) {
     if (current !== auth) return

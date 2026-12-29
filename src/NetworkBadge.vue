@@ -2,7 +2,7 @@
 import {computed,onBeforeUnmount,ref,watch} from 'vue'
 import {usingLan} from './haRoute'
 import {status,home,miotLink,statesLoaded,syncing,manualSync} from './home'
-import {Cloud,Radio,WifiOff,RefreshCw,Check} from 'lucide-vue-next'
+import {Cloud,WifiOff,RefreshCw,Check} from 'lucide-vue-next'
 
 const fallback=ref('unknown')
 const probing=ref(false)
@@ -14,20 +14,22 @@ const probe=computed(()=>import.meta.env.DEV && local && statesLoaded.value && !
 const link=computed(()=>miotLink.value ?? fallback.value)
 const online=computed(()=>status.value==='已连接')
 const busy=computed(()=>syncing.value)
+const routeLabel=computed(()=>remote.value ? '远程' : (local || usingLan.value) ? '本地' : '在线')
 const label=computed(()=>{
   if(status.value!=='已连接') return status.value
-  const route=remote.value?'远程':local || usingLan.value?'本地':'已连接'
-  if(link.value==='gateway') return route+' · 米家网关'
-  if(link.value==='cloud') return route+' · 米家云端'
-  if(link.value==='offline') return route+' · 米家离线'
-  if(miotLink.value || probe.value) return route+' · 米家待确认'
-  return route==='已连接'?route:route+'已连接'
+  return routeLabel.value
+})
+const detailLabel=computed(()=>{
+  if(status.value!=='已连接') return status.value
+  if(link.value==='gateway') return routeLabel.value+' · 米家网关'
+  if(link.value==='cloud') return routeLabel.value+' · 米家云端'
+  if(link.value==='offline') return routeLabel.value+' · 米家离线'
+  return routeLabel.value+'已连接'
 })
 const tone=computed(()=>{
   if(status.value==='连接中' || status.value==='重连中' || status.value==='退出中') return 'pending'
   if(status.value!=='已连接') return 'offline'
-  if(link.value==='gateway') return 'gateway'
-  if(link.value==='offline') return 'warn'
+  if(remote.value) return 'gateway'
   return 'online'
 })
 let request:AbortController|undefined
@@ -84,14 +86,13 @@ onBeforeUnmount(()=>window.clearTimeout(hintTimer))
     class="connection"
     :class="[tone,{interactive:online}]"
     :disabled="!online || busy"
-    :aria-label="online ? label+'，点击手动同步信息' : label"
-    :title="online ? '点击手动同步设备与链路信息' : label"
+    :aria-label="online ? detailLabel+'，点击手动同步信息' : label"
+    :title="online ? detailLabel+'（点击手动同步）' : label"
     @click="triggerSync"
   >
     <span class="dot" aria-hidden="true"></span>
-    <WifiOff v-if="tone==='offline'" :size="14" :stroke-width="2.1"/>
-    <Cloud v-else-if="remote || link==='cloud'" :size="14" :stroke-width="2.1"/>
-    <Radio v-else :size="14" :stroke-width="2.1"/>
+    <WifiOff v-if="tone==='offline'" :size="13.5" :stroke-width="2.1"/>
+    <Cloud v-else-if="remote && online" :size="13.5" :stroke-width="2.1"/>
     <span class="text">{{busy ? '同步中…' : label}}</span>
     <span v-if="online" class="sync-action" :class="{done:syncedHint}" aria-hidden="true">
       <Check v-if="syncedHint && !busy" :size="12" :stroke-width="2.6"/>

@@ -1531,7 +1531,7 @@ const loadingPhase=computed<'连接中'|'重连中'|'同步中'|'退出中'|''>(
   if(status.value==='退出中') return '退出中'
   if(status.value==='连接中') return '连接中'
   if(status.value==='重连中') return '重连中'
-  if(status.value==='已连接' && !registryLoaded.value && !syncError.value) return '同步中'
+  if(status.value==='已连接' && !syncError.value && !subscriptionWarning.value && (!registryLoaded.value || !statesLoaded.value)) return '同步中'
   return ''
 })
 const showPageLoading=ref(false)
@@ -1562,8 +1562,9 @@ watch(loadingPhase,(phase,prev)=>{
   if(!prev){
     loadingSlow.value=false
     loadingDismissed.value=false
-    if(phase==='退出中'){
+    if(phase==='退出中' || !statesLoaded.value){
       showPageLoading.value=true
+      if(phase!=='退出中') startSlowTimer()
     }else{
       window.clearTimeout(loadingShowTimer)
       loadingShowTimer=window.setTimeout(()=>{
@@ -1583,7 +1584,7 @@ const pageLoadingVisible=computed(()=>showPageLoading.value && !!loadingPhase.va
 const pageLoadingTitle=computed(()=>{
   if(loadingPhase.value==='退出中') return '正在退出…'
   if(loadingPhase.value==='连接中') return '正在连接中枢…'
-  if(loadingPhase.value==='同步中') return '正在同步设备…'
+  if(loadingPhase.value==='同步中') return registryLoaded.value ? '正在连接中枢…' : '正在同步设备…'
   return '正在重新连接…'
 })
 const pageLoadingSub=computed(()=>{
@@ -1595,7 +1596,7 @@ const pageLoadingSub=computed(()=>{
 function retryPageConnect(){
   loadingSlow.value=false
   startSlowTimer()
-  if(loadingPhase.value==='同步中') void manualSync()
+  if(loadingPhase.value==='同步中' && !registryLoaded.value) void manualSync()
   else reconnectNow()
 }
 function dismissPageLoading(){

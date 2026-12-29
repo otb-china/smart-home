@@ -109,7 +109,7 @@ html[data-theme="dark"] body :is(
 html[data-theme="dark"] body .meter-tab:not([aria-selected="true"]) {
   background-color: transparent !important;
 }
-html[data-theme="dark"] body .meter-col + .meter-col::before {
+html[data-theme="dark"] body :is(.meter-col + .meter-col,.sum-cell + .sum-cell)::before {
   background: var(--border-subtle) !important;
 }
 html[data-theme="dark"] body :is(.connection.interactive:hover,.dev-tool-btn:hover:not(:disabled)) {

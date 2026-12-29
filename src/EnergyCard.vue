@@ -35,12 +35,14 @@ const opened = ref(false)
 useBackLayer(opened,()=>{ opened.value=false })
 const activeIdx = ref(0)
 const utilityId = ref('')
+const utilityFocus = ref('')
 const activeUtility = computed(()=>utilityAccounts.value.find(a=>a.id===utilityId.value)
   ?? (!props.accounts.length ? utilityAccounts.value[0] : undefined))
 const meterCount = computed(()=>props.accounts.length+utilityAccounts.value.length)
 function selectUtility(id:string) {
   renaming.value=false
   utilityId.value=id
+  utilityFocus.value=''
   opened.value=true
 }
 function remindUtility() {
@@ -92,6 +94,7 @@ watch(opened, isOpen => {
   }
   offset.value = 0
   focusDay.value = ''
+  utilityFocus.value = ''
   void loadArchive()
 })
 
@@ -318,8 +321,107 @@ function meterMonthEstimate(acc: ElectricityAccount): {amount: number, label: st
   return null
 }
 
-const anyLowBalance = computed(() => props.accounts.some(a => a.lowBalance))
+const anyLowBalance = computed(() =>
+  props.accounts.some(a => a.lowBalance) || utilityAccounts.value.some(u => (u.arrears ?? 0) > 0)
+)
 const lowBalanceNames = computed(() => props.accounts.filter(a => a.lowBalance).map(a => a.shortName))
+
+const utilityUnit = computed(() => activeUtility.value?.water ? ' 吨' : ' m³')
+
+function shortGasMonth(month: string): string {
+  if (!/^\d{6}$/.test(month)) return month
+  const m = Number(month.slice(4))
+  return month.slice(0, 4) === today.value.slice(0, 4) ? `${m}月` : `${month.slice(2, 4)}年${m}月`
+}
+
+function formatWaterPeriod(bill: {month: string; start?: string; end?: string}, compact = false): string {
+  const sm = bill.start?.match(/^(\d{4})-(\d{2})-(\d{2})$/)
+  const em = bill.end?.match(/^(\d{4})-(\d{2})-(\d{2})$/)
+  if (sm && em) {
+    const sY = sm[1]!, sM = Number(sm[2]), sD = Number(sm[3])
+    const eY = em[1]!, eM = Number(em[2]), eD = Number(em[3])
+    if (compact) return sY === eY && sM === eM ? `${eM}月` : `${sM}–${eM}月`
+    return sY === eY ? `${sY}.${sM}.${sD}–${eM}.${eD}` : `${sY}.${sM}.${sD}–${eY}.${eM}.${eD}`
+  }
+  return compact ? shortDate(bill.month) : bill.month
+}
+
+const utilityHeroRight = computed(() => {
+  const u = activeUtility.value
+  if (!u) return null
+  if ((u.arrears ?? 0) > 0) {
+    return {label: '欠费金额', amount: u.arrears!, warn: true}
+  }
+  const latest = u.monthly[0]
+  if (latest?.amount !== undefined) {
+    return {
+      label: u.water ? '最近账期水费' : `${shortGasMonth(latest.month)}气费`,
+      amount: latest.amount,
+      warn: false
+    }
+  }
+  return null
+})
+
+const utilityTrayCells = computed(() => {
+  const u = activeUtility.value
+  if (!u) return []
+  const unit = u.water ? ' 吨' : ' m³'
+  const cells: {value: string; label: string}[] = []
+  const latest = u.monthly[0]
+  if (latest?.usage !== undefined) {
+    cells.push({
+      value: `${fmtKwh(latest.usage)}${unit}`,
+      label: u.water
+        ? (latest.start && latest.end ? `${formatWaterPeriod(latest, true)}用水` : '最近账期用水')
+        : `${shortGasMonth(latest.month)}用气`
+    })
+  }
+  if (u.reading !== undefined) {
+    cells.push({
+      value: `${fmtKwh(u.reading)}${unit}`,
+      label: u.readAt ? `抄表 ${shortDate(u.readAt.slice(0, 10))}` : '最近抄表'
+    })
+  }
+  if (u.remaining !== undefined) {
+    cells.push({
+      value: `${fmtKwh(u.remaining)} m³`,
+      label: u.reportedAt ? `余气 ${shortDate(u.reportedAt.slice(0, 10))}` : '表内余气'
+    })
+  } else {
+    const withUsage = u.monthly.slice(0, 12).filter(b => b.usage !== undefined)
+    if (withUsage.length >= 2) {
+      const total = Math.round(withUsage.reduce((s, b) => s + (b.usage ?? 0), 0) * 100) / 100
+      const years = new Set(withUsage.map(b => b.month.slice(0, 4)))
+      cells.push({
+        value: `${fmtKwh(total)}${unit}`,
+        label: years.size === 1 ? `${withUsage[0]!.month.slice(0, 4)}年累计` : `近${withUsage.length}期累计`
+      })
+    }
+  }
+  return cells
+})
+
+const utilityChart = computed(() => {
+  const u = activeUtility.value
+  if (!u) return null
+  const recent = u.monthly.slice(0, 12).slice().reverse()
+  if (recent.length < 2) return null
+  const bars = recent.map(b => ({
+    key: b.month,
+    usage: b.usage,
+    amount: b.amount,
+    axisLabel: u.water ? formatWaterPeriod(b, true) : `${Number(b.month.slice(4))}月`,
+    fullLabel: u.water ? formatWaterPeriod(b, false) : gasMonthLabel(b.month)
+  }))
+  const peak = Math.max(1, ...bars.map(b => b.usage ?? 0))
+  const totalUsage = Math.round(bars.reduce((s, b) => s + (b.usage ?? 0), 0) * 100) / 100
+  const hasUsage = bars.some(b => b.usage !== undefined)
+  const hasCost = bars.some(b => b.amount !== undefined)
+  const totalCost = hasCost ? Math.round(bars.reduce((s, b) => s + (b.amount ?? 0), 0) * 100) / 100 : undefined
+  const active = bars.find(b => b.key === utilityFocus.value) ?? bars[bars.length - 1]!
+  return {bars, peak, totalUsage, hasUsage, totalCost, active, showVals: bars.length <= 7}
+})
 
 const totals = computed(() => {
   const accs = props.accounts
@@ -704,7 +806,7 @@ function onCardClick() {
               </button>
             </div>
           </div>
-          <div v-if="meterCount > 1" class="meter-tabs" :class="{compact:meterCount>2}" role="tablist" aria-label="切换电表或燃气">
+          <div v-if="meterCount > 1" class="meter-tabs" :class="{compact:meterCount>2}" role="tablist" aria-label="切换表计">
             <button
               v-for="(acc, idx) in accounts"
               :key="acc.id"
@@ -742,57 +844,87 @@ function onCardClick() {
           <div class="sheet-card hero-card">
             <div class="hero-top">
               <div class="hero-bal">
-                <span class="hero-label">{{activeUtility.label}}余额</span>
+                <span class="hero-label">{{activeUtility.water ? '水费余额' : '燃气余额'}}</span>
                 <div class="hero-amount" :class="{warn:(activeUtility.arrears ?? 0)>0}">
                   <small v-if="activeUtility.balance!==undefined">¥</small>
                   <strong>{{activeUtility.balance===undefined ? '—' : fmtMoney(activeUtility.balance)}}</strong>
                 </div>
               </div>
-              <div v-if="activeUtility.arrears!==undefined" class="hero-est">
-                <span class="hero-label">欠费</span>
-                <div class="hero-est-val"><small>¥</small><b>{{fmtMoney(activeUtility.arrears)}}</b></div>
+              <div v-if="utilityHeroRight" class="hero-est">
+                <span class="hero-label">{{utilityHeroRight.label}}</span>
+                <div class="hero-est-val" :class="{warn: utilityHeroRight.warn}">
+                  <small>¥</small><b>{{fmtMoney(utilityHeroRight.amount)}}</b>
+                </div>
               </div>
             </div>
-            <div class="summary-tray">
-              <div class="sum-cell">
-                <b>{{activeUtility.monthly[0]?.usage===undefined ? '—' : activeUtility.monthly[0].usage+(activeUtility.water?' 吨':' m³')}}</b>
-                <span>{{activeUtility.water ? '最近账期用水' : activeUtility.monthly[0] ? gasMonthLabel(activeUtility.monthly[0].month)+'用气' : '最近账期用气'}}</span>
-              </div>
-              <div class="sum-cell">
-                <b>{{activeUtility.monthly[0]?.amount===undefined ? '—' : '¥'+fmtMoney(activeUtility.monthly[0].amount)}}</b>
-                <span>{{activeUtility.water?'该期水费':'该期气费'}}</span>
+            <div v-if="utilityTrayCells.length" class="summary-tray">
+              <div v-for="cell in utilityTrayCells" :key="cell.label" class="sum-cell">
+                <b>{{cell.value}}</b>
+                <span>{{cell.label}}</span>
               </div>
             </div>
           </div>
-          <div class="sheet-card gas-readings">
-            <div class="history-row">
-              <span class="h-month">最近抄表</span>
-              <span class="h-kwh">{{activeUtility.readAt?.slice(0,10)}}</span>
-              <strong class="h-bill">{{activeUtility.reading===undefined ? '—' : activeUtility.reading+(activeUtility.water?' 吨':' m³')}}</strong>
+
+          <div v-if="utilityChart" class="sheet-card">
+            <div class="block-head">
+              <b>{{activeUtility.water ? '账期用水趋势' : '月度用气趋势'}}</b>
+              <small v-if="utilityChart.hasUsage">近 {{utilityChart.bars.length}} 期 · {{fmtKwh(utilityChart.totalUsage)}}{{utilityUnit}}</small>
             </div>
-            <div v-if="activeUtility.remaining!==undefined" class="history-row">
-              <span class="h-month">表内余气</span>
-              <span class="h-kwh">{{activeUtility.reportedAt?.slice(0,10)}}</span>
-              <strong class="h-bill">{{activeUtility.remaining}} m³</strong>
+            <div class="trend-bars">
+              <button
+                v-for="b in utilityChart.bars"
+                :key="b.key"
+                type="button"
+                class="trend-col"
+                :class="{hot: b.key === utilityChart.active.key, empty: b.usage === undefined}"
+                :aria-label="b.fullLabel + ' ' + (b.usage === undefined ? '暂无' : fmtKwh(b.usage) + utilityUnit)"
+                @click="utilityFocus = utilityFocus === b.key ? '' : b.key"
+              >
+                <span v-if="utilityChart.showVals" class="trend-val">{{b.usage !== undefined ? fmtCompactKwh(b.usage) : ''}}</span>
+                <span class="trend-well">
+                  <i class="trend-bar" :style="{height: `${b.usage === undefined ? 4 : b.usage === 0 ? 6 : Math.max(10, Math.round((b.usage / utilityChart.peak) * 100))}%`}"></i>
+                </span>
+                <span class="trend-lbl">{{b.axisLabel}}</span>
+              </button>
+            </div>
+            <div class="trend-foot">
+              <span>
+                {{utilityChart.active.fullLabel}} ·
+                <b>{{utilityChart.active.usage === undefined ? '暂无用量' : fmtKwh(utilityChart.active.usage) + utilityUnit}}</b><template v-if="utilityChart.active.amount !== undefined"> · ¥{{fmtMoney(utilityChart.active.amount)}}</template>
+              </span>
+              <span v-if="utilityChart.totalCost !== undefined" class="trend-delta">共 ¥{{fmtMoney(utilityChart.totalCost)}}</span>
             </div>
           </div>
+
+          <div v-if="activeUtility.balanceId" class="sheet-card alert-group-card">
+            <button type="button" class="ag-head" :disabled="!online" @click="remindUtility">
+              <span class="ag-left">
+                <Bell :size="14.5" :stroke-width="2" class="ag-ico"/>
+                <b>余额偏低提醒</b>
+              </span>
+              <span class="ag-meta">添加规则</span>
+              <ChevronRight :size="15" class="fold-ico"/>
+            </button>
+          </div>
+
           <details v-if="activeUtility.monthly.length" :key="activeUtility.id" class="sheet-card history-fold">
-            <summary>历史账单（{{activeUtility.monthly.length}} 期）<ChevronDown :size="15" class="fold-ico"/></summary>
+            <summary>
+              <span>历史账单（共 {{activeUtility.monthly.length}} 期）</span>
+              <ChevronDown :size="15" class="fold-ico"/>
+            </summary>
             <div class="history-list">
               <div v-for="bill in activeUtility.monthly" :key="bill.month" class="history-row">
-                <span class="h-month">{{activeUtility.water ? (bill.start && bill.end ? bill.start+' 至 '+bill.end : bill.month) : gasMonthLabel(bill.month)}}</span>
-                <span class="h-kwh">{{bill.usage===undefined ? '—' : bill.usage+(activeUtility.water?' 吨':' m³')}}</span>
+                <span class="h-month">{{activeUtility.water ? formatWaterPeriod(bill) : gasMonthLabel(bill.month)}}</span>
+                <span class="h-kwh">{{bill.usage===undefined ? '—' : fmtKwh(bill.usage)+utilityUnit}}</span>
                 <strong class="h-bill">{{bill.amount===undefined ? '—' : '¥'+fmtMoney(bill.amount)}}</strong>
               </div>
             </div>
           </details>
-          <div v-if="activeUtility.balanceId" class="sheet-card alert-group-card">
-            <button type="button" class="ag-head" :disabled="!online" @click="remindUtility">
-              <span class="ag-left"><Bell :size="15" class="ag-ico"/><b>添加余额提醒</b></span>
-              <ChevronRight :size="15" class="fold-ico"/>
-            </button>
+
+          <div class="sheet-foot">
+            <span>{{activeUtility.water ? '呼和浩特市供排水' : '中燃在线'}}</span>
+            <span v-if="activeUtility.readAt">抄表于 {{activeUtility.readAt.slice(0, 10)}}</span>
           </div>
-          <div class="sheet-foot"><span>中燃在线</span></div>
         </template>
         <template v-else-if="activeAccount">
         <div class="sheet-card hero-card">
@@ -1298,7 +1430,6 @@ function onCardClick() {
   scrollbar-width: none;
 }
 
-.gas-readings .history-row { padding: 0; background: transparent !important; flex-wrap: wrap; }
 .meter-strip.compact {
   bottom: 10px;
   padding: 5px 4px;
@@ -1818,6 +1949,11 @@ function onCardClick() {
   font-size: 19px;
   font-weight: 700;
   letter-spacing: -0.02em;
+}
+
+.hero-est-val.warn,
+.hero-est-val.warn small {
+  color: var(--amber-600);
 }
 
 .summary-tray {

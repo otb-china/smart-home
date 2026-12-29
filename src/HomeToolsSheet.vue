@@ -10,7 +10,7 @@ const props = defineProps<{tool: 'issues' | 'offline', rows: DeviceRow[], ready:
 const emit = defineEmits<{close: [], open: [id: string], thresholds: []}>()
 
 const isOffline = computed(() => props.tool === 'offline')
-const title = computed(() => isOffline.value ? '离线设备' : '异常设备')
+const title = computed(() => isOffline.value ? '离线' : '异常')
 const thresholdSummary = computed(() => {
   const t = props.thresholds
   return t ? `锂电 ≤ ${t.lithium}% · 干电池 ≤ ${t.dry}% · 耗材 ${t.supply === 0 ? '0%' : `≤ ${t.supply}%`}` : '低电量、耗材与故障检查通过'

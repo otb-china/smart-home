@@ -788,7 +788,7 @@ onBeforeUnmount(clearHold)
       v-if="cardMode && cardEditing"
       type="button"
       class="tick"
-      aria-label="选择环境状态条"
+      aria-label="选择环境卡片"
       :aria-pressed="cardSelected"
       @click.stop="emit('select')"
     >
@@ -799,7 +799,7 @@ onBeforeUnmount(clearHold)
       v-if="cardMode && cardEditing"
       type="button"
       class="handle"
-      aria-label="调整环境状态条大小"
+      aria-label="调整环境卡片大小"
       @click.stop="emit('resize')"
     >
       <ChevronsUpDown :size="13" :stroke-width="2.6"/>

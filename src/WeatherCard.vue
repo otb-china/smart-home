@@ -53,7 +53,7 @@ const caption = computed(() => {
   if (w.apparentTemp) parts.push(`体感 ${w.apparentTemp}`)
   if (w.aqi !== undefined) parts.push(`AQI ${w.aqiLabel ? `${w.aqiLabel} ` : ''}${w.aqi}`)
   else if (w.aqiLabel) parts.push(`空气${w.aqiLabel}`)
-  return parts.length ? parts.join(' · ') : (w.source || '室外天气')
+  return parts.length ? parts.join(' · ') : (w.source || '天气')
 })
 
 const compactMeta = computed(() => {
@@ -62,7 +62,7 @@ const compactMeta = computed(() => {
   if (w.sky) bits.push(w.sky)
   if (w.apparentTemp) bits.push(`体感 ${w.apparentTemp}`)
   else if (w.aqiLabel) bits.push(`空气${w.aqiLabel}`)
-  return bits.join(' · ') || '室外天气'
+  return bits.join(' · ') || '天气'
 })
 
 const aqiBadgeText = computed(() => {
@@ -161,7 +161,7 @@ function onCardClick() {
     :data-card="WEATHER_CARD_ID"
     role="button"
     tabindex="0"
-    aria-label="室外天气"
+    aria-label="天气"
     @pointerdown="onPointerDown"
     @pointermove="onPointerMove"
     @pointerup="clearHold"
@@ -181,7 +181,7 @@ function onCardClick() {
           <strong v-if="tempShort" class="w-temp">{{tempShort}}</strong>
           <div class="w-meta">
             <span class="w-sky">
-              {{weather.sky || '室外天气'}}
+              {{weather.sky || '天气'}}
               <em v-if="weather.warning" class="w-warn-inline">{{weather.warning}}</em>
             </span>
             <span class="w-caption">{{caption}}</span>
@@ -207,7 +207,7 @@ function onCardClick() {
         {{aqiBadgeText}}
       </span>
       <div class="sq-copy">
-        <b>{{tempShort || weather.sky || '室外天气'}}</b>
+        <b>{{tempShort || weather.sky || '天气'}}</b>
         <small>{{compactMeta}}</small>
       </div>
     </template>
@@ -228,7 +228,7 @@ function onCardClick() {
       v-if="cardEditing"
       type="button"
       class="tick"
-      aria-label="选择室外天气"
+      aria-label="选择天气卡片"
       :aria-pressed="cardSelected"
       @click.stop="emit('select')"
     >
@@ -239,7 +239,7 @@ function onCardClick() {
       v-if="cardEditing"
       type="button"
       class="handle"
-      aria-label="调整室外天气卡片大小"
+      aria-label="调整天气卡片大小"
       @click.stop="emit('resize')"
     >
       <ChevronsUpDown :size="13" :stroke-width="2.6"/>
@@ -254,12 +254,12 @@ function onCardClick() {
         class="w-sheet"
         role="dialog"
         aria-modal="true"
-        aria-label="室外天气详情"
+        aria-label="天气详情"
       >
         <div class="sheet-sticky-top">
           <div class="sheet-grabber" aria-hidden="true"></div>
           <div class="sheet-head">
-            <b>室外天气</b>
+            <b>天气</b>
             <span v-if="weather.source" class="source-pill">{{weather.source}}</span>
           </div>
         </div>
@@ -279,7 +279,7 @@ function onCardClick() {
             <div class="hero-left">
               <strong class="hero-temp">{{tempShort || '—'}}</strong>
               <div class="hero-sky">
-                <b>{{weather.sky || '室外天气'}}</b>
+                <b>{{weather.sky || '天气'}}</b>
                 <small v-if="weather.precipSummary">{{weather.precipSummary}}</small>
               </div>
             </div>

@@ -923,10 +923,10 @@ const showEnergy=computed(()=>!room.value && meterCount.value>0 && !hiddenHomeId
 const envCards=computed(()=>room.value ? viewCards.value.filter(c=>c.roomKey===room.value) : viewCards.value)
 const lampCount=computed(()=>viewCards.value.reduce((total,c)=>total+c.items.filter(i=>i.light).length,0))
 const aggregateOptions=computed<AggregateOption[]>(()=>[
-  {id:ENV_CARD_ID,name:'环境状态条',kind:'env',count:1,unit:'',subtitle:'室内温湿度 · 空气 · 运行中家电',visible:!hiddenHomeIds.value.has(ENV_CARD_ID)},
+  {id:ENV_CARD_ID,name:'环境',kind:'env',count:1,unit:'',subtitle:'室内温湿度 · 空气 · 运行中家电',visible:!hiddenHomeIds.value.has(ENV_CARD_ID)},
   ...(weatherView.value ? [{
     id:WEATHER_CARD_ID,
-    name:'室外天气',
+    name:'天气',
     kind:'weather' as const,
     count:1,
     unit:'',
@@ -951,10 +951,10 @@ const aggregateOptions=computed<AggregateOption[]>(()=>[
     unit:wirelessSwitches.value.length ? `个开关（含 ${wirelessSwitches.value.length} 个无线）` : '个面板',
     visible:!hiddenHomeIds.value.has(SWITCHES_CARD_ID)
   },
-  {id:PLUGS_CARD_ID,name:'智能插座',kind:'plugs',count:plugs.value.length,unit:'台',visible:!hiddenHomeIds.value.has(PLUGS_CARD_ID)},
-  {id:PRESENCE_CARD_ID,name:'人在传感器',kind:'presence',count:sensors.value.length,unit:'台',visible:!hiddenHomeIds.value.has(PRESENCE_CARD_ID)},
-  {id:ISSUES_CARD_ID,name:'异常设备',kind:'issues',count:1,unit:'',subtitle:'仅在有低电量、耗材不足或故障时展示',visible:!hiddenHomeIds.value.has(ISSUES_CARD_ID)},
-  {id:OFFLINE_CARD_ID,name:'离线设备',kind:'offline',count:1,unit:'',subtitle:'仅在有设备离线或不可用时展示',visible:!hiddenHomeIds.value.has(OFFLINE_CARD_ID)}
+  {id:PLUGS_CARD_ID,name:'插座',kind:'plugs',count:plugs.value.length,unit:'台',visible:!hiddenHomeIds.value.has(PLUGS_CARD_ID)},
+  {id:PRESENCE_CARD_ID,name:'人在',kind:'presence',count:sensors.value.length,unit:'台',visible:!hiddenHomeIds.value.has(PRESENCE_CARD_ID)},
+  {id:ISSUES_CARD_ID,name:'异常',kind:'issues',count:1,unit:'',subtitle:'仅在有低电量、耗材不足或故障时展示',visible:!hiddenHomeIds.value.has(ISSUES_CARD_ID)},
+  {id:OFFLINE_CARD_ID,name:'离线',kind:'offline',count:1,unit:'',subtitle:'仅在有设备离线或不可用时展示',visible:!hiddenHomeIds.value.has(OFFLINE_CARD_ID)}
 ])
 const hiddenAggregateCount=computed(()=>aggregateOptions.value.filter(a=>!a.visible).length)
 
@@ -2127,7 +2127,7 @@ function choose(event:Event,id:string,current:string) {
           </div>
           <div v-else-if="entry.kind==='issues' && !inLights"
             class="home-slot" :class="[cardSizeOf(entry),{'compact-wide':cardSizeOf(entry)==='wide',moving:draggingCardId===entry.id}]">
-            <OverviewCard issues :id="entry.id" title="异常设备"
+            <OverviewCard issues :id="entry.id" title="异常"
               :summary="issueSummary"
               :active="!!issues.length" :disabled="false" :groups="[]"
               @open="tool='issues'"
@@ -2140,7 +2140,7 @@ function choose(event:Event,id:string,current:string) {
           </div>
           <div v-else-if="entry.kind==='offline' && !inLights"
             class="home-slot" :class="[cardSizeOf(entry),{'compact-wide':cardSizeOf(entry)==='wide',moving:draggingCardId===entry.id}]">
-            <OverviewCard offline :id="entry.id" title="离线设备"
+            <OverviewCard offline :id="entry.id" title="离线"
               :summary="offlineSummary"
               :active="!!offlineDevices.length" :disabled="false" :groups="[]"
               @open="tool='offline'"
@@ -2156,7 +2156,7 @@ function choose(event:Event,id:string,current:string) {
             class="home-slot"
             :class="[cardSizeOf(entry),{'compact-wide':cardSizeOf(entry)==='wide', moving:draggingCardId===entry.id}]"
           >
-            <OverviewCard presence :id="entry.id" title="人在传感器"
+            <OverviewCard presence :id="entry.id" title="人在"
               :summary="presenceSummary" :active="!!occupied" :disabled="false" :groups="sensors"
               @open="inPresence=true"
               @detail="openDeviceDetail($event)"
@@ -2174,7 +2174,7 @@ function choose(event:Event,id:string,current:string) {
             class="home-slot"
             :class="[cardSizeOf(entry),{moving:draggingCardId===entry.id}]"
           >
-            <OverviewCard plugs :id="entry.id" title="智能插座"
+            <OverviewCard plugs :id="entry.id" title="插座"
               :summary="allPlugs.summary" :active="allPlugs.active" :disabled="allPlugs.disabled" :groups="plugRooms"
               @open="openPlugs" @power="powerPlugs"
               :card-size="draggingCardId===entry.id && previewCardSize ? previewCardSize : cardSizeOf(entry)"
@@ -2494,12 +2494,12 @@ function choose(event:Event,id:string,current:string) {
     />
 
     <div v-if="inPresence && !detailCard" class="sheet-mask device-sheet-mask" @click.self="inPresence=false">
-      <section v-sheet-dismiss="() => { inPresence = false }" class="sheet-box" role="dialog" aria-modal="true" aria-label="人在传感器">
+      <section v-sheet-dismiss="() => { inPresence = false }" class="sheet-box" role="dialog" aria-modal="true" aria-label="人在">
         <div class="sheet-sticky-top">
           <div class="sheet-grabber" aria-hidden="true"></div>
           <div class="sheet-head">
             <div class="sheet-title-group">
-              <b>人在传感器</b>
+              <b>人在</b>
               <small>{{presenceSummary}} · 共 {{sensors.length}} 台</small>
             </div>
           </div>
@@ -2525,12 +2525,12 @@ function choose(event:Event,id:string,current:string) {
     </div>
 
     <div v-if="inPlugs && !detailCard" class="sheet-mask device-sheet-mask" @click.self="inPlugs=false">
-      <section v-sheet-dismiss="() => { inPlugs = false }" class="sheet-box" role="dialog" aria-modal="true" aria-label="智能插座">
+      <section v-sheet-dismiss="() => { inPlugs = false }" class="sheet-box" role="dialog" aria-modal="true" aria-label="插座">
         <div class="sheet-sticky-top">
           <div class="sheet-grabber" aria-hidden="true"></div>
           <div class="sheet-head">
             <div class="sheet-title-group">
-              <b>智能插座</b>
+              <b>插座</b>
               <small>{{allPlugs.summary}} · 共 {{plugs.length}} 台</small>
             </div>
           </div>

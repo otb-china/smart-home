@@ -106,7 +106,7 @@ onBeforeUnmount(cancelOverviewHold)
     </span>
 
     <button class="entry-copy" @keydown.enter.shift.prevent.stop="emit('edit')" @click.stop="activateOverview">
-      <b>{{cardSize==='mini' && issues?'异常':cardSize==='mini' && offline?'离线':cardSize==='mini' && presence?'人在':cardSize==='mini' && plugs?'插座':title}}</b>
+      <b>{{title}}</b>
       <small :class="{lit:active}">{{summary}}</small>
     </button>
 

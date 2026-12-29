@@ -17,6 +17,21 @@ export interface ReleaseNote {
 
 const RAW_RELEASES: readonly ReleaseNote[] = [
   {
+    version: '1.0.19',
+    date: '2026-12-29',
+    items: [
+      {
+        tag: '修复',
+        text: '修复中枢网关接入方式空值导致IP前出现孤立冒号'
+      },
+      {
+        tag: '修复',
+        text: '移除主动提醒列表右侧快捷勾选防误触',
+        requires: ['phonePush']
+      }
+    ]
+  },
+  {
     version: '1.0.18',
     date: '2026-12-29',
     items: [

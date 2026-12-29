@@ -1829,6 +1829,8 @@ function choose(event:Event,id:string,current:string) {
         v-else-if="managingReminder"
         :model-value="reminderSettings"
         :initial-section="reminderSection"
+        :cards="viewCards"
+        :rooms="rooms"
         @update:model-value="saveReminder"
         @back="managingReminder=false"
       />

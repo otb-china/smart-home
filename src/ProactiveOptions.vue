@@ -4,7 +4,7 @@ import {
   BatteryLow, Wrench, WifiOff,
   Moon, Repeat, Check, Minus, ChevronRight, RefreshCw, Search, X
 } from 'lucide-vue-next'
-import {cards, haSendWsMessage, status} from './home'
+import {haSendWsMessage, status} from './home'
 import {alertThresholds, type AlertThresholds} from './alertThresholds'
 import {vSheetDismiss} from './sheetDismiss'
 import {useBackLayer} from './backStack'
@@ -19,6 +19,11 @@ export interface ProactiveHeaderState {
   busy: boolean
   error: string
 }
+
+const props = defineProps<{
+  cards: readonly {id: string; name: string; room: string; roomKey?: string}[]
+  rooms?: ReadonlyMap<string, string>
+}>()
 
 const emit = defineEmits<{state: [value: ProactiveHeaderState]}>()
 
@@ -72,8 +77,8 @@ const error = ref('')
 
 const deviceMap = computed(() => {
   const result = new Map<string, DeviceMeta>()
-  for (const c of cards.value) {
-    const room = c.room || '未分区'
+  for (const c of props.cards) {
+    const room = (c.roomKey ? props.rooms?.get(c.roomKey) : undefined) || c.room || '未分区'
     result.set(c.id, {room, name: c.name, full: room === '未分区' ? c.name : `${room} · ${c.name}`})
   }
   return result
@@ -307,7 +312,22 @@ const pickerGroups = computed(() => {
       items: selectedItems
     })
   }
-  for (const g of grouped.values()) {
+  const roomOrder = new Map<string, number>()
+  if (props.rooms) {
+    let idx = 0
+    for (const [k, label] of props.rooms) {
+      if (k && !roomOrder.has(label)) roomOrder.set(label, idx++)
+    }
+  }
+  const orderedRooms = [...grouped.values()].sort((a, b) => {
+    const rank = (name: string) => {
+      if (name === '未分区') return 10000
+      if (name === '已不可用') return 10001
+      return roomOrder.get(name) ?? 9999
+    }
+    return rank(a.room) - rank(b.room)
+  })
+  for (const g of orderedRooms) {
     const items = q ? [...g.items].sort((a, b) => Number(b.selected) - Number(a.selected)) : g.items
     const active = items.filter(i => i.selected).length
     groups.push({

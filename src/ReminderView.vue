@@ -16,7 +16,11 @@ import {speakers, type ReminderSettings} from './reminders'
 
 export type ReminderSection = 'way' | 'thresholds' | 'proactive'
 
-const props = defineProps<{initialSection?: ReminderSection | null}>()
+const props = defineProps<{
+  initialSection?: ReminderSection | null
+  cards: readonly {id: string; name: string; room: string; roomKey?: string}[]
+  rooms?: ReadonlyMap<string, string>
+}>()
 const settings = defineModel<ReminderSettings>({required: true})
 const emit = defineEmits<{back: []}>()
 
@@ -240,7 +244,7 @@ function pickThreshold(key: keyof AlertThresholds, value: number) {
         </div>
 
         <div v-show="open === 'proactive'" class="acc-body pro-body">
-          <ProactiveOptions ref="proactiveRef" @state="proactiveState = $event"/>
+          <ProactiveOptions ref="proactiveRef" :cards="cards" :rooms="rooms" @state="proactiveState = $event"/>
         </div>
       </section>
     </div>

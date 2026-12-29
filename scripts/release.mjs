@@ -323,14 +323,17 @@ function main() {
 
   try {
     console.log('\n[1/3] 运行类型校验…')
-    runCmd('npx', ['vue-tsc', '--noEmit', '-p', 'tsconfig.app.json'])
+    runCmd(process.execPath, [resolve(root, 'node_modules/vue-tsc/bin/vue-tsc.js'), '--noEmit', '-p', 'tsconfig.app.json'])
     if (needNodeCheck) {
-      runCmd('npx', ['tsc', '--noEmit', '-p', 'tsconfig.node.json'])
-      runCmd('node', ['--check', 'worker/cloudflare-dashboard-worker.js'])
+      runCmd(process.execPath, [resolve(root, 'node_modules/typescript/bin/tsc'), '--noEmit', '-p', 'tsconfig.node.json'])
+      runCmd(process.execPath, ['--check', resolve(root, 'worker/cloudflare-dashboard-worker.js')])
     }
   } catch (err) {
     writeFileSync(pkgPath, pkgRaw, 'utf8')
     writeFileSync(changelogPath, changelogRaw, 'utf8')
+    if (err instanceof Error && !('status' in err && typeof err.status === 'number' && err.status !== 0)) {
+      console.error(err.message)
+    }
     console.error('\n类型校验失败，已自动回滚 package.json 与 src/changelog.ts，请修复后重试。')
     process.exit(1)
   }

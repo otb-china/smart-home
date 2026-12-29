@@ -1,7 +1,7 @@
 {
   "domain": "qiguang_energy",
   "name": "栖光蒙电日用量",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "dependencies": ["recorder", "websocket_api"],
   "after_dependencies": ["impc_energy"],
   "codeowners": [],

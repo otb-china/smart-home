@@ -45,11 +45,22 @@ def classify(platform, entity, name, attributes):
     if domain not in {"sensor", "binary_sensor"}:
         return kinds
     unit = attributes.get("unit_of_measurement")
-    if not re.search("阈值|电压|报警设置", name) and (
-        attributes.get("device_class") == "battery" or
-        re.search("电池电量|电池百分比|锂电池|干电池|猫眼电量|电量低|低电量", name)
-    ) and (domain == "binary_sensor" or unit in ("%", "％")):
+    battery = attributes.get("device_class") == "battery"
+    if domain == "binary_sensor":
+        # 安装、高温等开关同样含有“锂电池”，只有明确低电信号才可兜底。
+        if not re.search("安装|高温|报警设置|阈值", name) and (
+            battery or re.search("电量低|低电量|电池电量不足|低电池", name)
+        ):
+            kinds.append("battery")
+    elif unit in ("%", "％") and not re.search("阈值|电压|报警设置", name) and (
+        battery or re.search("电池电量|电池百分比|锂电池|干电池|猫眼电量", name)
+    ):
         kinds.append("battery")
+    # 与 VacuumPanel 和首页异常列表保持一致，仍保留离线监测。
+    if platform == "ecovacs" and re.search(
+        "hand.?filter|sewage.?box|手持过滤器|污水箱", entity + " " + name, re.I
+    ):
+        return kinds
     if (domain == "sensor" and unit in ("%", "％") and
             (entity.endswith("_lifespan") or re.search("滤芯|滤网|刷|耗材|拖布|尘袋", name)
              and re.search("剩余|寿命", name)) or

@@ -86,6 +86,15 @@ class ReminderTest(unittest.TestCase):
         for new in ("暂停", "待机状态", "关机", "预约运行", "unavailable"):
             self.assertFalse(rules.completed("洗涤", new))
 
+    def test_lock_and_station(self):
+        for name in ("干电池是否安装", "锂电池安装状态", "锂电池是否高温"):
+            self.assertEqual(rules.classify("xiaomi_home", "binary_sensor.lock", name, {}), ["offline"])
+        self.assertIn("battery", rules.classify("xiaomi_home", "binary_sensor.low", "电量低", {}))
+        for eid, name in (("sewage_box_lifespan", "污水箱寿命"), ("a_lifespan", "Sewage box lifespan"),
+                          ("b_lifespan", "手持过滤器寿命")):
+            self.assertEqual(rules.classify("ecovacs", "sensor." + eid, name,
+                                            {"unit_of_measurement": "%"}), ["offline"])
+
     def test_capabilities(self):
         self.assertIn("done", rules.classify("haier", "sensor.d_cyclephase", "程序运行节点", {}))
         self.assertNotIn("battery", rules.classify("xiaomi_home", "sensor.b", "电池电压", {}))

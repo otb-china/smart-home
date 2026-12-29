@@ -61,7 +61,8 @@ interface DeviceMeta {
 
 const offlineLimits = [30, 60, 120, 360]
 const hints = computed<Partial<Record<VisibleKind, string>>>(() => {
-  const t = alertThresholds.value
+  const t = settings.value ?? alertThresholds.value
+  if (!supportsThresholds(t)) return {battery: '中枢需更新才能同步阈值', supply: '中枢需更新才能同步阈值'}
   return {
     battery: `锂电池 ≤ ${t.lithium}%、干电池 ≤ ${t.dry}% 时推送`,
     supply: `耗材余量 ${t.supply === 0 ? '归零' : `≤ ${t.supply}%`} 或设备提示更换时推送`
@@ -130,6 +131,16 @@ function clearRetired(draft: Config) {
   }
 }
 
+function supportsThresholds(s: Partial<AlertThresholds>) {
+  return typeof s.lithium === 'number' && typeof s.dry === 'number' && typeof s.supply === 'number'
+}
+
+function thresholdsMatch(s: Config, next: AlertThresholds) {
+  return s.lithium === next.lithium && s.dry === next.dry && s.supply === next.supply
+}
+
+let pendingThresholds: AlertThresholds | undefined
+
 async function sync(change?: (s: Config) => void) {
   if (busy.value) return
   busy.value = true
@@ -137,11 +148,6 @@ async function sync(change?: (s: Config) => void) {
   const request: Record<string, unknown> = {type: 'qiguang_energy/proactive'}
   if (change && settings.value) {
     const draft: Config = JSON.parse(JSON.stringify(settings.value))
-    if (typeof draft.lithium === 'number') {
-      draft.lithium = alertThresholds.value.lithium
-      draft.dry = alertThresholds.value.dry
-      draft.supply = alertThresholds.value.supply
-    }
     clearRetired(draft)
     change(draft)
     request.config = draft
@@ -159,6 +165,12 @@ async function sync(change?: (s: Config) => void) {
       : change ? '保存未确认，请重新读取' : '主动提醒暂不可用'
   } finally {
     busy.value = false
+  }
+  if (!error.value && pendingThresholds) {
+    const next = pendingThresholds
+    pendingThresholds = undefined
+    syncThresholds(next)
+    if (busy.value) return
   }
   if (shouldRetireCleanup) {
     void sync(() => {})
@@ -201,17 +213,13 @@ function setQuietRange(start: string, end: string) {
 }
 
 function syncThresholds(next: AlertThresholds) {
-  if (!settings.value || typeof settings.value.lithium !== 'number') return
-  if (
-    settings.value.lithium === next.lithium &&
-    settings.value.dry === next.dry &&
-    settings.value.supply === next.supply
-  ) return
-  void sync(s => {
-    s.lithium = next.lithium
-    s.dry = next.dry
-    s.supply = next.supply
-  })
+  if (busy.value || !settings.value) {
+    pendingThresholds = next
+    return
+  }
+  pendingThresholds = undefined
+  if (!supportsThresholds(settings.value) || thresholdsMatch(settings.value, next)) return
+  void sync(s => Object.assign(s, next))
 }
 
 // Unified Bottom Sheet for All 3 Categories
@@ -367,7 +375,9 @@ const headerState = computed<ProactiveHeaderState>(() => {
   if (!s.enabled) return {summary: '已关闭', ready: true, enabled: false, busy: busy.value, error: ''}
   const active = (Object.keys(names) as VisibleKind[]).filter(k => groupState(k) !== 'none').length
   return {
-    summary: active ? `已开 ${active} 项` : '已开启 · 未选提醒项',
+    summary: !supportsThresholds(s) ? '中枢需更新才能同步阈值'
+      : !thresholdsMatch(s, alertThresholds.value) ? '阈值未同步，请重新点选'
+      : active ? `已开 ${active} 项` : '已开启 · 未选提醒项',
     ready: true,
     enabled: true,
     busy: busy.value,

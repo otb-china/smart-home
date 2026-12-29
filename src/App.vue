@@ -921,7 +921,6 @@ const showEnvCard=computed(()=>!room.value && statesVisible.value && registryLoa
 const showWeather=computed(()=>!room.value && !!weatherView.value && !hiddenHomeIds.value.has(WEATHER_CARD_ID))
 const meterCount=computed(()=>electricityAccounts.value.length+utilityAccounts.value.length)
 const showEnergy=computed(()=>!room.value && meterCount.value>0 && !hiddenHomeIds.value.has(ENERGY_CARD_ID))
-const envCards=computed(()=>room.value ? viewCards.value.filter(c=>c.roomKey===room.value) : viewCards.value)
 const lampCount=computed(()=>viewCards.value.reduce((total,c)=>total+c.items.filter(i=>i.light).length,0))
 const aggregateOptions=computed<AggregateOption[]>(()=>[
   {id:ENV_CARD_ID,name:'环境',kind:'env',count:1,unit:'',subtitle:'室内温湿度 · 空气 · 运行中家电',visible:!hiddenHomeIds.value.has(ENV_CARD_ID)},
@@ -1979,16 +1978,6 @@ function choose(event:Event,id:string,current:string) {
 
       <div ref="roomStageEl" class="room-stage">
       <template v-if="!inLights">
-        <HomeStatusStrip
-          v-if="statesVisible && registryLoaded && !!room"
-          :cards="envCards"
-          :online="statesVisible"
-          :dimmed="cardEditing"
-          :weather="null"
-          :show-indoor="true"
-          @open-device="openDeviceDetail($event)"
-        />
-
         <div v-if="statesVisible && !room && quickScenes.length" class="scenes-strip" :class="{'edit-dim':cardEditing}" role="group" aria-label="一键场景">
           <button
             v-for="sc in quickScenes"
@@ -2054,7 +2043,7 @@ function choose(event:Event,id:string,current:string) {
             :class="[cardSizeOf(entry),{'compact-wide':cardSizeOf(entry)==='wide' && !envHasRunning, 'auto-wide':cardSizeOf(entry)==='wide' && envHasRunning, moving:draggingCardId===entry.id}]"
           >
             <HomeStatusStrip
-              :cards="envCards"
+              :cards="viewCards"
               :online="statesVisible"
               :weather="null"
               :show-indoor="true"

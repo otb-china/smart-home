@@ -2,9 +2,9 @@
 import {computed, nextTick, ref, watch} from 'vue'
 import {Zap, Bell, ChevronLeft, ChevronRight, ChevronDown, Check, ChevronsUpDown, Pencil, SlidersHorizontal} from 'lucide-vue-next'
 import {useBackLayer} from './backStack'
-import {gasMonthLabel} from './gasAccounts'
-import {gasBalanceDraft, type PendingSmartDraft} from './smartDraft'
-import {gasAccounts, haSendWsMessage, type ElectricityAccount} from './home'
+import {gasMonthLabel} from './utilityAccounts'
+import {utilityBalanceDraft, type PendingSmartDraft} from './smartDraft'
+import {utilityAccounts, haSendWsMessage, type ElectricityAccount} from './home'
 import {analyze, fmt, periods, todayCN, type Period, type EnergyData} from './energyAnalysis'
 import {saveMeterAlias, accountName} from './preferences'
 import {ENERGY_CARD_ID, type Size} from './cardLayout'
@@ -34,19 +34,19 @@ const emit = defineEmits<{
 const opened = ref(false)
 useBackLayer(opened,()=>{ opened.value=false })
 const activeIdx = ref(0)
-const gasId = ref('')
-const activeGas = computed(()=>gasAccounts.value.find(a=>a.id===gasId.value)
-  ?? (!props.accounts.length ? gasAccounts.value[0] : undefined))
-const meterCount = computed(()=>props.accounts.length+gasAccounts.value.length)
-function selectGas(id:string) {
+const utilityId = ref('')
+const activeUtility = computed(()=>utilityAccounts.value.find(a=>a.id===utilityId.value)
+  ?? (!props.accounts.length ? utilityAccounts.value[0] : undefined))
+const meterCount = computed(()=>props.accounts.length+utilityAccounts.value.length)
+function selectUtility(id:string) {
   renaming.value=false
-  gasId.value=id
+  utilityId.value=id
   opened.value=true
 }
-function remindGas() {
-  const id=activeGas.value?.balanceId
+function remindUtility() {
+  const id=activeUtility.value?.balanceId
   if (!id || !props.online) return
-  const draft=gasBalanceDraft(id)
+  const draft=utilityBalanceDraft(id)
   if (!draft) return
   opened.value=false
   emit('remind',draft)
@@ -67,7 +67,7 @@ const alertsOpen = ref(false)
 const pushOpen = ref(false)
 
 watch(() => props.accounts.length, len => {
-  if (!len && !gasAccounts.value.length) opened.value = false
+  if (!len && !utilityAccounts.value.length) opened.value = false
   if (activeIdx.value >= len) activeIdx.value = 0
 })
 
@@ -335,18 +335,18 @@ const totals = computed(() => {
 })
 
 const headerTitle = computed(() =>
-  gasAccounts.value.length ? (props.accounts.length ? '家庭能耗' : '家庭燃气') : props.accounts.length === 1 ? `${props.accounts[0]!.shortName} · 用电` : '家庭用电'
+  utilityAccounts.value.length ? (props.accounts.length || utilityAccounts.value.length>1 ? '家庭能耗' : utilityAccounts.value[0]!.water ? '家庭用水' : '家庭燃气') : props.accounts.length === 1 ? `${props.accounts[0]!.shortName} · 用电` : '家庭用电'
 )
 
 const headerSub = computed(() => {
   if (props.syncing) return '同步中…'
   if (!props.online) return '连接中断，数据待刷新'
-  if (gasAccounts.value.length) {
-    const gas = gasAccounts.value[0]!
-    if (!props.accounts.length && props.cardSize==='wide') return '中燃在线'
-    if (!props.accounts.length) return gas.balance === undefined ? '余额暂不可用' : '燃气余额 ¥'+fmtMoney(gas.balance)
+  if (utilityAccounts.value.length) {
+    const meter = utilityAccounts.value[0]!
+    if (!props.accounts.length && props.cardSize==='wide') return utilityAccounts.value.map(a=>a.label).join(' · ')
+    if (!props.accounts.length) return meter.balance === undefined ? '余额暂不可用' : meter.label+'余额 ¥'+fmtMoney(meter.balance)
     if (lowBalanceNames.value.length) return lowBalanceNames.value.join('、')+'余额偏低'
-    if (props.cardSize !== 'wide') return gas.balance===undefined ? '燃气余额暂不可用' : '燃气余额 ¥'+fmtMoney(gas.balance)
+    if (props.cardSize !== 'wide') return meter.balance===undefined ? meter.label+'余额暂不可用' : meter.label+'余额 ¥'+fmtMoney(meter.balance)
     const tot = totals.value
     if (tot) {
       const parts: string[] = []
@@ -362,7 +362,7 @@ const headerSub = computed(() => {
       if (first.monthDailyKwh !== undefined) parts.push(`${fmtCompactKwh(first.monthDailyKwh)}度`)
       if (parts.length) return parts.join(' · ')
     }
-    return '电费与燃气余额'
+    return '家庭能耗余额'
   }
   const tot = totals.value
   if (lowBalanceNames.value.length) {
@@ -400,7 +400,7 @@ const headerSub = computed(() => {
 })
 
 const squarePill = computed(() => {
-  if (gasAccounts.value.length) return null
+  if (utilityAccounts.value.length) return null
   const tot = totals.value
   if (tot && tot.monthBill !== undefined) {
     return {text: `¥${fmtMoney(tot.monthBill)}`, warn: anyLowBalance.value}
@@ -482,7 +482,7 @@ function openDetail(index?: number) {
     emit('select')
     return
   }
-  gasId.value=''
+  utilityId.value=''
   if (typeof index === 'number' && index >= 0 && index < props.accounts.length) {
     activeIdx.value = index
   }
@@ -490,7 +490,7 @@ function openDetail(index?: number) {
 }
 
 function selectMeter(index: number) {
-  gasId.value=''
+  utilityId.value=''
   activeIdx.value = index
   if (renaming.value) {
     const acc = props.accounts[index]
@@ -582,7 +582,7 @@ function onCardClick() {
   <div
     v-else
     class="energy-card"
-    :class="[cardSize, {editing: cardEditing, selected: cardSelected, warn: anyLowBalance, combined: gasAccounts.length>0}]"
+    :class="[cardSize, {editing: cardEditing, selected: cardSelected, warn: anyLowBalance, combined: utilityAccounts.length>0}]"
     :data-card="ENERGY_CARD_ID"
     role="button"
     tabindex="0"
@@ -620,7 +620,7 @@ function onCardClick() {
     </span>
 
     <template v-if="cardSize === 'wide'">
-      <div v-if="accounts.length > 1 || gasAccounts.length" class="meter-strip" :class="{compact:meterCount>2}" @click.stop>
+      <div v-if="accounts.length > 1 || utilityAccounts.length" class="meter-strip" :class="{compact:meterCount>2}" @click.stop>
         <button
           v-for="(acc, idx) in accounts"
           :key="acc.id"
@@ -638,14 +638,14 @@ function onCardClick() {
             <em v-else-if="acc.latestDay">{{fmtKwh(acc.latestDay.kwh)}}度</em>
           </span>
         </button>
-        <button v-for="gas in gasAccounts" :key="gas.id" class="meter-col" type="button"
-          :disabled="cardEditing" @click.stop="selectGas(gas.id)">
-          <span class="meter-name">{{gas.label}}</span>
+        <button v-for="meter in utilityAccounts" :key="meter.id" class="meter-col" type="button"
+          :disabled="cardEditing" @click.stop="selectUtility(meter.id)">
+          <span class="meter-name">{{meter.label}}</span>
           <span class="meter-nums">
-            <strong :class="{warn: (gas.arrears ?? 0)>0}">{{gas.balance===undefined ? '—' : '¥'+fmtMoney(gas.balance)}}</strong>
-            <em v-if="gas.arrears" class="warn">欠费 {{fmtMoney(gas.arrears)}}元</em>
-            <em v-else-if="gas.monthly[0]?.usage!==undefined">上期 {{gas.monthly[0].usage}}m³</em>
-            <em v-else-if="gas.reading!==undefined">抄表 {{gas.reading}}m³</em>
+            <strong :class="{warn: (meter.arrears ?? 0)>0}">{{meter.balance===undefined ? '—' : '¥'+fmtMoney(meter.balance)}}</strong>
+            <em v-if="meter.arrears" class="warn">欠费 {{fmtMoney(meter.arrears)}}元</em>
+            <em v-else-if="meter.monthly[0]?.usage!==undefined">上期 {{meter.monthly[0].usage}}{{meter.water?'吨':'m³'}}</em>
+            <em v-else-if="meter.reading!==undefined">抄表 {{meter.reading}}{{meter.water?'吨':'m³'}}</em>
           </span>
         </button>
       </div>
@@ -678,7 +678,7 @@ function onCardClick() {
   </div>
 
   <Teleport to="body">
-    <div v-if="opened && (activeAccount || activeGas)" class="energy-mask device-sheet-mask" @click.self="opened = false">
+    <div v-if="opened && (activeAccount || activeUtility)" class="energy-mask device-sheet-mask" @click.self="opened = false">
       <section
         v-sheet-dismiss="() => { opened = false }"
         class="energy-sheet"
@@ -689,10 +689,10 @@ function onCardClick() {
         <div class="sheet-sticky-top">
           <div class="sheet-grabber" aria-hidden="true"></div>
           <div class="sheet-head">
-            <b>{{gasAccounts.length ? headerTitle : '家庭用电'}}</b>
+            <b>{{utilityAccounts.length ? headerTitle : '家庭用电'}}</b>
             <div class="sheet-head-right">
               <button
-                v-if="accountName && !activeGas"
+                v-if="accountName && !activeUtility"
                 type="button"
                 class="alias-btn"
                 :class="{active: renaming}"
@@ -711,16 +711,16 @@ function onCardClick() {
               type="button"
               role="tab"
               class="meter-tab"
-              :aria-selected="!activeGas && idx === activeIdx"
+              :aria-selected="!activeUtility && idx === activeIdx"
               @click="selectMeter(idx)"
             >
               <span>{{acc.shortName}}</span>
               <em v-if="acc.balance !== undefined" :class="{warn: acc.lowBalance}">¥{{fmtMoney(acc.balance)}}</em>
             </button>
-            <button v-for="gas in gasAccounts" :key="gas.id" type="button" role="tab" class="meter-tab"
-              :aria-selected="activeGas?.id===gas.id" @click="selectGas(gas.id)">
-              <span>{{gas.label}}</span>
-              <em v-if="gas.balance!==undefined">¥{{fmtMoney(gas.balance)}}</em>
+            <button v-for="meter in utilityAccounts" :key="meter.id" type="button" role="tab" class="meter-tab"
+              :aria-selected="activeUtility?.id===meter.id" @click="selectUtility(meter.id)">
+              <span>{{meter.label}}</span>
+              <em v-if="meter.balance!==undefined">¥{{fmtMoney(meter.balance)}}</em>
             </button>
           </div>
           <form v-if="renaming && activeAccount" class="alias-bar" @submit.prevent="submitAlias">
@@ -738,56 +738,56 @@ function onCardClick() {
           </form>
         </div>
 
-        <template v-if="activeGas">
+        <template v-if="activeUtility">
           <div class="sheet-card hero-card">
             <div class="hero-top">
               <div class="hero-bal">
-                <span class="hero-label">燃气余额</span>
-                <div class="hero-amount" :class="{warn:(activeGas.arrears ?? 0)>0}">
-                  <small v-if="activeGas.balance!==undefined">¥</small>
-                  <strong>{{activeGas.balance===undefined ? '—' : fmtMoney(activeGas.balance)}}</strong>
+                <span class="hero-label">{{activeUtility.label}}余额</span>
+                <div class="hero-amount" :class="{warn:(activeUtility.arrears ?? 0)>0}">
+                  <small v-if="activeUtility.balance!==undefined">¥</small>
+                  <strong>{{activeUtility.balance===undefined ? '—' : fmtMoney(activeUtility.balance)}}</strong>
                 </div>
               </div>
-              <div v-if="activeGas.arrears!==undefined" class="hero-est">
+              <div v-if="activeUtility.arrears!==undefined" class="hero-est">
                 <span class="hero-label">欠费</span>
-                <div class="hero-est-val"><small>¥</small><b>{{fmtMoney(activeGas.arrears)}}</b></div>
+                <div class="hero-est-val"><small>¥</small><b>{{fmtMoney(activeUtility.arrears)}}</b></div>
               </div>
             </div>
             <div class="summary-tray">
               <div class="sum-cell">
-                <b>{{activeGas.monthly[0]?.usage===undefined ? '—' : activeGas.monthly[0].usage+' m³'}}</b>
-                <span>{{activeGas.monthly[0] ? gasMonthLabel(activeGas.monthly[0].month)+'用气' : '最近账期用气'}}</span>
+                <b>{{activeUtility.monthly[0]?.usage===undefined ? '—' : activeUtility.monthly[0].usage+(activeUtility.water?' 吨':' m³')}}</b>
+                <span>{{activeUtility.water ? '最近账期用水' : activeUtility.monthly[0] ? gasMonthLabel(activeUtility.monthly[0].month)+'用气' : '最近账期用气'}}</span>
               </div>
               <div class="sum-cell">
-                <b>{{activeGas.monthly[0]?.amount===undefined ? '—' : '¥'+fmtMoney(activeGas.monthly[0].amount)}}</b>
-                <span>该期气费</span>
+                <b>{{activeUtility.monthly[0]?.amount===undefined ? '—' : '¥'+fmtMoney(activeUtility.monthly[0].amount)}}</b>
+                <span>{{activeUtility.water?'该期水费':'该期气费'}}</span>
               </div>
             </div>
           </div>
           <div class="sheet-card gas-readings">
             <div class="history-row">
               <span class="h-month">最近抄表</span>
-              <span class="h-kwh">{{activeGas.readAt?.slice(0,10)}}</span>
-              <strong class="h-bill">{{activeGas.reading===undefined ? '—' : activeGas.reading+' m³'}}</strong>
+              <span class="h-kwh">{{activeUtility.readAt?.slice(0,10)}}</span>
+              <strong class="h-bill">{{activeUtility.reading===undefined ? '—' : activeUtility.reading+(activeUtility.water?' 吨':' m³')}}</strong>
             </div>
-            <div v-if="activeGas.remaining!==undefined" class="history-row">
+            <div v-if="activeUtility.remaining!==undefined" class="history-row">
               <span class="h-month">表内余气</span>
-              <span class="h-kwh">{{activeGas.reportedAt?.slice(0,10)}}</span>
-              <strong class="h-bill">{{activeGas.remaining}} m³</strong>
+              <span class="h-kwh">{{activeUtility.reportedAt?.slice(0,10)}}</span>
+              <strong class="h-bill">{{activeUtility.remaining}} m³</strong>
             </div>
           </div>
-          <details v-if="activeGas.monthly.length" :key="activeGas.id" class="sheet-card history-fold">
-            <summary>历史账单（{{activeGas.monthly.length}} 期）<ChevronDown :size="15" class="fold-ico"/></summary>
+          <details v-if="activeUtility.monthly.length" :key="activeUtility.id" class="sheet-card history-fold">
+            <summary>历史账单（{{activeUtility.monthly.length}} 期）<ChevronDown :size="15" class="fold-ico"/></summary>
             <div class="history-list">
-              <div v-for="bill in activeGas.monthly" :key="bill.month" class="history-row">
-                <span class="h-month">{{gasMonthLabel(bill.month)}}</span>
-                <span class="h-kwh">{{bill.usage===undefined ? '—' : bill.usage+' m³'}}</span>
+              <div v-for="bill in activeUtility.monthly" :key="bill.month" class="history-row">
+                <span class="h-month">{{activeUtility.water ? (bill.start && bill.end ? bill.start+' 至 '+bill.end : bill.month) : gasMonthLabel(bill.month)}}</span>
+                <span class="h-kwh">{{bill.usage===undefined ? '—' : bill.usage+(activeUtility.water?' 吨':' m³')}}</span>
                 <strong class="h-bill">{{bill.amount===undefined ? '—' : '¥'+fmtMoney(bill.amount)}}</strong>
               </div>
             </div>
           </details>
-          <div v-if="activeGas.balanceId" class="sheet-card alert-group-card">
-            <button type="button" class="ag-head" :disabled="!online" @click="remindGas">
+          <div v-if="activeUtility.balanceId" class="sheet-card alert-group-card">
+            <button type="button" class="ag-head" :disabled="!online" @click="remindUtility">
               <span class="ag-left"><Bell :size="15" class="ag-ico"/><b>添加余额提醒</b></span>
               <ChevronRight :size="15" class="fold-ico"/>
             </button>

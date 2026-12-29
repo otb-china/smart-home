@@ -7,7 +7,7 @@ import {
   AlertTriangle, Check, Mic, X, ChevronLeft, ChevronDown, Bell, Copy
 } from 'lucide-vue-next'
 import {
-  haScenes, haScripts, haAutomations, electricityAccounts, gasBalanceSensors,
+  haScenes, haScripts, haAutomations, electricityAccounts, utilityBalanceSensors,
   activateScene, lampDisplayName, notice,
   type LightItem, type HaAutomation
 } from './home'
@@ -238,7 +238,7 @@ const entityNameMap = computed(() => {
       else map.set(item.id, c.name.startsWith(room) ? c.name : `${room} · ${c.name}`)
     }
   }
-  for (const sensor of gasBalanceSensors.value) map.set(sensor.id,sensor.label)
+  for (const sensor of utilityBalanceSensors.value) map.set(sensor.id,sensor.label)
   for (const acc of electricityAccounts.value) {
     const balId = acc.entityIds.find(id => id.endsWith('_balance'))
     if (balId) map.set(balId, `${acc.shortName}电费余额`)
@@ -686,7 +686,7 @@ const numericSensorOptions = computed<NumericSensorOption[]>(() => {
       out.push({id: balId, label: `${acc.shortName}电费余额`, unit: '元', defaultDir: 'below', defaultVal: 30})
     }
   }
-  out.push(...gasBalanceSensors.value)
+  out.push(...utilityBalanceSensors.value)
   for (const c of safeCards.value) {
     if (c.isLamp || c.isPlug || c.isVacuum || c.rockers.length) continue
     for (const item of c.items) {

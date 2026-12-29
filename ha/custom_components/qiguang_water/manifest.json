@@ -1,0 +1,10 @@
+{
+  "domain": "qiguang_water",
+  "name": "栖光 · 供排水",
+  "codeowners": [],
+  "config_flow": true,
+  "documentation": "https://github.com/otb-china/smart-home/blob/master/OPS.md",
+  "iot_class": "cloud_polling",
+  "requirements": [],
+  "version": "1.0.0"
+}

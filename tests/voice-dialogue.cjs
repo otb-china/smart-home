@@ -22,8 +22,8 @@ function loadSource(file){
   new Function('exports','require',ts.transpile(code,{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}))(result,()=>mocks)
   return result
 }
-const gas=loadSource('gasAccounts')
-Object.assign(mocks,{gasAccounts:{value:[]},gasAnswer:gas.gasAnswer,todayCN:()=> '2026-12-28'})
+const gas=loadSource('utilityAccounts')
+Object.assign(mocks,{utilityAccounts:{value:[]},waterAnswer:gas.waterAnswer,gasAnswer:gas.gasAnswer,todayCN:()=> '2026-12-28'})
 const voice=loadSource('voice')
 async function test(){
   let context
@@ -137,8 +137,8 @@ async function test(){
     registry.push({platform:'qiguang_gas',device_id:'g',entity_id:'sensor.'+key,original_name:name})
     states['sensor.'+key]={state,attributes}
   }
-  mocks.gasAccounts.value=gas.readGasAccounts(registry,states)
-  const meter=mocks.gasAccounts.value[0]
+  mocks.utilityAccounts.value=gas.readUtilityAccounts(registry,states)
+  const meter=mocks.utilityAccounts.value[0]
   assert.equal(meter.balanceId,'sensor.a')
   assert.equal(meter.monthly.length,2)
   assert.match(await say('燃气余额还剩多少钱'),/75.01元/)
@@ -150,8 +150,8 @@ async function test(){
   assert.match(await say('燃气表读数'),/99方/)
   assert.equal(gas.gasAnswer('厨房天然气浓度多少',[meter],''),undefined)
   states['sensor.a'].state='unavailable'
-  assert.equal(gas.readGasAccounts(registry,states)[0].balance,undefined)
-  Object.assign(mocks,{gasBalanceSensors:{value:[{id:meter.balanceId,label:'燃气余额'}]},
+  assert.equal(gas.readUtilityAccounts(registry,states)[0].balance,undefined)
+  Object.assign(mocks,{utilityBalanceSensors:{value:[{id:meter.balanceId,label:'燃气余额'}]},
     cleanSpeechTranscript:s=>s,routeLabel:()=> '手机',electricityAccounts:{value:[{entityIds:['sensor.power_balance']}]}})
   Object.assign(mocks,loadSource('automationApi'),loadSource('smartDraft'))
   const reply=await voice.runVoiceCommand('燃气余额低于二十元提醒我',cards,rooms)
@@ -160,8 +160,29 @@ async function test(){
   assert.equal(rule.triggers[0].value,20)
   assert.equal(rule.triggers[0].direction,'below')
   assert.equal(rule.actions[0].type,'notify')
-  mocks.gasBalanceSensors.value=[]
+  for(const [id,name,state,attributes] of [
+    ['w','账户余额','311'],['r','最近抄表读数','85'],['q','欠费金额','0'],
+    ['u','最近账期用水量','15',{history:[
+      {date:'2026-11-06',start:'2026-08-04',end:'2026-11-05',usage:15,amount:51}
+    ]}]
+  ]){
+    registry.push({platform:'qiguang_water',device_id:'water',entity_id:'sensor.'+id,original_name:name})
+    states['sensor.'+id]={state,attributes}
+  }
+  states['sensor.a'].state='75.01'
+  mocks.utilityAccounts.value=gas.readUtilityAccounts(registry,states)
+  mocks.utilityBalanceSensors.value.push({id:'sensor.w',label:'水费余额'})
+  assert.match(await say('水费余额还有多少'),/311元/)
+  assert.match(await say('最近用水量'),/15吨.*51元/)
+  assert.match(await say('今天用水量'),/账期/)
+  assert.match(await say('水表读数'),/85吨/)
+  assert.match(await say('燃气余额多少'),/75.01元/)
+  for(const [name,id] of [['水费','sensor.w'],['燃气','sensor.a']]){
+    const result=await voice.runVoiceCommand(name+'余额低于30元提醒我',cards,rooms)
+    assert.equal(result.smartDraft.draft.triggers[0].entityId,id)
+  }
+  mocks.utilityBalanceSensors.value=[]
   assert.equal((await voice.runVoiceCommand('燃气余额低于30元提醒我',cards,rooms)).smartDraft,undefined)
-  console.log('语音对话、控制结果与燃气回归通过')
+  console.log('语音对话、控制结果与水气回归通过')
 }
 test().catch(err=>{console.error(err);process.exitCode=1})

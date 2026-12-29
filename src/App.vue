@@ -66,7 +66,7 @@ import {
   TTS_VOICES, getSavedTtsEnabled, setSavedTtsEnabled, getSavedTtsVoice, setSavedTtsVoice,
   hasCloudTtsEndpoint, primeAudioPlayback, speakText, stopSpeaking, type TtsVoiceId
 } from './nativeSpeech'
-import {home,cards,outdoorWeather,electricityAccounts,gasAccounts,haScenes,haScripts,haAutomations,activateScene,login,platforms,extras,showPlatform,logout,remember,hasSession,storageWarning,status,registryLoaded,statesLoaded,statesVisible,syncOnReturn,syncError,recoveryWarning,subscriptionWarning,syncing,manualSync,setPlugPower,toggle,adjustLight,lampDisplayName,notice,busy,exportDevDeviceSnapshot,type LightItem} from './home'
+import {home,cards,outdoorWeather,electricityAccounts,utilityAccounts,haScenes,haScripts,haAutomations,activateScene,login,platforms,extras,showPlatform,logout,remember,hasSession,storageWarning,status,registryLoaded,statesLoaded,statesVisible,syncOnReturn,syncError,recoveryWarning,subscriptionWarning,syncing,manualSync,setPlugPower,toggle,adjustLight,lampDisplayName,notice,busy,exportDevDeviceSnapshot,type LightItem} from './home'
 
 const runningSceneId=ref('')
 let scenePulseTimer:number|undefined
@@ -842,7 +842,7 @@ const showEnvStrip=computed(()=>!hiddenHomeIds.value.has(ENV_CARD_ID))
 const envHasRunning=ref(false)
 const showEnvCard=computed(()=>!room.value && statesVisible.value && registryLoaded.value && viewCards.value.length>0 && showEnvStrip.value)
 const showWeather=computed(()=>!room.value && !!weatherView.value && !hiddenHomeIds.value.has(WEATHER_CARD_ID))
-const meterCount=computed(()=>electricityAccounts.value.length+gasAccounts.value.length)
+const meterCount=computed(()=>electricityAccounts.value.length+utilityAccounts.value.length)
 const showEnergy=computed(()=>!room.value && meterCount.value>0 && !hiddenHomeIds.value.has(ENERGY_CARD_ID))
 const envCards=computed(()=>room.value ? viewCards.value.filter(c=>c.roomKey===room.value) : viewCards.value)
 const lampCount=computed(()=>viewCards.value.reduce((total,c)=>total+c.items.filter(i=>i.light).length,0))
@@ -859,11 +859,11 @@ const aggregateOptions=computed<AggregateOption[]>(()=>[
   }] : []),
   ...(meterCount.value ? [{
     id:ENERGY_CARD_ID,
-    name:gasAccounts.value.length?'家庭能耗':'家庭用电',
+    name:utilityAccounts.value.length?'家庭能耗':'家庭用电',
     kind:'energy' as const,
     count:meterCount.value,
     unit:'个表',
-    subtitle:[...electricityAccounts.value.map(a=>a.shortName), ...gasAccounts.value.map(a=>a.label)].join(' / '),
+    subtitle:[...electricityAccounts.value.map(a=>a.shortName), ...utilityAccounts.value.map(a=>a.label)].join(' / '),
     visible:!hiddenHomeIds.value.has(ENERGY_CARD_ID)
   }] : []),
   {id:LIGHTING_CARD_ID,name:'灯光',kind:'lighting',count:lampCount.value,unit:'盏灯',visible:!hiddenHomeIds.value.has(LIGHTING_CARD_ID)},

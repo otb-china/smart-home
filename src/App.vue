@@ -1710,7 +1710,20 @@ function choose(event:Event,id:string,current:string) {
               <Home :size="20" :stroke-width="2"/>
             </span>
             <div class="house-copy">
-              <h1>我的家<ChevronRight :size="15" :stroke-width="2.2" class="house-chevron" aria-hidden="true"/></h1>
+              <div class="house-title-row">
+                <h1>我的家<ChevronRight :size="15" :stroke-width="2.2" class="house-chevron" aria-hidden="true"/></h1>
+                <a
+                  v-if="home"
+                  class="hero-ha-link"
+                  :href="home+'/config/integrations'"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  @click.stop
+                >
+                  <span>管理 HA</span>
+                  <ExternalLink :size="11"/>
+                </a>
+              </div>
               <p class="house-meta">
                 <span>{{accountName || 'Home Assistant'}}</span>
                 <template v-if="brandCounts.length">
@@ -1723,17 +1736,6 @@ function choose(event:Event,id:string,current:string) {
                 </template>
               </p>
             </div>
-            <a
-              v-if="home"
-              class="hero-ha-link"
-              :href="home+'/config/integrations'"
-              target="_blank"
-              rel="noopener noreferrer"
-              @click.stop
-            >
-              <span>管理 HA</span>
-              <ExternalLink :size="11.5"/>
-            </a>
           </div>
 
           <div v-if="brandCounts.length" class="house-brand-strip">
@@ -3012,7 +3014,7 @@ function choose(event:Event,id:string,current:string) {
 .house-hero {
   position: relative;
   margin: 6px 0 12px;
-  padding: 17px 16px 14px;
+  padding: 15px 15px 13px;
   border-radius: 22px;
   background: linear-gradient(142deg, #185855 0%, #1e6e68 52%, #134546 100%);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 10px 24px rgba(17, 68, 66, 0.18);
@@ -3050,12 +3052,19 @@ function choose(event:Event,id:string,current:string) {
   min-width: 0;
 }
 
+.house-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
 .house-copy h1 {
   display: inline-flex;
   align-items: center;
   gap: 3px;
   margin: 0;
-  font-size: 18.5px;
+  font-size: 18px;
   font-weight: 700;
   letter-spacing: -0.02em;
   line-height: 1.25;
@@ -3070,13 +3079,16 @@ function choose(event:Event,id:string,current:string) {
 .house-meta {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: 4px;
-  margin: 3px 0 0;
+  margin: 4px 0 0;
   font-size: 12px;
   font-weight: 500;
   color: rgba(255, 255, 255, 0.78);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .meta-dot {
@@ -3086,14 +3098,14 @@ function choose(event:Event,id:string,current:string) {
 .hero-ha-link {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  height: 28px;
-  padding: 0 11px;
+  gap: 3.5px;
+  height: 25px;
+  padding: 0 9px;
   border-radius: var(--radius-pill);
   background: rgba(255, 255, 255, 0.15);
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14);
   color: #ffffff;
-  font-size: 11.5px;
+  font-size: 11px;
   font-weight: 600;
   white-space: nowrap;
   flex: none;
@@ -3108,8 +3120,8 @@ function choose(event:Event,id:string,current:string) {
 .house-brand-strip {
   display: flex;
   align-items: center;
-  margin-top: 15px;
-  padding: 10px 4px;
+  margin-top: 13px;
+  padding: 9px 4px;
   border-radius: 14px;
   background: rgba(255, 255, 255, 0.11);
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);

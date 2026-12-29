@@ -2425,9 +2425,6 @@ function choose(event:Event,id:string,current:string) {
         >
           <div class="sheet-sticky-top">
             <div class="sheet-grabber" aria-hidden="true"></div>
-            <div class="sheet-head">
-              <b>账号与中枢</b>
-            </div>
           </div>
 
           <div class="acc-info-card">
@@ -3883,15 +3880,14 @@ button.setting-row:active:not(:disabled) {
 }
 
 .acc-sheet .sheet-sticky-top {
+  padding: 10px 16px 4px;
   background: rgba(243, 246, 246, 0.92);
   backdrop-filter: blur(18px);
   -webkit-backdrop-filter: blur(18px);
 }
 
-.acc-sheet .sheet-head b {
-  font-size: 16.5px;
-  font-weight: 700;
-  color: var(--ink-primary);
+.acc-sheet .sheet-grabber {
+  margin: 0 auto;
 }
 
 .acc-info-card {

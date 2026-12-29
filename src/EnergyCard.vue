@@ -1853,6 +1853,7 @@ function onCardClick() {
 
 /* Pure white Dawn-White gallery cards inside sheet */
 .sheet-card {
+  flex: none;
   padding: 15px 15px 14px;
   border-radius: 18px;
   background: #ffffff;
@@ -2913,6 +2914,7 @@ function onCardClick() {
 }
 
 .sheet-foot {
+  flex: none;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -2930,6 +2932,7 @@ function onCardClick() {
 }
 
 .sheet-disclaimer {
+  flex: none;
   margin: -4px 4px 0;
   font-size: 11px;
   line-height: 1.4;

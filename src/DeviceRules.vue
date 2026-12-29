@@ -295,6 +295,7 @@ function openRule(rule?: HaAutomation) {
 }
 
 .dr-panel {
+  flex: none;
   border-radius: 18px;
   background: #ffffff;
   box-shadow: var(--card-ring), var(--shadow-xs);

@@ -4050,6 +4050,7 @@ async function removeInEditor() {
 }
 
 .ed-group-card {
+  flex: none;
   border-radius: 18px;
   background: #ffffff;
   box-shadow: var(--card-ring), 0 2px 8px rgba(18, 42, 46, 0.03);

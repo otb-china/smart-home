@@ -296,6 +296,7 @@ async function apply() {
 }
 
 .upg-list {
+  flex: none;
   border-radius: 18px;
   background: #ffffff;
   box-shadow: var(--card-ring), var(--shadow-sm);

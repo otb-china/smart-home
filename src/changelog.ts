@@ -17,6 +17,21 @@ export interface ReleaseNote {
 
 const RAW_RELEASES: readonly ReleaseNote[] = [
   {
+    version: '1.0.16',
+    date: '2026-12-29',
+    items: [
+      {
+        tag: '优化',
+        text: '「主动提醒」子项的全选与半选升级为圆形三态勾选（对勾 / 横杠 / 空心圆），与设备列表视觉语言统一',
+        requires: ['phonePush']
+      },
+      {
+        tag: '优化',
+        text: '进一步精简「我的」页冗余文字：去掉账号弹窗顶部多余标题与音色选择底部的静态提示文案'
+      }
+    ]
+  },
+  {
     version: '1.0.15',
     date: '2026-12-29',
     items: [

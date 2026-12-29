@@ -2087,6 +2087,14 @@ async function executeValidatedAiAction(
   }
 
   if (action.type === 'create_scene' || action.type === 'create_automation') {
+    if (
+      action.type === 'create_automation' &&
+      action.triggers.some(t => t.type === 'time' && t.at === '00:00') &&
+      !/(?:0点|零点|午夜|半夜|凌晨|00:00|0:00|二十四点|24点)/.test(query) &&
+      /(?:[零〇一二两三四五六七八九十百半刻\d]+(?:个)?(?:小时|钟头|分钟?|秒钟?|刻钟?)(?:之?后|以后)|一次(?:性)?定时|倒计时)/.test(query)
+    ) {
+      return {text: '一次性倒计时直接说“5分钟后叫我”或“计时5分钟”即可，不会创建每天重复的自动化。', tone: 'info'}
+    }
     const compiled = compileAiRuleDraft(action, viewCards, rooms, true, query)
     if (!compiled) {
       return {text: '识别到了规则意图，但未匹配到对应的家庭设备，请前往「智能」页手动选择。', tone: 'warn'}
@@ -2266,7 +2274,7 @@ export async function runVoiceCommand(
     rawInput=text=text.replace(/上一个设备|上一台|上一盏灯?/,'它')
   }
   if(!prev?.domain && !prev?.pendingLightRoom && /^(?:那就|那|再)?(?:把)?(?:它|这个|那个|那盏|这盏|上一台|关掉$|调暗一点$|调亮一点$)/.test(text)
-    && !explicitTargetRe.test(text) && !findMatchingRooms(text,rooms).length && !/灯|计时/.test(text))
+    && !explicitTargetRe.test(text) && !findMatchingRooms(text,rooms).length && !/灯|计时|定时|闹钟/.test(text))
     return stop('你指的是哪个房间的哪台设备？')
   const deviceQuestion=question && /开|关|亮|暗|(?<!空)调|设为|设置|启动|暂停|停止|打扫|清扫|回充|执行|切换|运行|加热|取消|灯|插座|它|播放|拉上|拉起|煮饭|烧水|换气|暖风|吸力|清空|集尘|模式|设成|断电|通电|熄灭|点亮|重启|开始|继续|切到|拉开/.test(text)
   let reply:VoiceReply
@@ -2320,7 +2328,7 @@ async function routeCommand(
   const baseText = normalize(rawInput)
   if (!baseText) return {text: '请说出一条指令，例如“打开客厅灯”或“哪些房间亮着灯”。', tone: 'info'}
 
-  const timerReply=question && !/还剩|多久|剩余|几分钟/.test(baseText) ? undefined : await timerCommand(rawInput)
+  const timerReply=question && !/还剩|多久|剩余|几分钟|到了吗|到时间|结束了吗|叫我|提醒我/.test(baseText) ? undefined : await timerCommand(rawInput)
   if(inactive(signal))return cancelled
   if(timerReply)return timerReply
 

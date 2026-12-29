@@ -3,7 +3,7 @@ import {makeRoute, reminderSettings, reminderStep, type ReminderRoute} from './r
 import {computed,ref,watch} from 'vue'
 import {hasHaService,haSendWsMessage,waitForTimerEvent} from './home'
 import {timerOwner} from './preferences'
-import {parseTimer,durationLabel} from './timerSpeech'
+import {parseTimer,parseDurationSeconds,durationLabel,type TimerIntent} from './timerSpeech'
 import type {VoiceReply} from './voice'
 
 type Timer={id:string,body?:string,phoneOnly?:boolean,seconds:number,end:number,mode:'local'|'pending'|'remote'|'unknown'}
@@ -113,6 +113,29 @@ async function start(t:Timer,route?:ReminderRoute){
   if(activeTimer.value?.id===t.id)save({...t,mode:sent?'unknown':'local'})
 }
 
+const DUR_CHARS='[零〇一二两三四五六七八九十百半刻个小时钟头分秒.0-9 ]+'
+const REMIND_VERBS='(提醒我?|叫醒我?|叫我|喊我|通知我?|告诉我?|响(?:一下|一声)?|闹钟|定时)'
+const AFTER_REMIND_RE=new RegExp(`^(?:(?:请问|请|麻烦|帮我|给我|小栖|栖光)+)?(?:在|过|再过|等)?(${DUR_CHARS})(?:之?后|以后)[,， ]*(仅手机|只用手机|用手机)?(?:再)?${REMIND_VERBS}(?:[,， ]*(.*))?$`)
+const WAIT_REMIND_RE=new RegExp(`^(?:(?:请问|请|麻烦|帮我|给我|小栖|栖光)+)?(?:过|再过|等)(${DUR_CHARS})[,， ]*(仅手机|只用手机|用手机)?(?:再)?${REMIND_VERBS}(?:[,， ]*(.*))?$`)
+const FILLER_BODY_RE=/^(?:一下|一声|一次|下|吧|啊|哦|呢|哈|噢|啦|行吗|好吗|可以吗)+$/
+
+function parseRelativeReminder(text:string){
+  const m=text.match(AFTER_REMIND_RE) ?? text.match(WAIT_REMIND_RE)
+  if(!m)return
+  const seconds=parseDurationSeconds(m[1] ?? '')
+  if(seconds===null)return
+  const rawBody=(m[4] ?? '').trim().replace(/^[，,\s]+/,'')
+  const cleaned=rawBody && !FILLER_BODY_RE.test(rawBody)
+    ? rawBody.replace(/(?:吧|啊|哦|呢|哈|噢|啦)+$/,'').trim()
+    : ''
+  return {
+    seconds,
+    phoneOnly:!!m[2],
+    verb:m[3] ?? '',
+    body:cleaned || undefined
+  }
+}
+
 export async function timerCommand(raw:string,previous?:Timer):Promise<VoiceReply|undefined>{
   tick()
   const current=activeTimer.value
@@ -121,14 +144,21 @@ export async function timerCommand(raw:string,previous?:Timer):Promise<VoiceRepl
     dismissTimer()
     return {tone:'ok',text:'已确认提醒。'}
   }
-  if(finished && /^(?:再过|稍后)?[五5]分钟后?再?提醒我?$/.test(text))return snoozeTimer()
-  const request=text.match(/^(?:请|帮我|请在|在)?([零〇一二两三四五六七八九十百半个小时钟头分秒.0-9 ]+)后[,， ]*(仅手机|只用手机|用手机)?提醒我[,， ]*(.+)$/)
-  if (request?.[2] && !features.phonePush) return warn('当前版本未开放手机推送。')
-  const body=previous?.body ?? request?.[3]?.trim()
-  if(request && (!body || !safeBody(body)))return warn('请使用 120 字以内的普通文字作为提醒内容。')
-  const intent=parseTimer(request?'计时'+request[1]:raw)??(current&&/^(?:还有多久|还剩多久|还剩多少时间|还剩几分钟)[。？！?!]?$/.test(raw.trim())?{kind:'query'}:undefined)
+  if(finished && /^(?:再过|稍后)?[五5]分钟(?:之?后|以后)?(?:再)?(?:提醒|叫醒?|喊)我?$/.test(text))return snoozeTimer()
+  const request=parseRelativeReminder(text)
+  if (request?.phoneOnly && !features.phonePush) return warn('当前版本未开放手机推送。')
+  const body=previous?.body ?? request?.body
+  if(body!==undefined && !safeBody(body))return warn('请使用 120 字以内的普通文字作为提醒内容。')
+  let intent:TimerIntent|undefined
+  if(request){
+    intent=request.seconds>0 ? {kind:'start',seconds:request.seconds} : {kind:'invalid'}
+  }else{
+    intent=parseTimer(raw)
+      ?? (current && /^(?:还有多久|还剩多久|还剩多少时间|还剩几分钟|还有多久(?:叫我|提醒我?|响)|时间到了吗|到时间了吗)[。？！?!]?$/.test(raw.trim()) ? {kind:'query'} : undefined)
+      ?? (current && /^(?:取消|停止|关闭|不用)(?:这个|刚才的|当前)?提醒[了啦吧]?$/.test(text) ? {kind:'cancel'} : undefined)
+  }
   if(!intent)return
-  if(intent.kind==='invalid')return warn('请说清计时时长，例如“计时25分钟”或“倒计时一分半”。支持 1 秒到 24 小时。')
+  if(intent.kind==='invalid')return warn('请说清计时时长，例如“5分钟后叫我”或“计时25分钟”。支持 1 秒到 24 小时。')
   if(busy)return warn('计时操作处理中，请稍候。')
   if(intent.kind==='query')return {tone:'info',text:current?'计时还剩'+durationLabel(remaining.value)+'。':'当前没有进行中的计时。'}
   if(intent.kind==='cancel'){
@@ -149,7 +179,7 @@ export async function timerCommand(raw:string,previous?:Timer):Promise<VoiceRepl
   busy=true
   try{
     const id=Array.from(crypto.getRandomValues(new Uint8Array(12)),b=>b.toString(16).padStart(2,'0')).join('')
-    const phoneOnly=previous?.phoneOnly ?? !!request?.[2]
+    const phoneOnly=previous?.phoneOnly ?? !!request?.phoneOnly
     const route=!features.phonePush || phoneOnly?undefined:makeRoute(reminderSettings.value)
     const t:Timer={id,body,phoneOnly:!route,seconds:intent.seconds,end:Date.now()+intent.seconds*1000,mode:'pending'}
     dismissTimer()
@@ -158,7 +188,13 @@ export async function timerCommand(raw:string,previous?:Timer):Promise<VoiceRepl
     tick()
     if(activeTimer.value?.id!==id)return {tone:'info',text:'计时已结束。'}
     const mode=activeTimer.value.mode
-    return {tone:'ok',text:(body?durationLabel(intent.seconds)+'后提醒你'+(t.phoneOnly?'':body)+'。':'已开始'+durationLabel(intent.seconds)+'计时。')+(mode==='remote'?
+    const callVerb=request && /^(?:叫醒?|喊)/.test(request.verb) ? '叫你' : '提醒你'
+    const lead=body
+      ? `${durationLabel(intent.seconds)}后${callVerb}${t.phoneOnly?'':body}。`
+      : request
+        ? `好的，${durationLabel(intent.seconds)}后${callVerb}。`
+        : `已开始${durationLabel(intent.seconds)}计时。`
+    return {tone:'ok',text:lead+(mode==='remote'?
       (route?.targets.length?'到点推送手机，符合条件时音箱也会播报。':'到点会向手机发送提醒。'):
       mode==='local'?'仅页面内提醒，请保持栖光在前台。':'后台提醒未确认，请保持栖光在前台。')}
   }finally{busy=false}

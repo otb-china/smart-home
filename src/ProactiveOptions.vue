@@ -7,7 +7,6 @@ import {haSendWsMessage, status} from './home'
 import {alertThresholds, type AlertThresholds} from './alertThresholds'
 import {vSheetDismiss} from './sheetDismiss'
 import {useBackLayer} from './backStack'
-import TimeRangePill from './TimeRangePill.vue'
 
 const SEARCH_THRESHOLD = 8
 
@@ -365,11 +364,10 @@ const headerState = computed<ProactiveHeaderState>(() => {
   }
   const s = settings.value
   if (!s) return {summary: '读取中…', ready: false, enabled: false, busy: busy.value, error: ''}
-  if (!s.enabled) return {summary: '已关闭 · 设备异常手机推送', ready: true, enabled: false, busy: busy.value, error: ''}
+  if (!s.enabled) return {summary: '已关闭', ready: true, enabled: false, busy: busy.value, error: ''}
   const active = (Object.keys(names) as VisibleKind[]).filter(k => groupState(k) !== 'none').length
-  const quiet = s.start === s.end ? '' : ` · 免打扰 ${s.start}–${s.end}`
   return {
-    summary: active ? `已开 ${active} 项${quiet}` : '已开启 · 未选提醒项',
+    summary: active ? `已开 ${active} 项` : '已开启 · 未选提醒项',
     ready: true,
     enabled: true,
     busy: busy.value,
@@ -379,7 +377,7 @@ const headerState = computed<ProactiveHeaderState>(() => {
 
 watch(headerState, v => emit('state', v), {immediate: true})
 
-defineExpose({syncThresholds, toggleMaster, retry: () => sync()})
+defineExpose({syncThresholds, setQuietRange, toggleMaster, retry: () => sync()})
 
 onMounted(() => void sync())
 watch(status, v => { if (v === '已连接') void sync() })
@@ -440,19 +438,8 @@ watch(status, v => { if (v === '已连接') void sync() })
         </div>
       </div>
 
-      <!-- Quiet Hours & Repeat Interval -->
+      <!-- Repeat Interval -->
       <div class="pro-prefs">
-        <div class="pro-quiet-row">
-          <span class="pro-pref-head"><b>免打扰时段</b></span>
-          <TimeRangePill
-            title="推送免打扰"
-            :start="settings.start"
-            :end="settings.end"
-            :disabled="busy"
-            @update="setQuietRange"
-          />
-        </div>
-
         <div class="pro-interval-block">
           <span class="pro-pref-head"><b>重复提醒</b></span>
           <div class="pro-pills" role="radiogroup" aria-label="异常重复提醒间隔">
@@ -702,23 +689,9 @@ watch(status, v => { if (v === '已连接') void sync() })
   flex: none;
 }
 
-/* Quiet Hours & Repeat Interval */
+/* Repeat Interval */
 .pro-prefs {
   border-top: 1px solid var(--border-subtle);
-}
-
-.pro-quiet-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  min-height: 46px;
-  padding: 8px 16px;
-}
-
-.pro-quiet-row :deep(.tr-pill) {
-  background: #ffffff;
-  box-shadow: 0 1px 3px rgba(18, 42, 46, 0.06);
 }
 
 .pro-pref-head {
@@ -738,7 +711,6 @@ watch(status, v => { if (v === '已连接') void sync() })
   flex-direction: column;
   gap: 8px;
   padding: 11px 16px 14px;
-  border-top: 1px solid var(--border-subtle);
 }
 
 .pro-pills {

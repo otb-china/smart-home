@@ -2,10 +2,11 @@
 import {features} from './features'
 import {computed, ref, watch} from 'vue'
 import {
-  ChevronLeft, ChevronDown, Bell, SlidersHorizontal, BellRing
+  ChevronLeft, ChevronDown, Bell, SlidersHorizontal, BellRing, Moon
 } from 'lucide-vue-next'
 import ReminderOptions from './ReminderOptions.vue'
 import ProactiveOptions, {type ProactiveHeaderState} from './ProactiveOptions.vue'
+import TimeRangePill from './TimeRangePill.vue'
 import {
   alertThresholds, saveAlertThresholds,
   LITHIUM_PRESETS, DRY_PRESETS, SUPPLY_PRESETS,
@@ -28,6 +29,7 @@ watch(() => props.initialSection, v => { open.value = v ?? null })
 
 const proactiveRef = ref<{
   syncThresholds: (t: AlertThresholds) => void
+  setQuietRange: (start: string, end: string) => void
   toggleMaster: () => void
   retry: () => void
 } | null>(null)
@@ -40,10 +42,26 @@ const proactiveState = ref<ProactiveHeaderState>({
 })
 
 function onToggleProactiveMaster() {
-  if (proactiveState.value.enabled && open.value === 'proactive') {
-    open.value = null
+  if (proactiveState.value.enabled) {
+    if (open.value === 'proactive') open.value = null
+  } else {
+    open.value = 'proactive'
   }
   proactiveRef.value?.toggleMaster()
+}
+
+function onTapProactiveHead() {
+  if (proactiveState.value.error) {
+    proactiveRef.value?.retry()
+    return
+  }
+  if (!proactiveState.value.ready) return
+  if (!proactiveState.value.enabled) {
+    open.value = 'proactive'
+    proactiveRef.value?.toggleMaster()
+    return
+  }
+  toggle('proactive')
 }
 
 function toggle(sec: ReminderSection) {
@@ -52,11 +70,10 @@ function toggle(sec: ReminderSection) {
 
 const waySummary = computed(() => {
   const s = settings.value
-  const quiet = s.start === s.end ? '' : ` · 免打扰 ${s.start}–${s.end}`
-  if (s.mode === 'phone') return '仅手机推送'
-  if (s.mode === 'smart') return `智能提醒${quiet}`
+  if (s.mode === 'phone') return '仅手机'
+  if (s.mode === 'smart') return '智能提醒 · 有人才播'
   const sp = speakers.value.find(item => item.target.notify === s.speaker)
-  return sp ? `手机 + ${sp.label}${quiet}` : '原音箱不可用，请重选'
+  return sp ? `固定播报 · ${sp.label}` : '原音箱不可用，请重选'
 })
 
 const thresholdSummary = computed(() => {
@@ -68,6 +85,11 @@ function pickThreshold(key: keyof AlertThresholds, value: number) {
   const next: AlertThresholds = {...alertThresholds.value, [key]: value}
   saveAlertThresholds(next)
   proactiveRef.value?.syncThresholds(next)
+}
+
+function setUnifiedQuiet(start: string, end: string) {
+  settings.value = {...settings.value, start, end}
+  proactiveRef.value?.setQuietRange(start, end)
 }
 </script>
 
@@ -105,8 +127,12 @@ function pickThreshold(key: keyof AlertThresholds, value: number) {
           />
         </button>
 
-        <div v-if="open === 'way'" class="acc-body way-body">
-          <ReminderOptions v-model="settings"/>
+        <div class="acc-collapse" :class="{open: open === 'way'}" :inert="open !== 'way'">
+          <div class="acc-collapse-inner">
+            <div class="acc-body way-body">
+              <ReminderOptions v-model="settings" :show-quiet="false"/>
+            </div>
+          </div>
         </div>
       </section>
 
@@ -134,74 +160,78 @@ function pickThreshold(key: keyof AlertThresholds, value: number) {
           />
         </button>
 
-        <div v-if="open === 'thresholds'" class="acc-body thr-body">
-          <div class="thr-block">
-            <div class="thr-label">
-              <b>锂电池</b>
-              <small>充电类</small>
-            </div>
-            <div class="seg-track" role="radiogroup" aria-label="锂电池低电量阈值">
-              <button
-                v-for="n in LITHIUM_PRESETS"
-                :key="n"
-                type="button"
-                role="radio"
-                class="thr-pill"
-                :class="{on: alertThresholds.lithium === n}"
-                :aria-checked="alertThresholds.lithium === n"
-                @click="pickThreshold('lithium', n)"
-              >{{n}}%</button>
-            </div>
-          </div>
+        <div class="acc-collapse" :class="{open: open === 'thresholds'}" :inert="open !== 'thresholds'">
+          <div class="acc-collapse-inner">
+            <div class="acc-body thr-body">
+              <div class="thr-block">
+                <div class="thr-label">
+                  <b>锂电池</b>
+                  <small>充电类</small>
+                </div>
+                <div class="seg-track" role="radiogroup" aria-label="锂电池低电量阈值">
+                  <button
+                    v-for="n in LITHIUM_PRESETS"
+                    :key="n"
+                    type="button"
+                    role="radio"
+                    class="thr-pill"
+                    :class="{on: alertThresholds.lithium === n}"
+                    :aria-checked="alertThresholds.lithium === n"
+                    @click="pickThreshold('lithium', n)"
+                  >{{n}}%</button>
+                </div>
+              </div>
 
-          <div class="thr-block">
-            <div class="thr-label">
-              <b>干电池</b>
-              <small>消耗类</small>
-            </div>
-            <div class="seg-track" role="radiogroup" aria-label="干电池低电量阈值">
-              <button
-                v-for="n in DRY_PRESETS"
-                :key="n"
-                type="button"
-                role="radio"
-                class="thr-pill"
-                :class="{on: alertThresholds.dry === n}"
-                :aria-checked="alertThresholds.dry === n"
-                @click="pickThreshold('dry', n)"
-              >{{n}}%</button>
-            </div>
-          </div>
+              <div class="thr-block">
+                <div class="thr-label">
+                  <b>干电池</b>
+                  <small>消耗类</small>
+                </div>
+                <div class="seg-track" role="radiogroup" aria-label="干电池低电量阈值">
+                  <button
+                    v-for="n in DRY_PRESETS"
+                    :key="n"
+                    type="button"
+                    role="radio"
+                    class="thr-pill"
+                    :class="{on: alertThresholds.dry === n}"
+                    :aria-checked="alertThresholds.dry === n"
+                    @click="pickThreshold('dry', n)"
+                  >{{n}}%</button>
+                </div>
+              </div>
 
-          <div class="thr-block">
-            <div class="thr-label">
-              <b>耗材余量</b>
-              <small>滤芯 · 刷头</small>
-            </div>
-            <div class="seg-track" role="radiogroup" aria-label="耗材预警阈值">
-              <button
-                v-for="n in SUPPLY_PRESETS"
-                :key="n"
-                type="button"
-                role="radio"
-                class="thr-pill"
-                :class="{on: alertThresholds.supply === n}"
-                :aria-checked="alertThresholds.supply === n"
-                @click="pickThreshold('supply', n)"
-              >{{n}}%</button>
+              <div class="thr-block">
+                <div class="thr-label">
+                  <b>耗材余量</b>
+                  <small>滤芯 · 刷头</small>
+                </div>
+                <div class="seg-track" role="radiogroup" aria-label="耗材预警阈值">
+                  <button
+                    v-for="n in SUPPLY_PRESETS"
+                    :key="n"
+                    type="button"
+                    role="radio"
+                    class="thr-pill"
+                    :class="{on: alertThresholds.supply === n}"
+                    :aria-checked="alertThresholds.supply === n"
+                    @click="pickThreshold('supply', n)"
+                  >{{n}}%</button>
+                </div>
+              </div>
             </div>
           </div>
         </div>
       </section>
 
       <!-- 3. 主动提醒 -->
-      <section v-if="features.phonePush && features.electricity" class="acc-item" :class="{open: open === 'proactive'}">
+      <section v-if="features.phonePush && features.electricity" class="acc-item" :class="{open: open === 'proactive' && proactiveState.enabled}">
         <div class="acc-head-row">
           <button
             type="button"
             class="acc-head"
-            :aria-expanded="open === 'proactive'"
-            @click="toggle('proactive')"
+            :aria-expanded="open === 'proactive' && proactiveState.enabled"
+            @click="onTapProactiveHead"
           >
             <span class="acc-ico tone-sky" aria-hidden="true">
               <BellRing :size="15.5" :stroke-width="1.95"/>
@@ -211,6 +241,7 @@ function pickThreshold(key: keyof AlertThresholds, value: number) {
               <small>{{proactiveState.summary}}</small>
             </span>
             <ChevronDown
+              v-if="proactiveState.enabled"
               :size="16"
               :stroke-width="2"
               class="acc-caret"
@@ -231,8 +262,31 @@ function pickThreshold(key: keyof AlertThresholds, value: number) {
           />
         </div>
 
-        <div v-show="open === 'proactive'" class="acc-body pro-body">
-          <ProactiveOptions ref="proactiveRef" :cards="cards" :rooms="rooms" @state="proactiveState = $event"/>
+        <div class="acc-collapse" :class="{open: open === 'proactive' && proactiveState.enabled}" :inert="open !== 'proactive' || !proactiveState.enabled">
+          <div class="acc-collapse-inner">
+            <div class="acc-body pro-body">
+              <ProactiveOptions ref="proactiveRef" :cards="cards" :rooms="rooms" @state="proactiveState = $event"/>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 4. 统一免打扰时段 -->
+      <section v-if="features.phonePush" class="acc-item quiet-item">
+        <div class="acc-head quiet-row">
+          <span class="acc-ico tone-indigo" aria-hidden="true">
+            <Moon :size="15.5" :stroke-width="1.95"/>
+          </span>
+          <span class="acc-copy">
+            <b>免打扰</b>
+          </span>
+          <TimeRangePill
+            title="免打扰时段"
+            :start="settings.start"
+            :end="settings.end"
+            :disabled="proactiveState.busy"
+            @update="setUnifiedQuiet"
+          />
         </div>
       </section>
     </div>
@@ -402,6 +456,32 @@ function pickThreshold(key: keyof AlertThresholds, value: number) {
   color: #2b6496;
 }
 
+.acc-ico.tone-indigo {
+  background: #eef1f9;
+  color: #4a578f;
+}
+
+.quiet-row {
+  cursor: default;
+}
+
+.acc-collapse {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition: grid-template-rows 210ms var(--ease-out), opacity 170ms ease;
+}
+
+.acc-collapse.open {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.acc-collapse-inner {
+  min-height: 0;
+  overflow: hidden;
+}
+
 .acc-copy {
   flex: 1;
   min-width: 0;
@@ -453,12 +533,12 @@ function pickThreshold(key: keyof AlertThresholds, value: number) {
 }
 
 .way-body :deep(.rem-opt) {
-  height: 38px;
-  padding: 0 13px;
+  min-height: 46px;
+  padding: 7px 12px;
   border-radius: 11px;
   background: rgba(255, 255, 255, 0.72);
   box-shadow: none;
-  color: var(--ink-secondary);
+  color: var(--ink-primary);
   font-size: 13px;
 }
 

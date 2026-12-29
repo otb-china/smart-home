@@ -401,7 +401,8 @@ html[data-theme="dark"] body .acc-ico.tone-sky { background: rgba(148, 199, 255,
 html[data-theme="dark"] body .setting-icon.tone-teal,
 html[data-theme="dark"] body .acc-ico.tone-teal { background: rgba(120, 214, 198, 0.14); color: #78d6c6; }
 html[data-theme="dark"] body .setting-icon.tone-violet { background: rgba(182, 166, 255, 0.14); color: #b9a9ff; }
-html[data-theme="dark"] body .setting-icon.tone-indigo { background: rgba(154, 174, 240, 0.14); color: #a4b8f5; }
+html[data-theme="dark"] body .setting-icon.tone-indigo,
+html[data-theme="dark"] body .acc-ico.tone-indigo { background: rgba(154, 174, 240, 0.14); color: #a4b8f5; }
 html[data-theme="dark"] body .setting-icon.tone-cyan { background: rgba(116, 212, 222, 0.14); color: #7fd6df; }
 html[data-theme="dark"] body .setting-icon.tone-amber,
 html[data-theme="dark"] body .acc-ico.tone-amber { background: rgba(242, 179, 102, 0.15); color: #f2b974; }
@@ -577,7 +578,7 @@ html[data-theme="dark"] body .v-menu {
   background-color: #243539 !important;
   box-shadow: inset 0 0 0 1px var(--border-default), 0 12px 28px rgba(0, 0, 0, 0.46) !important;
 }
-html[data-theme="dark"] body :is(.auto-entry,.auto-sub-row,.auto-row,.setting-row,.toggle-row) + :is(.auto-entry,.auto-sub-row,.auto-row,.setting-row,.toggle-row)::before {
+html[data-theme="dark"] body :is(.auto-entry,.auto-sub-row,.auto-row,.setting-row,.toggle-row,.panel-collapse) + :is(.auto-entry,.auto-sub-row,.auto-row,.setting-row,.toggle-row)::before {
   background: var(--border-subtle);
 }
 html[data-theme="dark"] body :is(

@@ -4,6 +4,7 @@ import {Check} from 'lucide-vue-next'
 import {speakers,type ReminderSettings} from './reminders'
 import TimeRangePill from './TimeRangePill.vue'
 
+const props = withDefaults(defineProps<{showQuiet?: boolean}>(), {showQuiet: true})
 const settings = defineModel<ReminderSettings>({required:true})
 const selected = computed(() => settings.value.mode==='speaker' ? settings.value.speaker : settings.value.mode)
 const missingSpeaker = computed(() =>
@@ -34,7 +35,10 @@ function setQuietRange(start: string, end: string) {
         :aria-checked="selected==='smart'"
         @click="choose('smart')"
       >
-        <span class="rem-label">智能提醒</span>
+        <span class="rem-copy">
+          <span class="rem-label">智能提醒</span>
+          <small class="rem-sub">有人房间才播</small>
+        </span>
         <Check v-if="selected==='smart'" :size="14" :stroke-width="2.4" class="rem-check"/>
       </button>
 
@@ -46,7 +50,10 @@ function setQuietRange(start: string, end: string) {
         :aria-checked="selected==='phone'"
         @click="choose('phone')"
       >
-        <span class="rem-label">仅手机</span>
+        <span class="rem-copy">
+          <span class="rem-label">仅手机</span>
+          <small class="rem-sub">不触发音箱</small>
+        </span>
         <Check v-if="selected==='phone'" :size="14" :stroke-width="2.4" class="rem-check"/>
       </button>
 
@@ -60,7 +67,10 @@ function setQuietRange(start: string, end: string) {
         :aria-checked="selected===s.target.notify"
         @click="choose(s.target.notify)"
       >
-        <span class="rem-label">手机 + {{s.label}}</span>
+        <span class="rem-copy">
+          <span class="rem-label">固定音箱播报</span>
+          <small class="rem-sub">{{s.label}}</small>
+        </span>
         <Check v-if="selected===s.target.notify" :size="14" :stroke-width="2.4" class="rem-check"/>
       </button>
 
@@ -69,7 +79,7 @@ function setQuietRange(start: string, end: string) {
       </span>
     </div>
 
-    <div v-if="settings.mode!=='phone'" class="rem-quiet-card">
+    <div v-if="props.showQuiet && settings.mode!=='phone'" class="rem-quiet-card">
       <span class="rem-quiet-head">
         <b>音箱免打扰</b>
       </span>
@@ -100,9 +110,9 @@ function setQuietRange(start: string, end: string) {
 .rem-opt {
   display: flex;
   align-items: center;
-  gap: 7px;
-  height: 40px;
-  padding: 0 12px;
+  gap: 8px;
+  min-height: 48px;
+  padding: 8px 12px;
   border-radius: 12px;
   background: var(--surface);
   box-shadow: inset 0 0 0 1px var(--border-subtle);
@@ -129,12 +139,36 @@ function setQuietRange(start: string, end: string) {
   color: var(--warn-text);
 }
 
-.rem-label {
+.rem-copy {
   flex: 1;
   min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1.5px;
+}
+
+.rem-label {
+  display: block;
+  line-height: 1.25;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.rem-sub {
+  display: block;
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 1.2;
+  color: var(--ink-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rem-opt.on .rem-sub {
+  color: var(--ok-text);
+  opacity: 0.78;
 }
 
 .rem-check {

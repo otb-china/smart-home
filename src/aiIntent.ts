@@ -1,3 +1,4 @@
+import {features, isRestrictedQuery} from './features'
 import {electricityAccounts, haScenes, haScripts, lampDisplayName, resolveVacuumRooms, type LightItem, type VacuumItem} from './home'
 import type {VoiceCard, VoiceContext} from './voice'
 import {
@@ -133,6 +134,7 @@ export function buildAiCatalog(viewCards: readonly VoiceCard[], rooms: Map<strin
 }
 
 function resolveAiEndpoint(): string | null {
+  if (!features.cloudAI) return null
   const configured = (import.meta.env.VITE_AI_URL as string | undefined)?.trim()
   if (configured) {
     try {
@@ -155,6 +157,7 @@ export async function requestAiIntent(
   prevContext?: VoiceContext,
   signal?:AbortSignal
 ): Promise<AiAction[] | null> {
+  if (isRestrictedQuery(query)) return null
   const endpoint = resolveAiEndpoint()
   if (!endpoint) return null
 

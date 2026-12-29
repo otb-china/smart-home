@@ -673,7 +673,15 @@ async function handleTtsRequest(request, env) {
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-    if (url.pathname === '/push' || url.pathname === '/push/') {
+    // 独立粘贴部署，策略与 src/featurePolicy.ts 一致。只信任 Worker 环境。
+    const personal = env.QIGUANG_EDITION === 'personal';
+    const grants = new Set(env.QIGUANG_EDITION === 'commercial'
+      ? String(env.QIGUANG_GRANTS || '').split(',').map(v => v.trim()) : []);
+    const canPush = personal || grants.has('phonePush');
+    const canAI = personal || grants.has('cloudAI');
+    const pushRoute = url.pathname === '/push' || url.pathname === '/push/';
+    if (!(pushRoute ? canPush : canAI)) return new Response(null, {status: 403});
+    if (pushRoute) {
       return handlePushRequest(request, env);
     }
     if (url.pathname === '/tts' || url.pathname === '/tts/') {
@@ -688,7 +696,7 @@ export default {
     }
 
     if (request.method === 'GET') {
-      const pushConfigured = Boolean(
+      const pushConfigured = canPush && Boolean(
         (env.PUSH_SECRET || '').trim() &&
         readHwServiceAccount(env) &&
         parsePushTokens(env.HW_PUSH_TOKENS).length

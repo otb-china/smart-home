@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {features} from './features'
 import {computed, ref, watch} from 'vue'
 import {
   ChevronLeft, ChevronDown, Bell, SlidersHorizontal, BellRing,
@@ -78,7 +79,7 @@ function pickThreshold(key: keyof AlertThresholds, value: number) {
 
     <div class="acc-list">
       <!-- 1. 提醒方式 -->
-      <section class="acc-card" :class="{open: open === 'way'}">
+      <section v-if="features.phonePush" class="acc-card" :class="{open: open === 'way'}">
         <button
           type="button"
           class="acc-head"
@@ -197,12 +198,12 @@ function pickThreshold(key: keyof AlertThresholds, value: number) {
             </div>
           </div>
 
-          <p class="thr-foot">首页异常与手机推送共用此阈值</p>
+          <p v-if="features.phonePush && features.electricity" class="thr-foot">首页异常与手机推送共用此阈值</p>
         </div>
       </section>
 
       <!-- 3. 主动提醒 -->
-      <section class="acc-card" :class="{open: open === 'proactive'}">
+      <section v-if="features.phonePush && features.electricity" class="acc-card" :class="{open: open === 'proactive'}">
         <div class="acc-head-row">
           <button
             type="button"

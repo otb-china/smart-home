@@ -1,3 +1,4 @@
+import {features} from './features'
 import {describeFryer, fryerGuard, fryerTrigger, readFryerTrigger, type FryerTrigger} from './fryerRules'
 import {reminderStep, readRoute, routeLabel, type ReminderRoute} from './reminders'
 import {limitBlocks,readLimits} from './ruleLimits'
@@ -311,6 +312,7 @@ function toHaActions(actions: SmartAction[], automation = false, protect = false
       continue
     }
     if (act.type === 'notify') {
+      if (!features.phonePush) throw new Error('当前版本未开放手机推送')
       const title = act.title.trim().slice(0, 40) || '栖光提醒'
       const body = act.body.trim().slice(0, 180) || title
       const data: Record<string, unknown> = {title, body}

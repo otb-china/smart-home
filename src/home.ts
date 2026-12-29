@@ -1,3 +1,5 @@
+import {features, restrictMeters} from './features'
+import {filterRegistry, permitsPayload} from './featurePolicy'
 import {readUtilityAccounts} from './utilityAccounts'
 import {fryerStatus} from './mideaFryer'
 import {createRoute,probeConnection} from './haRoute'
@@ -74,6 +76,7 @@ export const utilityBalanceSensors = computed(()=>utilityAccounts.value.flatMap(
   : []))
 
 const impcEnergyIds = computed(()=>{
+  if (!features.electricity) return [] as string[]
   const disabled = new Set(entities.value.filter(e=>!!e.disabled_by).map(e=>e.entity_id))
   const ids = new Set<string>()
   for (const e of entities.value) {
@@ -1696,9 +1699,27 @@ export async function manualSync(): Promise<boolean> {
   }
 }
 
+let restrictedSync: ((registry: Entity[]) => void) | undefined
+const deniedEntities = new Set<string>()
+
+function applyRegistry(nextDevices: Device[], nextEntities: Entity[]) {
+  if (!restrictMeters) {
+    devices.value = nextDevices
+    entities.value = nextEntities
+    return
+  }
+  const filtered = filterRegistry(features,nextDevices,nextEntities)
+  for (const id of filtered.denied) deniedEntities.add(id)
+  for (const e of filtered.entities) deniedEntities.delete(e.entity_id)
+  devices.value = filtered.devices
+  entities.value = filtered.entities
+  restrictedSync?.(entities.value)
+}
+
 async function sync(options?: { force?: boolean }): Promise<boolean> {
   const c = connection
-  if (!c || status.value !== '已连接') return false
+  const restoring = restrictMeters && c?.connected && status.value === '重连中'
+  if (!c || (!restoring && status.value !== '已连接')) return false
   if (!options?.force && activeSync && activeSync.c === c && activeSync.socket === c.socket) {
     return activeSync.promise
   }
@@ -1714,8 +1735,7 @@ async function sync(options?: { force?: boolean }): Promise<boolean> {
       if (version !== syncVersion || connection !== c) return false
       const nextEntities = await list<Entity>('entity', 22000)
       if (version !== syncVersion || connection !== c) return false
-      devices.value = nextDevices
-      entities.value = nextEntities
+      applyRegistry(nextDevices,nextEntities)
       areas.value = nextAreas
       registryLoaded.value = true
       lastSynced.value = Date.now()
@@ -1989,6 +2009,7 @@ function compactEntity(e: Entity): Entity {
 }
 
 function saveRegistryCache() {
+  if (restrictMeters) return
   if (!hassUrl || !devices.value.length) return
   try {
     const payload = {
@@ -2007,6 +2028,7 @@ function clearRegistryCache() {
 }
 
 function hydrateRegistryCache(): boolean {
+  if (restrictMeters) return false
   if (!hassUrl || registryLoaded.value) return registryLoaded.value
   try {
     const raw = localStorage.getItem(registryCacheKey)
@@ -2090,6 +2112,8 @@ function clearSession(remove = true) {
   auth = undefined
   hasSession.value = false
   remember.value = false
+  restrictedSync = undefined
+  deniedEntities.clear()
   const old = connection
   connection = undefined
   old?.close()
@@ -2214,7 +2238,7 @@ export async function login(input = home) {
       fastFallbackTimer = undefined
       if (fullStarted || connection !== c) return
       fullStarted = true
-      subscribeEntities(c, data => {
+      const receive = (data:HassEntities) => {
         if (connection !== c || !c.connected) return
         lastTrafficAt = Date.now()
         clearStaleTimer()
@@ -2226,7 +2250,49 @@ export async function login(input = home) {
         feedback.reconcile()
         lightCommands.reconcile(data)
         markStatesArrived()
-      })
+      }
+      if (!restrictMeters) {
+        subscribeEntities(c, receive)
+        return
+      }
+      // 商用先核对注册表。刷新或重连更换订阅时丢弃旧回调，失败不降级到全量。
+      let previous = ''
+      let generation = 0
+      let unsubscribe: (()=>Promise<void>) | undefined
+      restrictedSync = registry => {
+        const ids = registry.filter(e=>!e.disabled_by).map(e=>e.entity_id).sort()
+        const key = JSON.stringify(ids)
+        if (previous === key && fullReady) return
+        previous = key
+        const current = ++generation
+        fullReady = false
+        if (unsubscribe) void unsubscribe().catch(()=>{})
+        unsubscribe = undefined
+        const allowed = new Set(ids)
+        states.value = Object.fromEntries(Object.entries(states.value).filter(([id])=>allowed.has(id)))
+        const snapshot:HassEntities = {}
+        if (!ids.length) return receive(snapshot)
+        void c.subscribeMessage<CompressedUpdates>(updates=>{
+          if (generation !== current || connection !== c || !c.connected) return
+          for (const [id,raw] of Object.entries(updates.a ?? {})) {
+            if (allowed.has(id)) snapshot[id] = decodeCompressedState(id,raw)
+          }
+          for (const id of updates.r ?? []) delete snapshot[id]
+          for (const [id,diff] of Object.entries(updates.c ?? {})) {
+            const old = snapshot[id]
+            if (old) snapshot[id] = applyCompressedDiff(old,diff)
+          }
+          if (subscriptionWarning.value === '设备状态订阅失败，请重新同步。') subscriptionWarning.value = ''
+          receive({...snapshot})
+        }, {type:'subscribe_entities',entity_ids:ids}, {resubscribe:false}).then(stop=>{
+          if (current !== generation || connection !== c) void stop().catch(()=>{})
+          else unsubscribe = stop
+        }).catch(()=>{
+          if (current !== generation || connection !== c) return
+          previous = ''
+          subscriptionWarning.value = '设备状态订阅失败，请重新同步。'
+        })
+      }
     }
 
     c.addEventListener('disconnected',()=>{
@@ -2260,6 +2326,7 @@ export async function login(input = home) {
       if (connection !== c) return
       lastTrafficAt = Date.now()
       const version = recoveryVersion
+      if (restrictMeters) void sync({force:true})
       // WebSocket 恢复不代表实体已恢复，保持只读直到新快照到达。
       if (!fullStarted) startFull()
       void (async () => {
@@ -2283,6 +2350,13 @@ export async function login(input = home) {
     c.addEventListener('reconnect-error',()=>{if (connection === c) expired()})
     status.value='已连接'
 
+    if (restrictMeters) {
+      startFull()
+      watchRegistries(c)
+      void connectPreferences(c).catch(()=>{})
+      await sync({force:true})
+      return
+    }
     const fastIds = priorityEntityIds()
     if (fastIds.length) {
       fastFallbackTimer = window.setTimeout(() => {
@@ -3210,12 +3284,41 @@ export async function activateScene(sceneId: string): Promise<boolean> {
   const st = states.value[sceneId]
   if (!st || st.state === 'unavailable') return false
   if (sceneId.startsWith('scene.')) return invokeControl(sceneId, 'scene', 'turn_on', {}, sceneId)
-  if (sceneId.startsWith('script.')) return invokeControl(sceneId, 'script', 'turn_on', {}, sceneId)
+  if (sceneId.startsWith('script.')) {
+    try { await checkRuleAccess('script',sceneId) }
+    catch { notice.value='当前版本无法核验或执行此场景'; return false }
+    return invokeControl(sceneId, 'script', 'turn_on', {}, sceneId)
+  }
   return false
 }
 
 // Decoupled HA config & service bridge for Smart Automations / Scripts (two-way HA sync)
+function checkPermission(payload:unknown) {
+  if ((restrictMeters || !features.phonePush) && !permitsPayload(features,payload,deniedEntities)) {
+    throw new Error('当前版本未开放此功能')
+  }
+}
+
+// 已存在的规则也要复核。只限制启用和运行，保留停用、删除入口。
+async function checkRuleAccess(domain:string, id:string) {
+  if (!restrictMeters && features.phonePush) return
+  if (!registryLoaded.value || !statesReceived || !id.startsWith(domain+'.')) throw new Error('请等待设备同步')
+  if (domain === 'script') {
+    const script = await haRequestConfig('/api/config/script/config/'+encodeURIComponent(id.slice(7)))
+    if (!script) throw new Error('无法核验场景')
+    checkPermission(script)
+  } else if (domain === 'automation') {
+    const result = await haSendWsMessage<{config?:unknown}>({type:'automation/config',entity_id:id})
+    if (!result?.config) throw new Error('无法核验自动化')
+    checkPermission(result.config)
+  }
+}
+
 export async function haRequestConfig<T = unknown>(path: string, init: RequestInit = {}): Promise<T> {
+  if (restrictMeters && typeof init.body === 'string') {
+    if (!registryLoaded.value || !statesReceived) throw new Error('请等待设备同步')
+    checkPermission(JSON.parse(init.body))
+  }
   if (!auth || !hassUrl || status.value !== '已连接') {
     throw new Error('中枢未连接，请稍后重试')
   }
@@ -3272,6 +3375,7 @@ export async function waitForTimerEvent(event:string,send:()=>Promise<unknown>) 
 }
 
 export async function haSendWsMessage<T = unknown>(payload: Record<string, unknown>, timeoutMs = 10000): Promise<T> {
+  checkPermission(payload)
   const c = connection
   if (!c || status.value !== '已连接') throw new Error('中枢未连接')
   return withTimeout(c.sendMessagePromise<T>(payload as {type: string} & Record<string, unknown>), timeoutMs, 'ha_ws_timeout')
@@ -3283,6 +3387,12 @@ export async function haCallHaService(
   data: Record<string, unknown> = {},
   target?: {entity_id?: string | string[]}
 ): Promise<void> {
+  checkPermission([domain+'.'+service,data,target])
+  if (restrictMeters && ['script','automation'].includes(domain) && ['turn_on','trigger'].includes(service)) {
+    const id = target?.entity_id
+    if (typeof id !== 'string') throw new Error('请指定单条规则')
+    await checkRuleAccess(domain,id)
+  }
   const c = connection
   if (!c || status.value !== '已连接') throw new Error('中枢未连接')
   await withTimeout(callService(c, domain, service, data, target), 10000, 'ha_service_timeout')

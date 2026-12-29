@@ -28,9 +28,11 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Build site
         env:
+          QIGUANG_EDITION: ${{ vars.QIGUANG_EDITION || (github.repository == 'otb-china/smart-home' && 'personal') || 'commercial' }}
+          QIGUANG_GRANTS: ${{ vars.QIGUANG_GRANTS }}
           VITE_AI_URL: ${{ vars.VITE_AI_URL }}
           VITE_HA_LAN_URL: ${{ vars.VITE_HA_LAN_URL }}
-          VITE_HA_URL: ${{ vars.VITE_HA_URL || (github.repository == 'otb-china/smart-home' && 'https://ha.otblab.cc') || '' }}
+          VITE_HA_URL: ${{ vars.VITE_HA_URL || (github.repository == 'otb-china/smart-home' && (!vars.QIGUANG_EDITION || vars.QIGUANG_EDITION == 'personal') && 'https://ha.otblab.cc') || '' }}
         run: pnpm run build
       - uses: actions/upload-pages-artifact@v4
         with:

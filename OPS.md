@@ -4,6 +4,22 @@
 
 ---
 
+## 功能权限
+
+部署版本由 `QIGUANG_EDITION` 决定，浏览器没有切换开关。规则见 `src/featurePolicy.ts`。本地开发和原仓库的自用 Pages 默认 `personal`。其他仓库的 Pages 和未指定版本的生产构建默认 `commercial`。商业交付请显式设置版本，并单独配置客户中枢地址。
+
+| 配置 | 自用 personal | 商用 commercial |
+| --- | --- | --- |
+| 水费、电费、燃气 | 开放 | 关闭，不能用授权列表开启 |
+| 云端意图分析、云端合成语音 | 开放 | 默认关闭，可授权 cloudAI |
+| 手机推送 | 开放 | 默认关闭，可授权 phonePush |
+| 设备控制、普通联动、本地语音规则和页面计时 | 开放 | 开放 |
+
+- 在 Pages 仓库变量和独立 Worker 环境分别配置版本。商用 `QIGUANG_GRANTS` 默认留空，可按部署填写 `cloudAI`、`phonePush` 或以英文逗号分隔。勿将授权或服务密钥放进浏览器存储。自用 Worker 更新前必须设置 `QIGUANG_EDITION=personal`，缺省或未知版本一律拒绝。单独部署的 Dashboard 脚本支持 AI、TTS 和推送，Wrangler 入口只支持意图分析。
+- 默认商用 HA 配套包用 `python3 ha/commercial_package.py /tmp/qiguang-commercial.zip` 生成。仅含人在感应复核和米家通道探测，按需安装，YAML 片段合并到现有配置。勿分发源码树、个人 HA 镜像、配置备份或自用 Worker。独立部署手机推送还需配置客户自己的 HA rest_command、Worker 和接收端。账单和设备异常共用的 qiguang_energy 组件不随商用包分发，商用不开放它的主动预警和洗衣机历史，保留设备实时状态与本地预警阈值。
+- 这是按部署划分的功能范围。客户端先读取 HA 注册表，再按允许的实体订阅状态。HA 仍独立执行原有自动化，切换版本不会卸载插件或停止后台任务。商用使用隔离的 HA 与 Worker，迁移旧环境前复核已有脚本、模板、自动化和推送凭据。前端筛选不限制有 HA 权限的人直接访问 HA。面向多客户共享服务前还需独立的服务端身份验证和逐户授权。
+- 离线检查 `node tests/permissions.cjs` 和 `node tests/voice-dialogue.cjs`。部署后核对商用首页、智能、语音、重连及 Worker 拒绝响应，自用环境复核水电燃与推送。
+
 ## 一、全局一眼看懂
 
 ```text

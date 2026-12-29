@@ -1,3 +1,4 @@
+import {features, isRestrictedQuery} from './features'
 import {gasAnswer,waterAnswer} from './utilityAccounts'
 import {todayCN} from './energyAnalysis'
 import {timerCommand} from './voiceTimer'
@@ -2199,6 +2200,8 @@ export async function runVoiceCommand(
   if(inactive(signal))return cancelled
   let text=normalize(rawInput).replace(/\s/g,'')
   const stop=(message:string):VoiceReply=>({tone:'info',text:message})
+  if (isRestrictedQuery(text)) return stop('当前版本未开放此项查询。')
+  if (!features.phonePush && /手机(?:通知|提醒)|推送/.test(text)) return stop('当前版本未开放手机推送。')
   const question=/[?？]|能不能|可不可以/.test(rawInput) || /吗|么$|呢$|是不是|有没有|是否|能否|可不可以|能不能|怎么|为何|为什么|了没|没[有]?$|开没开|关没关|开不开|关不关|多少|几度|多久|哪[里个些]|查一下|看一下|查下|查看|询问|确认一下|还是关着|还是开着|查一查|查查|看看|想知道|有没|关没|开没/.test(text)
   const correction=/(?:不对|说错了?|搞错了?|改口|应该是|我是说|改成|换成)/
   const guarded=/门锁|智能锁|开门|开锁|解锁|反锁|报警/
@@ -2354,9 +2357,9 @@ async function routeCommand(
     }
   }
 
-  const waterReply=waterAnswer(baseText,utilityAccounts.value.filter(a=>a.water))
+  const waterReply=features.water && waterAnswer(baseText,utilityAccounts.value.filter(a=>a.water))
   if(waterReply)return {tone:'info',text:waterReply}
-  const gasReply=gasAnswer(baseText,utilityAccounts.value.filter(a=>!a.water),todayCN())
+  const gasReply=features.gas && gasAnswer(baseText,utilityAccounts.value.filter(a=>!a.water),todayCN())
   if(gasReply)return {tone:'info',text:gasReply}
 
   const compound = !question && isCompoundCommand(baseText)
@@ -2375,8 +2378,7 @@ async function routeCommand(
 
   // 2. Compound sentence or local-rule miss: call GLM-4.7-Flash intent backend
   if(inactive(signal))return cancelled
-  const catalog = buildAiCatalog(viewCards, rooms)
-  const actions = await requestAiIntent(baseText, catalog, prevContext?.domain ? prevContext : undefined,signal)
+  const actions = features.cloudAI ? await requestAiIntent(baseText, buildAiCatalog(viewCards, rooms), prevContext?.domain ? prevContext : undefined,signal) : null
   if(inactive(signal))return cancelled
   if (actions?.length) {
     // Run independent device actions in parallel so multi-light / multi-device commands fire together.

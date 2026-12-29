@@ -1,3 +1,4 @@
+import {resolveFeatures} from './src/featurePolicy'
 import {createMiotProbe} from './miotLink'
 import {parseIntentWithLlm, type AiIntentRequest} from './server/llmIntent'
 import {synthesizeSpeechWithSiliconFlow, type TtsRequest} from './server/tts'
@@ -5,13 +6,21 @@ import {readFileSync} from 'node:fs'
 import {writeFile} from 'node:fs/promises'
 import {resolve} from 'node:path'
 import { fileURLToPath, URL } from 'node:url'
-import { defineConfig, loadEnv } from 'vite'
+import { defineConfig, loadEnv, type UserConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
 
 const appVersion = (JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')) as {version?: string}).version || '1.0.0'
 
-export default defineConfig({
+export default defineConfig(({command, mode}) => {
+  const settings = loadEnv(mode, process.cwd(), 'QIGUANG_')
+  const edition = settings.QIGUANG_EDITION ?? (command === 'serve' ? 'personal' : 'commercial')
+  if (!['personal','commercial'].includes(edition)) throw new Error('未知的栖光部署版本')
+  return siteConfig(resolveFeatures(edition, settings.QIGUANG_GRANTS))
+})
+
+const siteConfig = (features: ReturnType<typeof resolveFeatures>): UserConfig => ({
   define: {
+    __QG_FEATURES__: JSON.stringify(features),
     __APP_VERSION__: JSON.stringify(appVersion)
   },
   plugins: [
@@ -116,6 +125,7 @@ export default defineConfig({
           })
         })
         server.middlewares.use('/__smart_home/ai-intent', (req, res) => {
+          if (!features.cloudAI) { res.statusCode = 403; res.end(); return }
           const remote = req.socket.remoteAddress ?? ''
           const isLocal = remote === '127.0.0.1' || remote === '::1' || remote === '::ffff:127.0.0.1'
           if (req.method !== 'POST' || !isLocal ||
@@ -151,6 +161,7 @@ export default defineConfig({
           })
         })
         server.middlewares.use('/__smart_home/tts', (req, res) => {
+          if (!features.cloudAI) { res.statusCode = 403; res.end(); return }
           const remote = req.socket.remoteAddress ?? ''
           const isLocal = remote === '127.0.0.1' || remote === '::1' || remote === '::ffff:127.0.0.1'
           if (!isLocal ||

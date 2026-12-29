@@ -2,6 +2,10 @@
 
 将智谱 GLM-4.7-Flash API Key 严格保存在 Cloudflare 服务端 Secret 中，不进入 GitHub Pages 静态前端代码。
 
+## 部署权限
+
+更新自用 Worker 前先设置运行时变量 `QIGUANG_EDITION=personal`。缺少该变量时，两个 Worker 入口都拒绝服务。商用部署使用独立 Worker，设为 `commercial`，默认关闭。授权说明见 [OPS.md](../OPS.md#功能权限)。
+
 ## 部署步骤
 
 1. 在 `worker/` 目录下配置服务端密钥（不会写入仓库）：

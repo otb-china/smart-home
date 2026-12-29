@@ -22,6 +22,9 @@ function loadSource(file){
   new Function('exports','require',ts.transpile(code,{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}))(result,()=>mocks)
   return result
 }
+const policy=loadSource('featurePolicy')
+mocks.features=policy.resolveFeatures('personal')
+mocks.isRestrictedQuery=text=>policy.blockedQuery(mocks.features,text)
 const gas=loadSource('utilityAccounts')
 Object.assign(mocks,{utilityAccounts:{value:[]},waterAnswer:gas.waterAnswer,gasAnswer:gas.gasAnswer,todayCN:()=> '2026-12-28'})
 const voice=loadSource('voice')
@@ -183,6 +186,19 @@ async function test(){
   }
   mocks.utilityBalanceSensors.value=[]
   assert.equal((await voice.runVoiceCommand('燃气余额低于30元提醒我',cards,rooms)).smartDraft,undefined)
-  console.log('语音对话、控制结果与水气回归通过')
+  mocks.toggleRoomLights=send
+  mocks.features=policy.resolveFeatures('commercial')
+  mocks.requestAiIntent=()=>assert.fail('商用版意外调用云端')
+  mocks.buildAiCatalog=()=>assert.fail('商用版意外构建设备目录')
+  for(const q of ['水费余额','燃气还剩几方','电费余额','水费低于20元提醒我','手机推送']){
+    const blocked=await voice.runVoiceCommand(q,cards,rooms)
+    assert.match(blocked.text,/未开放/)
+    assert(!blocked.smartDraft)
+  }
+  assert.match((await mocks.parseSmartVoiceDraft('门口有人时给我发手机提醒',cards,rooms)).error,/未开放/)
+  assert.equal(mocks.utilityBalanceDraft('sensor.w'),null)
+  assert.equal((await run()).tone,'ok')
+  assert.deepEqual(calls.pop(),[['a'],'off',true])
+  console.log('语音对话、控制结果、自用和商用水气权限回归通过')
 }
 test().catch(err=>{console.error(err);process.exitCode=1})

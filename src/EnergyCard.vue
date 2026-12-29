@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {features} from './features'
 import {computed, nextTick, ref, watch} from 'vue'
 import {Zap, Bell, ChevronLeft, ChevronRight, ChevronDown, Check, ChevronsUpDown, Pencil, SlidersHorizontal} from 'lucide-vue-next'
 import {useBackLayer} from './backStack'
@@ -909,7 +910,7 @@ function onCardClick() {
             </div>
           </div>
 
-          <div v-if="activeUtility.balanceId" class="sheet-card alert-group-card">
+          <div v-if="features.phonePush && activeUtility.balanceId" class="sheet-card alert-group-card">
             <button type="button" class="ag-head" :disabled="!online" @click="remindUtility">
               <span class="ag-left">
                 <Bell :size="14.5" :stroke-width="2" class="ag-ico"/>
@@ -1234,7 +1235,7 @@ function onCardClick() {
             </div>
           </div>
 
-          <div v-if="activeMeter" class="ag-item">
+          <div v-if="features.phonePush && activeMeter" class="ag-item">
             <button type="button" class="ag-head" :aria-expanded="pushOpen" @click="pushOpen = !pushOpen">
               <span class="ag-left">
                 <SlidersHorizontal :size="14.5" :stroke-width="2" class="ag-ico"/>

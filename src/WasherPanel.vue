@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {features} from './features'
 import DeviceRules from './DeviceRules.vue'
 import {computed, onMounted, ref, watch, type Component} from 'vue'
 import {
@@ -181,6 +182,7 @@ const monthWashWater = computed(() => monthWashes.value.reduce((s, r) => s + r.w
 const monthWashPower = computed(() => monthWashes.value.reduce((s, r) => s + r.power, 0))
 
 async function loadWashHistory() {
+  if (!features.electricity) return
   if (!online.value) return
   try {
     const res = await haSendWsMessage<EnergyData>({type: 'qiguang_energy/summary'})

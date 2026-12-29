@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {features} from './features'
 import {provide,ref,computed,watch,nextTick,onMounted,onBeforeUnmount} from 'vue'
 import {accountName,preferenceWarning} from './preferences'
 import HomeToolsSheet from './HomeToolsSheet.vue'
@@ -363,6 +364,7 @@ async function doLogout(){
   await logout()
 }
 const reminderLabel=computed(()=>{
+  if (!features.phonePush) return '预警阈值'
   const s=reminderSettings.value
   if(s.mode==='phone') return '仅手机'
   if(s.mode==='smart') return '智能提醒'
@@ -1686,7 +1688,7 @@ function choose(event:Event,id:string,current:string) {
           </span>
           <span class="smart-feature-copy">
             <b>智能</b>
-            <small>场景、自动化与提醒</small>
+            <small>{{features.phonePush?'场景、自动化与提醒':'场景与自动化'}}</small>
           </span>
           <span class="smart-feature-pill" :class="{'has-issues':health.report.issues.size}" aria-live="polite">{{smartSummary}}</span>
           <ChevronRight :size="16" class="chevron"/>
@@ -1813,7 +1815,7 @@ function choose(event:Event,id:string,current:string) {
                 class="switch-input"
                 type="checkbox"
                 role="switch"
-                aria-label="AI 对话光环"
+                aria-label="语音对话光环"
                 :checked="showVoiceOrb"
                 :disabled="!online || !accountName"
                 @change="setVoiceOrb(!showVoiceOrb)"

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {features} from './features'
 import {describeFryer, fryerPhases, type FryerTrigger} from './fryerRules'
 import {computed, onMounted, onBeforeUnmount, ref, watch} from 'vue'
 import {
@@ -1053,7 +1054,7 @@ const actDelaySec = ref(60)
 const notifyQuickTemplates = [
   {label: '门口有人', title: '玄关提醒', body: '玄关检测到有人活动'},
   {label: '小科启动扫地', title: '扫地机提醒', body: '小科已开始清扫'},
-  {label: '电费余额低', title: '电费提醒', body: '家庭电费余额偏低，请及时充值'}
+  ...(features.electricity ? [{label: '电费余额低', title: '电费提醒', body: '家庭电费余额偏低，请及时充值'}] : [])
 ]
 
 const isEditingExisting = computed(() =>
@@ -1298,17 +1299,16 @@ let aiTapStopping = false
 
 const aiVoiceExamples = [
   '玄关有人开灯，无人三分钟关灯',
-  '门口有人时给我发手机提醒',
-  '小科开始扫地时通知我',
+  ...(features.phonePush ? ['门口有人时给我发手机提醒','小科开始扫地时通知我'] : []),
   '每天晚上十一点半自动关全屋灯',
-  '电费余额低于30元给我发提醒'
+  ...(features.phonePush && features.electricity ? ['电费余额低于30元给我发提醒'] : [])
 ]
 
 const canUseAiVoice = computed(() => hasNativeSpeech() || hasWebSpeech())
 
 const aiBarLabel = computed(() => {
   if (!props.online) return '中枢未连接'
-  if (aiParsing.value) return 'AI 正在生成规则…'
+  if (aiParsing.value) return features.cloudAI ? 'AI 正在生成规则…' : '正在生成规则…'
   if (aiStopping.value) return '识别中…'
   if (aiCancelling.value) return '松开取消'
   if (aiHolding.value && aiListening.value) return '松开生成 · 上滑取消'
@@ -1603,7 +1603,7 @@ onMounted(()=>{
   const presence=presenceSensorOptions.value.find(owns)
   const app=applianceOptions.value.find(a=>card.items.some(i=>i.id===a.entityId))
   openNewAutomation()
-  editName.value=card.fryerEntityId ? card.name+'提醒' : card.name+'联动'
+  editName.value=card.fryerEntityId && features.phonePush ? card.name+'提醒' : card.name+'联动'
   if(app){chooseAppliance(app.key);actTab.value='appliance'}
   const lamp=lightTargetOptions.value.find(o=>o.key.startsWith('one:')&&o.entityIds.some(id=>owns({id})))
   const sw=switchTargetOptions.value.find(o=>o.entityIds.length===1&&owns({id:o.entityIds[0]!}))
@@ -1614,6 +1614,7 @@ onMounted(()=>{
     openTriggerAdder()
     fryerId.value=card.fryerEntityId
     trigTab.value='fryer'
+    if (!features.phonePush) return
     actTab.value='notify'
     actNotifyTitle.value=card.name+'提醒'
     actNotifyBody.value=card.name+'烹饪已完成'
@@ -2122,7 +2123,7 @@ async function removeInEditor() {
 
     <!-- Empty State when no scenes & no automations exist yet -->
     <div v-if="!sceneTiles.length && !haAutomations.length" class="smart-empty">
-      <p>还没有智能规则，试试点一句让 AI 生成</p>
+      <p>还没有智能规则，点一句生成草稿</p>
       <div class="empty-chips">
         <button
           v-for="ex in aiVoiceExamples"
@@ -2779,12 +2780,12 @@ async function removeInEditor() {
                 </button>
               </div>
             </div>
-            <p v-else-if="!addingAction" class="ed-empty">点右上角添加提醒、灯光、开关插座、扫地机或家电动作</p>
+            <p v-else-if="!addingAction" class="ed-empty">点右上角添加执行动作</p>
 
             <!-- Inline Action Builder -->
             <div v-if="addingAction" class="inline-adder">
               <div class="adder-tabs scroll-row">
-                <button type="button" :class="{on: actTab === 'notify'}" @click="actTab = 'notify'">提醒</button>
+                <button v-if="features.phonePush" type="button" :class="{on: actTab === 'notify'}" @click="actTab = 'notify'">提醒</button>
                 <button v-if="lightTargetOptions.length" type="button" :class="{on: actTab === 'light'}" @click="actTab = 'light'">灯光</button>
                 <button v-if="switchTargetOptions.length" type="button" :class="{on: actTab === 'switch'}" @click="actTab = 'switch'">开关插座</button>
                 <button v-if="vacuumOptions.length" type="button" :class="{on: actTab === 'vacuum'}" @click="actTab = 'vacuum'">扫地机</button>
@@ -2923,7 +2924,7 @@ async function removeInEditor() {
               </div>
 
               <!-- 提醒 -->
-              <div v-else-if="actTab === 'notify'" class="adder-fields">
+              <div v-else-if="features.phonePush && actTab === 'notify'" class="adder-fields">
                 <ReminderOptions v-model="notifySettings"/>
                 <input
                   v-model="actNotifyTitle"

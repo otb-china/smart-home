@@ -1,3 +1,4 @@
+import {features} from './features'
 import {makeRoute, reminderSettings, reminderStep, type ReminderRoute} from './reminders'
 import {computed,ref,watch} from 'vue'
 import {hasHaService,haSendWsMessage,waitForTimerEvent} from './home'
@@ -66,6 +67,7 @@ watch(timerOwner,(key,old)=>{
     if(t && (t.body===undefined || safeBody(t.body)) && /^[a-f0-9]{24}$/.test(t.id) && Number.isInteger(t.seconds) && t.seconds>0 && t.seconds<=86400 &&
       Number.isSafeInteger(t.end) && t.end<=Date.now()+86400000 && t.end>Date.now()-60000 &&
       ['local','pending','remote','unknown'].includes(t.mode)){
+      if (!features.phonePush && t.mode!=='local') return
       activeTimer.value={...t,mode:t.mode==='local'?'local':'unknown'}
     }else sessionStorage.removeItem(key)
   }catch{}
@@ -76,6 +78,7 @@ window.addEventListener('pageshow',tick)
 const warn=(text:string):VoiceReply=>({tone:'warn',text})
 function event(t:Timer,name:string){return 'qg_timer_'+t.id+'_'+name}
 async function start(t:Timer,route?:ReminderRoute){
+  if (!features.phonePush) { save({...t,mode:'local'}); return }
   const body=t.body||durationLabel(t.seconds)+'时间到了。'
   const push={action:'rest_command.qiguang_push',data:{title:t.body?'栖光提醒':'栖光 · 计时结束',body},continue_on_error:true}
   const steps:Record<string,unknown>[]=[push]
@@ -120,6 +123,7 @@ export async function timerCommand(raw:string,previous?:Timer):Promise<VoiceRepl
   }
   if(finished && /^(?:再过|稍后)?[五5]分钟后?再?提醒我?$/.test(text))return snoozeTimer()
   const request=text.match(/^(?:请|帮我|请在|在)?([零〇一二两三四五六七八九十百半个小时钟头分秒.0-9 ]+)后[,， ]*(仅手机|只用手机|用手机)?提醒我[,， ]*(.+)$/)
+  if (request?.[2] && !features.phonePush) return warn('当前版本未开放手机推送。')
   const body=previous?.body ?? request?.[3]?.trim()
   if(request && (!body || !safeBody(body)))return warn('请使用 120 字以内的普通文字作为提醒内容。')
   const intent=parseTimer(request?'计时'+request[1]:raw)??(current&&/^(?:还有多久|还剩多久|还剩多少时间|还剩几分钟)[。？！?!]?$/.test(raw.trim())?{kind:'query'}:undefined)
@@ -146,7 +150,7 @@ export async function timerCommand(raw:string,previous?:Timer):Promise<VoiceRepl
   try{
     const id=Array.from(crypto.getRandomValues(new Uint8Array(12)),b=>b.toString(16).padStart(2,'0')).join('')
     const phoneOnly=previous?.phoneOnly ?? !!request?.[2]
-    const route=phoneOnly?undefined:makeRoute(reminderSettings.value)
+    const route=!features.phonePush || phoneOnly?undefined:makeRoute(reminderSettings.value)
     const t:Timer={id,body,phoneOnly:!route,seconds:intent.seconds,end:Date.now()+intent.seconds*1000,mode:'pending'}
     dismissTimer()
     save(t)

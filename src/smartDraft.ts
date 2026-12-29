@@ -1,3 +1,4 @@
+import {features, isRestrictedQuery} from './features'
 import {fryerPhases,type FryerPhase,type FryerTrigger} from './fryerRules'
 import {makeRoute, reminderSettings} from './reminders'
 import {lightSensors, suggestLightWindow, presenceLight} from './automationLighting'
@@ -52,6 +53,7 @@ const utilityReminder = (text:string)=>utilityBalanceRequest(text) &&
   (/提醒|通知|推送/.test(text) || /(?:低于|小于|不足|少于).*告诉我/.test(text))
 
 export function utilityBalanceDraft(id:string,value=30):PendingSmartDraft | null {
+  if (!features.phonePush) return null
   const sensor=utilityBalanceSensors.value.find(s=>s.id===id)
   if (!sensor) return null
   const trigger:SmartTrigger={type:'numeric',entityId:id,label:sensor.label,direction:'below',value,unit:'元'}
@@ -494,6 +496,7 @@ export function compileAiRuleDraft(
     if (step.type === 'delay') {
       actions.push({type: 'delay', seconds: step.seconds})
     } else if (step.type === 'notify') {
+      if (!features.phonePush) return null
       const route = /手机|推送/.test(query ?? '') ? undefined : makeRoute(reminderSettings.value)
       actions.push({type: 'notify', title: step.title, body: step.body, route})
     } else if (step.type === 'light_power') {
@@ -847,6 +850,8 @@ export async function parseSmartVoiceDraft(
   forceCreation = false
 ): Promise<SmartDraftParseResult> {
   const query = cleanSpeechTranscript(raw)
+  if (isRestrictedQuery(query)) return {error:'当前版本未开放此项查询。'}
+  if (!features.phonePush && /提醒|通知|推送|发消息|告诉我/.test(query)) return {error:'当前版本未开放手机推送。'}
   if (!query) return {error: '请说出你想创建的场景或自动化规则。'}
   if (FORBIDDEN_RE.test(query)) {
     return {error: '出于安全考虑，自动化和场景不支持操作门锁或安防报警。'}
@@ -886,13 +891,12 @@ export async function parseSmartVoiceDraft(
     return {error: '请指定一个房间，例如“玄关有人开灯，无人三分钟关灯”。'}
   }
 
-  const catalog = buildAiCatalog(viewCards, rooms)
   const promptQuery = forceCreation && !/^(?:请帮我)?(?:创建|新建|添加|设置)/.test(query)
     ? `请帮我创建一个条件自动化或一键场景：${query}`
     : query
 
   let aiRuleUnmatched = false
-  const aiActions = await requestAiIntent(promptQuery, catalog)
+  const aiActions = features.cloudAI ? await requestAiIntent(promptQuery, buildAiCatalog(viewCards, rooms)) : null
   if (aiActions?.length) {
     const clarify = aiActions.find((a): a is Extract<AiAction, {type: 'clarify'}> => a.type === 'clarify')
     const rule = aiActions.find(

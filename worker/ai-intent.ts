@@ -1,7 +1,10 @@
+import {resolveFeatures} from '../src/featurePolicy'
 import {parseIntentWithLlm, type AiIntentRequest, type LlmEnv} from '../server/llmIntent'
 
 interface WorkerEnv extends LlmEnv {
   ALLOWED_ORIGIN?: string
+  QIGUANG_EDITION?: string
+  QIGUANG_GRANTS?: string
 }
 
 const DEFAULT_ORIGIN = 'https://otb-china.github.io'
@@ -30,6 +33,9 @@ function corsHeaders(origin: string | null): Record<string, string> {
 
 export default {
   async fetch(request: Request, env: WorkerEnv): Promise<Response> {
+    if (!resolveFeatures(env.QIGUANG_EDITION, env.QIGUANG_GRANTS).cloudAI) {
+      return new Response(null, {status:403})
+    }
     const allowedOrigin = resolveAllowedOrigin(request, env)
     const headers = corsHeaders(allowedOrigin)
 

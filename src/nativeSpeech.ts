@@ -1,3 +1,4 @@
+import {features} from './features'
 export interface SuishoukaiSpeechBridge {
   start(lang?: string): void
   stop(): void
@@ -209,6 +210,7 @@ export function setSavedTtsVoice(id: TtsVoiceId): void {
 }
 
 function resolveTtsEndpoint(): string | null {
+  if (!features.cloudAI) return null
   const direct = (import.meta.env.VITE_TTS_URL as string | undefined)?.trim()
   const aiUrl = (import.meta.env.VITE_AI_URL as string | undefined)?.trim()
   const raw = direct || aiUrl

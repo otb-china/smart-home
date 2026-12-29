@@ -12,7 +12,7 @@ import {
   LITHIUM_PRESETS, DRY_PRESETS, SUPPLY_PRESETS,
   type AlertThresholds
 } from './alertThresholds'
-import {speakers, type ReminderSettings} from './reminders'
+import {selectedSpeakers, speakers, type ReminderSettings} from './reminders'
 
 export type ReminderSection = 'way' | 'thresholds' | 'proactive'
 
@@ -72,8 +72,11 @@ const waySummary = computed(() => {
   const s = settings.value
   if (s.mode === 'phone') return '仅手机'
   if (s.mode === 'smart') return '智能提醒 · 有人才播'
-  const sp = speakers.value.find(item => item.target.notify === s.speaker)
-  return sp ? `固定播报 · ${sp.label}` : '原音箱不可用，请重选'
+  const chosen = selectedSpeakers(s)
+  if (!chosen.length) return '固定音箱 · 未选'
+  if (chosen.length > 1) return `固定音箱 · 已选 ${chosen.length} 台`
+  const sp = speakers.value.find(item => item.target.notify === chosen[0])
+  return sp ? `固定音箱 · ${sp.label}` : '原音箱不可用，请重选'
 })
 
 const thresholdSummary = computed(() => {
@@ -530,23 +533,6 @@ function setUnifiedQuiet(start: string, end: string) {
 
 .way-body :deep(.reminder-options) {
   gap: 10px;
-}
-
-.way-body :deep(.rem-opt) {
-  min-height: 46px;
-  padding: 7px 12px;
-  border-radius: 11px;
-  background: rgba(255, 255, 255, 0.72);
-  box-shadow: none;
-  color: var(--ink-primary);
-  font-size: 13px;
-}
-
-.way-body :deep(.rem-opt.on) {
-  background: #ffffff;
-  color: var(--ok-text);
-  font-weight: 600;
-  box-shadow: 0 1px 4px rgba(18, 42, 46, 0.08);
 }
 
 .way-body :deep(.rem-quiet-card) {

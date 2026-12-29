@@ -1,22 +1,52 @@
 <script setup lang="ts">
 import {computed} from 'vue'
 import {Check} from 'lucide-vue-next'
-import {speakers,type ReminderSettings} from './reminders'
+import {selectedSpeakers, speakers, type ReminderSettings} from './reminders'
 import TimeRangePill from './TimeRangePill.vue'
 
 const props = withDefaults(defineProps<{showQuiet?: boolean}>(), {showQuiet: true})
-const settings = defineModel<ReminderSettings>({required:true})
-const selected = computed(() => settings.value.mode==='speaker' ? settings.value.speaker : settings.value.mode)
-const missingSpeaker = computed(() =>
-  settings.value.mode==='speaker' && !speakers.value.some(s=>s.target.notify===selected.value)
-)
+const settings = defineModel<ReminderSettings>({required: true})
 
-function choose(value:string) {
-  settings.value = {
-    ...settings.value,
-    mode: value==='smart' || value==='phone' ? value : 'speaker',
-    speaker: value.startsWith('notify.') ? value : ''
+const chosenList = computed(() => selectedSpeakers(settings.value))
+const chosenSet = computed(() => new Set(chosenList.value))
+const availableSet = computed(() => new Set(speakers.value.map(s => s.target.notify)))
+const missingSpeakers = computed(() => chosenList.value.filter(id => !availableSet.value.has(id)))
+const hasSpeakerCategory = computed(() => speakers.value.length > 0 || missingSpeakers.value.length > 0)
+
+function chooseMode(mode: 'smart' | 'phone' | 'speaker') {
+  if (mode !== 'speaker') {
+    const next: ReminderSettings = {
+      mode,
+      speaker: '',
+      start: settings.value.start,
+      end: settings.value.end
+    }
+    settings.value = next
+    return
   }
+  const existing = chosenList.value.filter(id => availableSet.value.has(id))
+  const list = existing.length ? existing : speakers.value.map(s => s.target.notify)
+  const next: ReminderSettings = {
+    mode: 'speaker',
+    speaker: list[0] ?? '',
+    start: settings.value.start,
+    end: settings.value.end
+  }
+  if (list.length > 1) next.speakers = list
+  settings.value = next
+}
+
+function toggleSpeaker(notifyId: string) {
+  const cur = chosenList.value
+  const nextList = cur.includes(notifyId) ? cur.filter(id => id !== notifyId) : [...cur, notifyId]
+  const next: ReminderSettings = {
+    mode: 'speaker',
+    speaker: nextList[0] ?? '',
+    start: settings.value.start,
+    end: settings.value.end
+  }
+  if (nextList.length > 1) next.speakers = nextList
+  settings.value = next
 }
 
 function setQuietRange(start: string, end: string) {
@@ -26,60 +56,92 @@ function setQuietRange(start: string, end: string) {
 
 <template>
   <div class="reminder-options">
-    <div class="rem-grid" role="radiogroup" aria-label="提醒方式">
+    <!-- Category Tier: 智能提醒 / 仅手机 / 固定音箱 -->
+    <div
+      class="rem-modes"
+      :class="{two: !hasSpeakerCategory}"
+      role="radiogroup"
+      aria-label="提醒方式"
+    >
       <button
         type="button"
         role="radio"
-        class="rem-opt"
-        :class="{on: selected==='smart'}"
-        :aria-checked="selected==='smart'"
-        @click="choose('smart')"
+        class="rem-mode"
+        :class="{on: settings.mode === 'smart'}"
+        :aria-checked="settings.mode === 'smart'"
+        @click="chooseMode('smart')"
       >
-        <span class="rem-copy">
-          <span class="rem-label">智能提醒</span>
-          <small class="rem-sub">有人房间才播</small>
-        </span>
-        <Check v-if="selected==='smart'" :size="14" :stroke-width="2.4" class="rem-check"/>
+        <b>智能提醒</b>
+        <small>有人才播</small>
       </button>
 
       <button
         type="button"
         role="radio"
-        class="rem-opt"
-        :class="{on: selected==='phone'}"
-        :aria-checked="selected==='phone'"
-        @click="choose('phone')"
+        class="rem-mode"
+        :class="{on: settings.mode === 'phone'}"
+        :aria-checked="settings.mode === 'phone'"
+        @click="chooseMode('phone')"
       >
-        <span class="rem-copy">
-          <span class="rem-label">仅手机</span>
-          <small class="rem-sub">不触发音箱</small>
-        </span>
-        <Check v-if="selected==='phone'" :size="14" :stroke-width="2.4" class="rem-check"/>
+        <b>仅手机</b>
+        <small>不播报</small>
       </button>
 
       <button
-        v-for="s in speakers"
-        :key="s.target.notify"
+        v-if="hasSpeakerCategory"
         type="button"
         role="radio"
-        class="rem-opt full"
-        :class="{on: selected===s.target.notify}"
-        :aria-checked="selected===s.target.notify"
-        @click="choose(s.target.notify)"
+        class="rem-mode"
+        :class="{on: settings.mode === 'speaker'}"
+        :aria-checked="settings.mode === 'speaker'"
+        @click="chooseMode('speaker')"
       >
-        <span class="rem-copy">
-          <span class="rem-label">固定音箱播报</span>
-          <small class="rem-sub">{{s.label}}</small>
-        </span>
-        <Check v-if="selected===s.target.notify" :size="14" :stroke-width="2.4" class="rem-check"/>
+        <b>固定音箱</b>
+        <small>{{speakers.length > 1 ? '可多选' : '指定播报'}}</small>
       </button>
-
-      <span v-if="missingSpeaker" class="rem-opt missing full">
-        <span class="rem-label">原音箱不可用，请重选</span>
-      </span>
     </div>
 
-    <div v-if="props.showQuiet && settings.mode!=='phone'" class="rem-quiet-card">
+    <!-- Speaker Multi-Select List (revealed under 固定音箱) -->
+    <div
+      v-if="hasSpeakerCategory"
+      class="rem-sp-collapse"
+      :class="{open: settings.mode === 'speaker'}"
+      :inert="settings.mode !== 'speaker'"
+    >
+      <div class="rem-sp-inner">
+        <div class="rem-sp-card" role="group" aria-label="选择播报音箱">
+          <button
+            v-for="s in speakers"
+            :key="s.target.notify"
+            type="button"
+            class="rem-sp-row"
+            :aria-pressed="chosenSet.has(s.target.notify)"
+            @click="toggleSpeaker(s.target.notify)"
+          >
+            <span class="rem-sp-name">{{s.label}}</span>
+            <span class="rem-sp-check" :class="{on: chosenSet.has(s.target.notify)}" aria-hidden="true">
+              <Check v-if="chosenSet.has(s.target.notify)" :size="12.5" :stroke-width="2.8"/>
+            </span>
+          </button>
+
+          <button
+            v-for="id in missingSpeakers"
+            :key="id"
+            type="button"
+            class="rem-sp-row missing"
+            :aria-pressed="true"
+            @click="toggleSpeaker(id)"
+          >
+            <span class="rem-sp-name">原音箱已不可用（点击移除）</span>
+            <span class="rem-sp-check on" aria-hidden="true">
+              <Check :size="12.5" :stroke-width="2.8"/>
+            </span>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <div v-if="props.showQuiet && settings.mode !== 'phone'" class="rem-quiet-card">
       <span class="rem-quiet-head">
         <b>音箱免打扰</b>
       </span>
@@ -101,78 +163,148 @@ function setQuietRange(start: string, end: string) {
   min-width: 0;
 }
 
-.rem-grid {
+.rem-modes {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
-}
-
-.rem-opt {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 48px;
-  padding: 8px 12px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 2px;
+  padding: 3px;
   border-radius: 12px;
-  background: var(--surface);
-  box-shadow: inset 0 0 0 1px var(--border-subtle);
-  color: var(--ink-primary);
-  font-size: 13px;
-  font-weight: 500;
-  text-align: left;
-  transition: background-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
+  background: rgba(18, 42, 46, 0.055);
 }
 
-.rem-opt.full {
-  grid-column: 1 / -1;
+.rem-modes.two {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
-.rem-opt.on {
-  background: var(--ok-bg);
-  color: var(--ok-text);
-  font-weight: 600;
-  box-shadow: inset 0 0 0 1.5px rgba(25, 94, 90, 0.34);
-}
-
-.rem-opt.missing {
-  opacity: 0.65;
-  color: var(--warn-text);
-}
-
-.rem-copy {
-  flex: 1;
-  min-width: 0;
+.rem-mode {
   display: flex;
   flex-direction: column;
+  align-items: center;
+  justify-content: center;
   gap: 1.5px;
+  min-height: 44px;
+  padding: 6px 4px;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--ink-secondary);
+  text-align: center;
+  transition: background-color 150ms ease, color 150ms ease, box-shadow 150ms ease;
 }
 
-.rem-label {
-  display: block;
-  line-height: 1.25;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.rem-mode:active {
+  transform: none;
 }
 
-.rem-sub {
-  display: block;
-  font-size: 11px;
+.rem-mode b {
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.2;
+}
+
+.rem-mode small {
+  font-size: 10.5px;
   font-weight: 400;
   line-height: 1.2;
   color: var(--ink-muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
-.rem-opt.on .rem-sub {
+.rem-mode.on {
+  background: #ffffff;
+  color: var(--ok-text);
+  box-shadow: 0 1px 3px rgba(18, 42, 46, 0.08);
+}
+
+.rem-mode.on b {
+  font-weight: 600;
+}
+
+.rem-mode.on small {
   color: var(--ok-text);
   opacity: 0.78;
 }
 
-.rem-check {
+.rem-sp-collapse {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  margin-top: -8px;
+  transition: grid-template-rows 200ms var(--ease-out), opacity 160ms ease, margin-top 200ms var(--ease-out);
+}
+
+.rem-sp-collapse.open {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  margin-top: 0;
+}
+
+.rem-sp-inner {
+  min-height: 0;
+  overflow: hidden;
+}
+
+.rem-sp-card {
+  border-radius: 12px;
+  background: #ffffff;
+  box-shadow: inset 0 0 0 1px var(--border-subtle);
+  overflow: hidden;
+}
+
+.rem-sp-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 42px;
+  padding: 9px 12px;
+  text-align: left;
+  color: var(--ink-primary);
+}
+
+.rem-sp-row:active {
+  transform: none;
+}
+
+.rem-sp-row + .rem-sp-row::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 12px;
+  right: 12px;
+  height: 1px;
+  background: var(--border-subtle);
+}
+
+.rem-sp-row.missing .rem-sp-name {
+  color: var(--warn-text);
+}
+
+.rem-sp-name {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rem-sp-check {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(18, 42, 46, 0.22);
+  color: transparent;
   flex: none;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.rem-sp-check.on {
+  border-color: var(--teal-700);
+  background: var(--teal-700);
+  color: #ffffff;
 }
 
 .rem-quiet-card {
@@ -190,7 +322,6 @@ function setQuietRange(start: string, end: string) {
 .rem-quiet-head {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
   color: var(--ink-primary);
   font-size: 13px;
   white-space: nowrap;

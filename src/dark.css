@@ -518,26 +518,25 @@ html[data-theme="dark"] body .rem-page .acc-body {
   background: rgba(10, 17, 19, 0.36);
 }
 html[data-theme="dark"] body .rem-page :is(.seg-track,.pro-pills,.pm-dur-card),
-html[data-theme="dark"] body .pm-sheet .pm-dur-card {
+html[data-theme="dark"] body .pm-sheet .pm-dur-card,
+html[data-theme="dark"] body .rem-modes {
   background: rgba(10, 17, 19, 0.45);
 }
-html[data-theme="dark"] body :is(.thr-pill.on,.pro-pill.on) {
+html[data-theme="dark"] body :is(.thr-pill.on,.pro-pill.on,.rem-mode.on) {
   background: #283c41 !important;
   color: var(--ok-text) !important;
   box-shadow: inset 0 1px 0 rgba(208, 236, 235, 0.1), 0 1px 3px rgba(0, 0, 0, 0.28) !important;
 }
-html[data-theme="dark"] body .way-body .rem-opt:not(.on) {
-  background: rgba(255, 255, 255, 0.045);
+html[data-theme="dark"] body .rem-sp-card {
+  background: var(--surface) !important;
 }
-html[data-theme="dark"] body .way-body .rem-opt.on {
-  background: #283c41 !important;
-  color: var(--ok-text) !important;
-  box-shadow: inset 0 1px 0 rgba(208, 236, 235, 0.1), 0 1px 3px rgba(0, 0, 0, 0.28) !important;
+html[data-theme="dark"] body .rem-sp-check:not(.on) {
+  border-color: rgba(199, 232, 231, 0.24);
 }
-html[data-theme="dark"] body :not(.way-body) > .reminder-options .rem-opt.on {
-  background: var(--ok-bg) !important;
-  color: var(--ok-text);
-  box-shadow: inset 0 0 0 1.5px rgba(123, 220, 204, 0.35);
+html[data-theme="dark"] body .rem-sp-check.on {
+  border-color: #15665f;
+  background: #15665f;
+  color: #f0faf8;
 }
 html[data-theme="dark"] body .rem-page .tr-pill {
   background: var(--surface-soft) !important;

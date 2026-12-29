@@ -1046,7 +1046,10 @@ function chooseAppliance(key:string,service?:string,data?:Record<string,unknown>
   const first=actions.find(a=>a.service===actService.value)
   actParam.value=JSON.stringify(service?data??{}:first?.data??{})
 }
-const notifySettings = ref<ReminderSettings>({...reminderSettings.value})
+function cloneReminder(s: ReminderSettings): ReminderSettings {
+  return s.speakers ? {...s, speakers: [...s.speakers]} : {...s}
+}
+const notifySettings = ref<ReminderSettings>(cloneReminder(reminderSettings.value))
 const actNotifyTitle = ref('栖光提醒')
 const actNotifyBody = ref('')
 const actDelaySec = ref(60)
@@ -1804,7 +1807,7 @@ function initActionDefaults() {
 }
 
 function openActionAdder() {
-  notifySettings.value = {...reminderSettings.value}
+  notifySettings.value = cloneReminder(reminderSettings.value)
   roomIds.value=[]
   if(actVacuumCmd.value==='area')actVacuumCmd.value='start'
   editingActionIdx.value = null
@@ -1877,7 +1880,7 @@ function openEditAction(idx: number) {
     chooseAppliance(a.entityId,a.service,a.data)
   } else if (a.type === 'notify') {
     actTab.value = 'notify'
-    notifySettings.value = a.route ? {...a.route} : {...reminderSettings.value,mode:'phone'}
+    notifySettings.value = a.route ? cloneReminder(a.route) : {...cloneReminder(reminderSettings.value), mode: 'phone'}
     actNotifyTitle.value = a.title
     actNotifyBody.value = a.body
   } else {

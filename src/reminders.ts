@@ -3,15 +3,24 @@ import {cards} from './home'
 import {useCardLayout} from './cardLayout'
 import {sameConfig} from './automationLighting'
 
-export type ReminderSettings = {mode:'smart'|'phone'|'speaker', speaker:string, start:string, end:string}
+export type ReminderSettings = {mode:'smart'|'phone'|'speaker', speaker:string, speakers?:string[], start:string, end:string}
 type Speaker = {notify:string, player:string, sleep:string, sensors:string[]}
 export type ReminderRoute = ReminderSettings & {targets:Speaker[]}
 const defaults: ReminderSettings = {mode:'smart', speaker:'', start:'22:00', end:'07:00'}
 const clock = /^([01]\d|2[0-3]):[0-5]\d$/
 const playback = /^notify\.[a-z0-9_]*play_text(?:_[a-z0-9_]+)?$/
+export function selectedSpeakers(s: Pick<ReminderSettings, 'speaker' | 'speakers'>): string[] {
+  const raw = Array.isArray(s.speakers) ? s.speakers : (s.speaker ? [s.speaker] : [])
+  const out: string[] = []
+  for (const id of raw) {
+    if (playback.test(id) && !out.includes(id)) out.push(id)
+  }
+  return out
+}
 export function validReminder(s: ReminderSettings) {
   return s && ['smart','phone','speaker'].includes(s.mode) && clock.test(s.start) && clock.test(s.end) &&
-    (s.speaker === '' || playback.test(s.speaker))
+    (s.speaker === '' || playback.test(s.speaker)) &&
+    (s.speakers === undefined || (Array.isArray(s.speakers) && s.speakers.every(id => playback.test(id))))
 }
 const {layout,patch} = useCardLayout()
 export const reminderSettings = computed(() => {
@@ -36,17 +45,24 @@ export const speakers = computed(() => cards.value.flatMap(card => {
 
 export function makeRoute(settings:ReminderSettings):ReminderRoute|undefined {
   if (settings.mode === 'phone') return
+  const chosen = settings.mode === 'speaker' ? selectedSpeakers(settings) : []
+  const chosenSet = new Set(chosen)
   const targets = speakers.value.map(s=>s.target).filter(t =>
-    settings.mode === 'speaker' ? t.notify === settings.speaker : t.sensors.length > 0)
-  const {mode,speaker,start,end}=settings
-  return {mode,speaker,start,end,targets}
+    settings.mode === 'speaker' ? chosenSet.has(t.notify) : t.sensors.length > 0)
+  const {mode,start,end}=settings
+  const speaker = mode === 'speaker' ? (chosen[0] ?? '') : ''
+  return mode === 'speaker' && chosen.length > 1
+    ? {mode,speaker,speakers:chosen,start,end,targets}
+    : {mode,speaker,start,end,targets}
 }
 
 export function routeLabel(route?:ReminderRoute) {
   if (!route) return '手机提醒'
   if (!route.targets.length) return '提醒（当前仅手机）'
   if (route.mode === 'smart') return '智能提醒'
-  return '手机＋'+(speakers.value.find(s=>s.target.notify===route.speaker)?.label ?? '指定音箱')
+  const chosen = selectedSpeakers(route)
+  if (chosen.length > 1) return `手机＋${chosen.length} 台音箱`
+  return '手机＋'+(speakers.value.find(s=>s.target.notify===chosen[0])?.label ?? '指定音箱')
 }
 
 function available(t:Speaker, smart:boolean) {
@@ -65,23 +81,36 @@ function available(t:Speaker, smart:boolean) {
 
 export function reminderStep(route:ReminderRoute, body:string) {
   const {mode,start,end,targets,speaker} = route
+  const chosen = mode === 'speaker' ? selectedSpeakers(route) : []
+  const chosenSet = new Set(chosen)
+  const canonical: ReminderRoute = {
+    mode,
+    speaker,
+    ...(route.speakers !== undefined ? {speakers: [...route.speakers]} : {}),
+    start,
+    end,
+    targets: targets.map(({notify,player,sleep,sensors})=>({notify,player,sleep,sensors}))
+  }
   if (!validReminder(route) || mode==='phone' || !Array.isArray(targets) ||
-    !sameConfig(route,{mode,start,end,speaker,targets:targets.map(({notify,player,sleep,sensors})=>({notify,player,sleep,sensors}))}) ||
+    !sameConfig(route, canonical) ||
     targets.some(t=>!playback.test(t.notify) || !/^media_player\.[a-z0-9_]+$/.test(t.player) ||
       (t.sleep!=='' && !/^switch\.[a-z0-9_]+$/.test(t.sleep)) ||
       !Array.isArray(t.sensors) || t.sensors.some(id=>!/^binary_sensor\.[a-z0-9_]+$/.test(id)) ||
-      (mode==='smart' ? !t.sensors.length : route.speaker!==t.notify))) throw new Error('请重新选择提醒设备')
+      (mode==='smart' ? !t.sensors.length : !chosenSet.has(t.notify)))) throw new Error('请重新选择提醒设备')
   if (/\{[{%#]/.test(body)) throw new Error('音箱提醒仅支持普通文本')
   const time = "now().strftime('%H:%M')"
   const quiet = start===end ? 'false' : '('+time+" >= '"+start+"' "+(start>end?'or':'and')+" "+time+" < '"+end+"')"
-  // HA 在到点时求值，最多选一个音箱。只播报文本，绝不下发语音指令。
-  const choices = targets.map(t=>({
+  const makeChoice = (t:Speaker) => ({
     conditions:[{condition:'template',value_template:'{{ not '+quiet+' and '+available(t,mode==='smart')+' }}'}],
     sequence:[{action:'notify.send_message',target:{entity_id:t.notify},data:{message:JSON.stringify([body])},continue_on_error:true}]
-  }))
+  })
+  // 智能模式按顺序最多播报一个有人房间的音箱；固定音箱模式可多选，逐台独立判断是否播报。
+  const steps = mode === 'speaker'
+    ? targets.map(t => ({choose:[makeChoice(t)],continue_on_error:true}))
+    : (targets.length ? [{choose:targets.map(makeChoice),continue_on_error:true}] : [])
   return {alias:'栖光智能提醒',sequence:[
     {variables:{qg_reminder:route}},
-    ...(choices.length ? [{choose:choices,continue_on_error:true}] : [])
+    ...steps
   ]}
 }
 

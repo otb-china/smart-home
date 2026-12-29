@@ -6,7 +6,7 @@ import HomeToolsSheet from './HomeToolsSheet.vue'
 import {homeIssues, homeOfflineDevices, lockState} from './homeTools'
 import {alertThresholds} from './alertThresholds'
 import ReminderView, {type ReminderSection} from './ReminderView.vue'
-import {reminderSettings,saveReminder,speakers as reminderSpeakers} from './reminders'
+import {reminderSettings,saveReminder,selectedSpeakers as reminderSelectedSpeakers,speakers as reminderSpeakers} from './reminders'
 import NetworkBadge from './NetworkBadge.vue'
 import RoomManager from "./RoomManager.vue"
 import HomeDisplayManager, {type AggregateOption} from './HomeDisplayManager.vue'
@@ -443,7 +443,9 @@ const reminderLabel=computed(()=>{
   const s=reminderSettings.value
   if(s.mode==='phone') return '仅手机'
   if(s.mode==='smart') return '智能提醒'
-  const match=reminderSpeakers.value.find(item=>item.target.notify===s.speaker)
+  const chosen=reminderSelectedSpeakers(s)
+  if(chosen.length>1) return `${chosen.length} 台音箱`
+  const match=reminderSpeakers.value.find(item=>item.target.notify===chosen[0])
   return match ? match.label : '固定音箱'
 })
 function toggleThemePanel(){

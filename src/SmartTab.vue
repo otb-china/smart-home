@@ -3258,8 +3258,8 @@ async function removeInEditor() {
   display: flex;
   align-items: center;
   gap: 10px;
-  margin: 0 -12px -4px;
-  padding: calc(14px + env(safe-area-inset-top)) 12px 10px;
+  margin: 0 calc(-1 * var(--shell-x)) -4px;
+  padding: calc(14px + env(safe-area-inset-top)) var(--shell-x) 10px;
   background: rgba(237, 242, 242, 0.88);
   backdrop-filter: blur(18px);
   -webkit-backdrop-filter: blur(18px);

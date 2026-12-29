@@ -170,4 +170,20 @@ onBeforeUnmount(()=>window.clearTimeout(hintTimer))
     transform: rotate(360deg);
   }
 }
+
+@media (max-width: 385px) {
+  .connection {
+    padding: 4px 5px 4px 9px;
+    font-size: 11.5px;
+  }
+
+  .connection:not(.interactive) {
+    padding-right: 9px;
+  }
+
+  .sync-action {
+    width: 19px;
+    height: 19px;
+  }
+}
 </style>

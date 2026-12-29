@@ -1575,4 +1575,39 @@ onBeforeUnmount(clearHold)
   from { transform: translateY(28px); opacity: 0.7; }
   to { transform: translateY(0); opacity: 1; }
 }
+
+@media (max-width: 385px) {
+  .env-card {
+    border-radius: 18px;
+  }
+
+  .env-card.card-mode.wide {
+    padding: 0 12px;
+  }
+
+  .env-card.card-mode.wide.has-tags {
+    padding: 10px 12px 11px;
+    gap: 7px;
+  }
+
+  .env-wide-badge {
+    width: 34px;
+    height: 34px;
+    border-radius: 10px;
+  }
+
+  .m-val {
+    font-size: 15px;
+  }
+
+  .m-label {
+    font-size: 10.5px;
+  }
+
+  .env-tag {
+    height: 27px;
+    padding: 0 10px;
+    font-size: 11.5px;
+  }
+}
 </style>

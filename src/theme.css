@@ -55,6 +55,9 @@
   --shadow-amber: 0 4px 14px rgba(223, 142, 34, 0.24);
   --shadow-teal: 0 4px 12px rgba(25, 94, 90, 0.18);
 
+  /* Layout */
+  --shell-x: 12px;
+
   /* Radii */
   --radius-sm: 12px;
   --radius-md: 18px;
@@ -411,6 +414,12 @@ a:hover {
 button.card-power-btn:disabled {
   opacity: 0.45;
   cursor: default;
+}
+
+@media (max-width: 385px) {
+  :root {
+    --shell-x: 15px;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

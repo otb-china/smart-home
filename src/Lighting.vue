@@ -610,7 +610,7 @@ small.lit {
 .content {
   max-width: 720px;
   margin: auto;
-  padding: 0 12px calc(44px + env(safe-area-inset-bottom));
+  padding: 0 var(--shell-x) calc(44px + env(safe-area-inset-bottom));
 }
 
 .editing .content {
@@ -620,7 +620,7 @@ small.lit {
 .top,
 .anchor {
   position: sticky;
-  margin: 0 -12px;
+  margin: 0 calc(-1 * var(--shell-x));
   background: rgba(237, 242, 242, 0.88);
   backdrop-filter: blur(20px);
   -webkit-backdrop-filter: blur(20px);

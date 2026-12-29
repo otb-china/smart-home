@@ -3165,4 +3165,93 @@ function onCardClick() {
   from { transform: translateY(28px); opacity: 0.7; }
   to { transform: translateY(0); opacity: 1; }
 }
+
+@media (max-width: 385px) {
+  .energy-card {
+    border-radius: 18px;
+  }
+
+  .icon-well {
+    top: 12px;
+    left: 12px;
+    width: 35px;
+    height: 35px;
+    border-radius: 11px;
+  }
+
+  .copy {
+    top: 12px;
+    left: 55px;
+    right: 46px;
+  }
+
+  .copy b {
+    font-size: 14px;
+  }
+
+  .copy small {
+    font-size: 11.5px;
+  }
+
+  .energy-card.square .copy {
+    top: auto;
+    bottom: 12px;
+    left: 12px;
+    right: 12px;
+  }
+
+  .energy-card.mini .icon-well {
+    top: 50%;
+    left: 10px;
+    width: 30px;
+    height: 30px;
+  }
+
+  .energy-card.mini .copy {
+    top: 50%;
+    left: 46px;
+  }
+
+  .energy-card.mini .copy b {
+    font-size: 13px;
+  }
+
+  .more-badge {
+    top: 15px;
+    right: 12px;
+    width: 26px;
+    height: 26px;
+  }
+
+  .meter-strip {
+    left: 10px;
+    right: 10px;
+    bottom: 9px;
+    padding: 5px 3px;
+    border-radius: 12px;
+  }
+
+  .meter-strip.compact {
+    bottom: 9px;
+    padding: 4.5px 3px;
+  }
+
+  .meter-strip.compact .meter-col {
+    min-width: 68px;
+    padding: 1px 2px;
+  }
+
+  .meter-name {
+    font-size: 10.5px;
+  }
+
+  .meter-nums strong,
+  .meter-single-val {
+    font-size: 13px;
+  }
+
+  .meter-strip.compact .meter-nums em {
+    font-size: 10px;
+  }
+}
 </style>

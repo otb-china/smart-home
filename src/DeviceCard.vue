@@ -1035,4 +1035,76 @@ function splitChip(text:string){
 .square .keys button {
   height: 36px;
 }
+
+@media (max-width: 385px) {
+  .dcard {
+    border-radius: 18px;
+  }
+
+  .glyph-box {
+    top: 13px;
+    left: 12px;
+    width: 36px;
+    height: 36px;
+    border-radius: 11px;
+  }
+
+  .title-block {
+    left: 56px;
+    top: 14px;
+    right: 42px;
+  }
+
+  .title-block b {
+    font-size: 14px;
+  }
+
+  .title-block small {
+    font-size: 11.5px;
+  }
+
+  .square .title-block {
+    top: auto;
+    left: 12px;
+    right: 12px;
+    bottom: 12px;
+  }
+
+  .mini .glyph-box {
+    top: 50%;
+    left: 10px;
+    width: 32px;
+    height: 32px;
+  }
+
+  .mini .title-block {
+    left: 48px;
+    top: 50%;
+  }
+
+  .mini .title-block b {
+    font-size: 13px;
+  }
+
+  .dcard .card-power-btn,
+  .dcard.square .card-power-btn {
+    top: 13px;
+    right: 12px;
+    width: 36px;
+    height: 36px;
+  }
+
+  .dcard.mini .card-power-btn {
+    top: 50%;
+    right: 10px;
+    width: 30px;
+    height: 30px;
+  }
+
+  .wide-foot {
+    left: 12px;
+    right: 12px;
+    bottom: 11px;
+  }
+}
 </style>

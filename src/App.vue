@@ -2778,7 +2778,7 @@ function choose(event:Event,id:string,current:string) {
 .shell {
   margin: 0 auto;
   max-width: 940px;
-  padding: calc(12px + env(safe-area-inset-top)) 12px calc(108px + env(safe-area-inset-bottom));
+  padding: calc(12px + env(safe-area-inset-top)) var(--shell-x) calc(108px + env(safe-area-inset-bottom));
 }
 
 .shell.card-editing {
@@ -4046,8 +4046,8 @@ button.setting-row:active:not(:disabled) {
 /* Home Swipe Area & Directional Transition */
 .home-view {
   min-height: calc(100dvh - 170px);
-  margin: 0 -12px;
-  padding: 0 12px 18px;
+  margin: 0 calc(-1 * var(--shell-x));
+  padding: 0 var(--shell-x) 18px;
   overflow-x: clip;
 }
 
@@ -4066,7 +4066,7 @@ button.setting-row:active:not(:disabled) {
   position: sticky;
   top: env(safe-area-inset-top, 0px);
   z-index: 4;
-  margin: 0 -12px 10px;
+  margin: 0 calc(-1 * var(--shell-x)) 10px;
   padding: 4px 0 2px;
   transition: background-color 180ms ease, box-shadow 180ms ease;
 }
@@ -4108,7 +4108,7 @@ button.setting-row:active:not(:disabled) {
   gap: 4px;
   overflow-x: auto;
   scrollbar-width: none;
-  padding: 2px 12px 4px;
+  padding: 2px var(--shell-x) 4px;
 }
 
 .rooms-sticky.can-left .rooms-nav {
@@ -4476,6 +4476,165 @@ button.setting-row:active:not(:disabled) {
 
 .tab-btn:active:not(:disabled) {
   transform: scale(0.95);
+}
+
+/* Narrow logical viewports (e.g. HarmonyOS 360–375px scaling): airy gallery framing */
+@media (max-width: 385px) {
+  .shell {
+    padding: calc(6px + env(safe-area-inset-top)) var(--shell-x) calc(96px + env(safe-area-inset-bottom));
+  }
+
+  .topbar {
+    padding: 2px 2px 9px;
+  }
+
+  .brand-logo {
+    width: 26px;
+    height: 26px;
+  }
+
+  .brand-mark strong {
+    font-size: 19.5px;
+  }
+
+  .brand-pinyin,
+  .brand-version {
+    font-size: 11px;
+  }
+
+  .house-hero {
+    margin: 4px 0 10px;
+    padding: 13px 14px 11px;
+    border-radius: 20px;
+  }
+
+  .house-head {
+    gap: 11px;
+  }
+
+  .house-badge {
+    width: 38px;
+    height: 38px;
+    border-radius: 11px;
+  }
+
+  .house-copy h1 {
+    font-size: 16.5px;
+  }
+
+  .house-meta {
+    margin-top: 3px;
+    font-size: 11.5px;
+  }
+
+  .house-brand-strip {
+    margin-top: 10px;
+    padding: 7px 4px;
+    border-radius: 12px;
+  }
+
+  .brand-metric b {
+    font-size: 16px;
+  }
+
+  .brand-metric small {
+    font-size: 10.5px;
+  }
+
+  .smart-feature-card {
+    gap: 11px;
+    padding: 11px 13px;
+    border-radius: 18px;
+  }
+
+  .smart-feature-icon {
+    width: 36px;
+    height: 36px;
+    border-radius: 11px;
+  }
+
+  .smart-feature-copy b {
+    font-size: 14.5px;
+  }
+
+  .smart-feature-copy small {
+    font-size: 11.5px;
+  }
+
+  .smart-feature-pill {
+    padding: 3.5px 9px;
+    font-size: 11.5px;
+  }
+
+  .profile-sec-title {
+    margin: 13px 0 6px 5px;
+    font-size: 12px;
+  }
+
+  .settings-card {
+    border-radius: 18px;
+  }
+
+  .setting-row {
+    gap: 11px;
+    min-height: 48px;
+    padding: 10px 14px;
+    font-size: 14px;
+  }
+
+  .setting-row + .setting-row::before,
+  .brands-panel + .setting-row::before,
+  .voice-panel + .setting-row::before {
+    left: 55px;
+    right: 14px;
+  }
+
+  .setting-icon {
+    width: 30px;
+    height: 30px;
+    border-radius: 9px;
+  }
+
+  .setting-meta {
+    font-size: 12px;
+  }
+
+  .rooms-sticky {
+    margin-bottom: 8px;
+  }
+
+  .rooms-nav {
+    gap: 3px;
+  }
+
+  .room-tab {
+    padding: 5.5px 11px;
+    font-size: 13.5px;
+  }
+
+  .home-grid {
+    grid-auto-rows: minmax(58px, auto);
+    gap: 9px;
+  }
+
+  .bottom-dock {
+    bottom: calc(16px + env(safe-area-inset-bottom));
+  }
+
+  .tabbar {
+    --side-w: 76px;
+    --orb-slot: 54px;
+    --pad-x: 6px;
+  }
+
+  .tabbar.no-orb {
+    --side-w: 70px;
+    --pad-x: 8px;
+  }
+
+  .tab-btn {
+    font-size: 10px;
+  }
 }
 
 /* Bottom Sheets (Size Picker & Device Detail Drawer) */

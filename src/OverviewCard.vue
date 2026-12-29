@@ -684,4 +684,106 @@ small.lit {
   white-space: nowrap;
   display: block;
 }
+
+@media (max-width: 385px) {
+  .overview {
+    border-radius: 18px;
+  }
+
+  .fixture-icon,
+  .icon-tile,
+  .plate-icon {
+    top: 12px;
+    left: 12px;
+    width: 36px;
+    height: 36px;
+  }
+
+  .overview.presence.wide .fixture-icon {
+    top: 50%;
+    left: 12px;
+    width: 34px;
+    height: 34px;
+  }
+
+  .overview.mini .fixture-icon,
+  .overview.mini .icon-tile,
+  .overview.mini .plate-icon {
+    top: 50%;
+    left: 10px;
+    width: 30px;
+    height: 30px;
+  }
+
+  .entry-copy {
+    left: 57px;
+    top: 13px;
+    right: 54px;
+  }
+
+  .overview.presence.wide .entry-copy {
+    left: 55px;
+    right: 48px;
+    top: 0;
+  }
+
+  .entry-copy b {
+    font-size: 14.5px;
+  }
+
+  .overview.square .entry-copy {
+    top: auto;
+    left: 12px;
+    right: 12px;
+    bottom: 12px;
+  }
+
+  .overview.mini .entry-copy {
+    left: 46px;
+    right: 44px;
+    top: 0;
+  }
+
+  .overview.mini .entry-copy b {
+    font-size: 13.5px;
+  }
+
+  small {
+    font-size: 11.5px;
+  }
+
+  .master-bulb {
+    top: 12px;
+    right: 12px;
+    width: 36px;
+    height: 36px;
+  }
+
+  .overview.mini .master-bulb {
+    top: 50%;
+    right: 10px;
+    width: 30px;
+    height: 30px;
+  }
+
+  .room-strip {
+    bottom: 11px;
+    gap: 6px;
+    padding: 0 12px;
+  }
+
+  .room-chip {
+    padding: 2.5px 2.5px 2.5px 3.5px;
+    font-size: 12.5px;
+  }
+
+  .mini-bulb {
+    width: 26px;
+    height: 26px;
+  }
+
+  .room-chip-name {
+    padding: 4px 8px 4px 5px;
+  }
+}
 </style>

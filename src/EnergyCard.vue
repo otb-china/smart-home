@@ -4,7 +4,6 @@ import {computed, nextTick, ref, watch} from 'vue'
 import {Zap, Bell, ChevronLeft, ChevronRight, ChevronDown, Check, ChevronsUpDown, Pencil, SlidersHorizontal} from 'lucide-vue-next'
 import {useBackLayer} from './backStack'
 import {gasMonthLabel} from './utilityAccounts'
-import {utilityBalanceDraft, type PendingSmartDraft} from './smartDraft'
 import {utilityAccounts, haSendWsMessage, type ElectricityAccount} from './home'
 import {analyze, fmt, periods, todayCN, type Period, type EnergyData} from './energyAnalysis'
 import {saveMeterAlias, accountName} from './preferences'
@@ -25,7 +24,6 @@ const props = withDefaults(defineProps<{
 })
 
 const emit = defineEmits<{
-  remind: [draft:PendingSmartDraft]
   edit: []
   select: []
   resize: []
@@ -45,14 +43,6 @@ function selectUtility(id:string) {
   utilityId.value=id
   utilityFocus.value=''
   opened.value=true
-}
-function remindUtility() {
-  const id=activeUtility.value?.balanceId
-  if (!id || !props.online) return
-  const draft=utilityBalanceDraft(id)
-  if (!draft) return
-  opened.value=false
-  emit('remind',draft)
 }
 const renaming = ref(false)
 const aliasDraft = ref('')
@@ -908,17 +898,6 @@ function onCardClick() {
               </span>
               <span v-if="utilityChart.totalCost !== undefined" class="trend-delta">共 ¥{{fmtMoney(utilityChart.totalCost)}}</span>
             </div>
-          </div>
-
-          <div v-if="features.phonePush && activeUtility.balanceId" class="sheet-card alert-group-card">
-            <button type="button" class="ag-head" :disabled="!online" @click="remindUtility">
-              <span class="ag-left">
-                <Bell :size="14.5" :stroke-width="2" class="ag-ico"/>
-                <b>余额偏低提醒</b>
-              </span>
-              <span class="ag-meta">添加规则</span>
-              <ChevronRight :size="15" class="fold-ico"/>
-            </button>
           </div>
 
           <details v-if="activeUtility.monthly.length" :key="activeUtility.id" class="sheet-card history-fold">

@@ -2085,7 +2085,6 @@ function choose(event:Event,id:string,current:string) {
             :class="[cardSizeOf(entry),{moving:draggingCardId===entry.id}]"
           >
             <EnergyCard
-              @remind="openSmartDraft"
               :accounts="electricityAccounts"
               :online="statesVisible"
               :syncing="syncingStates"

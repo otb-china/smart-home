@@ -17,6 +17,27 @@ export interface ReleaseNote {
 
 const RAW_RELEASES: readonly ReleaseNote[] = [
   {
+    version: '1.0.18',
+    date: '2026-12-29',
+    items: [
+      {
+        tag: '优化',
+        text: '提醒方式升级为「智能提醒 / 仅手机 / 固定音箱」三分类，支持固定音箱多选同时播报',
+        requires: ['phonePush']
+      },
+      {
+        tag: '优化',
+        text: '「免打扰」开关外置到主行并改为原地展开选时段（含常用预设与自定义调整），统一提醒页全部折叠箭头样式与纵轴对齐',
+        requires: ['phonePush']
+      },
+      {
+        tag: '修复',
+        text: '修复门锁与扫地机耗材的主动提醒误报，并同步最新低电量与耗材预警阈值至中枢',
+        requires: ['phonePush', 'electricity']
+      }
+    ]
+  },
+  {
     version: '1.0.17',
     date: '2026-12-29',
     items: [

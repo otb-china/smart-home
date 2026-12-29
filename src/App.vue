@@ -435,13 +435,6 @@ async function switchAccount(){
   await logout()
   if(home) void login(home)
 }
-async function switchHubAddress(){
-  accountSheetOpen.value=false
-  await logout()
-  address.value=home
-  addressError.value=''
-  editing.value=true
-}
 async function doLogout(){
   accountSheetOpen.value=false
   await logout()
@@ -2316,29 +2309,26 @@ function choose(event:Event,id:string,current:string) {
               <Home :size="19" :stroke-width="2"/>
             </span>
             <div class="acc-info-copy">
-              <b>{{accountName || 'Home Assistant'}}</b>
+              <div class="acc-info-top">
+                <b>{{accountName || 'Home Assistant'}}</b>
+                <a
+                  v-if="home"
+                  class="acc-ha-pill"
+                  :href="home+'/config/integrations'"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  @click="accountSheetOpen=false"
+                >
+                  <span>管理 HA</span>
+                  <ExternalLink :size="11"/>
+                </a>
+              </div>
               <small v-if="home">{{home}}</small>
               <small class="acc-route-meta">{{hubRouteText}}</small>
             </div>
           </div>
 
           <div class="acc-actions-card">
-            <a
-              v-if="home"
-              class="acc-row"
-              :href="home+'/config/integrations'"
-              target="_blank"
-              rel="noopener noreferrer"
-              @click="accountSheetOpen=false"
-            >
-              <span class="setting-icon tone-indigo"><ExternalLink :size="16" :stroke-width="2"/></span>
-              <span class="acc-row-copy">
-                <b>管理 HA</b>
-                <small>打开 Home Assistant 集成与设备页</small>
-              </span>
-              <ChevronRight :size="16" class="chevron"/>
-            </a>
-
             <button
               type="button"
               class="acc-row"
@@ -2349,20 +2339,6 @@ function choose(event:Event,id:string,current:string) {
               <span class="acc-row-copy">
                 <b>切换账号</b>
                 <small>重新使用其他 HA 账号授权登录</small>
-              </span>
-              <ChevronRight :size="16" class="chevron"/>
-            </button>
-
-            <button
-              type="button"
-              class="acc-row"
-              :disabled="status==='连接中' || status==='退出中'"
-              @click="switchHubAddress"
-            >
-              <span class="setting-icon tone-sky"><Router :size="16" :stroke-width="2"/></span>
-              <span class="acc-row-copy">
-                <b>更换中枢地址</b>
-                <small>切换本地或远程 Home Assistant 地址</small>
               </span>
               <ChevronRight :size="16" class="chevron"/>
             </button>
@@ -3636,10 +3612,41 @@ button.setting-row:active:not(:disabled) {
   gap: 2px;
 }
 
+.acc-info-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
 .acc-info-copy b {
   font-size: 15px;
   font-weight: 600;
   color: var(--ink-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.acc-ha-pill {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 3.5px;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 999px;
+  background: var(--ok-bg);
+  color: var(--ok-text);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  text-decoration: none;
+}
+
+.acc-ha-pill:hover {
+  text-decoration: none;
+  opacity: 0.88;
 }
 
 .acc-info-copy small {

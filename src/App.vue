@@ -1230,12 +1230,16 @@ function toggleSelectedOnHome(){
   notice.value=removing ? '已移出首页' : '已添加到首页'
 }
 
-const CARD_GAP=10
-const CARD_ROW_H=62
-const CARD_FULL_H=CARD_ROW_H*2+CARD_GAP
+function cardGridMetrics(grid?: HTMLElement | null) {
+  const narrow = window.innerWidth <= 385
+  const parsedGap = grid ? Number.parseFloat(getComputedStyle(grid).columnGap || getComputedStyle(grid).gap) : NaN
+  const gap = Number.isFinite(parsedGap) && parsedGap > 0 ? parsedGap : (narrow ? 9 : 10)
+  const rowH = narrow ? 58 : 62
+  return {gap, rowH, fullH: rowH * 2 + gap}
+}
 type CardDrag={
   id:string,pointer:number,resize:boolean,x:number,y:number,rect:DOMRect,
-  col:number,right:number,order:string[],el:HTMLElement,armed:boolean,holdTimer?:number
+  col:number,gap:number,rowH:number,fullH:number,right:number,order:string[],el:HTMLElement,armed:boolean,holdTimer?:number
 }
 let cardDrag:CardDrag|undefined
 const draggingCardId=ref('')
@@ -1269,14 +1273,15 @@ function startCardDrag(event:PointerEvent,resize:boolean,id:string,el:HTMLElemen
   if(cardDrag || !cardEditing.value) return
   const grid=el.closest<HTMLElement>('.home-grid')
   if(!grid) return
+  const {gap, rowH, fullH}=cardGridMetrics(grid)
   const cols=Math.max(2,getComputedStyle(grid).gridTemplateColumns.split(' ').filter(Boolean).length)
-  const col=(grid.clientWidth - CARD_GAP*(cols-1))/cols
+  const col=(grid.clientWidth - gap*(cols-1))/cols
   const currentOrder=!room.value ? (cardLayout.value.homeOrder ?? cardLayout.value.order) : cardLayout.value.order
   const scrollable=document.documentElement.scrollHeight>window.innerHeight+6
   const armed=event.pointerType!=='touch' || resize || cardSelected.value.has(id) || !scrollable
   const d:CardDrag={
     id,resize,pointer:event.pointerId,x:event.clientX,y:event.clientY,rect:el.getBoundingClientRect(),
-    col,right:grid.getBoundingClientRect().right,order:[...currentOrder],el,armed
+    col,gap,rowH,fullH,right:grid.getBoundingClientRect().right,order:[...currentOrder],el,armed
   }
   if(!armed){
     d.holdTimer=window.setTimeout(()=>{
@@ -1328,13 +1333,13 @@ function moveCardDrag(event:PointerEvent){
   }
   cardLastX=event.clientX
   cardLastY=event.clientY
-  const width=d.resize ? Math.max(d.col,Math.min(d.col*2+CARD_GAP,d.rect.width+dx)) : d.rect.width
+  const width=d.resize ? Math.max(d.col,Math.min(d.col*2+d.gap,d.rect.width+dx)) : d.rect.width
   const left=d.resize ? Math.min(d.rect.left,d.right-width) : d.rect.left+dx
-  const wideHeight=(d.id===PRESENCE_CARD_ID || d.id===WEATHER_CARD_ID || d.id===ISSUES_CARD_ID || d.id===OFFLINE_CARD_ID || (d.id===ENV_CARD_ID && !envHasRunning.value)) ? CARD_ROW_H : (d.id===ENV_CARD_ID && window.innerWidth<720 ? 105 : CARD_FULL_H)
+  const wideHeight=(d.id===PRESENCE_CARD_ID || d.id===WEATHER_CARD_ID || d.id===ISSUES_CARD_ID || d.id===OFFLINE_CARD_ID || (d.id===ENV_CARD_ID && !envHasRunning.value)) ? d.rowH : (d.id===ENV_CARD_ID && window.innerWidth<720 ? 105 : d.fullH)
   const height=d.resize
-    ? (width>d.col*1.5 ? wideHeight : Math.max(CARD_ROW_H,Math.min(CARD_FULL_H,d.rect.height+dy)))
+    ? (width>d.col*1.5 ? wideHeight : Math.max(d.rowH,Math.min(d.fullH,d.rect.height+dy)))
     : d.rect.height
-  if(d.resize) previewCardSize.value=width>d.col*1.5 ? 'wide' : height<(CARD_ROW_H+CARD_FULL_H)/2 ? 'mini' : 'square'
+  if(d.resize) previewCardSize.value=width>d.col*1.5 ? 'wide' : height<(d.rowH+d.fullH)/2 ? 'mini' : 'square'
   else reorderCards(d)
   Object.assign(d.el.style,{
     position:'fixed',left:left+'px',top:d.rect.top+(d.resize?0:dy)+'px',

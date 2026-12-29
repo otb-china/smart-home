@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import {features} from './features'
-import {computed, nextTick, ref, watch} from 'vue'
+import {computed, nextTick, onBeforeUnmount, ref, watch} from 'vue'
 import {Zap, Bell, ChevronLeft, ChevronRight, ChevronDown, Check, ChevronsUpDown, Pencil, SlidersHorizontal} from 'lucide-vue-next'
 import {useBackLayer} from './backStack'
 import {gasMonthLabel} from './utilityAccounts'
@@ -38,12 +38,135 @@ const utilityFocus = ref('')
 const activeUtility = computed(()=>utilityAccounts.value.find(a=>a.id===utilityId.value)
   ?? (!props.accounts.length ? utilityAccounts.value[0] : undefined))
 const meterCount = computed(()=>props.accounts.length+utilityAccounts.value.length)
-function selectUtility(id:string) {
+const activeTabIndex = computed(() => {
+  if (activeUtility.value) {
+    const idx = utilityAccounts.value.findIndex(u => u.id === activeUtility.value!.id)
+    return props.accounts.length + Math.max(0, idx)
+  }
+  return Math.min(activeIdx.value, Math.max(0, props.accounts.length - 1))
+})
+
+const sheetEl = ref<HTMLElement>()
+const tabsEl = ref<HTMLElement>()
+const tabSwipeOffset = ref(0)
+const swipingTab = ref(false)
+const tabSlideAnim = ref<'' | 'from-right' | 'from-left'>('')
+let tabSlideTimer: number | undefined
+let tabSlideFrame = 0
+let tabSwipe: {startX: number; startY: number; startTime: number; lastDx: number; lock: '' | 'x' | 'y'} | null = null
+
+function triggerTabSlide(dir: 'from-right' | 'from-left') {
+  cancelAnimationFrame(tabSlideFrame)
+  window.clearTimeout(tabSlideTimer)
+  tabSlideAnim.value = ''
+  tabSlideFrame = requestAnimationFrame(() => {
+    tabSlideAnim.value = dir
+    tabSlideTimer = window.setTimeout(() => { tabSlideAnim.value = '' }, 220)
+  })
+}
+
+function revealTab(idx: number) {
+  void nextTick(() => {
+    const el = tabsEl.value?.children[idx] as HTMLElement | undefined
+    el?.scrollIntoView({behavior: 'smooth', inline: 'nearest', block: 'nearest'})
+    if (sheetEl.value && sheetEl.value.scrollTop > 0) sheetEl.value.scrollTop = 0
+  })
+}
+
+function selectUtility(id:string, animate = false) {
+  const prev = activeTabIndex.value
+  const uIdx = utilityAccounts.value.findIndex(u => u.id === id)
+  const next = uIdx >= 0 ? props.accounts.length + uIdx : prev
+  if (animate && opened.value && next !== prev) {
+    triggerTabSlide(next > prev ? 'from-right' : 'from-left')
+    revealTab(next)
+  }
   renaming.value=false
   utilityId.value=id
   utilityFocus.value=''
   opened.value=true
 }
+
+function switchTabByIndex(nextIdx: number) {
+  if (nextIdx < 0 || nextIdx >= meterCount.value || nextIdx === activeTabIndex.value) return
+  if (nextIdx < props.accounts.length) {
+    selectMeter(nextIdx, true)
+  } else {
+    const util = utilityAccounts.value[nextIdx - props.accounts.length]
+    if (util) selectUtility(util.id, true)
+  }
+}
+
+function onSheetTouchStart(e: TouchEvent) {
+  if (e.touches.length !== 1 || meterCount.value <= 1) { tabSwipe = null; return }
+  const touch = e.touches[0]!
+  // Leave viewport edges free for HarmonyOS / iOS system back gesture
+  if (touch.clientX < 22 || touch.clientX > window.innerWidth - 22) { tabSwipe = null; return }
+  if (e.target instanceof Element && e.target.closest('.line-wrap,input,textarea,select,.meter-tabs,[data-no-tab-swipe]')) {
+    tabSwipe = null
+    return
+  }
+  tabSwipe = {startX: touch.clientX, startY: touch.clientY, startTime: performance.now(), lastDx: 0, lock: ''}
+}
+
+function onSheetTouchMove(e: TouchEvent) {
+  if (!tabSwipe || e.touches.length !== 1 || meterCount.value <= 1) { onSheetTouchEnd(true); return }
+  if (sheetEl.value?.style.transform) { onSheetTouchEnd(true); return }
+  const touch = e.touches[0]!
+  const dx = touch.clientX - tabSwipe.startX
+  const dy = touch.clientY - tabSwipe.startY
+  if (!tabSwipe.lock) {
+    if (Math.hypot(dx, dy) < 8) return
+    if (Math.abs(dx) > Math.abs(dy) * 1.25) {
+      tabSwipe.lock = 'x'
+      swipingTab.value = true
+    } else {
+      tabSwipe.lock = 'y'
+      return
+    }
+  }
+  if (tabSwipe.lock !== 'x') return
+  tabSwipe.lastDx = dx
+  const idx = activeTabIndex.value
+  const atBoundary = (idx <= 0 && dx > 0) || (idx >= meterCount.value - 1 && dx < 0)
+  tabSwipeOffset.value = atBoundary
+    ? Math.max(-24, Math.min(24, dx * 0.16))
+    : Math.max(-84, Math.min(84, dx * 0.38))
+  if (e.cancelable) e.preventDefault()
+}
+
+function onSheetTouchEnd(cancelled = false) {
+  const s = tabSwipe
+  tabSwipe = null
+  swipingTab.value = false
+  if (s && s.lock === 'x' && !cancelled && meterCount.value > 1) {
+    const elapsed = Math.max(1, performance.now() - s.startTime)
+    const velocity = Math.abs(s.lastDx) / elapsed
+    if (Math.abs(s.lastDx) >= 48 || (Math.abs(s.lastDx) >= 26 && velocity >= 0.35)) {
+      const dir = s.lastDx < 0 ? 1 : -1
+      const next = activeTabIndex.value + dir
+      if (next >= 0 && next < meterCount.value) {
+        tabSwipeOffset.value = 0
+        switchTabByIndex(next)
+        return
+      }
+    }
+  }
+  tabSwipeOffset.value = 0
+}
+
+const tabStageStyle = computed(() => {
+  if (!tabSwipeOffset.value) return undefined
+  return {
+    transform: `translate3d(${tabSwipeOffset.value.toFixed(1)}px, 0, 0)`,
+    opacity: String(Math.max(0.76, 1 - Math.abs(tabSwipeOffset.value) / 360))
+  }
+})
+
+onBeforeUnmount(() => {
+  cancelAnimationFrame(tabSlideFrame)
+  window.clearTimeout(tabSlideTimer)
+})
 const renaming = ref(false)
 const aliasDraft = ref('')
 const aliasInput = ref<HTMLInputElement>()
@@ -81,6 +204,10 @@ async function loadArchive() {
 watch(opened, isOpen => {
   if (!isOpen) {
     renaming.value = false
+    tabSwipe = null
+    swipingTab.value = false
+    tabSwipeOffset.value = 0
+    tabSlideAnim.value = ''
     return
   }
   offset.value = 0
@@ -595,7 +722,12 @@ function openDetail(index?: number) {
   opened.value = true
 }
 
-function selectMeter(index: number) {
+function selectMeter(index: number, animate = false) {
+  const prev = activeTabIndex.value
+  if (animate && opened.value && index !== prev) {
+    triggerTabSlide(index > prev ? 'from-right' : 'from-left')
+    revealTab(index)
+  }
   utilityId.value=''
   activeIdx.value = index
   if (renaming.value) {
@@ -786,6 +918,7 @@ function onCardClick() {
   <Teleport to="body">
     <div v-if="opened && (activeAccount || activeUtility)" class="energy-mask device-sheet-mask" @click.self="opened = false">
       <section
+        ref="sheetEl"
         v-sheet-dismiss="() => { opened = false }"
         class="energy-sheet"
         role="dialog"
@@ -810,7 +943,7 @@ function onCardClick() {
               </button>
             </div>
           </div>
-          <div v-if="meterCount > 1" class="meter-tabs" :class="{compact:meterCount>2}" role="tablist" aria-label="切换表计">
+          <div v-if="meterCount > 1" ref="tabsEl" class="meter-tabs" :class="{compact:meterCount>2}" role="tablist" aria-label="切换表计">
             <button
               v-for="(acc, idx) in accounts"
               :key="acc.id"
@@ -818,13 +951,13 @@ function onCardClick() {
               role="tab"
               class="meter-tab"
               :aria-selected="!activeUtility && idx === activeIdx"
-              @click="selectMeter(idx)"
+              @click="selectMeter(idx, true)"
             >
               <span>{{acc.shortName}}</span>
               <em v-if="acc.balance !== undefined" :class="{warn: acc.lowBalance}">¥{{fmtMoney(acc.balance)}}</em>
             </button>
             <button v-for="meter in utilityAccounts" :key="meter.id" type="button" role="tab" class="meter-tab"
-              :aria-selected="activeUtility?.id===meter.id" @click="selectUtility(meter.id)">
+              :aria-selected="activeUtility?.id===meter.id" @click="selectUtility(meter.id, true)">
               <span>{{meter.label}}</span>
               <em v-if="meter.balance!==undefined">¥{{fmtMoney(meter.balance)}}</em>
             </button>
@@ -844,6 +977,15 @@ function onCardClick() {
           </form>
         </div>
 
+        <div
+          class="sheet-stage"
+          :class="[tabSlideAnim, {swiping: swipingTab}]"
+          :style="tabStageStyle"
+          @touchstart.passive="onSheetTouchStart"
+          @touchmove="onSheetTouchMove"
+          @touchend="onSheetTouchEnd(false)"
+          @touchcancel="onSheetTouchEnd(true)"
+        >
         <template v-if="activeUtility">
           <div class="sheet-card hero-card">
             <div class="hero-top">
@@ -1304,6 +1446,7 @@ function onCardClick() {
         </div>
         <p v-if="activeAccount.balanceNote" class="sheet-disclaimer">结算系统余额（上月结转+本月缴费），实际余额以表计显示为准</p>
       </template>
+        </div>
       </section>
     </div>
   </Teleport>
@@ -1672,9 +1815,41 @@ function onCardClick() {
   background: #f3f6f6;
   border-radius: 26px 26px 0 0;
   padding: 0 14px calc(22px + env(safe-area-inset-bottom));
+  overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
   animation: energy-rise 220ms var(--ease-out);
+}
+
+.sheet-stage {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  transition: transform 200ms var(--ease-out), opacity 180ms ease;
+}
+
+.sheet-stage.swiping {
+  transition: none;
+  will-change: transform, opacity;
+}
+
+.sheet-stage.from-right {
+  animation: tab-in-right 210ms var(--ease-out);
+}
+
+.sheet-stage.from-left {
+  animation: tab-in-left 210ms var(--ease-out);
+}
+
+@keyframes tab-in-right {
+  from { opacity: 0.6; transform: translate3d(26px, 0, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+@keyframes tab-in-left {
+  from { opacity: 0.6; transform: translate3d(-26px, 0, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
 }
 
 .sheet-sticky-top {

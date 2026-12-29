@@ -263,7 +263,7 @@ function bind(el: HTMLElement, getHandler: () => CloseHandler) {
         if (!fromHeader && dy < -4) cancel()
         return
       }
-      if (Math.abs(dx) > Math.max(12, dy * 1.15)) {
+      if (Math.abs(dx) > Math.max(12, dy * 1.15) || (!fromHeader && Math.abs(dx) >= 6 && Math.abs(dx) > dy * 1.1)) {
         cancel()
         return
       }

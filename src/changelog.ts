@@ -17,6 +17,25 @@ export interface ReleaseNote {
 
 const RAW_RELEASES: readonly ReleaseNote[] = [
   {
+    version: '1.0.13',
+    date: '2026-12-29',
+    items: [
+      {
+        tag: '优化',
+        text: '语音控制弹窗视觉升级：顶栏统一为三钮并由更多菜单收纳隐藏光环与清空记录，底部说话条升级为栖光黛青主焦胶囊'
+      },
+      {
+        tag: '优化',
+        text: '「账号与中枢」与顶栏进一步精简：管理 HA 收为右上角小胶囊、去掉冗余项，顶栏统一展示在线状态与快捷同步'
+      },
+      {
+        tag: '优化',
+        text: '首页家庭能耗外卡金额改为取整一览，点开详情弹窗保留完整精确小数',
+        requires: ['electricity', 'gas', 'water']
+      }
+    ]
+  },
+  {
     version: '1.0.12',
     date: '2026-12-29',
     items: [

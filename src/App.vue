@@ -1891,6 +1891,7 @@ function choose(event:Event,id:string,current:string) {
 
         <section v-if="developerOpen" id="developer-tools" class="developer-tools">
           <header><strong>开发者工具</strong><button type="button" @click="closeDeveloper">收起</button></header>
+          <p class="dev-link-meta">当前链路：{{hubRouteText}}</p>
           <ReliabilityPanel :health="health"/>
 
           <div v-if="isDev" class="dev-tools-bar">
@@ -2324,7 +2325,6 @@ function choose(event:Event,id:string,current:string) {
                 </a>
               </div>
               <small v-if="home">{{home}}</small>
-              <small class="acc-route-meta">{{hubRouteText}}</small>
             </div>
           </div>
 
@@ -3657,13 +3657,6 @@ button.setting-row:active:not(:disabled) {
   white-space: nowrap;
 }
 
-.acc-info-copy small.acc-route-meta {
-  margin-top: 2px;
-  font-size: 11.5px;
-  font-weight: 500;
-  color: var(--ok-text);
-}
-
 .acc-actions-card {
   flex: none;
   border-radius: 18px;
@@ -3891,6 +3884,7 @@ button.setting-row:active:not(:disabled) {
 .developer-tools { margin-top: 12px; padding: 16px; background: var(--surface-soft); border-radius: 18px; }
 .developer-tools header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
 .developer-tools header button { color: var(--teal-700); padding: 6px; }
+.dev-link-meta { margin: 0 0 10px; font-size: 12px; color: var(--ink-secondary); }
 
 .dev-tools-bar {
   display: flex;

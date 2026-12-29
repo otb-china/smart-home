@@ -1,80 +1,34 @@
 <script setup lang="ts">
-import {computed,onBeforeUnmount,ref,watch} from 'vue'
+import {computed,onBeforeUnmount,ref} from 'vue'
 import {usingLan} from './haRoute'
-import {status,home,miotLink,statesLoaded,syncing,manualSync} from './home'
-import {Cloud,WifiOff,RefreshCw,Check} from 'lucide-vue-next'
+import {status,syncing,manualSync} from './home'
+import {WifiOff,RefreshCw,Check} from 'lucide-vue-next'
 
-const fallback=ref('unknown')
-const probing=ref(false)
 const syncedHint=ref(false)
 let hintTimer:number|undefined
-const local=home==='http://homeassistant.local:8123'
-const remote=computed(()=>!usingLan.value && home==='https://ha.otblab.cc')
-const probe=computed(()=>import.meta.env.DEV && local && statesLoaded.value && !miotLink.value && status.value==='已连接')
-const link=computed(()=>miotLink.value ?? fallback.value)
 const online=computed(()=>status.value==='已连接')
 const busy=computed(()=>syncing.value)
-const routeLabel=computed(()=>remote.value ? '远程' : (local || usingLan.value) ? '本地' : '在线')
 const label=computed(()=>{
   if(status.value!=='已连接') return status.value
-  return routeLabel.value
-})
-const detailLabel=computed(()=>{
-  if(status.value!=='已连接') return status.value
-  if(link.value==='gateway') return routeLabel.value+' · 米家网关'
-  if(link.value==='cloud') return routeLabel.value+' · 米家云端'
-  if(link.value==='offline') return routeLabel.value+' · 米家离线'
-  return routeLabel.value+'已连接'
+  return usingLan.value ? '本地' : '在线'
 })
 const tone=computed(()=>{
   if(status.value==='连接中' || status.value==='重连中' || status.value==='退出中') return 'pending'
   if(status.value!=='已连接') return 'offline'
-  if(remote.value) return 'gateway'
+  if(usingLan.value) return 'gateway'
   return 'online'
 })
-let request:AbortController|undefined
-
-async function refreshLink() {
-  request?.abort()
-  const controller=request=new AbortController()
-  probing.value=true
-  const timeout=window.setTimeout(()=>controller.abort(),10000)
-  try {
-    const response=await fetch('/__smart_home/network',{cache:'no-store',signal:controller.signal})
-    if(!response.ok) throw Error()
-    const data=await response.json()
-    if(request!==controller) return
-    fallback.value=data.link ?? 'unknown'
-  } catch {
-    if(request===controller) fallback.value='unknown'
-  } finally {
-    window.clearTimeout(timeout)
-    if(request===controller) probing.value=false
-  }
-}
 
 async function triggerSync() {
   if(!online.value || busy.value) return
   window.clearTimeout(hintTimer)
   syncedHint.value=false
-  const [ok]=await Promise.all([manualSync(), ...(probe.value ? [refreshLink()] : [])])
+  const ok=await manualSync()
   if(online.value && ok) {
     syncedHint.value=true
     hintTimer=window.setTimeout(()=>{syncedHint.value=false},1400)
   }
 }
-
-// Only probe once on connect; subsequent updates are triggered manually or by HA entity push.
-watch(probe,(enabled,_,cleanup)=>{
-  if(!enabled) return
-  void refreshLink()
-  cleanup(()=>{
-    request?.abort()
-    request=undefined
-    probing.value=false
-    fallback.value='unknown'
-  })
-},{immediate:true})
 
 onBeforeUnmount(()=>window.clearTimeout(hintTimer))
 </script>
@@ -86,13 +40,12 @@ onBeforeUnmount(()=>window.clearTimeout(hintTimer))
     class="connection"
     :class="[tone,{interactive:online}]"
     :disabled="!online || busy"
-    :aria-label="online ? detailLabel+'，点击手动同步信息' : label"
-    :title="online ? detailLabel+'（点击手动同步）' : label"
+    :aria-label="online ? label+'，点击手动同步设备信息' : label"
+    :title="online ? '点击手动同步设备信息' : label"
     @click="triggerSync"
   >
     <span class="dot" aria-hidden="true"></span>
     <WifiOff v-if="tone==='offline'" :size="13.5" :stroke-width="2.1"/>
-    <Cloud v-else-if="remote && online" :size="13.5" :stroke-width="2.1"/>
     <span class="text">{{busy ? '同步中…' : label}}</span>
     <span v-if="online" class="sync-action" :class="{done:syncedHint}" aria-hidden="true">
       <Check v-if="syncedHint && !busy" :size="12" :stroke-width="2.6"/>

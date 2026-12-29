@@ -952,7 +952,7 @@ const aggregateOptions=computed<AggregateOption[]>(()=>[
     visible:!hiddenHomeIds.value.has(SWITCHES_CARD_ID)
   },
   {id:PLUGS_CARD_ID,name:'插座',kind:'plugs',count:plugs.value.length,unit:'台',visible:!hiddenHomeIds.value.has(PLUGS_CARD_ID)},
-  {id:PRESENCE_CARD_ID,name:'人在',kind:'presence',count:sensors.value.length,unit:'台',visible:!hiddenHomeIds.value.has(PRESENCE_CARD_ID)},
+  {id:PRESENCE_CARD_ID,name:'人感',kind:'presence',count:sensors.value.length,unit:'台',visible:!hiddenHomeIds.value.has(PRESENCE_CARD_ID)},
   {id:ISSUES_CARD_ID,name:'异常',kind:'issues',count:1,unit:'',subtitle:'仅在有低电量、耗材不足或故障时展示',visible:!hiddenHomeIds.value.has(ISSUES_CARD_ID)},
   {id:OFFLINE_CARD_ID,name:'离线',kind:'offline',count:1,unit:'',subtitle:'仅在有设备离线或不可用时展示',visible:!hiddenHomeIds.value.has(OFFLINE_CARD_ID)}
 ])
@@ -2156,7 +2156,7 @@ function choose(event:Event,id:string,current:string) {
             class="home-slot"
             :class="[cardSizeOf(entry),{'compact-wide':cardSizeOf(entry)==='wide', moving:draggingCardId===entry.id}]"
           >
-            <OverviewCard presence :id="entry.id" title="人在"
+            <OverviewCard presence :id="entry.id" title="人感"
               :summary="presenceSummary" :active="!!occupied" :disabled="false" :groups="sensors"
               @open="inPresence=true"
               @detail="openDeviceDetail($event)"
@@ -2494,12 +2494,12 @@ function choose(event:Event,id:string,current:string) {
     />
 
     <div v-if="inPresence && !detailCard" class="sheet-mask device-sheet-mask" @click.self="inPresence=false">
-      <section v-sheet-dismiss="() => { inPresence = false }" class="sheet-box" role="dialog" aria-modal="true" aria-label="人在">
+      <section v-sheet-dismiss="() => { inPresence = false }" class="sheet-box" role="dialog" aria-modal="true" aria-label="人感">
         <div class="sheet-sticky-top">
           <div class="sheet-grabber" aria-hidden="true"></div>
           <div class="sheet-head">
             <div class="sheet-title-group">
-              <b>人在</b>
+              <b>人感</b>
               <small>{{presenceSummary}} · 共 {{sensors.length}} 台</small>
             </div>
           </div>

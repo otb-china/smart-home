@@ -347,8 +347,22 @@ const headerSub = computed(() => {
     if (!props.accounts.length) return gas.balance === undefined ? '余额暂不可用' : '燃气余额 ¥'+fmtMoney(gas.balance)
     if (lowBalanceNames.value.length) return lowBalanceNames.value.join('、')+'余额偏低'
     if (props.cardSize !== 'wide') return gas.balance===undefined ? '燃气余额暂不可用' : '燃气余额 ¥'+fmtMoney(gas.balance)
-    const tot=totals.value
-    return tot?.monthBill===undefined ? '电费与燃气余额' : tot.monthLabel+'电费预估 ¥'+fmtMoney(tot.monthBill)
+    const tot = totals.value
+    if (tot) {
+      const parts: string[] = []
+      if (tot.monthBill !== undefined) parts.push(`${tot.monthLabel}电费预估 ¥${fmtMoney(tot.monthBill)}`)
+      if (tot.monthKwh !== undefined) parts.push(`${fmtCompactKwh(tot.monthKwh)}度`)
+      if (parts.length) return parts.join(' · ')
+    }
+    const first = props.accounts[0]
+    if (first) {
+      const est = meterMonthEstimate(first)
+      const parts: string[] = []
+      if (est) parts.push(`${est.label} ¥${fmtMoney(est.amount)}`)
+      if (first.monthDailyKwh !== undefined) parts.push(`${fmtCompactKwh(first.monthDailyKwh)}度`)
+      if (parts.length) return parts.join(' · ')
+    }
+    return '电费与燃气余额'
   }
   const tot = totals.value
   if (lowBalanceNames.value.length) {
@@ -629,7 +643,9 @@ function onCardClick() {
           <span class="meter-name">{{gas.label}}</span>
           <span class="meter-nums">
             <strong :class="{warn: (gas.arrears ?? 0)>0}">{{gas.balance===undefined ? '—' : '¥'+fmtMoney(gas.balance)}}</strong>
-            <em v-if="gas.arrears">欠费 {{fmtMoney(gas.arrears)}}元</em>
+            <em v-if="gas.arrears" class="warn">欠费 {{fmtMoney(gas.arrears)}}元</em>
+            <em v-else-if="gas.monthly[0]?.usage!==undefined">上期 {{gas.monthly[0].usage}}m³</em>
+            <em v-else-if="gas.reading!==undefined">抄表 {{gas.reading}}m³</em>
           </span>
         </button>
       </div>
@@ -1283,10 +1299,33 @@ function onCardClick() {
 }
 
 .gas-readings .history-row { padding: 0; background: transparent !important; flex-wrap: wrap; }
-.meter-strip.compact .meter-col { min-width: 76px; padding-inline: 3px; }
+.meter-strip.compact {
+  bottom: 10px;
+  padding: 5px 4px;
+}
+.meter-strip.compact .meter-col {
+  min-width: 76px;
+  gap: 1px;
+  padding: 1px 4px;
+}
+.meter-strip.compact .meter-col + .meter-col::before {
+  height: 26px;
+}
+.meter-strip.compact .meter-nums {
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+}
+.meter-strip.compact .meter-nums strong {
+  line-height: 1.2;
+}
+.meter-strip.compact .meter-nums em {
+  font-size: 10.5px;
+  line-height: 1.2;
+}
 .meter-tabs.compact { overflow-x: auto; scrollbar-width: none; }
 .meter-tabs.compact .meter-tab { min-width: 72px; padding-inline: 4px; }
-.meter-strip.compact em, .meter-tabs.compact em { display: none; }
+.meter-tabs.compact em { display: none; }
 
 .meter-strip::-webkit-scrollbar {
   display: none;
@@ -1367,6 +1406,10 @@ function onCardClick() {
   font-size: 11.5px;
   font-weight: 500;
   color: var(--ink-muted);
+}
+
+.meter-nums em.warn {
+  color: var(--amber-600);
 }
 
 /* Square layout */

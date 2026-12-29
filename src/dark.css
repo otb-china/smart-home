@@ -109,6 +109,9 @@ html[data-theme="dark"] body :is(
 html[data-theme="dark"] body .meter-tab:not([aria-selected="true"]) {
   background-color: transparent !important;
 }
+html[data-theme="dark"] body .meter-col + .meter-col::before {
+  background: var(--border-subtle) !important;
+}
 html[data-theme="dark"] body :is(.connection.interactive:hover,.dev-tool-btn:hover:not(:disabled)) {
   background-color: var(--surface-soft) !important;
 }

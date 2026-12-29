@@ -54,7 +54,7 @@ import {useBackLayer} from './backStack'
 import {useCardLayout,ISSUES_CARD_ID,OFFLINE_CARD_ID,PLUGS_CARD_ID,PRESENCE_CARD_ID,SWITCHES_CARD_ID,LIGHTING_CARD_ID,ENV_CARD_ID,WEATHER_CARD_ID,ENERGY_CARD_ID,type Size} from './cardLayout'
 import logo from './assets/qiguang.png?inline'
 import {
-  Moon, Monitor, Zap, Bell, PlugZap, Radar, Radio, LayoutGrid, AudioLines, Volume2, LogOut, ChevronRight, Power, ChevronDown,
+  Moon, Monitor, Bell, PlugZap, Radar, Radio, LayoutGrid, AudioLines, Volume2, LogOut, ChevronRight, Power, ChevronDown,
   Bot, Layers, LampDesk, Refrigerator,
   WashingMachine, Wind, Flame, Fan, AlertTriangle, Info, ExternalLink,
   RefreshCw, X, Check, CheckSquare,
@@ -1709,16 +1709,6 @@ function choose(event:Event,id:string,current:string) {
             <ChevronRight :size="16" class="chevron"/>
           </button>
 
-          <EnergyCard v-if="meterCount" :accounts="electricityAccounts" :online="statesVisible" @remind="openSmartDraft">
-            <template #default="{open}">
-              <button class="setting-row" :disabled="!online" @click="open()">
-                <span class="setting-icon tone-amber"><Zap :size="17" :stroke-width="1.9"/></span>
-                <span class="setting-title">能耗</span>
-                <span class="setting-meta">{{[electricityAccounts.length ? '用电' : '', gasAccounts.length ? '燃气' : ''].filter(Boolean).join(' · ')}}</span>
-                <ChevronRight :size="16" class="chevron"/>
-              </button>
-            </template>
-          </EnergyCard>
           <template v-if="extraPlatforms.length">
             <button class="setting-row" :disabled="!online || !accountName" :aria-expanded="brandsOpen" @click="brandsOpen=!brandsOpen">
               <span class="setting-icon tone-violet"><Layers :size="17" :stroke-width="1.9"/></span>

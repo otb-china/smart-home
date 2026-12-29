@@ -651,7 +651,7 @@ onBeforeUnmount(() => {
           <span v-if="listening && !cancelling" class="voice-bar-glow" aria-hidden="true"></span>
           <X v-if="cancelling" :size="18" :stroke-width="2.2"/>
           <VoiceWave v-else-if="listening" :bars="voiceBars" :height="20"/>
-          <Mic v-else :size="19" :stroke-width="2.1"/>
+          <Mic v-else class="voice-bar-mic" :size="18.5" :stroke-width="2.1"/>
           <span>{{barLabel}}</span>
         </button>
       </div>
@@ -954,8 +954,7 @@ onBeforeUnmount(() => {
 }
 
 .voice-bar-wrap {
-  padding-top: 10px;
-  border-top: 1px solid var(--border-subtle);
+  padding-top: 12px;
   flex: none;
 }
 
@@ -967,18 +966,26 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 9px;
-  background: #eaf4f2;
-  color: var(--teal-800);
-  font-size: 15px;
+  gap: 8px;
+  background: linear-gradient(135deg, #185855 0%, #1f726b 55%, #134647 100%);
+  color: #ffffff;
+  font-size: 14.5px;
   font-weight: 600;
   letter-spacing: 0.01em;
-  box-shadow: inset 0 0 0 1px rgba(25, 110, 102, 0.14);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.2),
+    0 8px 20px rgba(17, 66, 64, 0.22),
+    0 2px 6px rgba(17, 66, 64, 0.1);
   touch-action: none;
   user-select: none;
   -webkit-user-select: none;
   -webkit-touch-callout: none;
   transition: transform 140ms var(--ease-out), background 180ms ease, color 180ms ease, box-shadow 90ms linear;
+}
+
+.voice-bar-mic {
+  color: #fde3a7;
+  flex: none;
 }
 
 .voice-bar > * {
@@ -991,11 +998,12 @@ onBeforeUnmount(() => {
 }
 
 .voice-bar.active {
-  background: linear-gradient(135deg, var(--teal-700), var(--teal-500));
+  background: linear-gradient(135deg, #14635c 0%, #208d7f 58%, #15665f 100%);
   color: #ffffff;
   box-shadow:
-    0 0 0 calc(3px + var(--vl, 0) * 10px) rgba(38, 174, 155, calc(0.15 + var(--vl, 0) * 0.22)),
-    var(--shadow-teal);
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    0 0 0 calc(4px + var(--vl, 0) * 10px) rgba(38, 174, 155, calc(0.18 + var(--vl, 0) * 0.24)),
+    0 8px 22px rgba(17, 66, 64, 0.28);
 }
 
 .voice-bar-glow {
@@ -1021,6 +1029,10 @@ onBeforeUnmount(() => {
   background: #eef2f3;
   color: var(--ink-muted);
   box-shadow: none;
+}
+
+.voice-bar:disabled .voice-bar-mic {
+  color: currentColor;
 }
 
 @keyframes mic-pulse {

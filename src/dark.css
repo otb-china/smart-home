@@ -346,14 +346,10 @@ html[data-theme="dark"] body .brand-metric b {
 html[data-theme="dark"] body .brand-metric small {
   color: var(--ink-muted);
 }
-html[data-theme="dark"] body .ai-voice-bar:not(.active):not(.cancel) {
+html[data-theme="dark"] body :is(.ai-voice-bar,.voice-bar):not(.active):not(.cancel):not(:disabled) {
   background: linear-gradient(142deg, #194b48 0%, #1d5b56 52%, #143a3a 100%) !important;
-  box-shadow: inset 0 1px 0 rgba(123, 220, 204, 0.2), 0 8px 22px rgba(0, 0, 0, 0.3);
-}
-html[data-theme="dark"] body .voice-bar:not(.active):not(.cancel):not(:disabled) {
-  background-color: var(--ok-bg) !important;
-  color: var(--ok-text) !important;
-  box-shadow: inset 0 0 0 1px rgba(123, 220, 204, 0.3) !important;
+  color: #f0faf8 !important;
+  box-shadow: inset 0 1px 0 rgba(123, 220, 204, 0.22), 0 8px 20px rgba(0, 0, 0, 0.32) !important;
 }
 html[data-theme="dark"] body .head-btn.on:not(.speaking) {
   background-color: var(--ok-bg) !important;

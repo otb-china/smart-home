@@ -483,11 +483,11 @@ function openVoiceAssistant(){
   inVoice.value=true
 }
 const haierProfiles = [
-  { name:'洗衣机', room:'干区', icon:WashingMachine, fields:['运行状态','剩余时间'] },
-  { name:'干衣机', room:'干区', icon:Wind, fields:['运行状态','干燥程序'] },
-  { name:'电热水器', room:'客卫', icon:Flame, fields:['当前温度','保温/加热功能状态'] },
-  { name:'吸油烟机', room:'厨房', icon:Fan, fields:['开关机状态','照明状态','工作模式'] },
-  { name:'冰箱', room:'厨房', icon:Refrigerator, fields:['冷藏室显示温度','冷冻室显示温度'] }
+  { name:'洗衣机', model:'C1 D10LX7ELU1', room:'干区', icon:WashingMachine, fields:['运行状态','剩余时间'] },
+  { name:'干衣机', model:'CGS 10FLX7EU1', room:'干区', icon:Wind, fields:['运行状态','干燥程序'] },
+  { name:'电热水器', model:'CES60HD-PROH3KCEK03U1', room:'客卫', icon:Flame, fields:['当前温度','保温/加热功能状态'] },
+  { name:'吸油烟机', model:'CXW-358-C5K90BGUD', room:'厨房', icon:Fan, fields:['开关机状态','照明状态','工作模式'] },
+  { name:'冰箱', model:'BCD-512WGHMD1BWWU1', room:'厨房', icon:Refrigerator, fields:['冷藏室显示温度','冷冻室显示温度'] }
 ]
 const online=computed(()=>status.value==='已连接')
 const syncingStates=computed(()=>!statesLoaded.value && (status.value==='连接中' || status.value==='重连中' || status.value==='已连接'))
@@ -581,9 +581,10 @@ const rawCards=computed(()=>cards.value.map(card=>{
     const highlights=[vacuum?.display,battery && '电量 '+battery.display].filter((v):v is string=>Boolean(v))
     return {...card,icon:Bot,glyph,highlights}
   }
-  const profile=card.brand==='海尔智家' && haierProfiles.find(p=>card.name.includes(p.name))
+  const profile=card.brandKey==='haier' && (haierProfiles.find(p=>p.model===card.model)
+    ?? haierProfiles.find(p=>card.name.includes(p.name)))
   if(profile){
-    const room=card.room==='未分区'?profile.room:card.room
+    const room=!card.areaId && card.room==='未分区'?profile.room:card.room
     if(card.applianceType==='dryer' || card.applianceType==='washer'){
       if(syncingStates.value) return {...card, icon:profile.icon, glyph, highlights:['同步中…'], room}
       const validItem=(match:(i:(typeof card.items)[number])=>boolean)=>

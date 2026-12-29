@@ -1317,20 +1317,9 @@ onBeforeUnmount(clearHold)
 }
 
 .env-metrics-inline .metric-cell {
-  align-items: flex-start;
-  padding: 5px 8px 5px 14px;
-}
-
-.env-metrics-inline .metric-cell.hum {
-  flex: 1.15;
-}
-
-.env-metrics-inline .metric-cell.air {
-  flex: 0.85;
-}
-
-.env-metrics-inline .metric-cell:first-child {
-  padding-left: 2px;
+  align-items: center;
+  text-align: center;
+  padding: 5px 6px;
 }
 
 .metric-cell:active {

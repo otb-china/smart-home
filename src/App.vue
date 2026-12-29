@@ -183,39 +183,63 @@ function updateRoomsStuck(){
   if(!s || !b || tab.value!=='home' || inLights.value || cardEditing.value){ roomsStuck.value=false; return }
   roomsStuck.value=b.getBoundingClientRect().top > s.getBoundingClientRect().top + 1
 }
-function selectRoom(id:string){
+const roomStageEl=ref<HTMLElement>()
+let roomAnim:Animation|null=null
+let roomSwipe:{
+  startX:number
+  startY:number
+  lastDx:number
+  lastOffset:number
+  lastOpacity:number
+  width:number
+  canLeft:boolean
+  canRight:boolean
+  lock:''|'x'|'y'
+  samples:{x:number,t:number}[]
+}|null=null
+
+function swallowSwipeClick(e:MouseEvent){
+  e.preventDefault()
+  e.stopImmediatePropagation()
+}
+
+function animateRoomStage(keyframes:Keyframe[], duration:number){
+  const el=roomStageEl.value
+  if(!el) return
+  roomAnim?.cancel()
+  roomAnim=null
+  el.style.transform=''
+  el.style.opacity=''
+  el.style.willChange=''
+  if(typeof el.animate!=='function' || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+  const anim=el.animate(keyframes,{duration,easing:'cubic-bezier(0.22, 1, 0.36, 1)'})
+  roomAnim=anim
+  anim.onfinish=()=>{ if(roomAnim===anim) roomAnim=null }
+  anim.oncancel=()=>{ if(roomAnim===anim) roomAnim=null }
+}
+
+function selectRoom(id:string, fromSwipe=false){
   const keys=[...rooms.value.keys()]
   const prevIdx=keys.indexOf(room.value)
   const nextIdx=keys.indexOf(id)
-  if(prevIdx>=0 && nextIdx>=0 && nextIdx!==prevIdx){
-    triggerRoomSlide(nextIdx>prevIdx ? 'from-right' : 'from-left')
-  }
+  const dir=prevIdx>=0 && nextIdx>=0 && nextIdx!==prevIdx ? (nextIdx>prevIdx ? 1 : -1) : 0
   room.value=id
-  if(roomsStuck.value)nextTick(()=>{
-    if(room.value!==id || !roomsSentinel.value || !roomsBar.value)return
-    const delta=roomsSentinel.value.getBoundingClientRect().top-roomsBar.value.getBoundingClientRect().top
-    if(delta < -1)window.scrollTo(0,Math.max(0,window.scrollY+delta))
+  nextTick(()=>{
+    if(dir && room.value===id){
+      const dist=fromSwipe ? 56 : 34
+      animateRoomStage(
+        [{transform:`translate3d(${dir*dist}px, 0, 0)`, opacity:fromSwipe ? 0.48 : 0.68}, {transform:'translate3d(0, 0, 0)', opacity:1}],
+        fromSwipe ? 210 : 190
+      )
+    }
+    if(roomsStuck.value && room.value===id && roomsSentinel.value && roomsBar.value){
+      const delta=roomsSentinel.value.getBoundingClientRect().top-roomsBar.value.getBoundingClientRect().top
+      if(delta < -1)window.scrollTo(0,Math.max(0,window.scrollY+delta))
+    }
   })
 }
 
-/* Horizontal swipe gesture to switch rooms on home tab */
-const swipeOffset=ref(0)
-const swipingRoom=ref(false)
-const roomSlideAnim=ref<''|'from-right'|'from-left'>('')
-let roomSlideTimer:number|undefined
-let roomSlideFrame=0
-let roomSwipe:{startX:number,startY:number,startTime:number,lastDx:number,lock:''|'x'|'y'}|null=null
-
-function triggerRoomSlide(dir:'from-right'|'from-left'){
-  cancelAnimationFrame(roomSlideFrame)
-  window.clearTimeout(roomSlideTimer)
-  roomSlideAnim.value=''
-  roomSlideFrame=requestAnimationFrame(()=>{
-    roomSlideAnim.value=dir
-    roomSlideTimer=window.setTimeout(()=>{roomSlideAnim.value=''},220)
-  })
-}
-
+/* Horizontal swipe gesture to switch rooms on home tab (direct GPU transform, zero Vue re-render during drag) */
 function canSwipeRoom(){
   return tab.value==='home' && !tool.value && !inLights.value && !inSwitches.value && !inPresence.value &&
     !inPlugs.value && !inVoice.value && !detailCard.value && !cardEditing.value &&
@@ -224,7 +248,7 @@ function canSwipeRoom(){
 
 function hasHorizontalScroller(target:EventTarget|null, boundary:HTMLElement|null){
   if(!(target instanceof Element)) return false
-  if(target.closest('input,select,textarea,.slider-box,.rooms-nav,.room-strip,.chips,[data-no-room-swipe]')) return true
+  if(target.closest('input,select,textarea,.slider-box,.rooms-nav,[data-no-room-swipe]')) return true
   let el:Element|null=target
   while(el && el!==boundary){
     if(el instanceof HTMLElement && el.scrollWidth>el.clientWidth+2){
@@ -236,13 +260,38 @@ function hasHorizontalScroller(target:EventTarget|null, boundary:HTMLElement|nul
   return false
 }
 
+function swipeReleaseVelocity(samples:{x:number,t:number}[]){
+  if(samples.length<2) return 0
+  const end=samples[samples.length-1]!
+  let ref=samples[0]!
+  for(let i=samples.length-2; i>=0; i--){
+    ref=samples[i]!
+    if(end.t-ref.t>=45) break
+  }
+  const dt=end.t-ref.t
+  return dt<4 ? 0 : (end.x-ref.x)/dt
+}
+
 function onHomeTouchStart(e:TouchEvent){
   if(e.touches.length!==1 || !canSwipeRoom()){ roomSwipe=null; return }
   const touch=e.touches[0]!
   // Leave edge zones free for HarmonyOS / iOS system back swipe
-  if(touch.clientX<22 || touch.clientX>window.innerWidth-22){ roomSwipe=null; return }
+  if(touch.clientX<20 || touch.clientX>window.innerWidth-20){ roomSwipe=null; return }
   if(hasHorizontalScroller(e.target, e.currentTarget as HTMLElement|null)){ roomSwipe=null; return }
-  roomSwipe={startX:touch.clientX, startY:touch.clientY, startTime:performance.now(), lastDx:0, lock:''}
+  const keys=[...rooms.value.keys()]
+  const idx=keys.indexOf(room.value)
+  roomSwipe={
+    startX:touch.clientX,
+    startY:touch.clientY,
+    lastDx:0,
+    lastOffset:0,
+    lastOpacity:1,
+    width:roomStageEl.value?.offsetWidth || window.innerWidth || 360,
+    canLeft:idx>0,
+    canRight:idx>=0 && idx<keys.length-1,
+    lock:'',
+    samples:[{x:touch.clientX, t:performance.now()}]
+  }
 }
 
 function onHomeTouchMove(e:TouchEvent){
@@ -252,10 +301,12 @@ function onHomeTouchMove(e:TouchEvent){
   const dx=touch.clientX-roomSwipe.startX
   const dy=touch.clientY-roomSwipe.startY
   if(!roomSwipe.lock){
-    if(Math.hypot(dx,dy)<10) return
-    if(Math.abs(dx)>Math.abs(dy)*1.35){
+    if(Math.hypot(dx,dy)<7) return
+    if(Math.abs(dx)>Math.abs(dy)*1.15){
       roomSwipe.lock='x'
-      swipingRoom.value=true
+      roomAnim?.cancel()
+      roomAnim=null
+      if(roomStageEl.value) roomStageEl.value.style.willChange='transform, opacity'
     }else{
       roomSwipe.lock='y'
       return
@@ -263,44 +314,57 @@ function onHomeTouchMove(e:TouchEvent){
   }
   if(roomSwipe.lock!=='x') return
   roomSwipe.lastDx=dx
-  const keys=[...rooms.value.keys()]
-  const idx=keys.indexOf(room.value)
-  const atBoundary=(idx<=0 && dx>0) || (idx>=keys.length-1 && dx<0)
-  swipeOffset.value=atBoundary
-    ? Math.max(-26, Math.min(26, dx*0.16))
-    : Math.max(-88, Math.min(88, dx*0.4))
+  const now=performance.now()
+  roomSwipe.samples.push({x:touch.clientX, t:now})
+  while(roomSwipe.samples.length>6 && now-roomSwipe.samples[0]!.t>80) roomSwipe.samples.shift()
+
+  const atBoundary=(dx>0 && !roomSwipe.canLeft) || (dx<0 && !roomSwipe.canRight)
+  const abs=Math.abs(dx)
+  const offset=atBoundary
+    ? Math.sign(dx)*(1-1/(1+abs/110))*42
+    : Math.sign(dx)*Math.min(roomSwipe.width*0.56, abs<=150 ? abs*0.84 : 126+(abs-150)*0.42)
+  const opacity=atBoundary ? 1 : Math.max(0.68, 1-Math.abs(offset)/(roomSwipe.width*1.15))
+  roomSwipe.lastOffset=offset
+  roomSwipe.lastOpacity=opacity
+  const el=roomStageEl.value
+  if(el){
+    el.style.transform=`translate3d(${offset.toFixed(1)}px, 0, 0)`
+    el.style.opacity=opacity.toFixed(3)
+  }
   if(e.cancelable) e.preventDefault()
 }
 
 function onHomeTouchEnd(cancelled=false){
   const s=roomSwipe
   roomSwipe=null
-  swipingRoom.value=false
-  if(s && s.lock==='x' && !cancelled && canSwipeRoom()){
-    const elapsed=Math.max(1, performance.now()-s.startTime)
-    const velocity=Math.abs(s.lastDx)/elapsed
-    if(Math.abs(s.lastDx)>=52 || (Math.abs(s.lastDx)>=28 && velocity>=0.35)){
+  if(!s || s.lock!=='x') return
+
+  if(Math.abs(s.lastDx)>10){
+    window.addEventListener('click', swallowSwipeClick, {capture:true, once:true})
+    window.setTimeout(()=>window.removeEventListener('click', swallowSwipeClick, true), 110)
+  }
+
+  if(!cancelled && canSwipeRoom()){
+    const vx=swipeReleaseVelocity(s.samples)
+    const flickBack=(s.lastDx>0 && vx<-0.25) || (s.lastDx<0 && vx>0.25)
+    const threshold=Math.min(54, Math.max(38, s.width*0.13))
+    if(!flickBack && (Math.abs(s.lastDx)>=threshold || (Math.abs(s.lastDx)>=16 && Math.abs(vx)>=0.26))){
       const dir=s.lastDx<0 ? 1 : -1
       const keys=[...rooms.value.keys()]
       const idx=keys.indexOf(room.value)
       const next=keys[idx+dir]
       if(next!==undefined){
-        swipeOffset.value=0
-        selectRoom(next)
+        selectRoom(next, true)
         return
       }
     }
   }
-  swipeOffset.value=0
-}
 
-const roomStageStyle=computed(()=>{
-  if(!swipeOffset.value || inLights.value) return undefined
-  return {
-    transform:`translate3d(${swipeOffset.value.toFixed(1)}px, 0, 0)`,
-    opacity:String(Math.max(0.76, 1-Math.abs(swipeOffset.value)/360))
-  }
-})
+  animateRoomStage(
+    [{transform:`translate3d(${s.lastOffset.toFixed(1)}px, 0, 0)`, opacity:s.lastOpacity}, {transform:'translate3d(0, 0, 0)', opacity:1}],
+    200
+  )
+}
 const managing=ref(false)
 const managingDisplay=ref(false)
 const managingSmart=ref(false)
@@ -1346,8 +1410,8 @@ useBackLayer(managingSmart, () => { managingSmart.value = false })
 useBackLayer(managingReminder, () => { managingReminder.value = false })
 useBackLayer(cardEditing, () => { exitCardEdit() })
 onBeforeUnmount(()=>{
-  cancelAnimationFrame(roomSlideFrame)
-  window.clearTimeout(roomSlideTimer)
+  roomAnim?.cancel()
+  roomAnim=null
   cancelCardDrag()
   window.removeEventListener('scroll',updateRoomsStuck)
   window.removeEventListener('resize',updateRoomsScroll)
@@ -1869,7 +1933,7 @@ function choose(event:Event,id:string,current:string) {
         </div>
       </template>
 
-      <div class="room-stage" :class="[roomSlideAnim,{swiping:swipingRoom}]" :style="roomStageStyle">
+      <div ref="roomStageEl" class="room-stage">
       <template v-if="!inLights">
         <HomeStatusStrip
           v-if="statesVisible && registryLoaded && !!room"
@@ -3653,30 +3717,7 @@ button.setting-row:active:not(:disabled) {
 }
 
 .room-stage {
-  transition: transform 200ms var(--ease-out), opacity 180ms ease;
-}
-
-.room-stage.swiping {
-  transition: none;
-  will-change: transform, opacity;
-}
-
-.room-stage.from-right {
-  animation: room-in-right 210ms var(--ease-out);
-}
-
-.room-stage.from-left {
-  animation: room-in-left 210ms var(--ease-out);
-}
-
-@keyframes room-in-right {
-  from { opacity: 0.6; transform: translate3d(28px, 0, 0); }
-  to { opacity: 1; transform: translate3d(0, 0, 0); }
-}
-
-@keyframes room-in-left {
-  from { opacity: 0.6; transform: translate3d(-28px, 0, 0); }
-  to { opacity: 1; transform: translate3d(0, 0, 0); }
+  min-height: 1px;
 }
 
 /* Rooms Sticky Bar & Underline Tabs */

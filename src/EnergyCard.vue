@@ -47,66 +47,114 @@ const activeTabIndex = computed(() => {
 })
 
 const sheetEl = ref<HTMLElement>()
+const stageEl = ref<HTMLElement>()
 const tabsEl = ref<HTMLElement>()
-const tabSwipeOffset = ref(0)
-const swipingTab = ref(false)
-const tabSlideAnim = ref<'' | 'from-right' | 'from-left'>('')
-let tabSlideTimer: number | undefined
-let tabSlideFrame = 0
-let tabSwipe: {startX: number; startY: number; startTime: number; lastDx: number; lock: '' | 'x' | 'y'} | null = null
+let tabAnim: Animation | null = null
+let tabSwipe: {
+  startX: number
+  startY: number
+  lastDx: number
+  lastOffset: number
+  lastOpacity: number
+  width: number
+  canLeft: boolean
+  canRight: boolean
+  lock: '' | 'x' | 'y'
+  samples: {x: number; t: number}[]
+} | null = null
 
-function triggerTabSlide(dir: 'from-right' | 'from-left') {
-  cancelAnimationFrame(tabSlideFrame)
-  window.clearTimeout(tabSlideTimer)
-  tabSlideAnim.value = ''
-  tabSlideFrame = requestAnimationFrame(() => {
-    tabSlideAnim.value = dir
-    tabSlideTimer = window.setTimeout(() => { tabSlideAnim.value = '' }, 220)
-  })
+function swallowTabSwipeClick(e: MouseEvent) {
+  e.preventDefault()
+  e.stopImmediatePropagation()
 }
 
-function revealTab(idx: number) {
+function animateTabStage(keyframes: Keyframe[], duration: number) {
+  const el = stageEl.value
+  if (!el) return
+  tabAnim?.cancel()
+  tabAnim = null
+  el.style.transform = ''
+  el.style.opacity = ''
+  el.style.willChange = ''
+  if (typeof el.animate !== 'function' || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+  const anim = el.animate(keyframes, {duration, easing: 'cubic-bezier(0.22, 1, 0.36, 1)'})
+  tabAnim = anim
+  anim.onfinish = () => { if (tabAnim === anim) tabAnim = null }
+  anim.oncancel = () => { if (tabAnim === anim) tabAnim = null }
+}
+
+function finishTabSwitch(prev: number, next: number, fromSwipe: boolean) {
   void nextTick(() => {
-    const el = tabsEl.value?.children[idx] as HTMLElement | undefined
+    const el = tabsEl.value?.children[next] as HTMLElement | undefined
     el?.scrollIntoView({behavior: 'smooth', inline: 'nearest', block: 'nearest'})
     if (sheetEl.value && sheetEl.value.scrollTop > 0) sheetEl.value.scrollTop = 0
+    if (next !== prev) {
+      const dir = next > prev ? 1 : -1
+      const dist = fromSwipe ? 52 : 30
+      animateTabStage(
+        [{transform: `translate3d(${dir * dist}px, 0, 0)`, opacity: fromSwipe ? 0.5 : 0.7}, {transform: 'translate3d(0, 0, 0)', opacity: 1}],
+        fromSwipe ? 200 : 180
+      )
+    }
   })
 }
 
-function selectUtility(id:string, animate = false) {
+function selectUtility(id:string, animate = false, fromSwipe = false) {
   const prev = activeTabIndex.value
   const uIdx = utilityAccounts.value.findIndex(u => u.id === id)
   const next = uIdx >= 0 ? props.accounts.length + uIdx : prev
-  if (animate && opened.value && next !== prev) {
-    triggerTabSlide(next > prev ? 'from-right' : 'from-left')
-    revealTab(next)
-  }
   renaming.value=false
   utilityId.value=id
   utilityFocus.value=''
+  const wasOpen = opened.value
   opened.value=true
+  if (animate && wasOpen && next !== prev) finishTabSwitch(prev, next, fromSwipe)
 }
 
-function switchTabByIndex(nextIdx: number) {
+function switchTabByIndex(nextIdx: number, fromSwipe = false) {
   if (nextIdx < 0 || nextIdx >= meterCount.value || nextIdx === activeTabIndex.value) return
   if (nextIdx < props.accounts.length) {
-    selectMeter(nextIdx, true)
+    selectMeter(nextIdx, true, fromSwipe)
   } else {
     const util = utilityAccounts.value[nextIdx - props.accounts.length]
-    if (util) selectUtility(util.id, true)
+    if (util) selectUtility(util.id, true, fromSwipe)
   }
+}
+
+function tabSwipeVelocity(samples: {x: number; t: number}[]) {
+  if (samples.length < 2) return 0
+  const end = samples[samples.length - 1]!
+  let ref = samples[0]!
+  for (let i = samples.length - 2; i >= 0; i--) {
+    ref = samples[i]!
+    if (end.t - ref.t >= 45) break
+  }
+  const dt = end.t - ref.t
+  return dt < 4 ? 0 : (end.x - ref.x) / dt
 }
 
 function onSheetTouchStart(e: TouchEvent) {
   if (e.touches.length !== 1 || meterCount.value <= 1) { tabSwipe = null; return }
   const touch = e.touches[0]!
   // Leave viewport edges free for HarmonyOS / iOS system back gesture
-  if (touch.clientX < 22 || touch.clientX > window.innerWidth - 22) { tabSwipe = null; return }
+  if (touch.clientX < 20 || touch.clientX > window.innerWidth - 20) { tabSwipe = null; return }
   if (e.target instanceof Element && e.target.closest('.line-wrap,input,textarea,select,.meter-tabs,[data-no-tab-swipe]')) {
     tabSwipe = null
     return
   }
-  tabSwipe = {startX: touch.clientX, startY: touch.clientY, startTime: performance.now(), lastDx: 0, lock: ''}
+  const idx = activeTabIndex.value
+  tabSwipe = {
+    startX: touch.clientX,
+    startY: touch.clientY,
+    lastDx: 0,
+    lastOffset: 0,
+    lastOpacity: 1,
+    width: stageEl.value?.offsetWidth || window.innerWidth || 360,
+    canLeft: idx > 0,
+    canRight: idx < meterCount.value - 1,
+    lock: '',
+    samples: [{x: touch.clientX, t: performance.now()}]
+  }
 }
 
 function onSheetTouchMove(e: TouchEvent) {
@@ -116,10 +164,12 @@ function onSheetTouchMove(e: TouchEvent) {
   const dx = touch.clientX - tabSwipe.startX
   const dy = touch.clientY - tabSwipe.startY
   if (!tabSwipe.lock) {
-    if (Math.hypot(dx, dy) < 8) return
-    if (Math.abs(dx) > Math.abs(dy) * 1.25) {
+    if (Math.hypot(dx, dy) < 7) return
+    if (Math.abs(dx) > Math.abs(dy) * 1.15) {
       tabSwipe.lock = 'x'
-      swipingTab.value = true
+      tabAnim?.cancel()
+      tabAnim = null
+      if (stageEl.value) stageEl.value.style.willChange = 'transform, opacity'
     } else {
       tabSwipe.lock = 'y'
       return
@@ -127,45 +177,59 @@ function onSheetTouchMove(e: TouchEvent) {
   }
   if (tabSwipe.lock !== 'x') return
   tabSwipe.lastDx = dx
-  const idx = activeTabIndex.value
-  const atBoundary = (idx <= 0 && dx > 0) || (idx >= meterCount.value - 1 && dx < 0)
-  tabSwipeOffset.value = atBoundary
-    ? Math.max(-24, Math.min(24, dx * 0.16))
-    : Math.max(-84, Math.min(84, dx * 0.38))
+  const now = performance.now()
+  tabSwipe.samples.push({x: touch.clientX, t: now})
+  while (tabSwipe.samples.length > 6 && now - tabSwipe.samples[0]!.t > 80) tabSwipe.samples.shift()
+
+  const atBoundary = (dx > 0 && !tabSwipe.canLeft) || (dx < 0 && !tabSwipe.canRight)
+  const abs = Math.abs(dx)
+  const offset = atBoundary
+    ? Math.sign(dx) * (1 - 1 / (1 + abs / 110)) * 38
+    : Math.sign(dx) * Math.min(tabSwipe.width * 0.54, abs <= 140 ? abs * 0.82 : 115 + (abs - 140) * 0.4)
+  const opacity = atBoundary ? 1 : Math.max(0.7, 1 - Math.abs(offset) / (tabSwipe.width * 1.15))
+  tabSwipe.lastOffset = offset
+  tabSwipe.lastOpacity = opacity
+  const el = stageEl.value
+  if (el) {
+    el.style.transform = `translate3d(${offset.toFixed(1)}px, 0, 0)`
+    el.style.opacity = opacity.toFixed(3)
+  }
   if (e.cancelable) e.preventDefault()
 }
 
 function onSheetTouchEnd(cancelled = false) {
   const s = tabSwipe
   tabSwipe = null
-  swipingTab.value = false
-  if (s && s.lock === 'x' && !cancelled && meterCount.value > 1) {
-    const elapsed = Math.max(1, performance.now() - s.startTime)
-    const velocity = Math.abs(s.lastDx) / elapsed
-    if (Math.abs(s.lastDx) >= 48 || (Math.abs(s.lastDx) >= 26 && velocity >= 0.35)) {
+  if (!s || s.lock !== 'x') return
+
+  if (Math.abs(s.lastDx) > 10) {
+    window.addEventListener('click', swallowTabSwipeClick, {capture: true, once: true})
+    window.setTimeout(() => window.removeEventListener('click', swallowTabSwipeClick, true), 110)
+  }
+
+  if (!cancelled && meterCount.value > 1) {
+    const vx = tabSwipeVelocity(s.samples)
+    const flickBack = (s.lastDx > 0 && vx < -0.25) || (s.lastDx < 0 && vx > 0.25)
+    const threshold = Math.min(50, Math.max(36, s.width * 0.13))
+    if (!flickBack && (Math.abs(s.lastDx) >= threshold || (Math.abs(s.lastDx) >= 16 && Math.abs(vx) >= 0.26))) {
       const dir = s.lastDx < 0 ? 1 : -1
       const next = activeTabIndex.value + dir
       if (next >= 0 && next < meterCount.value) {
-        tabSwipeOffset.value = 0
-        switchTabByIndex(next)
+        switchTabByIndex(next, true)
         return
       }
     }
   }
-  tabSwipeOffset.value = 0
+
+  animateTabStage(
+    [{transform: `translate3d(${s.lastOffset.toFixed(1)}px, 0, 0)`, opacity: s.lastOpacity}, {transform: 'translate3d(0, 0, 0)', opacity: 1}],
+    190
+  )
 }
 
-const tabStageStyle = computed(() => {
-  if (!tabSwipeOffset.value) return undefined
-  return {
-    transform: `translate3d(${tabSwipeOffset.value.toFixed(1)}px, 0, 0)`,
-    opacity: String(Math.max(0.76, 1 - Math.abs(tabSwipeOffset.value) / 360))
-  }
-})
-
 onBeforeUnmount(() => {
-  cancelAnimationFrame(tabSlideFrame)
-  window.clearTimeout(tabSlideTimer)
+  tabAnim?.cancel()
+  tabAnim = null
 })
 const renaming = ref(false)
 const aliasDraft = ref('')
@@ -205,9 +269,8 @@ watch(opened, isOpen => {
   if (!isOpen) {
     renaming.value = false
     tabSwipe = null
-    swipingTab.value = false
-    tabSwipeOffset.value = 0
-    tabSlideAnim.value = ''
+    tabAnim?.cancel()
+    tabAnim = null
     return
   }
   offset.value = 0
@@ -722,14 +785,11 @@ function openDetail(index?: number) {
   opened.value = true
 }
 
-function selectMeter(index: number, animate = false) {
+function selectMeter(index: number, animate = false, fromSwipe = false) {
   const prev = activeTabIndex.value
-  if (animate && opened.value && index !== prev) {
-    triggerTabSlide(index > prev ? 'from-right' : 'from-left')
-    revealTab(index)
-  }
   utilityId.value=''
   activeIdx.value = index
+  if (animate && opened.value && index !== prev) finishTabSwitch(prev, index, fromSwipe)
   if (renaming.value) {
     const acc = props.accounts[index]
     aliasDraft.value = acc?.hasCustomAlias ? acc.shortName : ''
@@ -979,9 +1039,8 @@ function onCardClick() {
         </div>
 
         <div
+          ref="stageEl"
           class="sheet-stage"
-          :class="[tabSlideAnim, {swiping: swipingTab}]"
-          :style="tabStageStyle"
           @touchstart.passive="onSheetTouchStart"
           @touchmove="onSheetTouchMove"
           @touchend="onSheetTouchEnd(false)"
@@ -1827,30 +1886,6 @@ function onCardClick() {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  transition: transform 200ms var(--ease-out), opacity 180ms ease;
-}
-
-.sheet-stage.swiping {
-  transition: none;
-  will-change: transform, opacity;
-}
-
-.sheet-stage.from-right {
-  animation: tab-in-right 210ms var(--ease-out);
-}
-
-.sheet-stage.from-left {
-  animation: tab-in-left 210ms var(--ease-out);
-}
-
-@keyframes tab-in-right {
-  from { opacity: 0.6; transform: translate3d(26px, 0, 0); }
-  to { opacity: 1; transform: translate3d(0, 0, 0); }
-}
-
-@keyframes tab-in-left {
-  from { opacity: 0.6; transform: translate3d(-26px, 0, 0); }
-  to { opacity: 1; transform: translate3d(0, 0, 0); }
 }
 
 .sheet-sticky-top {

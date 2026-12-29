@@ -640,13 +640,13 @@ const headerSub = computed(() => {
   if (utilityAccounts.value.length) {
     const meter = utilityAccounts.value[0]!
     if (!props.accounts.length && props.cardSize==='wide') return utilityAccounts.value.map(a=>a.label).join(' · ')
-    if (!props.accounts.length) return meter.balance === undefined ? '余额暂不可用' : meter.label+'余额 ¥'+fmtMoney(meter.balance)
+    if (!props.accounts.length) return meter.balance === undefined ? '余额暂不可用' : meter.label+'余额 ¥'+fmtMoneyInt(meter.balance)
     if (lowBalanceNames.value.length) return lowBalanceNames.value.join('、')+'余额偏低'
-    if (props.cardSize !== 'wide') return meter.balance===undefined ? meter.label+'余额暂不可用' : meter.label+'余额 ¥'+fmtMoney(meter.balance)
+    if (props.cardSize !== 'wide') return meter.balance===undefined ? meter.label+'余额暂不可用' : meter.label+'余额 ¥'+fmtMoneyInt(meter.balance)
     const tot = totals.value
     if (tot) {
       const parts: string[] = []
-      if (tot.monthBill !== undefined) parts.push(`${tot.monthLabel}电费预估 ¥${fmtMoney(tot.monthBill)}`)
+      if (tot.monthBill !== undefined) parts.push(`${tot.monthLabel}电费预估 ¥${fmtMoneyInt(tot.monthBill)}`)
       if (tot.monthKwh !== undefined) parts.push(`${fmtCompactKwh(tot.monthKwh)}度`)
       if (parts.length) return parts.join(' · ')
     }
@@ -654,7 +654,7 @@ const headerSub = computed(() => {
     if (first) {
       const est = meterMonthEstimate(first)
       const parts: string[] = []
-      if (est) parts.push(`${est.label} ¥${fmtMoney(est.amount)}`)
+      if (est) parts.push(`${est.label} ¥${fmtMoneyInt(est.amount)}`)
       if (first.monthDailyKwh !== undefined) parts.push(`${fmtCompactKwh(first.monthDailyKwh)}度`)
       if (parts.length) return parts.join(' · ')
     }
@@ -664,14 +664,14 @@ const headerSub = computed(() => {
   if (lowBalanceNames.value.length) {
     const low = `${lowBalanceNames.value.join('、')}余额偏低`
     if (props.cardSize === 'wide' && tot?.monthBill !== undefined) {
-      return `${low} · 预估 ¥${fmtMoney(tot.monthBill)}`
+      return `${low} · 预估 ¥${fmtMoneyInt(tot.monthBill)}`
     }
     return low
   }
   if (tot) {
     if (props.cardSize === 'wide') {
       const parts: string[] = []
-      if (tot.monthBill !== undefined) parts.push(`${tot.monthLabel}预估 ¥${fmtMoney(tot.monthBill)}`)
+      if (tot.monthBill !== undefined) parts.push(`${tot.monthLabel}预估 ¥${fmtMoneyInt(tot.monthBill)}`)
       if (tot.monthKwh !== undefined) parts.push(`${fmtCompactKwh(tot.monthKwh)}度`)
       if (parts.length) return parts.join(' · ')
       return `内蒙电网 · ${props.accounts.length} 个电表`
@@ -687,7 +687,7 @@ const headerSub = computed(() => {
   if (props.cardSize === 'wide' && first) {
     const est = meterMonthEstimate(first)
     const parts: string[] = []
-    if (est) parts.push(`${est.label} ¥${fmtMoney(est.amount)}`)
+    if (est) parts.push(`${est.label} ¥${fmtMoneyInt(est.amount)}`)
     if (first.monthDailyKwh !== undefined) parts.push(`${fmtCompactKwh(first.monthDailyKwh)}度`)
     if (parts.length) return parts.join(' · ')
   }
@@ -699,13 +699,13 @@ const squarePill = computed(() => {
   if (utilityAccounts.value.length) return null
   const tot = totals.value
   if (tot && tot.monthBill !== undefined) {
-    return {text: `¥${fmtMoney(tot.monthBill)}`, warn: anyLowBalance.value}
+    return {text: `¥${fmtMoneyInt(tot.monthBill)}`, warn: anyLowBalance.value}
   }
   const first = props.accounts[0]
   if (!first) return null
   const est = meterMonthEstimate(first)
-  if (est) return {text: `¥${fmtMoney(est.amount)}`, warn: first.lowBalance || est.overBalance}
-  if (first.balance !== undefined) return {text: `¥${fmtMoney(first.balance)}`, warn: first.lowBalance}
+  if (est) return {text: `¥${fmtMoneyInt(est.amount)}`, warn: first.lowBalance || est.overBalance}
+  if (first.balance !== undefined) return {text: `¥${fmtMoneyInt(first.balance)}`, warn: first.lowBalance}
   return null
 })
 
@@ -715,17 +715,17 @@ const singleMeterMetrics = computed(() => {
   const est = meterMonthEstimate(a)
   const cols: {label: string, value: string, warn?: boolean}[] = []
   if (a.balance !== undefined) {
-    cols.push({label: '电费余额', value: `¥${fmtMoney(a.balance)}`, warn: a.lowBalance || !!est?.overBalance})
+    cols.push({label: '电费余额', value: `¥${fmtMoneyInt(a.balance)}`, warn: a.lowBalance || !!est?.overBalance})
   }
   if (est) {
-    cols.push({label: est.label, value: `¥${fmtMoney(est.amount)}`})
+    cols.push({label: est.label, value: `¥${fmtMoneyInt(est.amount)}`})
   }
   if (a.monthDailyKwh !== undefined && a.monthDailyLabel) {
-    cols.push({label: `${a.monthDailyLabel}已出`, value: `${fmtKwh(a.monthDailyKwh)} 度`})
+    cols.push({label: `${a.monthDailyLabel}已出`, value: `${Math.round(a.monthDailyKwh)} 度`})
   } else if (a.latestDay) {
     cols.push({
       label: a.latestDay.date ? `${shortDate(a.latestDay.date)}用电` : '最近日用电',
-      value: `${fmtKwh(a.latestDay.kwh)} 度`
+      value: `${Math.round(a.latestDay.kwh)} 度`
     })
   }
   return cols.slice(0, 3)
@@ -757,6 +757,11 @@ function fmtCompactKwh(n: number): string {
 
 function fmtMoney(n: number): string {
   return Number.isInteger(n) ? n.toFixed(0) : n.toFixed(2).replace(/0$/, '')
+}
+
+function fmtMoneyInt(n: number): string {
+  if (Math.abs(n) > 0 && Math.abs(n) < 1) return fmtMoney(n)
+  return String(Math.round(n))
 }
 
 function fmtKwh(n: number): string {
@@ -930,21 +935,21 @@ function onCardClick() {
           <span class="meter-name">{{acc.shortName}}</span>
           <span class="meter-nums">
             <strong :class="{warn: acc.lowBalance || meterMonthEstimate(acc)?.overBalance}">
-              {{acc.balance !== undefined ? `¥${fmtMoney(acc.balance)}` : '—'}}
+              {{acc.balance !== undefined ? `¥${fmtMoneyInt(acc.balance)}` : '—'}}
             </strong>
-            <em v-if="meterMonthEstimate(acc)">预估 {{fmtMoney(meterMonthEstimate(acc)!.amount)}}</em>
-            <em v-else-if="acc.latestDay">{{fmtKwh(acc.latestDay.kwh)}}度</em>
+            <em v-if="meterMonthEstimate(acc)">预估 {{fmtMoneyInt(meterMonthEstimate(acc)!.amount)}}</em>
+            <em v-else-if="acc.latestDay">{{Math.round(acc.latestDay.kwh)}}度</em>
           </span>
         </button>
         <button v-for="meter in utilityAccounts" :key="meter.id" class="meter-col" type="button"
           :disabled="cardEditing" @click.stop="selectUtility(meter.id)">
           <span class="meter-name">{{meter.label}}</span>
           <span class="meter-nums">
-            <strong :class="{warn: (meter.arrears ?? 0)>0}">{{meter.balance===undefined ? '—' : '¥'+fmtMoney(meter.balance)}}</strong>
-            <em v-if="meter.arrears" class="warn">欠费 {{fmtMoney(meter.arrears)}}</em>
-            <em v-else-if="meter.monthly[0]?.amount!==undefined">上期 {{fmtMoney(meter.monthly[0].amount)}}</em>
-            <em v-else-if="meter.monthly[0]?.usage!==undefined">上期 {{meter.monthly[0].usage}}{{meter.water?'吨':'m³'}}</em>
-            <em v-else-if="meter.reading!==undefined">抄表 {{meter.reading}}{{meter.water?'吨':'m³'}}</em>
+            <strong :class="{warn: (meter.arrears ?? 0)>0}">{{meter.balance===undefined ? '—' : '¥'+fmtMoneyInt(meter.balance)}}</strong>
+            <em v-if="meter.arrears" class="warn">欠费 {{fmtMoneyInt(meter.arrears)}}</em>
+            <em v-else-if="meter.monthly[0]?.amount!==undefined">上期 {{fmtMoneyInt(meter.monthly[0].amount)}}</em>
+            <em v-else-if="meter.monthly[0]?.usage!==undefined">上期 {{Math.round(meter.monthly[0].usage)}}{{meter.water?'吨':'m³'}}</em>
+            <em v-else-if="meter.reading!==undefined">抄表 {{Math.round(meter.reading)}}{{meter.water?'吨':'m³'}}</em>
           </span>
         </button>
       </div>

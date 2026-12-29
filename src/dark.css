@@ -43,7 +43,7 @@ html[data-theme="dark"] body :is(
   .dcard,.overview,.lamp,.env-card,.weather-card,.energy-card,.smart-feature-card,.settings-card,.signout-card,
   .list-card,.group-card,.panel-card,.single-card,.scene-card,.auto-card,.ai-composer-card,.ed-card,.ed-group-card,.ed-name-row,.sp-group-card,.dr-panel,.dr-create-btn,.review,
   .room-tab.selected,.scene-pill:not(.running),.connection,.switch-card,.wireless-card,.empty-state,
-  .sheet-box,.sheet,.env-sheet,.acc-info-card,.acc-actions-card,.sheet-card,.batch-card,.block-card,.upg-list,.upg-secondary,
+  .sheet-box,.sheet,.env-sheet,.acc-info-card,.acc-actions-card,.cl-card,.sheet-card,.batch-card,.block-card,.upg-list,.upg-secondary,
   .h-card,.w-card,.g-card,.ht-card,.d-card,.c-card,.k-card,.ws-card,.s-card,.p-card,.bh-card,.f-card,
   .pl-power-card,.hum-power-card,.pur-power-card,.hum-card,.map-card,.params-card,.stats-strip,
   .anchor-pill,.batch-btn:not(.on),.back-icon,.head-action,.upg-trigger,.edit-dock,.tabbar,.voice-option:not(.on),.row-icon,
@@ -52,11 +52,11 @@ html[data-theme="dark"] body :is(
 
 /* 2. 分组底部弹窗底层画布（深一层，让内部白卡有清晰层次） */
 html[data-theme="dark"] body :is(
-  .sp-sheet,.dr-sheet,.pm-sheet,.tr-sheet,.w-sheet,.energy-sheet,.smart-sheet,.upg-sheet,.acc-sheet
+  .sp-sheet,.dr-sheet,.pm-sheet,.tr-sheet,.w-sheet,.energy-sheet,.smart-sheet,.upg-sheet,.acc-sheet,.cl-sheet
 ) { background-color: var(--bg-base) !important; }
 
 html[data-theme="dark"] body :is(
-  .sp-sheet,.dr-sheet,.pm-sheet,.tr-sheet,.w-sheet,.energy-sheet,.smart-sheet,.upg-sheet,.acc-sheet
+  .sp-sheet,.dr-sheet,.pm-sheet,.tr-sheet,.w-sheet,.energy-sheet,.smart-sheet,.upg-sheet,.acc-sheet,.cl-sheet
 ) .sheet-sticky-top {
   background-color: rgba(16, 23, 25, 0.92) !important;
 }
@@ -68,7 +68,7 @@ html[data-theme="dark"] body :is(.sheet-box,.sheet,.env-sheet) .sheet-sticky-top
 /* 2b. 深色弹窗遮罩与前景抬升（加深压暗 + 轻雾化背景 + 顶部微光描边与上投阴影） */
 html[data-theme="dark"] body :is(
   .device-sheet-mask:not(.switch-panel),.sheet-mask,.env-mask,.panel .mask,
-  .acc-mask,.dr-mask,.energy-mask,.pm-mask,.upg-mask,.sp-mask,.smart-mask,.tr-mask,.w-mask
+  .acc-mask,.cl-mask,.dr-mask,.energy-mask,.pm-mask,.upg-mask,.sp-mask,.smart-mask,.tr-mask,.w-mask
 ) {
   background: rgba(3, 8, 10, 0.72) !important;
   backdrop-filter: blur(4px);
@@ -80,7 +80,7 @@ html[data-theme="dark"] body :is(.sheet-box,.sheet,.env-sheet) {
 }
 
 html[data-theme="dark"] body :is(
-  .sheet-box,.sheet,.env-sheet,.sp-sheet,.dr-sheet,.pm-sheet,.tr-sheet,.w-sheet,.energy-sheet,.smart-sheet,.upg-sheet,.acc-sheet
+  .sheet-box,.sheet,.env-sheet,.sp-sheet,.dr-sheet,.pm-sheet,.tr-sheet,.w-sheet,.energy-sheet,.smart-sheet,.upg-sheet,.acc-sheet,.cl-sheet
 ) {
   box-shadow: inset 0 1px 0 rgba(208, 236, 235, 0.18), 0 -14px 38px rgba(0, 0, 0, 0.56) !important;
 }

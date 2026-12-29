@@ -1,0 +1,82 @@
+import {features} from './features'
+
+export type ChangeTag = '新增' | '优化' | '修复'
+type FeatureKey = keyof typeof features
+
+export interface ChangeItem {
+  tag: ChangeTag
+  text: string
+  requires?: readonly FeatureKey[]
+}
+
+export interface ReleaseNote {
+  version: string
+  date: string
+  items: readonly ChangeItem[]
+}
+
+const RAW_RELEASES: readonly ReleaseNote[] = [
+  {
+    version: '1.0.12',
+    date: '2026-12-29',
+    items: [
+      {
+        tag: '新增',
+        text: '家庭能耗升级：接入燃气与水费账户，支持余额与上期金额一览、月度/账期趋势图、历史账单及弹窗内左右滑动切换表计',
+        requires: ['electricity', 'gas', 'water']
+      },
+      {
+        tag: '优化',
+        text: '全站深色主题深度打磨：统一图标底托与弹窗雾化遮罩，柔化深色下扫地机地图与各控件夜间对比度'
+      },
+      {
+        tag: '优化',
+        text: '首页切房间与弹窗横滑重写为直写 GPU 合成动画，支持瞬时甩动切换，滑动更轻快跟手'
+      },
+      {
+        tag: '优化',
+        text: '「我的」页与顶栏更清爽：状态徽标精简为本地/远程，「管理 HA」与链路详情收纳至「账号与中枢」'
+      },
+      {
+        tag: '优化',
+        text: '提醒中心改为手风琴分组，精简主动提醒为低电量、耗材与离线三项兜底，支持自定义阈值与勿扰时段',
+        requires: ['phonePush']
+      },
+      {
+        tag: '新增',
+        text: '点击版本号可随时查看功能更新日志'
+      },
+      {
+        tag: '修复',
+        text: '修复页面刷新未自动同步最新设备清单的问题，保持缓存秒开并在后台自动拉取最新注册表'
+      }
+    ]
+  },
+  {
+    version: '1.0.11',
+    date: '2026-12-27',
+    items: [
+      {
+        tag: '优化',
+        text: '收紧室内环境状态条运行态留白，手机端自动贴合内容高度'
+      },
+      {
+        tag: '新增',
+        text: '智能自动化支持多条件组合触发、分时动作、暂挂、规则模拟与旧规则选升'
+      },
+      {
+        tag: '优化',
+        text: '首页环境状态条支持自由拖拽排序与三档尺寸调节，全屋卡片统一编辑手感'
+      }
+    ]
+  }
+]
+
+export function visibleReleases(): ReleaseNote[] {
+  return RAW_RELEASES
+    .map(r => ({
+      ...r,
+      items: r.items.filter(item => !item.requires || item.requires.every(k => features[k]))
+    }))
+    .filter(r => r.items.length > 0)
+}

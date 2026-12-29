@@ -881,7 +881,8 @@ function onCardClick() {
           <span class="meter-name">{{meter.label}}</span>
           <span class="meter-nums">
             <strong :class="{warn: (meter.arrears ?? 0)>0}">{{meter.balance===undefined ? '—' : '¥'+fmtMoney(meter.balance)}}</strong>
-            <em v-if="meter.arrears" class="warn">欠费 {{fmtMoney(meter.arrears)}}元</em>
+            <em v-if="meter.arrears" class="warn">欠费 {{fmtMoney(meter.arrears)}}</em>
+            <em v-else-if="meter.monthly[0]?.amount!==undefined">上期 {{fmtMoney(meter.monthly[0].amount)}}</em>
             <em v-else-if="meter.monthly[0]?.usage!==undefined">上期 {{meter.monthly[0].usage}}{{meter.water?'吨':'m³'}}</em>
             <em v-else-if="meter.reading!==undefined">抄表 {{meter.reading}}{{meter.water?'吨':'m³'}}</em>
           </span>

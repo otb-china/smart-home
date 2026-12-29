@@ -1996,7 +1996,6 @@ function choose(event:Event,id:string,current:string) {
                   <Check v-if="ttsVoice===v.id" :size="14" :stroke-width="2.4"/>
                 </button>
               </div>
-              <small class="voice-panel-hint">点选即可试听并保存</small>
             </div>
           </template>
 
@@ -3743,14 +3742,6 @@ button.setting-row:active:not(:disabled) {
   color: var(--teal-700);
   font-weight: 600;
   box-shadow: inset 0 0 0 1.5px rgba(25, 94, 90, 0.34);
-}
-
-.voice-panel-hint {
-  display: block;
-  margin-top: 9px;
-  font-size: 11.5px;
-  color: var(--ink-muted);
-  text-align: center;
 }
 
 .ha-link {

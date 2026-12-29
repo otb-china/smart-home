@@ -624,3 +624,35 @@ html[data-theme="dark"] body :is(.keys button.wireless,.key-btn.wireless) {
 html[data-theme="dark"] body :is(.keys button:disabled:not(.wireless),.card-power-btn:disabled,.power:disabled) {
   opacity: 0.34;
 }
+
+/* 11. 扫地机深色地图柔化与磨砂暗色房间标签 */
+html[data-theme="dark"] .sheet-box .map-img {
+  filter: brightness(0.68) contrast(1.04) saturate(0.74);
+}
+html[data-theme="dark"] .sheet-box .map-pin:not(.selected):not(.editing) {
+  background: rgba(16, 28, 32, 0.84) !important;
+  color: #e6f2f1 !important;
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.38), inset 0 0 0 1px rgba(199, 232, 231, 0.16) !important;
+}
+html[data-theme="dark"] .sheet-box .map-pin:not(.selected):not(.editing) .pin-dot {
+  background: #7ea1a6;
+}
+html[data-theme="dark"] .sheet-box :is(.map-pin.selected,.map-pin.editing) {
+  background: #15665f !important;
+  color: #f0faf8 !important;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.42), inset 0 0 0 1px rgba(123, 220, 204, 0.32) !important;
+}
+html[data-theme="dark"] .sheet-box .pin-order {
+  background: #dff5f0 !important;
+  color: #12544e !important;
+}
+html[data-theme="dark"] .sheet-box .svg-room-hit.selected {
+  fill: rgba(38, 168, 150, 0.36);
+  stroke: rgba(114, 218, 202, 0.85);
+}
+html[data-theme="dark"] .sheet-box .room-aura {
+  background: rgba(38, 168, 150, 0.34);
+  border-color: rgba(114, 218, 202, 0.78);
+}

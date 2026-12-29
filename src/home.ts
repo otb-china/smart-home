@@ -2203,6 +2203,15 @@ function restoreStoredSession(token: string, persistent: boolean) {
   }, saveTokens)
 }
 
+export function reconnectNow() {
+  recoveryWarning.value = ''
+  if (connection && !connection.closeRequested) {
+    connection.reconnect(true)
+  } else if (hasSession.value && status.value === '未连接') {
+    void login()
+  }
+}
+
 export async function login(input = home) {
   const address = hubAddress(input)
   if (!address || (hasSession.value && address !== home) || status.value !== '未连接') return
@@ -2379,7 +2388,7 @@ export async function login(input = home) {
       statesReceived=false
       feedback.reset()
       lightCommands.reset()
-      recoveryWarning.value=statesLoaded.value?'连接中断，暂时显示上次状态，恢复同步后可操作。':'连接中断，正在重新连接中枢。'
+      recoveryWarning.value=''
       // Preserve last-known states across brief mobile/tunnel reconnects so the page never flashes blank;
       // only clear stale values if offline continuously for >25s.
       clearStaleTimer()
@@ -2391,7 +2400,7 @@ export async function login(input = home) {
           staleStatesTimer = undefined
           if (connection !== c || status.value === '已连接') return
           resetStatesArrival()
-          recoveryWarning.value='仍未收到实时状态，请检查网络和中枢是否运行。'
+          recoveryWarning.value='网络波动或中枢离线，请检查连接'
           states.value = {}
         }, 25000)
       }
@@ -2408,7 +2417,7 @@ export async function login(input = home) {
         await waitForInitialStates(c, 15000)
         if (connection !== c || !c.connected || version!==recoveryVersion) return
         if (!fullReady) {
-          recoveryWarning.value='实时状态同步超时，正在重新连接中枢。'
+          recoveryWarning.value='实时状态同步较慢，正在继续重连'
           if (!c.closeRequested) c.reconnect(true)
           return
         }

@@ -69,7 +69,7 @@ import {
   TTS_VOICES, getSavedTtsEnabled, setSavedTtsEnabled, getSavedTtsVoice, setSavedTtsVoice,
   hasCloudTtsEndpoint, primeAudioPlayback, speakText, stopSpeaking, type TtsVoiceId
 } from './nativeSpeech'
-import {home,miotLink,cards,outdoorWeather,electricityAccounts,utilityAccounts,haScenes,haScripts,haAutomations,activateScene,login,switchAccount as switchHaAccount,switchingAccount,platforms,extras,showPlatform,logout,remember,hasSession,storageWarning,status,registryLoaded,statesLoaded,statesVisible,syncOnReturn,syncError,recoveryWarning,subscriptionWarning,syncing,manualSync,setPlugPower,toggle,adjustLight,lampDisplayName,notice,busy,exportDevDeviceSnapshot,type LightItem} from './home'
+import {home,miotLink,cards,outdoorWeather,electricityAccounts,utilityAccounts,haScenes,haScripts,haAutomations,activateScene,login,reconnectNow,switchAccount as switchHaAccount,switchingAccount,platforms,extras,showPlatform,logout,remember,hasSession,storageWarning,status,registryLoaded,statesLoaded,statesVisible,syncOnReturn,syncError,recoveryWarning,subscriptionWarning,syncing,manualSync,setPlugPower,toggle,adjustLight,lampDisplayName,notice,busy,exportDevDeviceSnapshot,type LightItem} from './home'
 
 const runningSceneId=ref('')
 let scenePulseTimer:number|undefined
@@ -1526,10 +1526,86 @@ watch(tab, next=>{
   }
 })
 const weatherView=computed(()=>outdoorWeather.value)
+const loadingPhase=computed<'连接中'|'重连中'|'同步中'|'退出中'|''>(()=>{
+  if(!hasSession.value) return ''
+  if(status.value==='退出中') return '退出中'
+  if(status.value==='连接中') return '连接中'
+  if(status.value==='重连中') return '重连中'
+  if(status.value==='已连接' && !registryLoaded.value && !syncError.value) return '同步中'
+  return ''
+})
+const showPageLoading=ref(false)
+const loadingSlow=ref(false)
+const loadingDismissed=ref(false)
+let loadingShowTimer:number|undefined
+let loadingSlowTimer:number|undefined
+function clearLoadingTimers(){
+  window.clearTimeout(loadingShowTimer)
+  window.clearTimeout(loadingSlowTimer)
+  loadingShowTimer=loadingSlowTimer=undefined
+}
+function startSlowTimer(){
+  window.clearTimeout(loadingSlowTimer)
+  loadingSlowTimer=window.setTimeout(()=>{
+    loadingSlowTimer=undefined
+    if(loadingPhase.value && loadingPhase.value!=='退出中') loadingSlow.value=true
+  },10000)
+}
+watch(loadingPhase,(phase,prev)=>{
+  if(!phase){
+    clearLoadingTimers()
+    showPageLoading.value=false
+    loadingSlow.value=false
+    loadingDismissed.value=false
+    return
+  }
+  if(!prev){
+    loadingSlow.value=false
+    loadingDismissed.value=false
+    if(phase==='退出中'){
+      showPageLoading.value=true
+    }else{
+      window.clearTimeout(loadingShowTimer)
+      loadingShowTimer=window.setTimeout(()=>{
+        loadingShowTimer=undefined
+        if(loadingPhase.value) showPageLoading.value=true
+      },200)
+      startSlowTimer()
+    }
+  }else if(phase==='退出中'){
+    clearLoadingTimers()
+    showPageLoading.value=true
+    loadingSlow.value=false
+    loadingDismissed.value=false
+  }
+},{immediate:true})
+const pageLoadingVisible=computed(()=>showPageLoading.value && !!loadingPhase.value && !loadingDismissed.value)
+const pageLoadingTitle=computed(()=>{
+  if(loadingPhase.value==='退出中') return '正在退出…'
+  if(loadingPhase.value==='连接中') return '正在连接中枢…'
+  if(loadingPhase.value==='同步中') return '正在同步设备…'
+  return '正在重新连接…'
+})
+const pageLoadingSub=computed(()=>{
+  if(loadingPhase.value==='退出中') return ''
+  if(recoveryWarning.value) return recoveryWarning.value
+  if(loadingSlow.value) return '网络波动或中枢响应较慢'
+  return ''
+})
+function retryPageConnect(){
+  loadingSlow.value=false
+  startSlowTimer()
+  if(loadingPhase.value==='同步中') void manualSync()
+  else reconnectNow()
+}
+function dismissPageLoading(){
+  loadingDismissed.value=true
+}
+onBeforeUnmount(clearLoadingTimers)
+
 const alerts=computed(()=>[
   preferenceWarning.value,
   storageWarning.value,
-  recoveryWarning.value,
   subscriptionWarning.value,
   syncError.value
 ].filter(Boolean))
@@ -1588,6 +1664,19 @@ function choose(event:Event,id:string,current:string) {
   </header>
 
   <Teleport to="body">
+    <Transition name="page-load">
+      <div v-if="pageLoadingVisible" class="page-loading-mask" role="status" aria-live="polite" :aria-label="pageLoadingTitle">
+        <div class="page-loading-card">
+          <span class="page-loading-ring" aria-hidden="true"></span>
+          <b class="page-loading-title">{{pageLoadingTitle}}</b>
+          <p v-if="pageLoadingSub" class="page-loading-sub">{{pageLoadingSub}}</p>
+          <div v-if="(loadingSlow || recoveryWarning) && loadingPhase!=='退出中'" class="page-loading-actions">
+            <button type="button" class="page-loading-retry" @click="retryPageConnect">立即重试</button>
+            <button type="button" class="page-loading-ghost" @click="dismissPageLoading">先看看</button>
+          </div>
+        </div>
+      </div>
+    </Transition>
     <section v-if="timerFinished" class="timer-alert" role="alert">
       <strong>{{timerFinished}}</strong>
       <div>
@@ -2775,6 +2864,98 @@ function choose(event:Event,id:string,current:string) {
 .timer-alert div { display: flex; gap: 8px; margin-top: 12px; }
 .timer-alert button { padding: 10px; flex: 1; border-radius: 14px; font-size: 13px; color: var(--teal-700); }
 .timer-alert button:last-child { background: var(--teal-700); color: white; }
+
+/* Whole-page frosted loading overlay (connect / reconnect / initial sync) */
+.page-loading-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 45;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: rgba(237, 242, 242, 0.54);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  touch-action: none;
+}
+
+.page-loading-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 11px;
+  min-width: 172px;
+  max-width: min(292px, calc(100vw - 48px));
+  padding: 22px 26px 20px;
+  border-radius: 22px;
+  background: rgba(255, 255, 255, 0.94);
+  box-shadow: var(--card-ring), 0 14px 36px rgba(17, 68, 66, 0.1);
+  text-align: center;
+}
+
+.page-loading-ring {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  border: 2.5px solid rgba(25, 94, 90, 0.14);
+  border-top-color: var(--teal-600);
+  animation: sync-spin 0.8s linear infinite;
+}
+
+.page-loading-title {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: 0.01em;
+  color: var(--ink-primary);
+}
+
+.page-loading-sub {
+  margin: -4px 0 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--ink-muted);
+}
+
+.page-loading-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.page-loading-retry {
+  height: 34px;
+  padding: 0 16px;
+  border-radius: var(--radius-pill);
+  background: var(--teal-700);
+  color: #ffffff;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.page-loading-ghost {
+  height: 34px;
+  padding: 0 13px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-soft);
+  color: var(--ink-secondary);
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.page-load-enter-active {
+  transition: opacity 180ms ease;
+}
+
+.page-load-leave-active {
+  transition: opacity 150ms ease;
+}
+
+.page-load-enter-from,
+.page-load-leave-to {
+  opacity: 0;
+}
 
 :global(body:has(.device-sheet-mask)) {
   overflow: hidden;

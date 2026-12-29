@@ -318,8 +318,7 @@ const runningAppliances = computed<RunningAppliancePill[]>(() => {
       } else if (st === 'paused') {
         list.push({cardId: card.id, kind: 'vacuum', text: `${card.name} 已暂停`, tone: 'warm'})
       } else if (station && ['emptying_dustbin', 'washing_mop', 'drying_mop'].includes(station.value)) {
-        const label = station.value === 'washing_mop' ? '洗拖布中' : station.value === 'drying_mop' ? '烘干拖布' : '自动集尘'
-        list.push({cardId: card.id, kind: 'vacuum', text: `${card.name} ${label}`, tone: 'live'})
+        list.push({cardId: card.id, kind: 'vacuum', text: `${card.name} ${station.display}`, tone: 'live'})
       }
       continue
     }

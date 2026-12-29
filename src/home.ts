@@ -1407,7 +1407,10 @@ export const cards = computed(() => devices.value.flatMap(device => {
       Object.assign(label,{docked:'已停靠',cleaning:'清扫中',returning:'回充中',idle:'空闲',paused:'已暂停',error:'故障'})
     }
     if(ecovacs && domain==='sensor' && /站点状态|基站状态/.test(displayName)) {
-      Object.assign(label,{idle:'空闲',emptying:'集尘中',washing:'洗拖布中',drying:'烘干中',returning:'回充中',cleaning:'清洁中'})
+      Object.assign(label,{
+        idle:'空闲',emptying:'集尘中',washing:'洗拖布中',drying:'烘干中',returning:'回充中',cleaning:'清洁中',
+        emptying_dustbin:'自动集尘',washing_mop:'洗拖布中',drying_mop:'烘干拖布'
+      })
     }
     if(domain==='climate') {
       Object.assign(label,{cool:'制冷',heat:'制热',heat_cool:'自动恒温',auto:'自动',dry:'除湿',fan_only:'送风',off:'已关闭'})

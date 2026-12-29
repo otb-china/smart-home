@@ -2,7 +2,7 @@
 import {computed, onMounted, ref, watch} from 'vue'
 import {
   BatteryLow, Wrench, WifiOff,
-  Moon, Repeat, Check, ChevronRight, RefreshCw, Search, X
+  Moon, Repeat, Check, Minus, ChevronRight, RefreshCw, Search, X
 } from 'lucide-vue-next'
 import {cards, haSendWsMessage, status} from './home'
 import {alertThresholds, type AlertThresholds} from './alertThresholds'
@@ -411,14 +411,17 @@ watch(status, v => { if (v === '已连接') void sync() })
           <span class="pro-sw-slot">
             <button
               type="button"
-              class="pro-switch sub"
+              class="pro-check"
               role="checkbox"
               :aria-label="name"
               :aria-checked="groupState(k) === 'all' ? 'true' : groupState(k) === 'partial' ? 'mixed' : 'false'"
               :data-state="groupState(k)"
               :disabled="busy"
               @click="toggleGroup(k)"
-            />
+            >
+              <Check v-if="groupState(k) === 'all'" :size="13" :stroke-width="2.8" aria-hidden="true"/>
+              <Minus v-else-if="groupState(k) === 'partial'" :size="12.5" :stroke-width="2.8" aria-hidden="true"/>
+            </button>
           </span>
         </div>
       </div>
@@ -774,54 +777,41 @@ watch(status, v => { if (v === '已连接') void sync() })
   box-shadow: inset 0 0 0 1.5px rgba(25, 94, 90, 0.34);
 }
 
-/* Tri-State Sub-Switch */
-.pro-switch.sub {
+/* Tri-State Circular Selector (empty / dash partial / checked all) */
+.pro-check {
   position: relative;
-  width: 36px;
-  height: 20px;
-  border-radius: 999px;
-  background: #e3e9e9;
-  flex: none;
-  transition: background-color 180ms ease;
-}
-
-.pro-switch.sub:active {
-  transform: none;
-}
-
-.pro-switch.sub::before {
-  content: '';
-  position: absolute;
-  inset: -8px -6px;
-}
-
-.pro-switch.sub::after {
-  content: '';
-  position: absolute;
-  top: 2.5px;
-  left: 2.5px;
-  width: 15px;
-  height: 15px;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
   border-radius: 50%;
-  background: #ffffff;
-  box-shadow: 0 1px 2.5px rgba(0, 0, 0, 0.14);
-  transition: transform 180ms var(--ease-out);
+  border: 1.5px solid rgba(18, 42, 46, 0.22);
+  background: transparent;
+  color: transparent;
+  flex: none;
+  transition: background-color 160ms ease, border-color 160ms ease, color 160ms ease, transform 120ms var(--ease-out);
 }
 
-.pro-switch.sub[data-state="partial"] {
-  background: rgba(114, 168, 162, 0.46);
+.pro-check::before {
+  content: '';
+  position: absolute;
+  inset: -10px;
 }
 
-.pro-switch.sub[data-state="partial"]::after {
-  transform: translateX(8px);
+.pro-check:active:not(:disabled) {
+  transform: scale(0.9);
 }
 
-.pro-switch.sub[data-state="all"] {
-  background: #72a8a2;
+.pro-check[data-state="partial"] {
+  border-color: rgba(25, 94, 90, 0.42);
+  background: var(--ok-bg);
+  color: var(--teal-700);
 }
 
-.pro-switch.sub[data-state="all"]::after {
-  transform: translateX(16px);
+.pro-check[data-state="all"] {
+  border-color: var(--teal-700);
+  background: var(--teal-700);
+  color: #ffffff;
 }
 
 /* Unified Multi-Select Bottom Sheet */

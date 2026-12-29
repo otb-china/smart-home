@@ -19,6 +19,7 @@
    - 重新运行 `npx vue-tsc --noEmit -p tsconfig.app.json` 校验通过，并提交 `git commit -m "v<新版本号>: <本轮发布摘要>"`。
 2. **推送部署**：执行 `git push origin master` 触发 GitHub Pages 自动部署（若沙箱拦截网络，直接请求提权执行）。
 3. **回报结果**：写明新版本号（如 `v1.0.12`）、发版提交短哈希与本次已推送上线。
+4. **用户手动一键发版入口**：仓库提供 `pnpm release`（脚本见 `scripts/release.mjs`，可用 `pnpm release:dry` 预览、支持 `minor`/`major`/`--note`/`--no-push`），供用户在终端或 IDE 中主动一键递增版本号、自动写入更新日志、跑类型校验并推送上线。
 
 ## 设计与交互规范（简约而不简单）
 

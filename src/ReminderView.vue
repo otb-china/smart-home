@@ -2,8 +2,7 @@
 import {features} from './features'
 import {computed, ref, watch} from 'vue'
 import {
-  ChevronLeft, ChevronDown, Bell, SlidersHorizontal, BellRing,
-  BatteryCharging, BatteryMedium, Layers
+  ChevronLeft, ChevronDown, Bell, SlidersHorizontal, BellRing
 } from 'lucide-vue-next'
 import ReminderOptions from './ReminderOptions.vue'
 import ProactiveOptions, {type ProactiveHeaderState} from './ProactiveOptions.vue'
@@ -81,9 +80,9 @@ function pickThreshold(key: keyof AlertThresholds, value: number) {
       <h2>提醒</h2>
     </div>
 
-    <div class="acc-list">
+    <div class="rem-card">
       <!-- 1. 提醒方式 -->
-      <section v-if="features.phonePush" class="acc-card" :class="{open: open === 'way'}">
+      <section v-if="features.phonePush" class="acc-item" :class="{open: open === 'way'}">
         <button
           type="button"
           class="acc-head"
@@ -91,7 +90,7 @@ function pickThreshold(key: keyof AlertThresholds, value: number) {
           @click="toggle('way')"
         >
           <span class="acc-ico tone-teal" aria-hidden="true">
-            <Bell :size="17" :stroke-width="1.95"/>
+            <Bell :size="16" :stroke-width="1.95"/>
           </span>
           <span class="acc-copy">
             <b>提醒方式</b>
@@ -112,7 +111,7 @@ function pickThreshold(key: keyof AlertThresholds, value: number) {
       </section>
 
       <!-- 2. 预警阈值 -->
-      <section class="acc-card" :class="{open: open === 'thresholds'}">
+      <section class="acc-item" :class="{open: open === 'thresholds'}">
         <button
           type="button"
           class="acc-head"
@@ -120,7 +119,7 @@ function pickThreshold(key: keyof AlertThresholds, value: number) {
           @click="toggle('thresholds')"
         >
           <span class="acc-ico tone-amber" aria-hidden="true">
-            <SlidersHorizontal :size="16.5" :stroke-width="1.95"/>
+            <SlidersHorizontal :size="15.5" :stroke-width="1.95"/>
           </span>
           <span class="acc-copy">
             <b>预警阈值</b>
@@ -137,77 +136,66 @@ function pickThreshold(key: keyof AlertThresholds, value: number) {
 
         <div v-if="open === 'thresholds'" class="acc-body thr-body">
           <div class="thr-block">
-            <div class="thr-row-head">
-              <span class="thr-label">
-                <BatteryCharging :size="14.5" :stroke-width="2" class="thr-ico" aria-hidden="true"/>
-                <b>锂电池</b>
-                <small>充电类 · 门锁 / 扫地机</small>
-              </span>
-              <span class="thr-val">≤ {{alertThresholds.lithium}}%</span>
+            <div class="thr-label">
+              <b>锂电池</b>
+              <small>充电类</small>
             </div>
-            <div class="thr-pills">
+            <div class="seg-track" role="radiogroup" aria-label="锂电池低电量阈值">
               <button
                 v-for="n in LITHIUM_PRESETS"
                 :key="n"
                 type="button"
+                role="radio"
                 class="thr-pill"
                 :class="{on: alertThresholds.lithium === n}"
-                :aria-pressed="alertThresholds.lithium === n"
+                :aria-checked="alertThresholds.lithium === n"
                 @click="pickThreshold('lithium', n)"
               >{{n}}%</button>
             </div>
           </div>
 
           <div class="thr-block">
-            <div class="thr-row-head">
-              <span class="thr-label">
-                <BatteryMedium :size="14.5" :stroke-width="2" class="thr-ico" aria-hidden="true"/>
-                <b>干电池</b>
-                <small>消耗类 · 传感器 / 开关</small>
-              </span>
-              <span class="thr-val">≤ {{alertThresholds.dry}}%</span>
+            <div class="thr-label">
+              <b>干电池</b>
+              <small>消耗类</small>
             </div>
-            <div class="thr-pills">
+            <div class="seg-track" role="radiogroup" aria-label="干电池低电量阈值">
               <button
                 v-for="n in DRY_PRESETS"
                 :key="n"
                 type="button"
+                role="radio"
                 class="thr-pill"
                 :class="{on: alertThresholds.dry === n}"
-                :aria-pressed="alertThresholds.dry === n"
+                :aria-checked="alertThresholds.dry === n"
                 @click="pickThreshold('dry', n)"
               >{{n}}%</button>
             </div>
           </div>
 
           <div class="thr-block">
-            <div class="thr-row-head">
-              <span class="thr-label">
-                <Layers :size="14" :stroke-width="2" class="thr-ico" aria-hidden="true"/>
-                <b>耗材余量</b>
-                <small>滤芯 / 刷头 / 滤网</small>
-              </span>
-              <span class="thr-val">{{alertThresholds.supply === 0 ? '0% 用尽' : `≤ ${alertThresholds.supply}%`}}</span>
+            <div class="thr-label">
+              <b>耗材余量</b>
+              <small>滤芯 · 刷头</small>
             </div>
-            <div class="thr-pills">
+            <div class="seg-track" role="radiogroup" aria-label="耗材预警阈值">
               <button
                 v-for="n in SUPPLY_PRESETS"
                 :key="n"
                 type="button"
+                role="radio"
                 class="thr-pill"
                 :class="{on: alertThresholds.supply === n}"
-                :aria-pressed="alertThresholds.supply === n"
+                :aria-checked="alertThresholds.supply === n"
                 @click="pickThreshold('supply', n)"
               >{{n}}%</button>
             </div>
           </div>
-
-          <p v-if="features.phonePush && features.electricity" class="thr-foot">首页异常与手机推送共用此阈值</p>
         </div>
       </section>
 
       <!-- 3. 主动提醒 -->
-      <section v-if="features.phonePush && features.electricity" class="acc-card" :class="{open: open === 'proactive'}">
+      <section v-if="features.phonePush && features.electricity" class="acc-item" :class="{open: open === 'proactive'}">
         <div class="acc-head-row">
           <button
             type="button"
@@ -215,8 +203,8 @@ function pickThreshold(key: keyof AlertThresholds, value: number) {
             :aria-expanded="open === 'proactive'"
             @click="toggle('proactive')"
           >
-            <span class="acc-ico tone-teal" aria-hidden="true">
-              <BellRing :size="16.5" :stroke-width="1.95"/>
+            <span class="acc-ico tone-sky" aria-hidden="true">
+              <BellRing :size="15.5" :stroke-width="1.95"/>
             </span>
             <span class="acc-copy">
               <b>主动提醒</b>
@@ -295,17 +283,31 @@ function pickThreshold(key: keyof AlertThresholds, value: number) {
   color: var(--ink-primary);
 }
 
-.acc-list {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.acc-card {
+.rem-card {
   border-radius: 20px;
   background: var(--surface);
   box-shadow: var(--card-ring), var(--shadow-sm);
   overflow: hidden;
+}
+
+.acc-item {
+  position: relative;
+}
+
+.acc-item + .acc-item::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 60px;
+  right: 16px;
+  height: 1px;
+  background: var(--border-subtle);
+  z-index: 1;
+}
+
+.acc-item.open + .acc-item::before {
+  left: 0;
+  right: 0;
 }
 
 .acc-head-row {
@@ -379,20 +381,25 @@ function pickThreshold(key: keyof AlertThresholds, value: number) {
 .acc-ico {
   display: grid;
   place-items: center;
-  width: 36px;
-  height: 36px;
-  border-radius: 11px;
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
   flex: none;
 }
 
 .acc-ico.tone-teal {
-  background: rgba(25, 110, 102, 0.1);
-  color: var(--ok-text);
+  background: #eaf5f2;
+  color: #19665e;
 }
 
 .acc-ico.tone-amber {
-  background: rgba(214, 146, 52, 0.12);
-  color: #b5741d;
+  background: #fdf2e6;
+  color: #b4651c;
+}
+
+.acc-ico.tone-sky {
+  background: #edf4fb;
+  color: #2b6496;
 }
 
 .acc-copy {
@@ -400,11 +407,11 @@ function pickThreshold(key: keyof AlertThresholds, value: number) {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 2px;
 }
 
 .acc-copy b {
-  font-size: 15px;
+  font-size: 14.5px;
   font-weight: 600;
   line-height: 1.25;
   color: var(--ink-primary);
@@ -432,12 +439,13 @@ function pickThreshold(key: keyof AlertThresholds, value: number) {
 }
 
 .acc-body {
+  background: #f6f8f8;
   border-top: 1px solid var(--border-subtle);
 }
 
-/* 1. 提醒方式 embedded inside accordion card */
+/* 1. 提醒方式 */
 .way-body {
-  padding: 14px 16px 15px;
+  padding: 13px 16px 14px;
 }
 
 .way-body :deep(.reminder-options) {
@@ -445,68 +453,60 @@ function pickThreshold(key: keyof AlertThresholds, value: number) {
 }
 
 .way-body :deep(.rem-opt) {
-  height: 40px;
-  padding: 0 12px;
+  height: 38px;
+  padding: 0 13px;
   border-radius: 11px;
-  background: var(--surface-soft);
+  background: rgba(255, 255, 255, 0.72);
   box-shadow: none;
+  color: var(--ink-secondary);
   font-size: 13px;
 }
 
 .way-body :deep(.rem-opt.on) {
-  background: var(--ok-bg);
+  background: #ffffff;
   color: var(--ok-text);
-  box-shadow: inset 0 0 0 1.5px rgba(25, 94, 90, 0.34);
+  font-weight: 600;
+  box-shadow: 0 1px 4px rgba(18, 42, 46, 0.08);
 }
 
 .way-body :deep(.rem-quiet-card) {
   min-height: 0;
-  padding: 12px 0 2px;
+  padding: 11px 0 0;
   border-radius: 0;
   background: transparent;
   box-shadow: none;
   border-top: 1px solid var(--border-subtle);
 }
 
-.way-body :deep(.rem-hint) {
-  margin: 0;
-  padding: 0;
+.way-body :deep(.tr-pill) {
+  background: #ffffff;
+  box-shadow: 0 1px 3px rgba(18, 42, 46, 0.06);
 }
 
-/* 2. 预警阈值 embedded inside accordion card */
+/* 2. 预警阈值 (Quiet Segmented Tracks) */
+.thr-body {
+  padding: 13px 16px 15px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
 .thr-block {
   display: flex;
   flex-direction: column;
-  gap: 9px;
-  padding: 13px 16px 14px;
-}
-
-.thr-block + .thr-block {
-  border-top: 1px solid var(--border-subtle);
-}
-
-.thr-row-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+  gap: 7px;
 }
 
 .thr-label {
   display: inline-flex;
   align-items: baseline;
   gap: 6px;
+  padding: 0 2px;
   min-width: 0;
 }
 
-.thr-ico {
-  align-self: center;
-  color: var(--ok-text);
-  flex: none;
-}
-
 .thr-label b {
-  font-size: 14px;
+  font-size: 13.5px;
   font-weight: 600;
   color: var(--ink-primary);
   white-space: nowrap;
@@ -515,35 +515,27 @@ function pickThreshold(key: keyof AlertThresholds, value: number) {
 .thr-label small {
   font-size: 11.5px;
   color: var(--ink-muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.thr-val {
-  font-size: 12.5px;
-  font-weight: 600;
-  color: var(--ok-text);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-  flex: none;
-}
-
-.thr-pills {
+.seg-track {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 6px;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 12px;
+  background: rgba(18, 42, 46, 0.055);
 }
 
 .thr-pill {
-  height: 32px;
-  border-radius: 10px;
-  background: var(--surface-soft);
+  height: 30px;
+  border-radius: 9px;
+  background: transparent;
   color: var(--ink-secondary);
   font-size: 12.5px;
   font-weight: 500;
   font-variant-numeric: tabular-nums;
-  transition: background-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
+  transition: background-color 150ms ease, color 150ms ease, box-shadow 150ms ease;
 }
 
 .thr-pill:active {
@@ -551,16 +543,9 @@ function pickThreshold(key: keyof AlertThresholds, value: number) {
 }
 
 .thr-pill.on {
-  background: var(--ok-bg);
+  background: #ffffff;
   color: var(--ok-text);
   font-weight: 600;
-  box-shadow: inset 0 0 0 1.5px rgba(25, 94, 90, 0.34);
-}
-
-.thr-foot {
-  margin: 0;
-  padding: 0 16px 13px;
-  font-size: 11.5px;
-  color: var(--ink-muted);
+  box-shadow: 0 1px 3px rgba(18, 42, 46, 0.08);
 }
 </style>

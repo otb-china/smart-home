@@ -1,22 +1,14 @@
 <script setup lang="ts">
 import {computed} from 'vue'
-import {Check, Moon, Smartphone, Sparkles, Speaker} from 'lucide-vue-next'
+import {Check} from 'lucide-vue-next'
 import {speakers,type ReminderSettings} from './reminders'
 import TimeRangePill from './TimeRangePill.vue'
 
 const settings = defineModel<ReminderSettings>({required:true})
 const selected = computed(() => settings.value.mode==='speaker' ? settings.value.speaker : settings.value.mode)
-const bound = computed(() => speakers.value.filter(s=>s.target.sensors.length))
 const missingSpeaker = computed(() =>
   settings.value.mode==='speaker' && !speakers.value.some(s=>s.target.notify===selected.value)
 )
-
-const statusHint = computed(() => {
-  if (settings.value.mode === 'phone') return '仅推送手机通知，不触发音箱播报'
-  if (settings.value.mode === 'speaker') return '手机与所选音箱同时提醒，免打扰或播放中自动跳过音箱'
-  if (bound.value.length) return `手机必推，有人房间联动 ${bound.value.map(s=>s.label).join('、')}`
-  return '手机必推；暂无与人在传感器同房间的音箱，当前仅手机提醒'
-})
 
 function choose(value:string) {
   settings.value = {
@@ -42,7 +34,6 @@ function setQuietRange(start: string, end: string) {
         :aria-checked="selected==='smart'"
         @click="choose('smart')"
       >
-        <Sparkles :size="14" :stroke-width="2" class="rem-ico"/>
         <span class="rem-label">智能提醒</span>
         <Check v-if="selected==='smart'" :size="14" :stroke-width="2.4" class="rem-check"/>
       </button>
@@ -55,7 +46,6 @@ function setQuietRange(start: string, end: string) {
         :aria-checked="selected==='phone'"
         @click="choose('phone')"
       >
-        <Smartphone :size="14" :stroke-width="2" class="rem-ico"/>
         <span class="rem-label">仅手机</span>
         <Check v-if="selected==='phone'" :size="14" :stroke-width="2.4" class="rem-check"/>
       </button>
@@ -70,20 +60,17 @@ function setQuietRange(start: string, end: string) {
         :aria-checked="selected===s.target.notify"
         @click="choose(s.target.notify)"
       >
-        <Speaker :size="14" :stroke-width="2" class="rem-ico"/>
         <span class="rem-label">手机 + {{s.label}}</span>
         <Check v-if="selected===s.target.notify" :size="14" :stroke-width="2.4" class="rem-check"/>
       </button>
 
       <span v-if="missingSpeaker" class="rem-opt missing full">
-        <Speaker :size="14" :stroke-width="2" class="rem-ico"/>
         <span class="rem-label">原音箱不可用，请重选</span>
       </span>
     </div>
 
     <div v-if="settings.mode!=='phone'" class="rem-quiet-card">
       <span class="rem-quiet-head">
-        <Moon :size="14" :stroke-width="2" class="rem-ico"/>
         <b>音箱免打扰</b>
       </span>
       <TimeRangePill
@@ -93,8 +80,6 @@ function setQuietRange(start: string, end: string) {
         @update="setQuietRange"
       />
     </div>
-
-    <p class="rem-hint">{{statusHint}}</p>
   </div>
 </template>
 
@@ -144,11 +129,6 @@ function setQuietRange(start: string, end: string) {
   color: var(--warn-text);
 }
 
-.rem-ico {
-  flex: none;
-  opacity: 0.8;
-}
-
 .rem-label {
   flex: 1;
   min-width: 0;
@@ -184,12 +164,5 @@ function setQuietRange(start: string, end: string) {
 
 .rem-quiet-head b {
   font-weight: 500;
-}
-
-.rem-hint {
-  margin: 1px 2px 0;
-  font-size: 11.5px;
-  line-height: 1.45;
-  color: var(--ink-muted);
 }
 </style>

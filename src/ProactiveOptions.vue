@@ -1,8 +1,7 @@
 <script setup lang="ts">
 import {computed, onMounted, ref, watch} from 'vue'
 import {
-  BatteryLow, Wrench, WifiOff,
-  Moon, Repeat, Check, Minus, ChevronRight, RefreshCw, Search, X
+  Check, Minus, ChevronRight, RefreshCw, Search, X
 } from 'lucide-vue-next'
 import {haSendWsMessage, status} from './home'
 import {alertThresholds, type AlertThresholds} from './alertThresholds'
@@ -405,7 +404,7 @@ watch(status, v => { if (v === '已连接') void sync() })
     </div>
 
     <template v-else>
-      <!-- Uniform 3-Row Health Guardrail List -->
+      <!-- Clean 3-Row Guardrail List -->
       <div class="pro-list">
         <div v-for="(name, k) in names" :key="k" class="pro-row">
           <button
@@ -414,11 +413,6 @@ watch(status, v => { if (v === '已连接') void sync() })
             :disabled="busy"
             @click="openPicker(k)"
           >
-            <span class="pro-row-ico" :class="{on: groupState(k) !== 'none'}" aria-hidden="true">
-              <BatteryLow v-if="k === 'battery'" :size="15" :stroke-width="1.95"/>
-              <Wrench v-else-if="k === 'supply'" :size="14.5" :stroke-width="1.95"/>
-              <WifiOff v-else :size="14.5" :stroke-width="1.95"/>
-            </span>
             <span class="pro-row-title">{{name}}</span>
             <span
               v-if="groupMeta(k)"
@@ -449,10 +443,7 @@ watch(status, v => { if (v === '已连接') void sync() })
       <!-- Quiet Hours & Repeat Interval -->
       <div class="pro-prefs">
         <div class="pro-quiet-row">
-          <span class="pro-pref-head">
-            <Moon :size="14" :stroke-width="2" class="pro-pref-ico" aria-hidden="true"/>
-            <b>推送免打扰</b>
-          </span>
+          <span class="pro-pref-head"><b>免打扰时段</b></span>
           <TimeRangePill
             title="推送免打扰"
             :start="settings.start"
@@ -463,19 +454,17 @@ watch(status, v => { if (v === '已连接') void sync() })
         </div>
 
         <div class="pro-interval-block">
-          <span class="pro-pref-head">
-            <Repeat :size="13.5" :stroke-width="2" class="pro-pref-ico" aria-hidden="true"/>
-            <b>异常重复提醒</b>
-          </span>
-          <div class="pro-pills">
+          <span class="pro-pref-head"><b>重复提醒</b></span>
+          <div class="pro-pills" role="radiogroup" aria-label="异常重复提醒间隔">
             <button
               v-for="n in [6, 12, 24, 72]"
               :key="n"
               type="button"
+              role="radio"
               class="pro-pill"
               :class="{on: settings.interval === n}"
               :disabled="busy"
-              :aria-pressed="settings.interval === n"
+              :aria-checked="settings.interval === n"
               @click="sync(s => s.interval = n)"
             >{{n < 24 ? `${n}小时` : `${n / 24}天`}}</button>
           </div>
@@ -652,7 +641,7 @@ watch(status, v => { if (v === '已连接') void sync() })
   content: '';
   position: absolute;
   top: 0;
-  left: 44px;
+  left: 16px;
   right: 16px;
   height: 1px;
   background: var(--border-subtle);
@@ -663,9 +652,9 @@ watch(status, v => { if (v === '已连接') void sync() })
   min-width: 0;
   display: flex;
   align-items: center;
-  gap: 10px;
-  min-height: 50px;
-  padding: 10px 2px 10px 16px;
+  gap: 8px;
+  min-height: 46px;
+  padding: 9px 2px 9px 16px;
   text-align: left;
   color: var(--ink-primary);
 }
@@ -674,26 +663,10 @@ watch(status, v => { if (v === '已连接') void sync() })
   transform: none;
 }
 
-.pro-row-ico {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 18px;
-  color: var(--ink-muted);
-  opacity: 0.78;
-  flex: none;
-  transition: color 160ms ease, opacity 160ms ease;
-}
-
-.pro-row-ico.on {
-  color: var(--ok-text);
-  opacity: 1;
-}
-
 .pro-row-title {
   flex: 1;
   min-width: 0;
-  font-size: 14px;
+  font-size: 13.5px;
   font-weight: 500;
   color: var(--ink-primary);
   overflow: hidden;
@@ -739,16 +712,20 @@ watch(status, v => { if (v === '已连接') void sync() })
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  min-height: 50px;
-  padding: 8px 14px 8px 16px;
+  min-height: 46px;
+  padding: 8px 16px;
+}
+
+.pro-quiet-row :deep(.tr-pill) {
+  background: #ffffff;
+  box-shadow: 0 1px 3px rgba(18, 42, 46, 0.06);
 }
 
 .pro-pref-head {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
   color: var(--ink-primary);
-  font-size: 14px;
+  font-size: 13.5px;
   white-space: nowrap;
 }
 
@@ -756,34 +733,32 @@ watch(status, v => { if (v === '已连接') void sync() })
   font-weight: 500;
 }
 
-.pro-pref-ico {
-  flex: none;
-  opacity: 0.78;
-}
-
 .pro-interval-block {
   display: flex;
   flex-direction: column;
-  gap: 9px;
-  padding: 12px 16px 14px;
+  gap: 8px;
+  padding: 11px 16px 14px;
   border-top: 1px solid var(--border-subtle);
 }
 
 .pro-pills {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 6px;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 12px;
+  background: rgba(18, 42, 46, 0.055);
 }
 
 .pro-pill {
-  height: 32px;
-  border-radius: 10px;
-  background: var(--surface-soft);
+  height: 30px;
+  border-radius: 9px;
+  background: transparent;
   color: var(--ink-secondary);
   font-size: 12px;
   font-weight: 500;
   font-variant-numeric: tabular-nums;
-  transition: background-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
+  transition: background-color 150ms ease, color 150ms ease, box-shadow 150ms ease;
 }
 
 .pro-pill:active {
@@ -791,10 +766,10 @@ watch(status, v => { if (v === '已连接') void sync() })
 }
 
 .pro-pill.on {
-  background: var(--ok-bg);
+  background: #ffffff;
   color: var(--ok-text);
   font-weight: 600;
-  box-shadow: inset 0 0 0 1.5px rgba(25, 94, 90, 0.34);
+  box-shadow: 0 1px 3px rgba(18, 42, 46, 0.08);
 }
 
 /* Tri-State Circular Selector (empty / dash partial / checked all) */
@@ -987,11 +962,10 @@ watch(status, v => { if (v === '已连接') void sync() })
 .pm-dur-card {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 6px;
-  padding: 10px;
-  border-radius: 16px;
-  background: var(--surface);
-  box-shadow: var(--card-ring);
+  gap: 2px;
+  padding: 4px;
+  border-radius: 14px;
+  background: rgba(18, 42, 46, 0.055);
 }
 
 .pm-empty {

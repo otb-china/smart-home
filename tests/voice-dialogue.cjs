@@ -16,9 +16,15 @@ const mocks = {
   adjustLight:async(...args)=>{calls.push(args);return true},toggleRoomLights:async(...args)=>{calls.push(args);return true},
   buildAiCatalog:()=>[],requestAiIntent:()=>assert.fail('意外转给云端')
 }
-const voice = {}
-const source = fs.readFileSync(require.resolve('../src/voice.ts'),'utf8')
-new Function('exports','require',ts.transpile(source,{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}))(voice,()=>mocks)
+function loadSource(file){
+  const result={}
+  const code=fs.readFileSync(require.resolve('../src/'+file+'.ts'),'utf8')
+  new Function('exports','require',ts.transpile(code,{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}))(result,()=>mocks)
+  return result
+}
+const gas=loadSource('gasAccounts')
+Object.assign(mocks,{gasAccounts:{value:[]},gasAnswer:gas.gasAnswer,todayCN:()=> '2026-12-28'})
+const voice=loadSource('voice')
 async function test(){
   let context
   async function say(text){
@@ -121,6 +127,41 @@ async function test(){
   } finally { global.setTimeout=originalTimer }
   mocks.adjustLight=async id=>id==='a'
   assert.equal((await voice.runVoiceCommand('全屋灯调亮一点',cards,rooms)).tone,'warn')
-  console.log('语音对话与控制结果回归通过')
+  // 合成双能源数据，传感器 ID 无英文后缀，燃气不能回退到电费余额。
+  const registry=[],states={}
+  for (const [key,name,state,attributes] of [
+    ['a','账户余额','75.01'],['b','欠费金额','0'],['c','最近抄表读数','99'],
+    ['d','表内余气','unavailable'],['e','最近账期燃气费','9.4',{month:'202611'}],
+    ['f','最近账期用气量','4',{month:'202611',history:{202610:{usage:0,amount:0},202611:{usage:4,amount:9.4}}}]
+  ]){
+    registry.push({platform:'qiguang_gas',device_id:'g',entity_id:'sensor.'+key,original_name:name})
+    states['sensor.'+key]={state,attributes}
+  }
+  mocks.gasAccounts.value=gas.readGasAccounts(registry,states)
+  const meter=mocks.gasAccounts.value[0]
+  assert.equal(meter.balanceId,'sensor.a')
+  assert.equal(meter.monthly.length,2)
+  assert.match(await say('燃气余额还剩多少钱'),/75.01元/)
+  assert.match(await say('燃气欠费多少'),/0元/)
+  assert.match(await say('上个月燃气费多少'),/11月.*4方.*9.4元/)
+  assert.match(await say('10月用气量'),/0方/)
+  assert.match(await say('本月燃气费多少'),/暂无账单/)
+  assert.match(await say('燃气还剩几方'),/暂无数据/)
+  assert.match(await say('燃气表读数'),/99方/)
+  assert.equal(gas.gasAnswer('厨房天然气浓度多少',[meter],''),undefined)
+  states['sensor.a'].state='unavailable'
+  assert.equal(gas.readGasAccounts(registry,states)[0].balance,undefined)
+  Object.assign(mocks,{gasBalanceSensors:{value:[{id:meter.balanceId,label:'燃气余额'}]},
+    cleanSpeechTranscript:s=>s,routeLabel:()=> '手机',electricityAccounts:{value:[{entityIds:['sensor.power_balance']}]}})
+  Object.assign(mocks,loadSource('automationApi'),loadSource('smartDraft'))
+  const reply=await voice.runVoiceCommand('燃气余额低于二十元提醒我',cards,rooms)
+  const rule=reply.smartDraft.draft
+  assert.equal(rule.triggers[0].entityId,'sensor.a')
+  assert.equal(rule.triggers[0].value,20)
+  assert.equal(rule.triggers[0].direction,'below')
+  assert.equal(rule.actions[0].type,'notify')
+  mocks.gasBalanceSensors.value=[]
+  assert.equal((await voice.runVoiceCommand('燃气余额低于30元提醒我',cards,rooms)).smartDraft,undefined)
+  console.log('语音对话、控制结果与燃气回归通过')
 }
 test().catch(err=>{console.error(err);process.exitCode=1})

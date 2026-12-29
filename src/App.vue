@@ -54,7 +54,7 @@ import {useBackLayer} from './backStack'
 import {useCardLayout,ISSUES_CARD_ID,OFFLINE_CARD_ID,PLUGS_CARD_ID,PRESENCE_CARD_ID,SWITCHES_CARD_ID,LIGHTING_CARD_ID,ENV_CARD_ID,WEATHER_CARD_ID,ENERGY_CARD_ID,type Size} from './cardLayout'
 import logo from './assets/qiguang.png?inline'
 import {
-  Moon, Monitor, Bell, PlugZap, Radar, Radio, LayoutGrid, AudioLines, Volume2, LogOut, ChevronRight, Power, ChevronDown,
+  Moon, Monitor, Zap, Bell, PlugZap, Radar, Radio, LayoutGrid, AudioLines, Volume2, LogOut, ChevronRight, Power, ChevronDown,
   Bot, Layers, LampDesk, Refrigerator,
   WashingMachine, Wind, Flame, Fan, AlertTriangle, Info, ExternalLink,
   RefreshCw, X, Check, CheckSquare,
@@ -66,7 +66,7 @@ import {
   TTS_VOICES, getSavedTtsEnabled, setSavedTtsEnabled, getSavedTtsVoice, setSavedTtsVoice,
   hasCloudTtsEndpoint, primeAudioPlayback, speakText, stopSpeaking, type TtsVoiceId
 } from './nativeSpeech'
-import {home,cards,outdoorWeather,electricityAccounts,haScenes,haScripts,haAutomations,activateScene,login,platforms,extras,showPlatform,logout,remember,hasSession,storageWarning,status,registryLoaded,statesLoaded,statesVisible,syncOnReturn,syncError,recoveryWarning,subscriptionWarning,syncing,manualSync,setPlugPower,toggle,adjustLight,lampDisplayName,notice,busy,exportDevDeviceSnapshot,type LightItem} from './home'
+import {home,cards,outdoorWeather,electricityAccounts,gasAccounts,haScenes,haScripts,haAutomations,activateScene,login,platforms,extras,showPlatform,logout,remember,hasSession,storageWarning,status,registryLoaded,statesLoaded,statesVisible,syncOnReturn,syncError,recoveryWarning,subscriptionWarning,syncing,manualSync,setPlugPower,toggle,adjustLight,lampDisplayName,notice,busy,exportDevDeviceSnapshot,type LightItem} from './home'
 
 const runningSceneId=ref('')
 let scenePulseTimer:number|undefined
@@ -842,7 +842,8 @@ const showEnvStrip=computed(()=>!hiddenHomeIds.value.has(ENV_CARD_ID))
 const envHasRunning=ref(false)
 const showEnvCard=computed(()=>!room.value && statesVisible.value && registryLoaded.value && viewCards.value.length>0 && showEnvStrip.value)
 const showWeather=computed(()=>!room.value && !!weatherView.value && !hiddenHomeIds.value.has(WEATHER_CARD_ID))
-const showEnergy=computed(()=>!room.value && electricityAccounts.value.length>0 && !hiddenHomeIds.value.has(ENERGY_CARD_ID))
+const meterCount=computed(()=>electricityAccounts.value.length+gasAccounts.value.length)
+const showEnergy=computed(()=>!room.value && meterCount.value>0 && !hiddenHomeIds.value.has(ENERGY_CARD_ID))
 const envCards=computed(()=>room.value ? viewCards.value.filter(c=>c.roomKey===room.value) : viewCards.value)
 const lampCount=computed(()=>viewCards.value.reduce((total,c)=>total+c.items.filter(i=>i.light).length,0))
 const aggregateOptions=computed<AggregateOption[]>(()=>[
@@ -856,13 +857,13 @@ const aggregateOptions=computed<AggregateOption[]>(()=>[
     subtitle:`${weatherView.value.source ? weatherView.value.source+' · ' : ''}温度 · AQI · 日出日落`,
     visible:!hiddenHomeIds.value.has(WEATHER_CARD_ID)
   }] : []),
-  ...(electricityAccounts.value.length ? [{
+  ...(meterCount.value ? [{
     id:ENERGY_CARD_ID,
-    name:'家庭用电',
+    name:gasAccounts.value.length?'家庭能耗':'家庭用电',
     kind:'energy' as const,
-    count:electricityAccounts.value.length,
-    unit:'个电表',
-    subtitle:`内蒙电网 · ${electricityAccounts.value.map(a=>a.shortName).join(' / ')}`,
+    count:meterCount.value,
+    unit:'个表',
+    subtitle:[...electricityAccounts.value.map(a=>a.shortName), ...gasAccounts.value.map(a=>a.label)].join(' / '),
     visible:!hiddenHomeIds.value.has(ENERGY_CARD_ID)
   }] : []),
   {id:LIGHTING_CARD_ID,name:'灯光',kind:'lighting',count:lampCount.value,unit:'盏灯',visible:!hiddenHomeIds.value.has(LIGHTING_CARD_ID)},
@@ -1708,6 +1709,16 @@ function choose(event:Event,id:string,current:string) {
             <ChevronRight :size="16" class="chevron"/>
           </button>
 
+          <EnergyCard v-if="meterCount" :accounts="electricityAccounts" :online="statesVisible" @remind="openSmartDraft">
+            <template #default="{open}">
+              <button class="setting-row" :disabled="!online" @click="open()">
+                <span class="setting-icon tone-amber"><Zap :size="17" :stroke-width="1.9"/></span>
+                <span class="setting-title">能耗</span>
+                <span class="setting-meta">{{[electricityAccounts.length ? '用电' : '', gasAccounts.length ? '燃气' : ''].filter(Boolean).join(' · ')}}</span>
+                <ChevronRight :size="16" class="chevron"/>
+              </button>
+            </template>
+          </EnergyCard>
           <template v-if="extraPlatforms.length">
             <button class="setting-row" :disabled="!online || !accountName" :aria-expanded="brandsOpen" @click="brandsOpen=!brandsOpen">
               <span class="setting-icon tone-violet"><Layers :size="17" :stroke-width="1.9"/></span>
@@ -2082,6 +2093,7 @@ function choose(event:Event,id:string,current:string) {
             :class="[cardSizeOf(entry),{moving:draggingCardId===entry.id}]"
           >
             <EnergyCard
+              @remind="openSmartDraft"
               :accounts="electricityAccounts"
               :online="statesVisible"
               :syncing="syncingStates"

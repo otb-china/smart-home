@@ -1,7 +1,9 @@
+import {gasAnswer} from './gasAccounts'
+import {todayCN} from './energyAnalysis'
 import {timerCommand} from './voiceTimer'
 import {voiceHomeRequest} from './voiceHome'
 import {
-  status, conditions, outdoorWeather, electricityAccounts, fetchWeatherForecast, haScenes, haScripts, activateScene, toggleRoomLights, adjustLight, lampDisplayName,
+  status, conditions, outdoorWeather, electricityAccounts, gasAccounts, fetchWeatherForecast, haScenes, haScripts, activateScene, toggleRoomLights, adjustLight, lampDisplayName,
   setWallGroupPower, setPlugPower, runVacuum, cleanVacuumRooms, resolveVacuumRooms,
   pressButton, toggle,
   setNumberValue, controlClimate,
@@ -2336,7 +2338,7 @@ async function routeCommand(
 
   // 0. Smart scene / automation creation intent (always preview & confirm, never silent-save)
   if (isSmartCreationRequest(baseText)) {
-    const res = await parseSmartVoiceDraft(baseText, viewCards, rooms)
+    const res = await parseSmartVoiceDraft(/燃气|天然气|煤气|气费|中燃/.test(baseText) ? rawInput : baseText, viewCards, rooms)
     if (res.draft) {
       return {
         text: `已为你生成${res.draft.summary}。请点下方按钮确认后保存至 HA。`,
@@ -2351,6 +2353,9 @@ async function routeCommand(
       viaAi: res.viaAi
     }
   }
+
+  const gasReply=gasAnswer(baseText,gasAccounts.value,todayCN())
+  if(gasReply)return {tone:'info',text:gasReply}
 
   const compound = !question && isCompoundCommand(baseText)
 

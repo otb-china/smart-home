@@ -1,7 +1,7 @@
 import {fryerPhases,type FryerPhase,type FryerTrigger} from './fryerRules'
 import {makeRoute, reminderSettings} from './reminders'
 import {lightSensors, suggestLightWindow, presenceLight} from './automationLighting'
-import {electricityAccounts, lampDisplayName, type cards, type LightItem} from './home'
+import {gasBalanceSensors, electricityAccounts, lampDisplayName, type cards, type LightItem} from './home'
 import {buildAiCatalog, requestAiIntent, type AiAction} from './aiIntent'
 import {cleanSpeechTranscript} from './nativeSpeech'
 import type {AiRuleStep, AiRuleTrigger, AiRuleWindow} from '../server/llmIntent'
@@ -47,11 +47,26 @@ const FORBIDDEN_RE = /(门锁|智能锁|开门|开锁|解锁|反锁|报警|复�
 
 export const pairRequest = /(?:有人|人来|进门).{0,18}(?:(?:开|点亮).{0,8}灯|灯亮).{0,12}(?:无人|没人|人走|离开).{0,18}(?:(?:关|熄).{0,8}灯|灯灭)/
 
+const gasBalanceRequest = (text:string)=>/燃气|天然气|煤气|气费|中燃/.test(text) && /余额|气费/.test(text)
+const gasReminder = (text:string)=>gasBalanceRequest(text) &&
+  (/提醒|通知|推送/.test(text) || /(?:低于|小于|不足|少于).*告诉我/.test(text))
+
+export function gasBalanceDraft(id:string,value=30):PendingSmartDraft | null {
+  const sensor=gasBalanceSensors.value.find(s=>s.id===id)
+  if (!sensor) return null
+  const trigger:SmartTrigger={type:'numeric',entityId:id,label:sensor.label,direction:'below',value,unit:'元'}
+  const name=sensor.label+'提醒'
+  const action:SmartAction={type:'notify',title:name,body:sensor.label+'偏低，请及时查看'}
+  return {kind:'automation',viaAi:false,useDefaultMode:true,notes:[],
+    draft:{name,triggers:[trigger],actions:[action],window:defaultConditionWindow()},
+    summary:describeTrigger(trigger)+' → '+describeAction(action)}
+}
+
 const fryerReminder = /炸锅.*(?:提醒|通知|推送|告诉我)|(?:提醒|通知|推送).*炸锅/
 export function isSmartCreationRequest(raw: string): boolean {
   const text = cleanSpeechTranscript(raw)
   if (!text) return false
-  if (pairRequest.test(text) || fryerReminder.test(text)) return true
+  if (gasReminder(text) || pairRequest.test(text) || fryerReminder.test(text)) return true
   if (/(?:创建|新建|添加|建一个|建个|加一个|加个|设一个|设置一个|做个|做一个|新增).{0,18}(?:场景|自动化|联动|规则|定时|提醒|通知)/.test(text)) {
     return true
   }
@@ -357,6 +372,10 @@ function resolveTrigger(
   }
   if (trig.type === 'numeric') {
     const sq = normalizeForMatch(trig.sensor)
+    if (/燃气|天然气|煤气|气费|中燃/.test(sq)) {
+      const sensor=gasBalanceSensors.value.find(s=>normalizeForMatch(s.label)===sq)
+      return sensor ? {type:'numeric',entityId:sensor.id,label:sensor.label,unit:'元',direction:trig.direction,value:trig.value} : null
+    }
     const pool: {id: string, label: string, unit: string}[] = []
     for (const acc of electricityAccounts.value) {
       const balId = acc.entityIds.find(id => id.endsWith('_balance'))
@@ -593,6 +612,8 @@ export function parseLocalRuleDraft(
 ): PendingSmartDraft | null {
   const text = cleanSpeechTranscript(raw)
   if (!text || FORBIDDEN_RE.test(text)) return null
+  // 燃气走专用解析，不能让通用“余额”回退到第一块电表。
+  if (gasBalanceRequest(text)) return null
 
   const roomSet = new Set<string>()
   for (const [k, name] of rooms.entries()) {
@@ -829,6 +850,18 @@ export async function parseSmartVoiceDraft(
   if (!query) return {error: '请说出你想创建的场景或自动化规则。'}
   if (FORBIDDEN_RE.test(query)) {
     return {error: '出于安全考虑，自动化和场景不支持操作门锁或安防报警。'}
+  }
+
+  if (gasReminder(query)) {
+    const sensors=gasBalanceSensors.value
+    if (!sensors.length) return {error:'还没同步到燃气余额。'}
+    if (sensors.length!==1) return {error:'有多个燃气户，请在对应燃气详情里设置提醒。'}
+    const match=query.match(/(?:低于|小于|不足|少于)\s*(\d+(?:\.\d+)?|[一二两三四五六七八九十]+)\s*(?:元|块)?/)
+    const rawValue=match?.[1]
+    const value=rawValue && (/^\d/.test(rawValue)?Number(rawValue):parseZhSmallNum(rawValue))
+    if (!value || !Number.isFinite(value)) return {error:'请说出提醒金额，例如“燃气余额低于30元提醒我”。'}
+    const draft=gasBalanceDraft(sensors[0]!.id,value)
+    return draft ? {draft,viaAi:false} : {error:'还没同步到燃气余额。'}
   }
 
   if (!viewCards.length) {

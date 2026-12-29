@@ -1,3 +1,4 @@
+import {readGasAccounts} from './gasAccounts'
 import {fryerStatus} from './mideaFryer'
 import {createRoute,probeConnection} from './haRoute'
 import {clearVacuumMapCache} from './vacuumMap'
@@ -17,7 +18,7 @@ const brands:Record<string,string> = {
   xiaomi_home:'米家', haier:'海尔智家', ecovacs:'科沃斯',
   ...Object.fromEntries([...mideaPlatforms].map(id => [id, '美的']))
 }
-const services = new Set(['sun','backup','google_translate','met','hassio','radio_browser','shopping_list','impc_energy','qweather','ha_qweather_pro','qweather_pro','tianqi','colorfulclouds','caiyun'])
+const services = new Set(['sun','backup','google_translate','met','hassio','radio_browser','shopping_list','impc_energy','qiguang_gas','qweather','ha_qweather_pro','qweather_pro','tianqi','colorfulclouds','caiyun'])
 const devices = ref<Device[]>([])
 const entities = ref<Entity[]>([])
 const areas = ref<Area[]>([])
@@ -66,6 +67,11 @@ const weatherSensorIds = computed(() => {
     .map(e => e.entity_id)
     .slice(0, 24)
 })
+
+export const gasAccounts = computed(()=>readGasAccounts(entities.value, states.value))
+export const gasBalanceSensors = computed(()=>gasAccounts.value.flatMap(a=>a.balanceId
+  ? [{id:a.balanceId,label:a.label+'余额',unit:'元',defaultDir:'below' as const,defaultVal:30}]
+  : []))
 
 const impcEnergyIds = computed(()=>{
   const disabled = new Set(entities.value.filter(e=>!!e.disabled_by).map(e=>e.entity_id))
@@ -1844,7 +1850,7 @@ function priorityEntityIds(): string[] {
   if (!registryLoaded.value || entities.value.length <= 220) return []
   const ids = new Set<string>(['sun.sun', 'sensor.qiguang_miot_link', ...weatherIds.value, ...weatherSensorIds.value, ...impcEnergyIds.value])
   for (const e of entities.value) {
-    if (!e.disabled_by && (e.entity_id.startsWith('scene.') || e.entity_id.startsWith('script.'))) ids.add(e.entity_id)
+    if (!e.disabled_by && (e.platform==='qiguang_gas' || e.entity_id.startsWith('scene.') || e.entity_id.startsWith('script.'))) ids.add(e.entity_id)
   }
   const devMap = new Map(devices.value.map(d => [d.id, d]))
   for (const e of deviceEntities.value) {

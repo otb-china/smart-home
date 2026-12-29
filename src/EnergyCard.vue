@@ -631,7 +631,7 @@ const totals = computed(() => {
 })
 
 const headerTitle = computed(() =>
-  utilityAccounts.value.length ? (props.accounts.length || utilityAccounts.value.length>1 ? '家庭能耗' : utilityAccounts.value[0]!.water ? '家庭用水' : '家庭燃气') : props.accounts.length === 1 ? `${props.accounts[0]!.shortName} · 用电` : '家庭用电'
+  utilityAccounts.value.length ? (props.accounts.length || utilityAccounts.value.length>1 ? '能耗' : utilityAccounts.value[0]!.water ? '用水' : '燃气') : props.accounts.length === 1 ? `${props.accounts[0]!.shortName} · 用电` : '用电'
 )
 
 const headerSub = computed(() => {
@@ -658,7 +658,7 @@ const headerSub = computed(() => {
       if (first.monthDailyKwh !== undefined) parts.push(`${fmtCompactKwh(first.monthDailyKwh)}度`)
       if (parts.length) return parts.join(' · ')
     }
-    return '家庭能耗余额'
+    return '能耗余额'
   }
   const tot = totals.value
   if (lowBalanceNames.value.length) {
@@ -994,7 +994,7 @@ function onCardClick() {
         <div class="sheet-sticky-top">
           <div class="sheet-grabber" aria-hidden="true"></div>
           <div class="sheet-head">
-            <b>{{utilityAccounts.length ? headerTitle : '家庭用电'}}</b>
+            <b>{{utilityAccounts.length ? headerTitle : '用电'}}</b>
             <div class="sheet-head-right">
               <button
                 v-if="accountName && !activeUtility"

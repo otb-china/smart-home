@@ -937,7 +937,7 @@ const aggregateOptions=computed<AggregateOption[]>(()=>[
   }] : []),
   ...(meterCount.value ? [{
     id:ENERGY_CARD_ID,
-    name:utilityAccounts.value.length?'家庭能耗':'家庭用电',
+    name:utilityAccounts.value.length?'能耗':'用电',
     kind:'energy' as const,
     count:meterCount.value,
     unit:'个表',

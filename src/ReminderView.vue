@@ -2,7 +2,7 @@
 import {features} from './features'
 import {computed, ref, watch} from 'vue'
 import {
-  ChevronLeft, ChevronDown, Bell, SlidersHorizontal, BellRing, Moon
+  ChevronLeft, ChevronDown, ChevronRight, Bell, SlidersHorizontal, BellRing, Moon
 } from 'lucide-vue-next'
 import ReminderOptions from './ReminderOptions.vue'
 import ProactiveOptions, {type ProactiveHeaderState} from './ProactiveOptions.vue'
@@ -90,9 +90,39 @@ function pickThreshold(key: keyof AlertThresholds, value: number) {
   proactiveRef.value?.syncThresholds(next)
 }
 
+const quietSheetRef = ref<{open: () => void} | null>(null)
+const lastQuietRange = ref<{start: string; end: string}>({
+  start: settings.value.start && settings.value.start !== settings.value.end ? settings.value.start : '22:00',
+  end: settings.value.end && settings.value.start !== settings.value.end ? settings.value.end : '07:00'
+})
+watch(() => [settings.value.start, settings.value.end] as const, ([s, e]) => {
+  if (s && e && s !== e) lastQuietRange.value = {start: s, end: e}
+})
+const quietEnabled = computed(() => !!settings.value.start && settings.value.start !== settings.value.end)
+
 function setUnifiedQuiet(start: string, end: string) {
+  if (start && end && start !== end) lastQuietRange.value = {start, end}
   settings.value = {...settings.value, start, end}
   proactiveRef.value?.setQuietRange(start, end)
+}
+
+function toggleUnifiedQuiet() {
+  if (proactiveState.value.busy) return
+  if (quietEnabled.value) {
+    const anchor = settings.value.start || lastQuietRange.value.start
+    setUnifiedQuiet(anchor, anchor)
+  } else {
+    setUnifiedQuiet(lastQuietRange.value.start, lastQuietRange.value.end)
+  }
+}
+
+function onTapQuietHead() {
+  if (proactiveState.value.busy) return
+  if (!quietEnabled.value) {
+    toggleUnifiedQuiet()
+    return
+  }
+  quietSheetRef.value?.open()
 }
 </script>
 
@@ -276,21 +306,52 @@ function setUnifiedQuiet(start: string, end: string) {
 
       <!-- 4. 统一免打扰时段 -->
       <section v-if="features.phonePush" class="acc-item quiet-item">
-        <div class="acc-head quiet-row">
-          <span class="acc-ico tone-indigo" aria-hidden="true">
-            <Moon :size="15.5" :stroke-width="1.95"/>
-          </span>
-          <span class="acc-copy">
-            <b>免打扰</b>
-          </span>
-          <TimeRangePill
-            title="免打扰时段"
-            :start="settings.start"
-            :end="settings.end"
+        <div class="acc-head-row">
+          <button
+            type="button"
+            class="acc-head"
             :disabled="proactiveState.busy"
-            @update="setUnifiedQuiet"
+            @click="onTapQuietHead"
+          >
+            <span class="acc-ico tone-indigo" aria-hidden="true">
+              <Moon :size="15.5" :stroke-width="1.95"/>
+            </span>
+            <span class="acc-copy">
+              <b>免打扰</b>
+              <small>{{quietEnabled ? `${settings.start} – ${settings.end}` : '已关闭'}}</small>
+            </span>
+            <ChevronRight
+              v-if="quietEnabled"
+              :size="16"
+              :stroke-width="2"
+              class="acc-caret"
+              aria-hidden="true"
+            />
+          </button>
+
+          <button
+            type="button"
+            class="pro-switch acc-master-sw"
+            role="switch"
+            aria-label="免打扰总开关"
+            :aria-checked="quietEnabled"
+            :disabled="proactiveState.busy"
+            @click="toggleUnifiedQuiet"
           />
         </div>
+
+        <TimeRangePill
+          ref="quietSheetRef"
+          hide-trigger
+          :allow-disable="false"
+          title="免打扰时段"
+          :start="settings.start"
+          :end="settings.end"
+          :fallback-start="lastQuietRange.start"
+          :fallback-end="lastQuietRange.end"
+          :disabled="proactiveState.busy"
+          @update="setUnifiedQuiet"
+        />
       </section>
     </div>
   </div>
@@ -462,10 +523,6 @@ function setUnifiedQuiet(start: string, end: string) {
 .acc-ico.tone-indigo {
   background: #eef1f9;
   color: #4a578f;
-}
-
-.quiet-row {
-  cursor: default;
 }
 
 .acc-collapse {

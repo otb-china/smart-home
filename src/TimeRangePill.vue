@@ -8,10 +8,16 @@ const props = withDefaults(defineProps<{
   end: string
   title?: string
   allowDisable?: boolean
+  hideTrigger?: boolean
+  fallbackStart?: string
+  fallbackEnd?: string
   disabled?: boolean
 }>(), {
   title: '免打扰时段',
   allowDisable: true,
+  hideTrigger: false,
+  fallbackStart: '22:00',
+  fallbackEnd: '07:00',
   disabled: false
 })
 
@@ -38,11 +44,14 @@ const draftOff = computed(() => props.allowDisable && draftStart.value === draft
 
 function openSheet() {
   if (props.disabled) return
-  draftStart.value = props.start || '22:00'
-  draftEnd.value = props.end || '07:00'
+  const empty = !props.start || !props.end || props.start === props.end
+  draftStart.value = empty ? props.fallbackStart : props.start
+  draftEnd.value = empty ? props.fallbackEnd : props.end
   activeSlot.value = 'start'
   open.value = true
 }
+
+defineExpose({open: openSheet})
 
 function pickHour(h: string) {
   if (activeSlot.value === 'start') {
@@ -74,6 +83,7 @@ function close(save = true) {
 
 <template>
   <button
+    v-if="!hideTrigger"
     type="button"
     class="tr-pill"
     :class="{off: isOff}"
@@ -104,7 +114,7 @@ function close(save = true) {
                 type="button"
                 class="tr-act-ghost"
                 @click="disableQuiet"
-              >关闭</button>
+              >停用免打扰</button>
               <button type="button" class="tr-act-done" @click="close(true)">完成</button>
             </div>
           </div>

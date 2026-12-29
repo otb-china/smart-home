@@ -69,7 +69,7 @@ import {
   TTS_VOICES, getSavedTtsEnabled, setSavedTtsEnabled, getSavedTtsVoice, setSavedTtsVoice,
   hasCloudTtsEndpoint, primeAudioPlayback, speakText, stopSpeaking, type TtsVoiceId
 } from './nativeSpeech'
-import {home,miotLink,cards,outdoorWeather,electricityAccounts,utilityAccounts,haScenes,haScripts,haAutomations,activateScene,login,platforms,extras,showPlatform,logout,remember,hasSession,storageWarning,status,registryLoaded,statesLoaded,statesVisible,syncOnReturn,syncError,recoveryWarning,subscriptionWarning,syncing,manualSync,setPlugPower,toggle,adjustLight,lampDisplayName,notice,busy,exportDevDeviceSnapshot,type LightItem} from './home'
+import {home,miotLink,cards,outdoorWeather,electricityAccounts,utilityAccounts,haScenes,haScripts,haAutomations,activateScene,login,switchAccount as switchHaAccount,switchingAccount,platforms,extras,showPlatform,logout,remember,hasSession,storageWarning,status,registryLoaded,statesLoaded,statesVisible,syncOnReturn,syncError,recoveryWarning,subscriptionWarning,syncing,manualSync,setPlugPower,toggle,adjustLight,lampDisplayName,notice,busy,exportDevDeviceSnapshot,type LightItem} from './home'
 
 const runningSceneId=ref('')
 let scenePulseTimer:number|undefined
@@ -105,7 +105,6 @@ async function syncDevSnapshot(){
   }
 }
 
-const editing=ref(false)
 const address=ref(home)
 const addressError=ref('')
 const developerOpen=ref(false)
@@ -430,10 +429,9 @@ const hubRouteText=computed(()=>{
     : miotLink.value==='offline' ? '米家离线' : ''
   return miot ? `${route} · ${miot}` : route
 })
-async function switchAccount(){
+function switchAccount(){
   accountSheetOpen.value=false
-  await logout()
-  if(home) void login(home)
+  void switchHaAccount()
 }
 async function doLogout(){
   accountSheetOpen.value=false
@@ -1447,8 +1445,9 @@ watch(room,()=>{
 })
 
 watch(hasSession, active=>{
-  editing.value=false
   if(active) return
+  accountSheetOpen.value=false
+  changelogOpen.value=false
   closeDeveloper()
   if(cardEditing.value) exitCardEdit()
   closeDetail()
@@ -1570,8 +1569,8 @@ function choose(event:Event,id:string,current:string) {
 </script>
 
 <template>
-<main class="shell" :inert="inSwitches && !detailCard" :class="{'card-editing':cardEditing,'card-dragging':!!draggingCardId,'card-resizing':!!previewCardSize,'in-subpage':inSubpage}">
-  <header v-if="!inSubpage" class="topbar" :class="{'edit-dim':cardEditing}">
+<main class="shell" :inert="inSwitches && !detailCard" :class="{'is-logged-out':!hasSession,'card-editing':cardEditing,'card-dragging':!!draggingCardId,'card-resizing':!!previewCardSize,'in-subpage':inSubpage}">
+  <header v-if="hasSession && !inSubpage" class="topbar" :class="{'edit-dim':cardEditing}">
     <div class="brand-mark">
       <img class="brand-logo" :src="logo" alt="" width="28" height="28">
       <span class="brand-title">
@@ -1623,49 +1622,91 @@ function choose(event:Event,id:string,current:string) {
   </Teleport>
 
   <!-- Login / Hub setup -->
-  <section v-if="!hasSession" class="hero-card login-hero">
-    <div class="hero-glow" aria-hidden="true"></div>
-    <div class="hero-art" aria-hidden="true"><img :src="logo" alt="" width="112" height="112"></div>
-    <span class="hero-eyebrow">HOME ASSISTANT</span>
-    <h1>连接家庭中枢</h1>
-    <p class="hero-desc">{{home || '登录 Home Assistant，在同一界面查看和控制家里的设备'}}</p>
-
-    <label v-if="home && !editing && status==='未连接'" class="remember-row">
-      <input v-model="remember" type="checkbox">
-      <span>记住此设备（仅限个人设备）</span>
-    </label>
-
-    <form v-if="editing" class="hub-form" @submit.prevent="submitAddress">
-      <label class="hub-label" for="hub">Home Assistant 中枢地址</label>
-      <input
-        id="hub"
-        class="hub-input"
-        v-model="address"
-        inputmode="url"
-        autocapitalize="none"
-        autocomplete="off"
-        spellcheck="false"
-        :placeholder="securePage?'https://ha.example.com':'http://homeassistant.local:8123'"
-        @input="addressError=''"
-      >
-      <p class="hub-tip">只填写自己信任的 HA 地址。{{securePage?'本站需要手机可访问的 HTTPS 地址，支持 WSS，并允许本站跨域访问。':'请先确认手机能直接打开该地址。'}}</p>
-      <p v-if="addressError" role="alert" class="hub-error">{{addressError}}</p>
-      <label class="remember-row">
-        <input v-model="remember" type="checkbox">
-        <span>记住此设备（仅限个人设备）</span>
-      </label>
-      <div class="hero-actions">
-        <button class="hero-btn-main" :disabled="status!=='未连接'">{{status==='未连接'?'前往授权':status}}</button>
-        <button type="button" class="hero-btn-ghost" :disabled="status!=='未连接'" @click="editing=false">取消</button>
+  <section v-if="!hasSession" class="login-stage" aria-label="连接家庭中枢">
+    <div class="login-main">
+      <div class="login-brand">
+        <div class="login-emblem" aria-hidden="true">
+          <img :src="logo" alt="" width="40" height="40">
+        </div>
+        <div class="login-title">
+          <h1>栖光</h1>
+          <span class="login-pinyin" aria-hidden="true">Qīguāng</span>
+        </div>
+        <p class="login-sub">连接家庭中枢，一处掌控家中设备</p>
       </div>
-    </form>
 
-    <div v-else class="hero-actions">
-      <button class="hero-btn-main" :disabled="status!=='未连接'" @click="home ? login() : editing=true">
-        {{status==='未连接' ? '连接 Home Assistant' : status}}
-      </button>
-      <button v-if="home && status==='未连接'" class="hero-btn-ghost" @click="editing=true">修改地址</button>
+      <div v-if="switchingAccount" class="login-card login-switching" role="status">
+        <RefreshCw :size="18" class="spinning"/>
+        <span>正在切换账号…</span>
+      </div>
+
+      <div v-else-if="home" class="login-card">
+        <div class="login-hub">
+          <span class="login-hub-ico" aria-hidden="true"><Home :size="17" :stroke-width="2"/></span>
+          <div class="login-hub-copy">
+            <b>家庭中枢</b>
+            <small>{{home}}</small>
+          </div>
+        </div>
+
+        <label class="login-remember">
+          <span class="login-remember-copy">
+            <b>记住此设备</b>
+            <small>仅限个人设备</small>
+          </span>
+          <input
+            v-model="remember"
+            class="switch-input"
+            type="checkbox"
+            role="switch"
+            :disabled="status!=='未连接'"
+          >
+        </label>
+
+        <button class="login-cta" :disabled="status!=='未连接'" @click="login()">
+          <RefreshCw v-if="status!=='未连接'" :size="16" class="spinning"/>
+          <span>{{status==='未连接' ? '连接 Home Assistant' : status + '…'}}</span>
+        </button>
+      </div>
+
+      <form v-else class="login-card" @submit.prevent="submitAddress">
+        <label class="login-field-label" for="hub">Home Assistant 中枢地址</label>
+        <input
+          id="hub"
+          class="login-input"
+          v-model="address"
+          inputmode="url"
+          autocapitalize="none"
+          autocomplete="off"
+          spellcheck="false"
+          :placeholder="securePage?'https://ha.example.com':'http://homeassistant.local:8123'"
+          @input="addressError=''"
+        >
+        <p class="login-tip">只填写自己信任的 HA 地址。{{securePage?'需使用支持 HTTPS 与 WSS 的地址，并允许本站跨域访问。':'请先确认手机能直接打开该地址。'}}</p>
+        <p v-if="addressError" role="alert" class="login-error">{{addressError}}</p>
+
+        <label class="login-remember">
+          <span class="login-remember-copy">
+            <b>记住此设备</b>
+            <small>仅限个人设备</small>
+          </span>
+          <input
+            v-model="remember"
+            class="switch-input"
+            type="checkbox"
+            role="switch"
+            :disabled="status!=='未连接'"
+          >
+        </label>
+
+        <button class="login-cta" :disabled="status!=='未连接'">
+          <RefreshCw v-if="status!=='未连接'" :size="16" class="spinning"/>
+          <span>{{status==='未连接' ? '前往授权' : status + '…'}}</span>
+        </button>
+      </form>
     </div>
+
+    <footer class="login-foot">v{{appVersion}}</footer>
   </section>
 
   <!-- Authenticated workspace -->
@@ -2332,13 +2373,13 @@ function choose(event:Event,id:string,current:string) {
             <button
               type="button"
               class="acc-row"
-              :disabled="status==='连接中' || status==='退出中'"
+              :disabled="status==='退出中' || switchingAccount"
               @click="switchAccount"
             >
-              <span class="setting-icon tone-teal"><RefreshCw :size="16" :stroke-width="2"/></span>
+              <span class="setting-icon tone-teal"><RefreshCw :size="16" :stroke-width="2" :class="{spinning:switchingAccount}"/></span>
               <span class="acc-row-copy">
                 <b>切换账号</b>
-                <small>重新使用其他 HA 账号授权登录</small>
+                <small>授权新账号后再切换，取消不退出</small>
               </span>
               <ChevronRight :size="16" class="chevron"/>
             </button>
@@ -2759,6 +2800,13 @@ function choose(event:Event,id:string,current:string) {
   padding-bottom: calc(28px + env(safe-area-inset-bottom));
 }
 
+.shell.is-logged-out {
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  padding: calc(16px + env(safe-area-inset-top)) 16px calc(24px + env(safe-area-inset-bottom));
+}
+
 .edit-dim {
   opacity: 0.35;
   pointer-events: none;
@@ -2876,173 +2924,261 @@ function choose(event:Event,id:string,current:string) {
   flex: none;
 }
 
-/* Hero Cards (Login & My Home) */
-.hero-card {
+/* Login Stage (Centered Minimalist Welcome) */
+.login-stage {
+  flex: 1;
+  width: 100%;
+  max-width: 392px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+}
+
+.login-main {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding-bottom: 6vh;
+}
+
+.login-brand {
   position: relative;
-  isolation: isolate;
-  overflow: hidden;
-  margin: 10px 0 12px;
-  border-radius: var(--radius-lg);
-  padding: 22px 20px;
-  background: linear-gradient(135deg, #0c3d41 0%, #13615c 58%, #1a7c70 100%);
-  color: #ffffff;
-  box-shadow: var(--shadow-lg);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  margin-bottom: 26px;
 }
 
-.login-hero {
-  margin-top: 24px;
-  padding: 30px 24px 28px;
-}
-
-.hero-glow {
+.login-brand::before {
+  content: '';
   position: absolute;
-  right: -36px;
-  top: -42px;
-  width: 240px;
-  height: 240px;
+  top: -22px;
+  width: 172px;
+  height: 172px;
   border-radius: 50%;
-  background: radial-gradient(circle, rgba(251, 191, 36, 0.36) 0%, rgba(251, 191, 36, 0.08) 46%, transparent 72%);
-  z-index: -1;
+  background: radial-gradient(circle, rgba(24, 108, 102, 0.14) 0%, rgba(223, 142, 34, 0.08) 48%, transparent 72%);
   pointer-events: none;
+  z-index: 0;
 }
 
-.hero-art {
-  position: absolute;
-  right: -10px;
-  top: 22px;
-  padding: 26px;
-  border-radius: 50%;
-  background: rgba(255, 255, 255, 0.08);
-  box-shadow: 0 0 0 28px rgba(255, 255, 255, 0.045), 0 0 0 58px rgba(255, 255, 255, 0.025);
-  z-index: -1;
-  pointer-events: none;
+.login-emblem {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 68px;
+  height: 68px;
+  border-radius: 22px;
+  background: #ffffff;
+  box-shadow: var(--card-ring), 0 12px 28px rgba(17, 68, 66, 0.1);
+  margin-bottom: 16px;
 }
 
-.hero-art img {
+.login-emblem img {
   display: block;
-  filter: brightness(0) invert(1);
-  opacity: 0.24;
 }
 
-.hero-eyebrow {
-  display: inline-block;
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.16em;
-  color: rgba(226, 251, 245, 0.8);
+.login-title {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 7px;
 }
 
-.hero-card h1 {
-  margin: 8px 0 0;
+.login-title h1 {
+  margin: 0;
   font-size: 27px;
   font-weight: 700;
-  letter-spacing: -0.02em;
+  letter-spacing: -0.025em;
+  line-height: 1.15;
+  color: var(--ink-primary);
+}
+
+.login-pinyin {
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--teal-800);
+  opacity: 0.82;
+}
+
+.login-sub {
+  position: relative;
+  z-index: 1;
+  margin: 8px 0 0;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--ink-muted);
+}
+
+.login-card {
+  display: flex;
+  flex-direction: column;
+  border-radius: 24px;
+  padding: 18px;
+  background: #ffffff;
+  box-shadow: var(--card-ring), 0 10px 30px rgba(17, 68, 66, 0.07);
+}
+
+.login-switching {
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 26px 20px;
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+}
+
+.login-hub {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 2px 2px 14px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.login-hub-ico {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 12px;
+  background: var(--ok-bg);
+  color: var(--ok-text);
+}
+
+.login-hub-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.login-hub-copy b {
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--ink-primary);
   line-height: 1.25;
 }
 
-.hero-desc {
-  margin: 10px 0 18px;
-  max-width: 440px;
-  font-size: 14.5px;
-  line-height: 1.6;
-  color: rgba(232, 252, 247, 0.88);
-  overflow-wrap: anywhere;
+.login-hub-copy small {
+  font-size: 12px;
+  color: var(--ink-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.remember-row {
-  display: inline-flex;
+.login-remember {
+  display: flex;
   align-items: center;
-  gap: 9px;
-  margin-bottom: 18px;
-  font-size: 13.5px;
-  color: rgba(236, 253, 249, 0.92);
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 2px 18px;
   cursor: pointer;
 }
 
-.remember-row input {
-  width: 18px;
-  height: 18px;
-  margin: 0;
-  accent-color: var(--amber-400);
+.login-remember-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
 }
 
-.hub-form {
-  margin-top: 4px;
+.login-remember-copy b {
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--ink-primary);
+  line-height: 1.25;
 }
 
-.hub-label {
+.login-remember-copy small {
+  font-size: 12px;
+  color: var(--ink-muted);
+}
+
+.login-field-label {
   display: block;
   margin-bottom: 8px;
   font-size: 13px;
   font-weight: 600;
-  color: rgba(232, 252, 247, 0.9);
+  color: var(--ink-secondary);
 }
 
-.hub-input {
+.login-input {
   width: 100%;
-  border: 1.5px solid rgba(255, 255, 255, 0.24);
+  border: 1px solid var(--border-default);
   border-radius: 14px;
-  padding: 13px 15px;
-  font-size: 16px;
+  padding: 12px 14px;
+  font-size: 15px;
   color: var(--ink-primary);
-  background: rgba(255, 255, 255, 0.96);
-  box-shadow: 0 4px 14px rgba(8, 35, 38, 0.14);
+  background: var(--surface-soft);
+  transition: border-color var(--t-fast) ease, box-shadow var(--t-fast) ease;
 }
 
-.hub-input:focus {
+.login-input:focus {
   outline: none;
-  border-color: var(--amber-400);
-  box-shadow: 0 0 0 3px rgba(251, 191, 36, 0.3);
+  border-color: var(--teal-600);
+  box-shadow: 0 0 0 3px rgba(24, 108, 102, 0.14);
 }
 
-.hub-tip {
-  margin: 10px 0 14px;
-  font-size: 13px;
-  line-height: 1.55;
-  color: rgba(226, 251, 245, 0.82);
+.login-tip {
+  margin: 8px 0 4px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--ink-muted);
 }
 
-.hub-error {
-  margin: 0 0 14px;
-  padding: 10px 12px;
+.login-error {
+  margin: 6px 0 4px;
+  padding: 9px 12px;
   border-radius: 12px;
-  background: rgba(254, 226, 226, 0.18);
-  border: 1px solid rgba(252, 165, 165, 0.45);
-  color: #fff2f2;
-  font-size: 13px;
+  background: var(--danger-bg);
+  color: var(--danger-text);
+  font-size: 12.5px;
+  line-height: 1.45;
 }
 
-.hero-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-}
-
-.hero-btn-main {
+.login-cta {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding: 12px 22px;
+  gap: 8px;
+  width: 100%;
+  height: 48px;
   border-radius: var(--radius-pill);
-  background: #ffffff;
-  color: var(--teal-800);
-  font-size: 14.5px;
-  font-weight: 700;
-  box-shadow: 0 6px 20px rgba(7, 36, 38, 0.2);
-}
-
-.hero-btn-ghost {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 12px 20px;
-  border-radius: var(--radius-pill);
-  background: rgba(255, 255, 255, 0.14);
+  background: linear-gradient(142deg, #185855 0%, #1e6e68 52%, #134546 100%);
   color: #ffffff;
-  font-size: 14.5px;
+  font-size: 15px;
   font-weight: 600;
-  border: 1px solid rgba(255, 255, 255, 0.22);
-  backdrop-filter: blur(8px);
+  letter-spacing: 0.01em;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 8px 20px rgba(17, 68, 66, 0.22);
+  transition: transform 140ms var(--ease-out), opacity 140ms ease;
+}
+
+.login-cta:active:not(:disabled) {
+  transform: scale(0.985);
+}
+
+.login-cta:disabled {
+  opacity: 0.65;
+}
+
+.login-foot {
+  text-align: center;
+  font-size: 11.5px;
+  font-weight: 500;
+  letter-spacing: 0.03em;
+  color: var(--ink-muted);
+  opacity: 0.6;
+  font-variant-numeric: tabular-nums;
 }
 
 /* My Home Card — Qīguāng Signature Celadon Hero */

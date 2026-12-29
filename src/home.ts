@@ -1778,9 +1778,11 @@ const authKey = (address:string) => `smart-home:ha:v1:${location.pathname}:${add
 const registryCacheKey = `smart-home:registry:v1:${location.pathname}:${hassUrl}`
 const key = authKey(hassUrl)
 const preference = key + ':remember'
+const switchKey = key + ':switch'
 const accessCacheKey = key + ':access'
 export const remember = ref(false)
 export const hasSession = ref(false)
+export const switchingAccount = ref(false)
 export const storageWarning = ref('')
 let auth: Auth | undefined
 
@@ -2108,9 +2110,15 @@ function clearSession(remove = true) {
   syncRetryCount = 0
   syncError.value = ''
   subscriptionWarning.value = ''
-  if (remove) write(key, null, remember.value)
+  if (remove) {
+    write(key, null, false)
+    write(key, null, true)
+    write(switchKey, null, false)
+    write(preference, null, false)
+  }
   auth = undefined
   hasSession.value = false
+  switchingAccount.value = false
   remember.value = false
   restrictedSync = undefined
   deniedEntities.clear()
@@ -2154,18 +2162,68 @@ function expired() {
   notice.value = '授权已失效，请重新连接 Home Assistant。'
 }
 
+export async function switchAccount() {
+  const address = hubAddress(home)
+  if (!address || !hasSession.value || status.value === '退出中' || switchingAccount.value) return
+  switchingAccount.value = true
+  notice.value = '正在前往授权页面…'
+  try {
+    selectHub(address, remember.value)
+    write(preference, remember.value ? '1' : '0')
+    write(switchKey, '1')
+    await getAuth({
+      hassUrl: address,
+      limitHassInstance: true,
+      redirectUrl: location.origin + location.pathname
+    })
+  } catch {
+    switchingAccount.value = false
+    write(switchKey, null)
+    write(preference, null)
+    notice.value = '暂时无法打开授权页面，已保留当前账号登录。'
+  }
+}
+
+function restoreStoredSession(token: string, persistent: boolean) {
+  remember.value = persistent
+  hasSession.value = true
+  preloadCachedPreferences()
+  hydrateRegistryCache()
+  const cached = readCachedAccess(persistent)
+  auth = new Auth({
+    hassUrl,
+    clientId: cached?.clientId ?? genClientId(),
+    refresh_token: token,
+    access_token: cached?.access_token ?? '',
+    expires: cached?.expires ?? 0,
+    expires_in: cached?.expires_in ?? 0
+  }, saveTokens)
+}
+
 export async function login(input = home) {
   const address = hubAddress(input)
   if (!address || (hasSession.value && address !== home) || status.value !== '未连接') return
   status.value = '连接中'
   notice.value = ''
   const callback = new URLSearchParams(location.search).has('auth_callback')
+  const switching = callback && read(switchKey) === '1'
+  let prevToken = ''
+  let prevRemember = false
+  if (switching) {
+    switchingAccount.value = true
+    write(switchKey, null)
+    const temp = read(key)
+    const persist = read(key, true)
+    prevToken = temp || persist || ''
+    prevRemember = !temp && !!persist
+  }
   let current = auth
   let usedCachedAccess = false
   try {
     if (!current) {
       if (callback) {
-        remember.value = read(preference) === '1'
+        const pref = read(preference)
+        remember.value = pref !== null ? pref === '1' : prevRemember
         write(preference, null)
       } else {
         selectHub(address,remember.value)
@@ -2173,8 +2231,21 @@ export async function login(input = home) {
       }
       current = auth = await getAuth({hassUrl:address, limitHassInstance:true, redirectUrl:location.origin+location.pathname, saveTokens})
       history.replaceState(null,'',location.pathname)
+      if (switching) {
+        clearPreferences(true)
+        clearCachedAccess()
+        clearVacuumMapCache(true)
+        clearRegistryCache()
+      }
       saveTokens(current.data)
+      write(key, null, !remember.value)
       hasSession.value = true
+      switchingAccount.value = false
+      if (switching && prevToken && prevToken !== current.data.refresh_token) {
+        const form = new FormData()
+        form.append('token', prevToken)
+        void fetch(`${address}/auth/revoke`, {method: 'POST', credentials: 'same-origin', body: form}).catch(() => {})
+      }
     } else {
       usedCachedAccess = !current.expired && !!current.accessToken
     }
@@ -2416,8 +2487,17 @@ export async function login(input = home) {
       void sync()
     }
   } catch (error) {
+    switchingAccount.value = false
     if (current !== auth) return
     if (callback) history.replaceState(null,'',location.pathname)
+    if (switching && !current && prevToken) {
+      auth = undefined
+      status.value = '未连接'
+      restoreStoredSession(prevToken, prevRemember)
+      notice.value = '未完成账号切换，已保留原账号登录。'
+      void login()
+      return
+    }
     if (error === ERR_INVALID_AUTH) return expired()
     status.value='未连接'
     notice.value='连接失败，请确认本机能打开中枢地址，并检查 HA 的跨域设置和 WebSocket 连接。'
@@ -3427,32 +3507,30 @@ export async function toggle(id:string, choice?:string) {
   finally {busy.value=''}
 }
 window.addEventListener('pageshow', event=>{
+  if (switchingAccount.value) {
+    switchingAccount.value = false
+    write(switchKey, null)
+    write(preference, null)
+    if (notice.value === '正在前往授权页面…') notice.value = ''
+  }
   if (event.persisted) syncOnReturn()
   if (event.persisted && !auth && status.value==='连接中') status.value='未连接'
 })
 if (new URLSearchParams(location.search).has('auth_callback')) {
   if (home) void login()
   else {
+    write(switchKey, null)
+    write(preference, null)
     history.replaceState(null,'',location.pathname)
     notice.value='未找到中枢地址，请在同一浏览器中重新授权。'
   }
 } else if (home) {
+  write(switchKey, null)
+  write(preference, null)
   const temporary = read(key)
   const token = temporary || read(key, true)
   if (token) {
-    remember.value = !temporary
-    hasSession.value = true
-    preloadCachedPreferences()
-    hydrateRegistryCache()
-    const cached = readCachedAccess(remember.value)
-    auth = new Auth({
-      hassUrl,
-      clientId: cached?.clientId ?? genClientId(),
-      refresh_token: token,
-      access_token: cached?.access_token ?? '',
-      expires: cached?.expires ?? 0,
-      expires_in: cached?.expires_in ?? 0
-    }, saveTokens)
+    restoreStoredSession(token, !temporary)
     void login()
   }
 }

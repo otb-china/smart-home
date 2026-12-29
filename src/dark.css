@@ -43,7 +43,7 @@ html[data-theme="dark"] body :is(
   .dcard,.overview,.lamp,.env-card,.weather-card,.energy-card,.smart-feature-card,.settings-card,.signout-card,
   .list-card,.group-card,.panel-card,.single-card,.scene-card,.auto-card,.ai-composer-card,.ed-card,.ed-group-card,.ed-name-row,.sp-group-card,.dr-panel,.dr-create-btn,.review,
   .room-tab.selected,.scene-pill:not(.running),.connection,.switch-card,.wireless-card,.empty-state,
-  .sheet-box,.sheet,.env-sheet,.acc-info-card,.acc-actions-card,.cl-card,.sheet-card,.batch-card,.block-card,.upg-list,.upg-secondary,
+  .sheet-box,.sheet,.env-sheet,.acc-info-card,.acc-actions-card,.cl-card,.login-card,.login-emblem,.sheet-card,.batch-card,.block-card,.upg-list,.upg-secondary,
   .h-card,.w-card,.g-card,.ht-card,.d-card,.c-card,.k-card,.ws-card,.s-card,.p-card,.bh-card,.f-card,
   .pl-power-card,.hum-power-card,.pur-power-card,.hum-card,.map-card,.params-card,.stats-strip,
   .anchor-pill,.batch-btn:not(.on),.back-icon,.head-action,.upg-trigger,.edit-dock,.tabbar,.voice-option:not(.on),.row-icon,
@@ -103,7 +103,7 @@ html[data-theme="dark"] body :is(
   .state-pill:not(.active):not(.warn),.battery-badge,.act-main.secondary,.act-sub,.voice-bar:disabled,.head-btn:not(.on):not(.speaking),.msg.bot .bubble:not(.ok):not(.warn),
   .big-power:not(.on),.pur-power-circle:not(.on),.pl-power-circle:not(.on),.hum-mode-btn:not(.active) .hum-mode-circle,.g-row-icon:not(.on),.gear-orb,.mode-orb,.bh-light-icon,.pur-extra-icon,.mute-btn:not(.muted),
   .pur-gear-btn:not(.on),.pur-sel-pill:not(.on),.vol-mini-btn:not(.active),.bh-light-btn:not(.on),.bh-gear-bar,.temp-mini-btn,.gear-btn:not(.active),.dock-btn:not(.run),.helper-pill:not(.on),.t-icon:not(.on),.alarm-stop-btn,.p-orb,.p-btn.stop,.g-badge:not(.bound),.more-select,.readonly-empty,.g-empty-note,.key-power:not(.on),
-  .hub-input,.media-vol-badge,.conc-panel,.k-status-pill:not(.heating):not(.warm),.w-state-pill:not(.heating),.hero-power:not(.on),.detach-banner,.map-action-btn:not(.active):not(.primary),.calib-mini-btn,.vol-pill,.mode-btn:not(.selected)
+  .login-input,.media-vol-badge,.conc-panel,.k-status-pill:not(.heating):not(.warm),.w-state-pill:not(.heating),.hero-power:not(.on),.detach-banner,.map-action-btn:not(.active):not(.primary),.calib-mini-btn,.vol-pill,.mode-btn:not(.selected)
 ) { background-color: var(--surface-soft) !important; }
 
 html[data-theme="dark"] body .meter-tab:not([aria-selected="true"]) {
@@ -346,7 +346,8 @@ html[data-theme="dark"] body .brand-metric b {
 html[data-theme="dark"] body .brand-metric small {
   color: var(--ink-muted);
 }
-html[data-theme="dark"] body :is(.ai-voice-bar,.voice-bar):not(.active):not(.cancel):not(:disabled) {
+html[data-theme="dark"] body :is(.ai-voice-bar,.voice-bar):not(.active):not(.cancel):not(:disabled),
+html[data-theme="dark"] body .login-cta {
   background: linear-gradient(142deg, #194b48 0%, #1d5b56 52%, #143a3a 100%) !important;
   color: #f0faf8 !important;
   box-shadow: inset 0 1px 0 rgba(123, 220, 204, 0.22), 0 8px 20px rgba(0, 0, 0, 0.32) !important;
@@ -533,7 +534,15 @@ html[data-theme="dark"] body :is(
   --teal-600: #218477;
   --teal-500: #258e7e;
 }
-html[data-theme="dark"] body .hero-btn-main { background: var(--surface-soft); }
+html[data-theme="dark"] body .login-emblem {
+  box-shadow: inset 0 0 0 1px rgba(123, 220, 204, 0.16), 0 14px 32px rgba(0, 0, 0, 0.36) !important;
+}
+html[data-theme="dark"] body .login-card {
+  box-shadow: var(--card-ring), 0 14px 36px rgba(0, 0, 0, 0.32) !important;
+}
+html[data-theme="dark"] body .login-brand::before {
+  background: radial-gradient(circle, rgba(44, 150, 136, 0.2) 0%, rgba(239, 186, 113, 0.08) 48%, transparent 72%);
+}
 
 /* 10. 设备详情弹窗主视觉卡与控件 */
 html[data-theme="dark"] .sheet-box :is(

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {computed,nextTick,onBeforeUnmount,onMounted,ref,watch} from 'vue'
 import {activeTimer,remaining,timerFinished} from './voiceTimer'
-import {Timer,Mic,Trash2,Volume2,VolumeX,X,Sparkles,ChevronRight} from 'lucide-vue-next'
+import {Timer,Mic,Trash2,Volume2,VolumeX,X,Sparkles,ChevronRight,MoreHorizontal,EyeOff} from 'lucide-vue-next'
 import SiriOrb from './SiriOrb.vue'
 import VoiceWave from './VoiceWave.vue'
 import {runVoiceCommand,type VoiceCard,type VoiceContext,type VoiceReply,type VoiceSuggestion} from './voice'
@@ -39,6 +39,7 @@ type Message =
   | {id: number, role: 'bot', text: string, tone: VoiceReply['tone'], suggestions?: VoiceSuggestion[], viaAi?: boolean, drafts?: PendingSmartDraft[]}
 
 const messages=ref<Message[]>([])
+const moreOpen=ref(false)
 const running=ref(false)
 const continuous=ref(false)
 let disposed=false
@@ -511,24 +512,13 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="sheet-mask device-sheet-mask" @click.self="emit('close')">
-    <div v-sheet-dismiss="() => emit('close')" class="sheet-box voice-sheet" role="dialog" aria-modal="true" aria-label="语音控制">
+    <div v-sheet-dismiss="() => emit('close')" class="sheet-box voice-sheet" role="dialog" aria-modal="true" aria-label="语音控制" @click="moreOpen = false">
       <div class="sheet-grabber" aria-hidden="true"></div>
 
       <div class="v-head">
         <SiriOrb :size="36" :active="listening || running || isSpeaking" :level="listening ? voiceLevel : (isSpeaking ? 0.45 : 0)" :disabled="!online"/>
         <div class="v-title">
-          <div class="v-title-row">
-            <b>语音控制</b>
-            <button
-              type="button"
-              role="switch"
-              aria-checked="true"
-              aria-label="关闭底部光环"
-              class="orb-switch"
-              :disabled="listening || running"
-              @click="emit('hideOrb')"
-            ></button>
-          </div>
+          <b>语音控制</b>
           <small>{{headSubtitle}}</small>
         </div>
         <button type="button" class="dialog-toggle" :aria-pressed="continuous" aria-label="连续对话"
@@ -545,15 +535,41 @@ onBeforeUnmount(() => {
           <Volume2 v-if="ttsEnabled || isSpeaking" :size="16"/>
           <VolumeX v-else :size="16"/>
         </button>
-        <button
-          v-if="messages.length"
-          type="button"
-          class="head-btn"
-          aria-label="清空记录"
-          @click="clearMessages"
-        >
-          <Trash2 :size="16"/>
-        </button>
+        <div class="v-more-wrap" @click.stop>
+          <button
+            type="button"
+            class="head-btn"
+            :class="{on: moreOpen}"
+            :aria-expanded="moreOpen"
+            aria-haspopup="menu"
+            aria-label="更多操作"
+            @click="moreOpen = !moreOpen"
+          >
+            <MoreHorizontal :size="16"/>
+          </button>
+          <div v-if="moreOpen" class="v-menu" role="menu">
+            <button
+              v-if="messages.length"
+              type="button"
+              role="menuitem"
+              class="v-menu-item"
+              @click="moreOpen = false; clearMessages()"
+            >
+              <Trash2 :size="15" :stroke-width="1.9"/>
+              <span>清空对话记录</span>
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              class="v-menu-item"
+              :disabled="listening || running"
+              @click="moreOpen = false; emit('hideOrb')"
+            >
+              <EyeOff :size="15" :stroke-width="1.9"/>
+              <span>隐藏底部光环</span>
+            </button>
+          </div>
+        </div>
       </div>
 
       <div v-if="activeTimer" class="countdown-row">
@@ -644,7 +660,7 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.dialog-toggle{flex:none;min-height:34px;border:0;border-radius:18px;padding:0 12px;font-size:13px;font-weight:600;background:var(--surface-soft);color:var(--teal-800)}
+.dialog-toggle{flex:none;height:32px;border:0;border-radius:16px;padding:0 11px;font-size:12.5px;font-weight:600;background:var(--surface-soft);color:var(--teal-800)}
 .dialog-toggle[aria-pressed=true]{background:var(--teal-50);box-shadow:inset 0 0 0 1px var(--teal-700)}
 .v-title small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .countdown-row{display:flex;align-items:center;gap:12px;padding:10px 14px;border-radius:16px;background:var(--surface-soft);color:var(--teal-700);flex:none}
@@ -697,13 +713,8 @@ onBeforeUnmount(() => {
   min-width: 0;
 }
 
-.v-title-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
 .v-title b {
+  display: block;
   font-size: 16px;
   font-weight: 700;
   line-height: 1.25;
@@ -711,40 +722,50 @@ onBeforeUnmount(() => {
   white-space: nowrap;
 }
 
-.orb-switch {
+.v-more-wrap {
   position: relative;
   flex: none;
-  width: 30px;
-  height: 17px;
-  border-radius: 999px;
-  background: #72a8a2;
-  transition: background-color 160ms ease, opacity 160ms ease;
 }
 
-.orb-switch::before {
-  content: '';
+.v-menu {
   position: absolute;
-  inset: -7px -6px;
-}
-
-.orb-switch::after {
-  content: '';
-  position: absolute;
-  top: 2px;
-  right: 2px;
-  width: 13px;
-  height: 13px;
-  border-radius: 50%;
+  top: calc(100% + 7px);
+  right: 0;
+  z-index: 12;
+  min-width: 144px;
+  padding: 5px;
+  border-radius: 14px;
   background: #ffffff;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.16);
+  box-shadow: var(--card-ring), var(--shadow-md);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  transform-origin: top right;
+  animation: menu-pop 140ms var(--ease-out);
 }
 
-.orb-switch:active:not(:disabled) {
-  opacity: 0.78;
+.v-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 9px 10px;
+  border-radius: 10px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ink-primary);
+  white-space: nowrap;
+  text-align: left;
 }
 
-.orb-switch:disabled {
-  opacity: 0.4;
+.v-menu-item:active:not(:disabled) {
+  background: var(--surface-soft);
+  transform: none;
+}
+
+@keyframes menu-pop {
+  from { opacity: 0; transform: scale(0.92) translateY(-4px); }
+  to { opacity: 1; transform: scale(1) translateY(0); }
 }
 
 .v-title small {

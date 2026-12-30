@@ -1375,8 +1375,8 @@ const entitiesByDevice = computed(()=>{
   return map
 })
 
-const deviceNameById = computed(() =>
-  new Map(devices.value.map(d => [d.id, d.name_by_user || d.name || d.model || '']))
+const deviceById = computed(() =>
+  new Map(devices.value.map(d => [d.id, d]))
 )
 
 function parseSpoolMeta(stateVal: string, attrs?: Record<string, unknown>) {
@@ -1398,6 +1398,7 @@ function parseSpoolMeta(stateVal: string, attrs?: Record<string, unknown>) {
     name: empty ? '' : nameStr,
     color: empty ? undefined : color,
     remain: empty ? null : remain,
+    inExtruder: typeof attrs.in_extruder === 'boolean' ? attrs.in_extruder : undefined,
     active: attrs.active === true,
     empty
   }
@@ -1621,9 +1622,11 @@ export const cards = computed(() => devices.value.flatMap(device => {
         ? (kind==='light' || kind==='bhf_light')
         : (!isPlug && !isGateway && !isLockCandidate && !applianceType && !hasVacuumDomain && !/(指示灯|状态灯|indicator|led)/i.test(displayName || field))
     )
+    const accessory = e.device_id !== device.id ? deviceById.value.get(e.device_id) : undefined
     return {
       plugPower, presence, rocker, imagePicture, eventType, eventDetails, lastChanged,
-      subDevice: e.device_id !== device.id ? (deviceNameById.value.get(e.device_id) || undefined) : undefined,
+      subDevice: accessory?.name_by_user || accessory?.name || accessory?.model || undefined,
+      subDeviceModel: accessory?.model,
       spool: e.platform === 'bambu_lab' && domain === 'sensor' ? parseSpoolMeta(value, state?.attributes as Record<string, unknown> | undefined) : undefined,
       range: numRange,
       pressable: (ecovacsButton || applianceButton) && value!=='unavailable',

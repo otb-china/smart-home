@@ -16,6 +16,7 @@ export interface CapSpoolMeta {
   color?: string
   remain?: number | null
   active?: boolean
+  inExtruder?: boolean
   empty: boolean
 }
 
@@ -33,6 +34,7 @@ export interface CapEntityItem {
   pressable?: boolean
   eventDetails?: string
   subDevice?: string
+  subDeviceModel?: string
   spool?: CapSpoolMeta
 }
 
@@ -823,14 +825,21 @@ export function extractPrinterInfo(card: CapDeviceCard, online: boolean): Printe
       const meta = item.spool
       const rawVal = item.value.trim()
       const empty = meta ? meta.empty : (!isValidEntity(item) || /^(empty|none|空)$/i.test(rawVal))
+      // 外置料架没有挂盘传感器。预设材质可能长期保留，AMS 槽位则可独立检测有料。
+      const external = /external[ _-]?spool|外置料盘/i.test([item.subDeviceModel, accName, item.id].join(' '))
+      const spoolStatus = !external ? ''
+        : !isValidEntity(item) ? '待确认'
+        : empty ? '空'
+        : meta?.inExtruder === false ? '未进料'
+        : meta?.inExtruder !== true ? '待确认' : ''
       const material = meta ? (meta.material || (empty ? '空' : item.display)) : (empty ? '空' : item.display)
       rawSlots.push({
         id: item.id,
         label: slotLabel,
-        material,
-        color: meta?.color,
-        remain: meta?.remain ?? null,
-        active: !empty && (!!meta?.active || (!numStr && activeBin?.value === 'on')),
+        material: spoolStatus || material,
+        color: spoolStatus ? undefined : meta?.color,
+        remain: spoolStatus ? null : meta?.remain ?? null,
+        active: !spoolStatus && !empty && (!!meta?.active || (!numStr && activeBin?.value === 'on')),
         empty,
         order: numStr ? Number(numStr) : 99,
         numbered: !!numStr

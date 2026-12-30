@@ -58,8 +58,8 @@ const singleSpools = computed(() => info.value.accessories.filter(g => g.slots.l
             aria-hidden="true"
           />
           <div class="pr-slot-copy">
-            <span class="pr-slot-label">{{slot.label}}</span>
-            <b>{{slot.material}}<em v-if="slot.remain !== null && slot.remain !== undefined"> {{slot.remain}}%</em></b>
+            <span class="pr-slot-label">{{slot.label}}<em v-if="slot.active" class="pr-in-use"> · 在用</em></span>
+            <b>{{slot.material}}<em v-if="slot.remain !== null && slot.remain !== undefined">{{slot.remain}}%</em></b>
           </div>
         </div>
       </div>
@@ -84,7 +84,7 @@ const singleSpools = computed(() => info.value.accessories.filter(g => g.slots.l
             aria-hidden="true"
           />
           <div class="pr-slot-copy">
-            <span class="pr-slot-label">{{acc.name}}</span>
+            <span class="pr-slot-label">{{acc.name}}<em v-if="acc.slots[0]?.active" class="pr-in-use"> · 在用</em></span>
             <b>{{acc.slots[0]?.material || '空'}}</b>
           </div>
         </div>
@@ -201,8 +201,15 @@ const singleSpools = computed(() => info.value.accessories.filter(g => g.slots.l
 }
 
 .pr-slot-copy em {
+  margin-left: 5px;
   font-style: normal;
   font-weight: 500;
   color: var(--ink-secondary);
+}
+
+.pr-slot-label .pr-in-use {
+  margin-left: 0;
+  color: var(--teal-700);
+  font-weight: 600;
 }
 </style>

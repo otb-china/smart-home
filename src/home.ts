@@ -1385,7 +1385,8 @@ function parseSpoolMeta(stateVal: string, attrs?: Record<string, unknown>) {
   if (!hasSpoolAttr) return undefined
   const rawColor = typeof attrs.color === 'string' ? attrs.color.trim() : ''
   const hex = rawColor.replace(/^#/, '')
-  const color = /^[0-9a-f]{6}([0-9a-f]{2})?$/i.test(hex) ? '#' + hex.slice(0, 6) : undefined
+  const isTransparent = hex.length === 8 && hex.slice(6, 8) === '00'
+  const color = !isTransparent && /^[0-9a-f]{6}([0-9a-f]{2})?$/i.test(hex) ? '#' + hex.slice(0, 6) : undefined
   const remainRaw = typeof attrs.remain === 'number' ? attrs.remain : Number.parseFloat(String(attrs.remain ?? ''))
   const remain = Number.isFinite(remainRaw) && remainRaw >= 0 && remainRaw <= 100 ? Math.round(remainRaw) : null
   const empty = attrs.empty === true || /^(empty|none|空)$/i.test(stateVal.trim())

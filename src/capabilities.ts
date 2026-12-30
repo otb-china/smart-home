@@ -807,10 +807,14 @@ export function extractPrinterInfo(card: CapDeviceCard, online: boolean): Printe
     const humIdx = !hum ? accItems.find(i => i.id.startsWith('sensor.') && isValidEntity(i) && /湿度等级|humidity_index/i.test(i.id + ' ' + i.name)) : undefined
     const envParts = [temp?.display, hum?.display ?? (humIdx ? `湿度 ${humIdx.display}` : '')].filter(Boolean)
 
-    const slots: PrinterSpoolSlot[] = []
+    const rawSlots: (PrinterSpoolSlot & {order: number; numbered: boolean})[] = []
+    const activeBin = accItems.find(i =>
+      i.id.startsWith('binary_sensor.') && isValidEntity(i) && /(active|使用|进料|加载|在用)/i.test(i.id + ' ' + i.name)
+    )
     for (const item of accItems) {
       if (!item.id.startsWith('sensor.')) continue
       if (/(温度|湿度|序列号|固件|版本|信号|功率|电流|电压|temp|humidity|serial|firmware|version|rssi|power)/i.test(item.id + ' ' + item.name)) continue
+      if (/(active_tray|tray_now|当前耗材|当前托盘|当前料槽|ams_status|烘干状态)/i.test(item.id + ' ' + item.name)) continue
       const isSpoolEntity = !!item.spool || /(tray[_\s]*\d|external.?spool|托盘|料槽|槽位|外置料盘|耗材\s*\d|号槽|耗材类型|filament)/i.test(item.id + ' ' + item.name)
       if (!isSpoolEntity) continue
       const trayNum = (item.id + ' ' + item.name).match(/(?:tray[_\s]*|托盘|料槽|槽位|耗材\s*)(\d+)|(\d+)\s*号槽/i)
@@ -820,16 +824,22 @@ export function extractPrinterInfo(card: CapDeviceCard, online: boolean): Printe
       const rawVal = item.value.trim()
       const empty = meta ? meta.empty : (!isValidEntity(item) || /^(empty|none|空)$/i.test(rawVal))
       const material = meta ? (meta.material || (empty ? '空' : item.display)) : (empty ? '空' : item.display)
-      slots.push({
+      rawSlots.push({
         id: item.id,
         label: slotLabel,
         material,
         color: meta?.color,
         remain: meta?.remain ?? null,
-        active: !!meta?.active,
-        empty
+        active: !empty && (!!meta?.active || (!numStr && activeBin?.value === 'on')),
+        empty,
+        order: numStr ? Number(numStr) : 99,
+        numbered: !!numStr
       })
     }
+    const hasNumbered = rawSlots.some(s => s.numbered)
+    const slots: PrinterSpoolSlot[] = (hasNumbered ? rawSlots.filter(s => s.numbered) : rawSlots)
+      .sort((a, b) => a.order - b.order)
+      .map(({order: _o, numbered: _n, ...slot}) => slot)
     if (slots.length || envParts.length) {
       accessories.push({
         name: accName,

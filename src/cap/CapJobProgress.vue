@@ -52,7 +52,7 @@ const clampedProgress = computed(() => {
 
     <p v-else-if="hintText" class="job-hint">{{hintText}}</p>
 
-    <div v-if="metrics?.length" class="job-metrics">
+    <div v-if="metrics?.length" class="job-metrics" :class="{four: metrics.length === 4}">
       <div v-for="m in metrics" :key="m.label" class="cap-job-chip">
         <span>{{m.label}}</span>
         <b :class="{hl: m.highlight}">{{m.value}}</b>
@@ -198,6 +198,10 @@ const clampedProgress = computed(() => {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(92px, 1fr));
   gap: 8px;
+}
+
+.job-metrics.four {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
 .cap-job-chip {

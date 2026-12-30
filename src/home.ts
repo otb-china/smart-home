@@ -1515,6 +1515,10 @@ export const cards = computed(() => devices.value.flatMap(device => {
   const hasLamp=items.some(i=>i.light)
   const isLamp=!rockers.length && hasLamp
   const vacuumItem=items.find(i=>i.vacuum)
+  const review = vacuumItem && states.value['sensor.qiguang_presence_guard']?.attributes.vacuum_flags?.[vacuumItem.id]
+  const vacuumDisputed = !!vacuumItem && review?.state === vacuumItem.value &&
+    ['cleaning','returning'].includes(vacuumItem.value)
+  if (vacuumDisputed) vacuumItem.display = '状态待核实'
   const isLock=!isPlug && !isLamp && !isPresence && !rockers.length && !vacuumItem && (
     kind==='lock' ||
     items.some(i=>i.id.startsWith('lock.')) ||
@@ -1595,7 +1599,7 @@ export const cards = computed(() => devices.value.flatMap(device => {
     room:areas.value.find(a=>a.area_id === (device.area_id || first.area_id))?.name || '未分区',
     brandKey:first.platform, brand:platformNames.value.get(first.platform) || first.platform, items,
     active:fryer ? fryer.active : vacuumItem
-      ? statesVisible.value && ['cleaning','returning'].includes(vacuumItem.value)
+      ? statesVisible.value && !vacuumDisputed && ['cleaning','returning'].includes(vacuumItem.value)
       : isGasGuard
         ? gasGuardActive
       : isBathHeater

@@ -304,7 +304,9 @@ const runningAppliances = computed<RunningAppliancePill[]>(() => {
       const vac = card.items.find(i => i.vacuum)
       const st = vac?.value ?? ''
       const station = card.items.find(i => /站点状态|基站状态/.test(i.name) && isValidVal(i.value))
-      if (st === 'cleaning') {
+      if (vac?.display === '状态待核实') {
+        list.push({cardId: card.id, kind: 'vacuum', text: `${card.name} 状态待核实`, tone: 'warm'})
+      } else if (st === 'cleaning') {
         const area = card.items.find(i => /清扫区域/.test(i.name) && isValidVal(i.value))
         const areaNum = area ? Number.parseFloat(area.value) : 0
         list.push({

@@ -1,0 +1,460 @@
+import {
+  UNSAFE_CONTROL_RE,
+  isEntityReadonlyQuirk,
+  isValidEntity,
+  shortEntityLabel
+} from './entityQuirks'
+
+/**
+ * 栖光通用设备能力抽取引擎（v1）。
+ * 根据设备实时暴露的 HA 实体动态装配标准能力对象，不依赖单一品牌或硬编码型号。
+ */
+
+export interface CapEntityItem {
+  id: string
+  name: string
+  value: string
+  display: string
+  toggle: boolean
+  choices: string[]
+  range?: {min: number; max: number; step: number; unit: string} | null
+  deviceClass: string
+  unit: string
+  plugPower?: boolean
+  pressable?: boolean
+  eventDetails?: string
+}
+
+export interface CapDeviceCard {
+  id: string
+  name: string
+  room: string
+  brand: string
+  model?: string
+  active: boolean
+  isPlug?: boolean
+  plug?: CapEntityItem
+  items: readonly CapEntityItem[]
+}
+
+export interface TelemetryMetric {
+  key: string
+  label: string
+  value: string
+  highlight?: boolean
+}
+
+export interface AlertNotice {
+  id: string
+  tone: 'warn' | 'danger' | 'info'
+  text: string
+}
+
+export type AuxIconKind = 'indicator' | 'light' | 'shield' | 'zap' | 'moon' | 'clock' | 'generic'
+
+export interface AuxToggleCap {
+  id: string
+  label: string
+  sub?: string
+  on: boolean
+  icon: AuxIconKind
+  disabled: boolean
+  run: () => void
+}
+
+export interface ModeOption {
+  value: string
+  label: string
+}
+
+export interface ModeSelectCap {
+  id: string
+  label: string
+  value: string
+  options: readonly ModeOption[]
+  disabled: boolean
+  choose: (val: string) => void
+}
+
+export interface RangeCap {
+  id: string
+  label: string
+  value: number
+  min: number
+  max: number
+  step: number
+  unit: string
+  presets?: readonly number[]
+  disabled: boolean
+  commit: (val: number) => void
+}
+
+export interface CountdownCap {
+  label: string
+  active: boolean
+  configuredMinutes: number
+  remainingMinutes: number
+  minMinutes: number
+  maxMinutes: number
+  stepMinutes: number
+  presets: readonly number[]
+  standbyHint?: string
+  disabled: boolean
+  start: (minutes: number) => Promise<void>
+  cancel: () => Promise<void>
+}
+
+export interface PlugCapabilities {
+  metrics: TelemetryMetric[]
+  runtimeHint: string
+  tempHint: string
+  alerts: AlertNotice[]
+  countdown: CountdownCap | null
+  auxToggles: AuxToggleCap[]
+  modeSelects: ModeSelectCap[]
+  ranges: RangeCap[]
+  consumedIds: Set<string>
+}
+
+export interface CapActions {
+  online: boolean
+  locked: boolean
+  toggleEntity: (id: string, choice?: string) => Promise<unknown>
+  setNumber: (id: string, value: number) => Promise<unknown>
+}
+
+/**
+ * 解析 MIoT 风格内嵌枚举标签，例如：
+ * 「开关 默认上电状态，0:恢复断电前状态；1:上电打开；2:上电关闭」
+ */
+export function parseEnumNumberMeta(
+  label: string,
+  range: {min: number; max: number; step: number}
+): {title: string; options: ModeOption[]} | null {
+  if (range.step !== 1 || range.max - range.min > 8 || range.max <= range.min) return null
+  const pairs: ModeOption[] = []
+  const re = /(\d+)\s*[:：]\s*([^；;，,。]+)/g
+  let m: RegExpExecArray | null
+  while ((m = re.exec(label)) !== null) {
+    const num = Number(m[1])
+    if (num >= range.min && num <= range.max) {
+      const text = m[2]!.trim()
+        .replace(/恢复断电前状态/, '恢复断电前')
+        .replace(/保持断电前状态/, '恢复断电前')
+      pairs.push({value: String(num), label: text})
+    }
+  }
+  const expected = Math.round(range.max - range.min) + 1
+  if (pairs.length < expected) return null
+  const rawTitle = label.split(/[，,：:]/)[0]!.replace(/^(?:开关|设置|设备)\s+/, '').trim()
+  const title = rawTitle.replace(/^默认上电状态$/, '断电后状态') || '模式选择'
+  return {title, options: pairs}
+}
+
+function toMinutes(val: number, unit: string): number {
+  const u = unit.toLowerCase().trim()
+  if (u === 's' || u === 'sec' || u === '秒') return Math.max(0, Math.round(val / 60))
+  if (u === 'h' || u === 'hr' || u === 'hour' || u === '小时') return Math.max(0, Math.round(val * 60))
+  return Math.max(0, Math.round(val))
+}
+
+function fromMinutes(minutes: number, unit: string): number {
+  const u = unit.toLowerCase().trim()
+  if (u === 's' || u === 'sec' || u === '秒') return minutes * 60
+  if (u === 'h' || u === 'hr' || u === 'hour' || u === '小时') return Number((minutes / 60).toFixed(2))
+  return minutes
+}
+
+/**
+ * 通用硬件倒计时关闭能力抽取：
+ * 兼容「开关 + 时长 + 剩余时间」（如 cuco.plug.v3 / 涂鸦 / 绿米）与「单数值 0=关闭」两种模式。
+ */
+export function extractCountdownCap(
+  card: CapDeviceCard,
+  actions: CapActions,
+  consumedIds: Set<string>
+): CountdownCap | null {
+  const short = (i: CapEntityItem) => shortEntityLabel(i.name, card.name, card.room)
+  const model = card.model ?? ''
+
+  const sw = card.items.find(i =>
+    i.id.startsWith('switch.') &&
+    i.toggle &&
+    !UNSAFE_CONTROL_RE.test(i.id + ' ' + i.name) &&
+    !isEntityReadonlyQuirk(i.id, i.name, model) &&
+    /(倒计时|延时关|延迟关|定时关|countdown|delay.?off)/i.test(i.id + ' ' + short(i)) &&
+    !/(勿扰|循环|保护|报警|提醒|限制)/.test(short(i))
+  )
+
+  const durationNum = card.items.find(i =>
+    i.id.startsWith('number.') &&
+    !!i.range &&
+    isValidEntity(i) &&
+    !UNSAFE_CONTROL_RE.test(i.id + ' ' + i.name) &&
+    /(倒计时.*时长|延时.*时长|定时.*时长|倒计时关闭|delay.?off|countdown|duration_p_8)/i.test(i.id + ' ' + short(i)) &&
+    !/(剩余|left_time|remain|勿扰|保护|循环)/.test(i.id + ' ' + short(i))
+  )
+
+  const remainItem = card.items.find(i =>
+    (i.id.startsWith('sensor.') || i.id.startsWith('number.')) &&
+    i.id !== durationNum?.id &&
+    isValidEntity(i) &&
+    /(倒计时.*剩余|剩余.*时间|left_time|remain.*time|countdown.*remain)/i.test(i.id + ' ' + short(i)) &&
+    !/(已工作|运行|预约|勿扰|保护)/.test(short(i))
+  )
+
+  if (!durationNum && !sw) return null
+  if (!durationNum?.range) return null
+
+  const unit = durationNum.range.unit || durationNum.unit || 'min'
+  const rawMin = toMinutes(durationNum.range.min, unit)
+  const minMinutes = Math.max(1, rawMin)
+  const maxMinutes = Math.max(minMinutes, toMinutes(durationNum.range.max, unit))
+  const stepMinutes = Math.max(1, toMinutes(durationNum.range.step, unit) || 1)
+  const rawVal = Number.parseFloat(durationNum.value)
+  const configuredMinutes = Number.isFinite(rawVal) ? toMinutes(rawVal, unit) : 0
+
+  const remainRaw = remainItem ? Number.parseFloat(remainItem.value) : NaN
+  const remainUnit = remainItem?.range?.unit || remainItem?.unit || unit
+  const remainingMinutes = Number.isFinite(remainRaw) && remainRaw > 0
+    ? toMinutes(remainRaw, remainUnit)
+    : 0
+
+  const active = actions.online && (sw ? sw.value === 'on' : configuredMinutes > 0)
+
+  if (sw) consumedIds.add(sw.id)
+  consumedIds.add(durationNum.id)
+  if (remainItem) consumedIds.add(remainItem.id)
+
+  const presets = [15, 30, 60, 120].filter(m => m >= minMinutes && m <= maxMinutes)
+  const standbyHint = sw && active && remainingMinutes === 0 && !card.active
+    ? `通电后 ${configuredMinutes || 30} 分钟自动关闭`
+    : undefined
+
+  return {
+    label: '倒计时关闭',
+    active,
+    configuredMinutes: configuredMinutes > 0 ? configuredMinutes : 30,
+    remainingMinutes,
+    minMinutes,
+    maxMinutes: Math.min(maxMinutes, 720),
+    stepMinutes,
+    presets: presets.length ? presets : [minMinutes],
+    standbyHint,
+    disabled: actions.locked,
+    start: async (minutes: number) => {
+      const clamped = Math.max(minMinutes, Math.min(maxMinutes, Math.round(minutes)))
+      const targetVal = fromMinutes(clamped, unit)
+      await actions.setNumber(durationNum.id, targetVal)
+      if (sw && sw.value !== 'on') {
+        await actions.toggleEntity(sw.id)
+      }
+    },
+    cancel: async () => {
+      if (sw) {
+        if (sw.value === 'on') await actions.toggleEntity(sw.id)
+      } else if (durationNum.range && durationNum.range.min === 0) {
+        await actions.setNumber(durationNum.id, 0)
+      }
+    }
+  }
+}
+
+/** 清理插座辅助开关显示名与图标分类 */
+function normalizePlugAuxSwitch(rawLabel: string): {label: string; icon: AuxIconKind; sub?: string} | null {
+  const s = rawLabel.replace(/\s+/g, ' ').trim()
+  // 隐藏依赖不可读底层编码参数的保护阈值/循环任务开关，避免误解
+  if (/(循环任务|最大功率限制|自定义功率保护)/.test(s)) return null
+  if (/指示灯勿扰/.test(s)) return {label: '指示灯勿扰', icon: 'moon', sub: '夜间自动熄灭指示灯'}
+  if (/(指示灯|状态灯|indicator|led)/i.test(s)) return {label: '指示灯', icon: 'indicator'}
+  if (/充满断电/.test(s)) return {label: '充满断电', icon: 'zap', sub: '低功率维持后自动断电'}
+  if (/充电保护/.test(s)) return {label: '充电保护', icon: 'shield', sub: '充满后自动切断电源'}
+  if (/过度用电提醒/.test(s)) return {label: '过度用电提醒', icon: 'shield'}
+  const clean = s
+    .replace(/\s+(?:开关|状态)$/, '')
+    .replace(/^开关\s+/, '')
+    .trim()
+  return {label: clean || s, icon: 'generic'}
+}
+
+/**
+ * 智能插座通用能力装配（跨品牌）：
+ * 自动抽取遥测（功率/电量/运行时长/设备温度）、故障告警、倒计时关闭、安全辅助开关、枚举选择与安全数值。
+ */
+export function extractPlugCapabilities(card: CapDeviceCard, actions: CapActions): PlugCapabilities {
+  const consumedIds = new Set<string>()
+  if (card.plug) consumedIds.add(card.plug.id)
+  const short = (i: CapEntityItem) => shortEntityLabel(i.name, card.name, card.room)
+  const model = card.model ?? ''
+
+  // 1. Telemetry: Power (W) & Energy (kWh)
+  const metrics: TelemetryMetric[] = []
+  if (actions.online) {
+    const isRealPower = (i: CapEntityItem) => {
+      if (!i.id.startsWith('sensor.') || !isValidEntity(i)) return false
+      const label = short(i)
+      if (/(保护|充满|断电|阈值|上限|持续|报警|告警|限制)/.test(label)) return false
+      return i.deviceClass === 'power' || (i.unit.toLowerCase() === 'w' && /(电功率|功率)/.test(label))
+    }
+    const powerItem = card.items.find(i => isRealPower(i) && /电功率|功耗参数/.test(i.name))
+      ?? card.items.find(isRealPower)
+    if (powerItem) {
+      consumedIds.add(powerItem.id)
+      metrics.push({key: 'power', label: '当前功率', value: powerItem.display, highlight: card.active})
+    }
+
+    const energyItem = card.items.find(i =>
+      i.id.startsWith('sensor.') && isValidEntity(i) &&
+      (i.deviceClass === 'energy' || /耗电量|用电量/.test(short(i))) &&
+      !/(提醒|阈值|上限)/.test(short(i))
+    )
+    if (energyItem) {
+      consumedIds.add(energyItem.id)
+      metrics.push({key: 'energy', label: '累计耗电', value: energyItem.display})
+    }
+  }
+
+  // Runtime duration & device temp
+  let runtimeHint = ''
+  if (actions.online && card.plug?.value === 'on') {
+    const rt = card.items.find(i =>
+      i.id.startsWith('sensor.') && isValidEntity(i) && /已工作时间|运行时长/.test(short(i))
+    )
+    if (rt) {
+      const n = Number.parseFloat(rt.value)
+      if (Number.isFinite(n) && n > 0) {
+        consumedIds.add(rt.id)
+        runtimeHint = `已通电 ${rt.display}`
+      }
+    }
+  }
+
+  let tempHint = ''
+  if (actions.online) {
+    const temp = card.items.find(i =>
+      i.id.startsWith('sensor.') && isValidEntity(i) &&
+      (i.deviceClass === 'temperature' || /设备温度/.test(short(i)))
+    )
+    if (temp) {
+      const n = Number.parseFloat(temp.value)
+      if (Number.isFinite(n)) {
+        consumedIds.add(temp.id)
+        tempHint = `机身 ${Math.round(n)}°C`
+      }
+    }
+  }
+
+  // 2. Fault / Safety Alerts
+  const alerts: AlertNotice[] = []
+  if (actions.online) {
+    const fault = card.items.find(i =>
+      i.id.startsWith('sensor.') && isValidEntity(i) && /故障|fault/i.test(i.id + ' ' + short(i))
+    )
+    if (fault) {
+      const raw = fault.value.trim()
+      if (raw && raw !== '0' && !/^(no\s*faults?|无故障|正常|none|ok)$/i.test(raw)) {
+        alerts.push({id: fault.id, tone: 'danger', text: `设备异常：${fault.display}`})
+      }
+    }
+  }
+
+  // 3. Hardware Countdown Capability (auto-enabled on plugs that expose it!)
+  const countdown = extractCountdownCap(card, actions, consumedIds)
+
+  // 4. Safe Aux Switches & Indicator Lights
+  const auxToggles: AuxToggleCap[] = []
+  const priorityOrder: Record<AuxIconKind, number> = {
+    indicator: 0,
+    light: 1,
+    zap: 2,
+    shield: 3,
+    moon: 4,
+    clock: 5,
+    generic: 6
+  }
+  for (const item of card.items) {
+    if (consumedIds.has(item.id) || !item.toggle) continue
+    if (!item.id.startsWith('switch.') && !item.id.startsWith('light.')) continue
+    if (UNSAFE_CONTROL_RE.test(item.id + ' ' + item.name) || isEntityReadonlyQuirk(item.id, item.name, model)) continue
+    const meta = normalizePlugAuxSwitch(short(item))
+    if (!meta) continue
+    consumedIds.add(item.id)
+    auxToggles.push({
+      id: item.id,
+      label: meta.label,
+      sub: meta.sub,
+      on: actions.online && item.value === 'on',
+      icon: meta.icon,
+      disabled: actions.locked,
+      run: () => { void actions.toggleEntity(item.id) }
+    })
+  }
+  auxToggles.sort((a, b) => priorityOrder[a.icon] - priorityOrder[b.icon])
+
+  // 5. Mode Selects (standard select.* + MIoT enum-encoded number.*)
+  const modeSelects: ModeSelectCap[] = []
+  for (const item of card.items) {
+    if (consumedIds.has(item.id) || !isValidEntity(item)) continue
+    if (UNSAFE_CONTROL_RE.test(item.id + ' ' + item.name) || isEntityReadonlyQuirk(item.id, item.name, model)) continue
+    const label = short(item)
+    if (item.id.startsWith('select.') && item.choices.length > 0) {
+      if (/(功率上报|上报)/.test(label)) continue
+      consumedIds.add(item.id)
+      modeSelects.push({
+        id: item.id,
+        label: label.replace(/\s+\S+$/, m => label.endsWith(m + m.trim()) ? '' : m).trim() || label,
+        value: item.value,
+        options: item.choices.map(c => ({value: c, label: c})),
+        disabled: actions.locked,
+        choose: val => { void actions.toggleEntity(item.id, val) }
+      })
+    } else if (item.id.startsWith('number.') && item.range) {
+      const parsed = parseEnumNumberMeta(label, item.range)
+      if (!parsed) continue
+      consumedIds.add(item.id)
+      modeSelects.push({
+        id: item.id,
+        label: parsed.title,
+        value: String(Math.round(Number(item.value))),
+        options: parsed.options,
+        disabled: actions.locked,
+        choose: val => { void actions.setNumber(item.id, Number(val)) }
+      })
+    }
+  }
+
+  // 6. Remaining Safe Generic Numeric Controls (excluding protection/DND/threshold raw registers)
+  const ranges: RangeCap[] = []
+  for (const item of card.items) {
+    if (consumedIds.has(item.id) || !item.id.startsWith('number.') || !item.range || !isValidEntity(item)) continue
+    if (UNSAFE_CONTROL_RE.test(item.id + ' ' + item.name) || isEntityReadonlyQuirk(item.id, item.name, model)) continue
+    const label = short(item)
+    if (/(保护|阈值|上限|下限|勿扰|开启时间|结束时间|过度用电|限制|剩余|duration|left_time)/i.test(item.id + ' ' + label)) continue
+    const num = Number(item.value)
+    if (!Number.isFinite(num)) continue
+    consumedIds.add(item.id)
+    ranges.push({
+      id: item.id,
+      label,
+      value: num,
+      min: item.range.min,
+      max: item.range.max,
+      step: item.range.step,
+      unit: item.range.unit || item.unit,
+      disabled: actions.locked,
+      commit: val => { void actions.setNumber(item.id, val) }
+    })
+  }
+
+  return {
+    metrics,
+    runtimeHint,
+    tempHint,
+    alerts,
+    countdown,
+    auxToggles,
+    modeSelects,
+    ranges,
+    consumedIds
+  }
+}

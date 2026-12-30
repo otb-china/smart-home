@@ -9,6 +9,7 @@ export {extras,savedVacuumMaps,saveVacuumMap,vacuumPrefsReady,type VacuumRoomMet
 import {home, hubAddress, selectHub} from './hub'
 import {createControlFeedback} from './controlFeedback'
 import {createLightCommands} from './lightCommands'
+import {UNSAFE_CONTROL_RE, MAX_SAFE_NUMBER_STEPS, isEntityReadonlyQuirk} from './entityQuirks'
 import { computed, ref, shallowRef } from 'vue'
 import { Auth, ERR_INVALID_AUTH, genClientId, getAuth, createConnection, subscribeEntities, callService, type AuthData, type Connection, type HassEntities, type HassEntity } from 'home-assistant-js-websocket'
 
@@ -1068,7 +1069,7 @@ export type ApplianceType =
   | 'kettle' | 'cooker' | 'fridge' | 'water_heater' | 'washer' | 'dryer'
   | 'hood' | 'climate' | 'fan' | 'humidifier' | 'cover' | 'media'
 
-const UNSAFE_CONTROL = /(童锁|儿童锁|物理锁|安全锁|门锁|锁门|防撬|报警|告警|恢复出厂|出厂设置|重置|复位|校准|固件|升级|重启|解绑|清除数据|滤芯重置|耗材重置|child.?lock|factory|reset|alarm|firmware|reboot|calibrat)/i
+const UNSAFE_CONTROL = UNSAFE_CONTROL_RE
 const SAFE_APPLIANCE_BUTTON = /(开始|启动|暂停|继续|停止|取消|烧水|加热|保温|烹饪|煮饭|烘干|洗涤|脱水|清空|集尘|一键|除菌|杀菌|净化|换气|速冷|速冻|start|pause|stop|cancel|boil|cook|warm)/i
 
 function detectApplianceType(platform: string, kind: string | undefined, name: string, entries: Entity[]): ApplianceType | null {
@@ -1098,6 +1099,7 @@ function applianceRange(domain: string, attrs: Record<string, unknown>) {
   const min = Number(attrs.min), max = Number(attrs.max), step = Number(attrs.step ?? 1)
   if (!Number.isFinite(min) || !Number.isFinite(max) || !Number.isFinite(step) || step <= 0 || max <= min) return null
   const count = Math.round((max - min) / step)
+  if (count > MAX_SAFE_NUMBER_STEPS) return null
   const unit = typeof attrs.unit_of_measurement === 'string' ? attrs.unit_of_measurement : ''
   return {min, max, step, count, unit}
 }
@@ -1331,8 +1333,14 @@ export const cards = computed(() => devices.value.flatMap(device => {
   // Switch entities can also be lock settings and alarm controls.
   const kind = device.model?.split('.')[1]
   const deviceLabel = device.name_by_user || device.name || device.model || '未命名设备'
-  const isPlug=first.platform==='xiaomi_home' && kind==='plug'
   const wall=first.platform==='xiaomi_home' && kind==='switch'
+  const hasOutletSwitch=entries.some(e=>e.entity_id.startsWith('switch.') && states.value[e.entity_id]?.attributes.device_class==='outlet')
+  const hasHigherDomain=entries.some(e=>/^(climate|water_heater|fan|humidifier|cover|media_player|vacuum|lock)\./.test(e.entity_id))
+  const isPlug=!wall && !hasHigherDomain && (
+    kind==='plug' ||
+    hasOutletSwitch ||
+    (/插座|插排|插线板|排插|smart\s*plug/i.test(deviceLabel) && entries.some(e=>e.entity_id.startsWith('switch.')))
+  )
   const keys=wall ? wallKeys(entries, deviceLabel) : undefined
   const isLockCandidate=first.platform==='xiaomi_home' && !isPlug && !wall && (
     kind==='lock' ||
@@ -1353,7 +1361,7 @@ export const cards = computed(() => devices.value.flatMap(device => {
     ? detectApplianceType(first.platform, kind, deviceLabel, entries)
     : null
   const controls: Record<string,string[]> = {
-    light:['light'], plug:['switch'],
+    light:['light'],
     fan:['fan'], airp:['fan'], humidifier:['humidifier'], bhf_light:['light']
   }
   const allowed = first.platform === 'xiaomi_home' && kind ? controls[kind] : []
@@ -1365,10 +1373,13 @@ export const cards = computed(() => devices.value.flatMap(device => {
     const hood = e.platform==='haier' && device.model==='CXW-358-C5K90BGUD'
     const field = e.original_name || ''
     const displayName = (state?.attributes.friendly_name || field || e.entity_id).trim()
-    const safeApplianceEntity = !!applianceType && !mideaPlatforms.has(e.platform) && !UNSAFE_CONTROL.test(displayName) && !UNSAFE_CONTROL.test(field) && !UNSAFE_CONTROL.test(e.entity_id)
+    const safeApplianceEntity = !!applianceType && !mideaPlatforms.has(e.platform) && !UNSAFE_CONTROL.test(displayName) && !UNSAFE_CONTROL.test(field) && !UNSAFE_CONTROL.test(e.entity_id) && !isEntityReadonlyQuirk(e.entity_id, displayName, device.model || '')
+    const safePlugEntity = isPlug && !mideaPlatforms.has(e.platform) && !UNSAFE_CONTROL.test(displayName) && !UNSAFE_CONTROL.test(field) && !UNSAFE_CONTROL.test(e.entity_id) && !isEntityReadonlyQuirk(e.entity_id, displayName, device.model || '')
     const hoodSwitch = hood && domain==='switch' && ['开关机状态','照明状态'].includes(field)
     const applianceSwitch = safeApplianceEntity && !hood && domain==='switch'
     const applianceLight = safeApplianceEntity && domain==='light' && kind!=='light' && kind!=='bhf_light'
+    const plugSwitch = safePlugEntity && domain==='switch'
+    const plugIndicator = safePlugEntity && domain==='light' && /(指示灯|状态灯|夜灯|灯光|indicator|led)/i.test(displayName || field || e.entity_id)
     const applianceButton = safeApplianceEntity && domain==='button' && (SAFE_APPLIANCE_BUTTON.test(displayName) || SAFE_APPLIANCE_BUTTON.test(field))
     const ecovacs = e.platform==='ecovacs'
     const ecovacsSwitch = ecovacs && domain==='switch' && /(Auto-empty|自动清空|自动集尘)$/i.test(displayName)
@@ -1378,7 +1389,7 @@ export const cards = computed(() => devices.value.flatMap(device => {
       /(指示灯|状态灯|夜灯|灯光|indicator|led)/i.test(displayName || field || e.entity_id)
     const gatewayIndicatorSelect = isGateway && !UNSAFE_CONTROL.test(displayName) && !UNSAFE_CONTROL.test(field) &&
       domain==='select' && /(指示灯|状态灯|夜灯|灯光|indicator|led)/i.test(displayName || field || e.entity_id)
-    const appRange = safeApplianceEntity && state && value!=='unavailable' ? applianceRange(domain, state.attributes) : null
+    const appRange = (safeApplianceEntity || safePlugEntity) && state && value!=='unavailable' ? applianceRange(domain, state.attributes) : null
     const ecoRange = ecovacs && state && value!=='unavailable' ? ecovacsRange(domain,displayName,state.attributes) : null
     const numRange = ecoRange
       ? {min:ecoRange.min, max:ecoRange.max, step:ecoRange.step, unit: typeof state?.attributes.unit_of_measurement === 'string' ? state.attributes.unit_of_measurement : ''}
@@ -1394,7 +1405,7 @@ export const cards = computed(() => devices.value.flatMap(device => {
               ? (Array.isArray(state.attributes.options)
                   ? state.attributes.options.filter((v):v is string=>typeof v==='string')
                   : [])
-            : safeApplianceEntity
+            : (safeApplianceEntity || safePlugEntity)
               ? (domain==='select' && Array.isArray(state.attributes.options)
                   ? state.attributes.options.filter((v):v is string=>typeof v==='string')
                   : appRange && appRange.count<=100
@@ -1424,8 +1435,12 @@ export const cards = computed(() => devices.value.flatMap(device => {
     if(domain==='media_player') {
       Object.assign(label,{playing:'播放中',paused:'已暂停',idle:'空闲',standby:'待机',buffering:'缓冲中',off:'已关机',on:'已开启'})
     }
-    const plugPower=isPlug && e.platform==='xiaomi_home' && domain==='switch' &&
-      [field,state?.attributes.friendly_name].some(name=>name && !name.includes('*') && /(?:^|\s)开关\s+开关(?:状态)?$/.test(name.trim()))
+    const PLUG_AUX = /(保护|充满|断电|倒计时|延时|循环|勿扰|提醒|限制|指示灯|灯光|夜灯|童锁|物理锁|child|lock|led|indicator|countdown|timer|protect)/i
+    const plugPower=isPlug && domain==='switch' && safePlugEntity && (
+      e.platform==='xiaomi_home'
+        ? [field,state?.attributes.friendly_name].some(name=>name && !name.includes('*') && /(?:^|\s)开关\s+开关(?:状态)?$/.test(name.trim()))
+        : (state?.attributes.device_class==='outlet' || !PLUG_AUX.test(field + ' ' + displayName))
+    )
     const presence=e.platform==='xiaomi_home' && domain==='binary_sensor' &&
       [field,state?.attributes.friendly_name].some(name=>name?.trim().endsWith('有人无人状态'))
     const rocker=keys?.get(e.entity_id)
@@ -1473,7 +1488,7 @@ export const cards = computed(() => devices.value.flatMap(device => {
         : domain === 'lock' && ['locked','unlocked','locking','unlocking','jammed'].includes(value)
           ? ({locked:'已上锁',unlocked:'未上锁',locking:'上锁中',unlocking:'开锁中',jammed:'锁体卡阻'}[value] ?? value)
           : label[value] ?? formatNumberDisplay(value, unit),
-      toggle: (wall ? !!wired : hoodSwitch || applianceSwitch || applianceLight || ecovacsSwitch || gatewayIndicator || (e.platform==='xiaomi_home' && !!allowed?.includes(domain))) && ['on','off'].includes(value)
+      toggle: (wall ? !!wired : hoodSwitch || applianceSwitch || applianceLight || plugSwitch || plugIndicator || ecovacsSwitch || gatewayIndicator || (e.platform==='xiaomi_home' && !!allowed?.includes(domain))) && ['on','off'].includes(value)
     }
   })
   items.sort((a,b)=>b.priority-a.priority || Number(b.toggle)-Number(a.toggle))

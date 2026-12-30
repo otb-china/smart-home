@@ -29,3 +29,8 @@ dist-ssr
 
 # HA private configuration
 .qiguang_impc.key
+
+# HA sources and private repository backups
+/ha/
+/qiguang-private/
+*.bundle

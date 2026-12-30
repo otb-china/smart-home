@@ -15,10 +15,10 @@ assert(Object.values(own).every(Boolean))
 assert(Object.values(base).every(v=>!v))
 assert(Object.isFrozen(base))
 assert.deepEqual(resolveFeatures(undefined,'cloudAI,phonePush'),base)
-assert.deepEqual(resolveFeatures('commercial','personal,water,electricity,gas,*'),base)
+assert.deepEqual(resolveFeatures('commercial','personal,water,electricity,gas,bambu,*'),base)
 assert.deepEqual(resolveFeatures('commercial','cloudAI'),{...base,cloudAI:true})
 assert.deepEqual(resolveFeatures('commercial','phonePush'),{...base,phonePush:true})
-for (const p of ['impc_energy','qiguang_energy','qiguang_water','qiguang_gas']) {
+for (const p of ['bambu_lab','impc_energy','qiguang_energy','qiguang_water','qiguang_gas']) {
   assert(!permitsEntity(base,p,'sensor.custom'))
   assert(!permitsEntity(base,'', 'sensor.'+p+'_balance'))
   assert(permitsEntity(own,p,'sensor.custom'))
@@ -29,8 +29,9 @@ for (const q of ['水费余额','上月电费','燃气余额','水表读数']) {
 }
 for (const q of ['洗衣机用水量','厨房天然气浓度','客厅插座功率','打开厨房灯']) assert(!blockedQuery(base,q))
 const {devices, entities, denied}=policy.filterRegistry(base,[
-  {id:'meter'},{id:'gas',identifiers:[['qiguang_gas','account']]},{id:'guard'}
+  {id:'printer',identifiers:[['bambu_lab','printer']]},{id:'meter'},{id:'gas',identifiers:[['qiguang_gas','account']]},{id:'guard'}
 ],[
+  {device_id:'printer',platform:'other',entity_id:'camera.renamed'},
   {device_id:'meter',platform:'qiguang_water',entity_id:'sensor.meter_renamed'},
   {device_id:'meter',platform:'other',entity_id:'sensor.sibling'},
   {device_id:'gas',platform:'other',entity_id:'sensor.gas_renamed'},
@@ -39,7 +40,8 @@ const {devices, entities, denied}=policy.filterRegistry(base,[
 ])
 assert.deepEqual(devices.map(d=>d.id),['guard'])
 assert.deepEqual(entities.map(e=>e.entity_id),['sensor.gas_alarm'])
-assert.equal(denied.size,4)
+assert.equal(denied.size,5)
+assert(!permitsPayload(base,{entity_id:'camera.renamed'},denied))
 assert(!permitsPayload(base,{condition:"{{ states('sensor.meter_renamed') }}"},denied))
 for(const p of [{actions:[{action:'rest_command.qiguang_push'}]}, {type:'qiguang_energy/summary'},
   {triggers:[{entity_id:['sensor.meter_renamed']}]}, {type:'execute_script',sequence:[{else:[{action:'rest_command.qiguang_push'}]}]}]){

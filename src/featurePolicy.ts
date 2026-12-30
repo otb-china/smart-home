@@ -3,6 +3,7 @@ export function resolveFeatures(edition?: string, grants = '') {
   const personal = edition === 'personal'
   const enabled = new Set(edition === 'commercial' ? grants.split(',').map(v=>v.trim()) : [])
   return Object.freeze({
+    bambu: personal,
     electricity: personal,
     gas: personal,
     water: personal,
@@ -13,6 +14,7 @@ export function resolveFeatures(edition?: string, grants = '') {
 
 type Features = ReturnType<typeof resolveFeatures>
 export function permitsEntity(f: Features, platform: string, id = '') {
+  if (!f.bambu && (platform === 'bambu_lab' || /^[a-z_]+\.bambu_lab_/.test(id))) return false
   if (!f.electricity && (platform === 'impc_energy' || platform === 'qiguang_energy' || /^sensor\.(impc_energy|qiguang_energy)_/.test(id))) return false
   if (!f.gas && (platform === 'qiguang_gas' || id.startsWith('sensor.qiguang_gas_'))) return false
   if (!f.water && (platform === 'qiguang_water' || id.startsWith('sensor.qiguang_water_'))) return false

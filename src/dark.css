@@ -43,7 +43,7 @@ html[data-theme="dark"] body :is(
   .dcard,.overview,.lamp,.env-card,.weather-card,.energy-card,.smart-feature-card,.settings-card,.signout-card,
   .list-card,.group-card,.panel-card,.single-card,.scene-card,.auto-card,.ai-composer-card,.ed-card,.ed-group-card,.ed-name-row,.sp-group-card,.dr-panel,.dr-create-btn,.review,
   .room-tab.selected,.scene-pill:not(.running),.connection,.switch-card,.wireless-card,.empty-state,
-  .sheet-box,.sheet,.env-sheet,.acc-info-card,.acc-actions-card,.cl-card,.login-card,.login-emblem,.sheet-card,.batch-card,.block-card,.upg-list,.upg-secondary,
+  .sheet-box,.sheet,.env-sheet,.acc-info-card,.acc-brands-card,.acc-actions-card,.cl-card,.login-card,.login-emblem,.sheet-card,.batch-card,.block-card,.upg-list,.upg-secondary,
   .h-card,.w-card,.g-card,.ht-card,.d-card,.c-card,.k-card,.ws-card,.s-card,.p-card,.bh-card,.f-card,
   .pl-power-card,.hum-power-card,.pur-power-card,.hum-card,.map-card,.params-card,.stats-strip,
   .anchor-pill,.batch-btn:not(.on),.back-icon,.head-action,.upg-trigger,.edit-dock,.tabbar,.voice-option:not(.on),.row-icon,
@@ -884,4 +884,11 @@ html[data-theme="dark"] .dev-action-pill {
 html[data-theme="dark"] .dev-copy small.warn,
 html[data-theme="dark"] .dev-issue-list li {
   color: var(--warn-text);
+}
+html[data-theme="dark"] .acc-brand-chip {
+  background: var(--surface-soft);
+  color: var(--ink-secondary);
+}
+html[data-theme="dark"] .acc-brand-chip b {
+  color: #78d6c6;
 }

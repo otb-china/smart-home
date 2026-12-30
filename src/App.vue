@@ -1876,22 +1876,22 @@ onBeforeUnmount(()=>window.clearTimeout(noticeTimer))
               <h1>我的家<ChevronRight :size="15" :stroke-width="2.2" class="house-chevron" aria-hidden="true"/></h1>
               <p class="house-meta">
                 <span>{{accountName || 'Home Assistant'}}</span>
-                <template v-if="brandCounts.length">
-                  <span class="meta-dot" aria-hidden="true">·</span>
-                  <span>{{totalDevices}} 台设备</span>
-                  <template v-if="rooms.size > 1">
-                    <span class="meta-dot" aria-hidden="true">·</span>
-                    <span>{{rooms.size - 1}} 个房间</span>
-                  </template>
-                </template>
               </p>
             </div>
           </div>
 
           <div v-if="brandCounts.length" class="house-brand-strip">
-            <div v-for="p in brandCounts" :key="p.id" class="brand-metric">
-              <b>{{p.count}}</b>
-              <small>{{p.name}}</small>
+            <div class="brand-metric">
+              <b>{{totalDevices}}</b>
+              <small>设备</small>
+            </div>
+            <div class="brand-metric">
+              <b>{{Math.max(0, rooms.size - 1)}}</b>
+              <small>房间</small>
+            </div>
+            <div class="brand-metric">
+              <b>{{brandCounts.length}}</b>
+              <small>品牌</small>
             </div>
           </div>
           <p v-else class="house-status">{{registryLoaded?'暂无设备':status}}</p>
@@ -2465,6 +2465,19 @@ onBeforeUnmount(()=>window.clearTimeout(noticeTimer))
                 </a>
               </div>
               <small v-if="home">{{home}}</small>
+            </div>
+          </div>
+
+          <div v-if="brandCounts.length" class="acc-brands-card">
+            <div class="acc-brands-head">
+              <b>已接入品牌</b>
+              <small>{{brandCounts.length}} 个品牌 · {{totalDevices}} 台设备</small>
+            </div>
+            <div class="acc-brand-chips">
+              <span v-for="p in brandCounts" :key="p.id" class="acc-brand-chip">
+                <span>{{p.name}}</span>
+                <b>{{p.count}}</b>
+              </span>
             </div>
           </div>
 
@@ -3895,6 +3908,60 @@ button.setting-row:active:not(:disabled) {
   background: #ffffff;
   box-shadow: var(--card-ring), var(--shadow-sm);
   overflow: hidden;
+}
+
+.acc-brands-card {
+  flex: none;
+  border-radius: 18px;
+  background: #ffffff;
+  box-shadow: var(--card-ring), var(--shadow-sm);
+  padding: 13px 14px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.acc-brands-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.acc-brands-head b {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ink-primary);
+}
+
+.acc-brands-head small {
+  font-size: 12px;
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.acc-brand-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.acc-brand-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 11px;
+  border-radius: 999px;
+  background: #f3f6f6;
+  font-size: 12.5px;
+  color: var(--ink-secondary);
+}
+
+.acc-brand-chip b {
+  font-size: 12.5px;
+  font-weight: 650;
+  color: var(--teal-700);
+  font-variant-numeric: tabular-nums;
 }
 
 .acc-row {

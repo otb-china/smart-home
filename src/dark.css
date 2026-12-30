@@ -665,6 +665,13 @@ html[data-theme="dark"] .sheet-box .tl-title.warn {
 html[data-theme="dark"] .sheet-box .g-ro-ico {
   background: rgba(255, 255, 255, 0.06);
 }
+html[data-theme="dark"] .sheet-box :is(.cap-more-head,.cap-act-chip) {
+  background: #162226 !important;
+  box-shadow: inset 0 0 0 1px var(--border-subtle);
+}
+html[data-theme="dark"] .sheet-box .cap-act-chip {
+  color: var(--ok-text);
+}
 html[data-theme="dark"] .sheet-box :is(.dock-btn:not(.on) .dock-orb,.gear-btn:not(.active) .gear-orb) {
   background-color: rgba(11, 19, 22, 0.42) !important;
   color: var(--ink-secondary);

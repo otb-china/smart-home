@@ -178,29 +178,32 @@ export function extractCountdownCap(
   const model = card.model ?? ''
 
   const sw = card.items.find(i =>
+    !consumedIds.has(i.id) &&
     i.id.startsWith('switch.') &&
     i.toggle &&
     !UNSAFE_CONTROL_RE.test(i.id + ' ' + i.name) &&
     !isEntityReadonlyQuirk(i.id, i.name, model) &&
-    /(倒计时|延时关|延迟关|定时关|countdown|delay.?off)/i.test(i.id + ' ' + short(i)) &&
+    /(倒计时|延时关机?|延迟关|定时关|countdown|delay.?off|(?:^|\s)延时(?:\s+延时)?$)/i.test(i.id + ' ' + short(i)) &&
     !/(勿扰|循环|保护|报警|提醒|限制)/.test(short(i))
   )
 
   const durationNum = card.items.find(i =>
+    !consumedIds.has(i.id) &&
     i.id.startsWith('number.') &&
     !!i.range &&
     isValidEntity(i) &&
     !UNSAFE_CONTROL_RE.test(i.id + ' ' + i.name) &&
-    /(倒计时.*时长|延时.*时长|定时.*时长|倒计时关闭|delay.?off|countdown|duration_p_8)/i.test(i.id + ' ' + short(i)) &&
-    !/(剩余|left_time|remain|勿扰|保护|循环)/.test(i.id + ' ' + short(i))
+    /(倒计时.*时长|延时.*(?:时长|时间)|定时.*时长|倒计时关闭|delay.?off|countdown|duration_p_8)/i.test(i.id + ' ' + short(i)) &&
+    !/(剩余|left_time|remain|勿扰|保护|循环|预约)/.test(i.id + ' ' + short(i))
   )
 
   const remainItem = card.items.find(i =>
+    !consumedIds.has(i.id) &&
     (i.id.startsWith('sensor.') || i.id.startsWith('number.')) &&
     i.id !== durationNum?.id &&
     isValidEntity(i) &&
     /(倒计时.*剩余|剩余.*时间|left_time|remain.*time|countdown.*remain)/i.test(i.id + ' ' + short(i)) &&
-    !/(已工作|运行|预约|勿扰|保护)/.test(short(i))
+    !/(已工作|运行|预约|勿扰|保护|风干|干燥)/.test(short(i))
   )
 
   if (!durationNum && !sw) return null
@@ -457,4 +460,138 @@ export function extractPlugCapabilities(card: CapDeviceCard, actions: CapActions
     ranges,
     consumedIds
   }
+}
+
+export interface ActionButtonCap {
+  id: string
+  label: string
+  disabled: boolean
+  run: () => void
+}
+
+export interface GenericExtras {
+  countdown: CountdownCap | null
+  buttons: ActionButtonCap[]
+  auxToggles: AuxToggleCap[]
+  modeSelects: ModeSelectCap[]
+  ranges: RangeCap[]
+  totalCount: number
+}
+
+export interface GenericExtraActions extends CapActions {
+  pressButton: (id: string) => Promise<unknown>
+}
+
+const NOISE_SELECT_RE = /(云程序启动来源|手动检测结果|程序类别|衣物材质|功率上报|上报)/
+const NOISE_NUMBER_RE = /(云程序编号|滤芯剩余寿命|空气洗喷雾时间|设定衣物重量|保护|阈值|上限|下限|勿扰|开启时间|结束时间|过度用电|限制|剩余|预约\d|记忆工作的模式|duration|left_time)/i
+const NOISE_SWITCH_RE = /(循环任务|最大功率限制|自定义功率保护|标志位|洗涤剂B投放状态)/
+
+function guessAuxIcon(label: string): AuxIconKind {
+  if (/(指示灯|状态灯|照明|夜灯|灯光|屏显|显示屏|indicator|led)/i.test(label)) return 'indicator'
+  if (/(睡眠|勿扰|夜间)/.test(label)) return 'moon'
+  if (/(除菌|杀菌|uv|紫外|抑菌|负离子|保护|防护|防过敏|净螨|除臭)/i.test(label)) return 'shield'
+  if (/(快烘|加速|速冷|速冻|增容|深冷|充满断电|强力)/.test(label)) return 'zap'
+  if (/(定时|延时|预约)/.test(label)) return 'clock'
+  return 'generic'
+}
+
+function cleanGenericLabel(raw: string): string {
+  const s = raw
+    .replace(/^(?:自定义功能|自定义服务|自定义|加湿器|空气净化器|净化器|热水壶|电饭煲|风扇|开关|智能音箱|电视|显示屏|提示音|勿扰)\s+/, '')
+    .replace(/(?:功能状态|程序状态|开关状态|状态|功能)$/, m => raw.length > m.length + 1 ? '' : m)
+    .trim()
+  return s || raw
+}
+
+/**
+ * 通用剩余安全能力抽取器：
+ * 用于任意家电/设备面板，自动发现尚未被专属区消费的倒计时关闭、安全开关、模式选择、数值调节与安全动作按钮。
+ */
+export function extractGenericExtras(
+  card: CapDeviceCard,
+  actions: GenericExtraActions,
+  consumedInput?: readonly string[] | ReadonlySet<string>
+): GenericExtras {
+  const consumed = new Set<string>(consumedInput ?? [])
+  const short = (i: CapEntityItem) => shortEntityLabel(i.name, card.name, card.room)
+  const model = card.model ?? ''
+
+  const countdown = extractCountdownCap(card, actions, consumed)
+
+  const auxToggles: AuxToggleCap[] = []
+  const modeSelects: ModeSelectCap[] = []
+  const ranges: RangeCap[] = []
+  const buttons: ActionButtonCap[] = []
+
+  for (const item of card.items) {
+    if (consumed.has(item.id)) continue
+    if (UNSAFE_CONTROL_RE.test(item.id + ' ' + item.name) || isEntityReadonlyQuirk(item.id, item.name, model)) continue
+    const label = short(item)
+
+    if ((item.id.startsWith('switch.') || item.id.startsWith('light.')) && item.toggle) {
+      if (NOISE_SWITCH_RE.test(label)) continue
+      consumed.add(item.id)
+      const nice = cleanGenericLabel(label)
+      auxToggles.push({
+        id: item.id,
+        label: nice,
+        on: actions.online && item.value === 'on',
+        icon: guessAuxIcon(label),
+        disabled: actions.locked,
+        run: () => { void actions.toggleEntity(item.id) }
+      })
+    } else if (item.id.startsWith('select.') && item.choices.length > 0 && isValidEntity(item)) {
+      if (NOISE_SELECT_RE.test(label)) continue
+      consumed.add(item.id)
+      modeSelects.push({
+        id: item.id,
+        label: cleanGenericLabel(label),
+        value: item.value,
+        options: item.choices.map(c => ({value: c, label: c})),
+        disabled: actions.locked,
+        choose: val => { void actions.toggleEntity(item.id, val) }
+      })
+    } else if (item.id.startsWith('number.') && item.range && isValidEntity(item)) {
+      if (NOISE_NUMBER_RE.test(item.id + ' ' + label)) continue
+      const parsed = parseEnumNumberMeta(label, item.range)
+      if (parsed) {
+        consumed.add(item.id)
+        modeSelects.push({
+          id: item.id,
+          label: parsed.title,
+          value: String(Math.round(Number(item.value))),
+          options: parsed.options,
+          disabled: actions.locked,
+          choose: val => { void actions.setNumber(item.id, Number(val)) }
+        })
+        continue
+      }
+      const num = Number(item.value)
+      if (!Number.isFinite(num)) continue
+      consumed.add(item.id)
+      ranges.push({
+        id: item.id,
+        label: cleanGenericLabel(label),
+        value: num,
+        min: item.range.min,
+        max: item.range.max,
+        step: item.range.step,
+        unit: item.range.unit || item.unit,
+        disabled: actions.locked,
+        commit: val => { void actions.setNumber(item.id, val) }
+      })
+    } else if (item.id.startsWith('button.') && item.pressable) {
+      if (/(开关状态切换|循环切换|向左转|向右转|滑动|按下|Home|Back|menu|系统设置)/i.test(label)) continue
+      consumed.add(item.id)
+      buttons.push({
+        id: item.id,
+        label: cleanGenericLabel(label),
+        disabled: actions.locked,
+        run: () => { void actions.pressButton(item.id) }
+      })
+    }
+  }
+
+  const totalCount = auxToggles.length + modeSelects.length + ranges.length + buttons.length
+  return {countdown, buttons, auxToggles, modeSelects, ranges, totalCount}
 }

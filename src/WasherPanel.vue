@@ -1,35 +1,26 @@
 <script setup lang="ts">
 import {features} from './features'
-import DeviceRules from './DeviceRules.vue'
 import {computed, onMounted, ref, watch, type Component} from 'vue'
 import {
   Power, Play, Pause, DoorOpen, DoorClosed, Zap, Moon, Sparkles, Wind,
-  AlertTriangle, ChevronDown, Search
+  AlertTriangle, ChevronDown
 } from 'lucide-vue-next'
-import DeviceGlyph from './DeviceGlyph.vue'
+import DeviceSheetShell from './cap/DeviceSheetShell.vue'
+import CapExtrasSection from './cap/CapExtrasSection.vue'
+import AllEntitiesDrawer from './cap/AllEntitiesDrawer.vue'
 import type {DeviceGlyphKind} from './deviceGlyph'
+import {isValidEntity} from './entityQuirks'
 import {busy, haSendWsMessage, status, toggle, type cards} from './home'
 import {fmt, todayCN, type EnergyData, type Wash} from './energyAnalysis'
-import {vSheetDismiss} from './sheetDismiss'
 
 type Card = (typeof cards.value)[number] & {icon: Component, glyph: DeviceGlyphKind}
-type Item = Card['items'][number]
 const props = defineProps<{card: Card}>()
 const emit = defineEmits<{close: []}>()
 
 const online = computed(() => status.value === '已连接')
 const locked = computed(() => !online.value || !!busy.value)
 
-function isValid(i?: Item) {
-  return !!i && !['unknown', 'unavailable'].includes(i.value)
-}
-
-function shortLabel(raw: string) {
-  const prefix = props.card.name + ' '
-  let s = raw.startsWith(prefix) ? raw.slice(prefix.length) : raw
-  if (props.card.room && s.startsWith(props.card.room + ' ')) s = s.slice(props.card.room.length + 1)
-  return s.replace(/^\*+\s*/, '').trim() || raw
-}
+const isValid = isValidEntity
 
 // Core entities (verified from Haier C1 D10LX7ELU1)
 const powerSwitch = computed(() =>
@@ -197,32 +188,17 @@ watch([online, () => props.card.id], ([isOnline]) => {
   if (isOnline) void loadWashHistory()
 })
 
-const entityFilter = ref('')
-const filteredItems = computed(() => {
-  const q = entityFilter.value.trim().toLowerCase()
-  if (!q) return props.card.items
-  return props.card.items.filter(i =>
-    i.name.toLowerCase().includes(q) || i.display.toLowerCase().includes(q)
-  )
-})
+const hasDedicatedControls = computed(() => !!(powerSwitch.value || runModeSelect.value))
+
+const consumedIds = computed(() => [
+  powerSwitch.value?.id,
+  runModeSelect.value?.id,
+  ...quickToggles.value.map(t => t.id)
+].filter((id): id is string => !!id))
 </script>
 
 <template>
-  <div class="sheet-mask device-sheet-mask" @click.self="emit('close')">
-    <div v-sheet-dismiss="() => emit('close')" class="sheet-box washer-sheet" role="dialog" aria-modal="true" :aria-label="card.name">
-      <div class="sheet-sticky-top">
-        <div class="sheet-grabber" aria-hidden="true"></div>
-        <div class="w-head">
-          <span class="w-icon">
-            <DeviceGlyph kind="washer" :active="isRunning || isOn"/>
-          </span>
-          <div class="w-meta">
-            <h3>{{card.name}}</h3>
-            <small>{{card.room}} · {{card.brand}}</small>
-          </div>
-          <DeviceRules :card="card"/>
-        </div>
-      </div>
+  <DeviceSheetShell :card="card" :active="isRunning || isOn" sheet-class="washer-sheet" @close="emit('close')">
 
       <!-- Compact Hero Status -->
       <section class="w-hero" :class="heroTone">
@@ -343,92 +319,19 @@ const filteredItems = computed(() => {
         </div>
       </section>
 
-      <!-- Slim Collapsible All Raw Entities -->
-      <details class="all-entities">
-        <summary>全部状态 ({{card.items.length}})<ChevronDown :size="13"/></summary>
-        <label v-if="card.items.length > 8" class="entity-search" data-no-sheet-dismiss>
-          <Search :size="14"/>
-          <input v-model="entityFilter" type="search" placeholder="筛选属性名称或状态">
-        </label>
-        <div class="raw-list">
-          <div v-for="i in filteredItems" :key="i.id" class="raw-row">
-            <span class="raw-name">{{shortLabel(i.name)}}</span>
-            <b class="raw-val">{{i.display}}</b>
-          </div>
-        </div>
-      </details>
-    </div>
-  </div>
+      <CapExtrasSection
+        :card="card"
+        :consumed="consumedIds"
+        :online="online"
+        :locked="locked"
+        :collapsible="hasDedicatedControls"
+      />
+
+      <AllEntitiesDrawer :items="card.items" :card-name="card.name" :card-room="card.room"/>
+  </DeviceSheetShell>
 </template>
 
 <style scoped>
-.sheet-mask {
-  position: fixed;
-  inset: 0;
-  z-index: 30;
-  display: flex;
-  align-items: flex-end;
-  justify-content: center;
-  background: rgba(0, 0, 0, 0.36);
-  animation: mask-fade 160ms ease;
-}
-
-.washer-sheet {
-  width: min(100%, 600px);
-  max-height: 88dvh;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  background: #ffffff;
-  border-radius: 24px 24px 0 0;
-  padding: 0 16px calc(20px + env(safe-area-inset-bottom));
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  animation: sheet-rise 220ms var(--ease-out);
-}
-
-.sheet-grabber {
-  width: 36px;
-  height: 4px;
-  border-radius: 4px;
-  background: #e2e4e7;
-  margin: 0 auto 10px;
-  flex: none;
-}
-
-.w-head {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-
-.w-icon {
-  display: grid;
-  place-items: center;
-  width: 42px;
-  height: 42px;
-  border-radius: 13px;
-  flex: none;
-}
-
-.w-meta {
-  flex: 1;
-  min-width: 0;
-}
-
-.w-meta h3 {
-  margin: 0;
-  font-size: 16.5px;
-  font-weight: 700;
-  color: var(--ink-primary);
-}
-
-.w-meta small {
-  display: block;
-  margin-top: 2px;
-  font-size: 12px;
-  color: var(--ink-muted);
-}
 
 /* Hero */
 .w-hero {
@@ -657,100 +560,6 @@ const filteredItems = computed(() => {
   color: var(--ink-muted);
 }
 
-/* Slim Collapsible Raw Entities */
-.all-entities {
-  padding: 2px 0 0;
-  border-radius: 14px;
-  transition: background-color 180ms ease, padding 180ms ease;
-}
-
-.all-entities[open] {
-  background: #f5f7f8;
-  padding: 10px 12px;
-}
-
-.all-entities summary {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  padding: 4px 8px;
-  font-size: 11.5px;
-  font-weight: 500;
-  color: var(--ink-muted);
-  opacity: 0.78;
-  cursor: pointer;
-  list-style: none;
-}
-
-.all-entities[open] summary {
-  justify-content: space-between;
-  padding: 0;
-  opacity: 1;
-}
-
-.all-entities summary::-webkit-details-marker {
-  display: none;
-}
-
-.all-entities summary svg {
-  transition: transform 180ms ease;
-}
-
-.all-entities[open] summary svg {
-  transform: rotate(180deg);
-}
-
-.entity-search {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  margin-top: 10px;
-  padding: 7px 11px;
-  border-radius: 11px;
-  background: #ffffff;
-  color: var(--ink-muted);
-}
-
-.entity-search input {
-  flex: 1;
-  min-width: 0;
-  border: 0;
-  outline: none;
-  background: transparent;
-  font-size: 12.5px;
-  color: var(--ink-primary);
-}
-
-.raw-list {
-  margin-top: 8px;
-}
-
-.raw-row {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 7px 0;
-  font-size: 12.5px;
-  border-top: 1px solid rgba(20, 56, 60, 0.06);
-}
-
-.raw-name {
-  color: var(--ink-secondary);
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-.raw-val {
-  color: var(--ink-primary);
-  font-weight: 600;
-  text-align: right;
-  flex-shrink: 0;
-  max-width: 52%;
-  word-break: break-word;
-}
-
 .wash-log-card {
   display: flex;
   flex-direction: column;
@@ -866,13 +675,4 @@ const filteredItems = computed(() => {
   color: var(--ink-primary);
 }
 
-@keyframes mask-fade {
-  from { opacity: 0; }
-  to { opacity: 1; }
-}
-
-@keyframes sheet-rise {
-  from { opacity: 0; transform: translateY(36px); }
-  to { opacity: 1; transform: translateY(0); }
-}
 </style>

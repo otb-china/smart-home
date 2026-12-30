@@ -1,33 +1,25 @@
 <script setup lang="ts">
-import DeviceRules from './DeviceRules.vue'
 import {computed, onBeforeUnmount, ref, watch, type Component} from 'vue'
 import {
   Play, Pause, SkipBack, SkipForward, Volume2, VolumeX, BellOff,
-  MicOff, Moon, Megaphone, Sparkles, ChevronDown
+  MicOff, Moon, Megaphone, Sparkles
 } from 'lucide-vue-next'
-import DeviceGlyph from './DeviceGlyph.vue'
+import DeviceSheetShell from './cap/DeviceSheetShell.vue'
+import CapExtrasSection from './cap/CapExtrasSection.vue'
+import AllEntitiesDrawer from './cap/AllEntitiesDrawer.vue'
 import type {DeviceGlyphKind} from './deviceGlyph'
 import {
   busy, status, toggle, controlMedia,
   playSpeakerText, executeSpeakerDirective, stopSpeakerAlarm,
   type cards, type MediaItem
 } from './home'
-import {vSheetDismiss} from './sheetDismiss'
 
 type Card = (typeof cards.value)[number] & {icon: Component, glyph: DeviceGlyphKind}
-type Item = Card['items'][number]
 const props = defineProps<{card: Card}>()
 const emit = defineEmits<{close: []}>()
 
 const online = computed(() => status.value === '已连接')
 const locked = computed(() => !online.value || !!busy.value)
-
-function shortLabel(raw: string) {
-  const prefix = props.card.name + ' '
-  let s = raw.startsWith(prefix) ? raw.slice(prefix.length) : raw
-  if (props.card.room && s.startsWith(props.card.room + ' ')) s = s.slice(props.card.room.length + 1)
-  return s.replace(/^\*+\s*/, '').trim() || raw
-}
 
 // Core entities (verified from xiaomi.wifispeaker.lx06)
 const mediaItem = computed(() =>
@@ -131,27 +123,20 @@ async function onStopAlarm() {
   if (ok) showFeedback('已发送停止闹钟')
 }
 
-function isValidItem(i: Item) {
-  return !['unknown', 'unavailable'].includes(i.value)
-}
+const hasDedicatedControls = computed(() => !!(mediaItem.value || playTextNotify.value || directiveNotify.value))
+
+const consumedIds = computed(() => [
+  mediaItem.value?.id,
+  playTextNotify.value?.id,
+  directiveNotify.value?.id,
+  stopAlarmBtn.value?.id,
+  micMuteSwitch.value?.id,
+  sleepModeSwitch.value?.id
+].filter((id): id is string => !!id))
 </script>
 
 <template>
-  <div class="sheet-mask device-sheet-mask" @click.self="emit('close')">
-    <div v-sheet-dismiss="() => emit('close')" class="sheet-box speaker-sheet" role="dialog" aria-modal="true" :aria-label="card.name">
-      <div class="sheet-sticky-top">
-        <div class="sheet-grabber" aria-hidden="true"></div>
-        <div class="s-head">
-          <span class="s-icon">
-            <DeviceGlyph kind="speaker" :active="isPlaying"/>
-          </span>
-          <div class="s-meta">
-            <h3>{{card.name}}</h3>
-            <small>{{card.room}} · {{card.brand}}</small>
-          </div>
-          <DeviceRules :card="card"/>
-        </div>
-      </div>
+  <DeviceSheetShell :card="card" :active="isPlaying" sheet-class="speaker-sheet" @close="emit('close')">
 
       <!-- Hero Status & Playback Controls -->
       <section v-if="mediaItem" class="s-hero" :class="{playing: isPlaying}">
@@ -327,88 +312,19 @@ function isValidItem(i: Item) {
         </div>
       </section>
 
-      <!-- Slim Collapsible All Raw Entities -->
-      <details class="all-entities">
-        <summary>全部状态 ({{card.items.length}})<ChevronDown :size="13"/></summary>
-        <div class="raw-list">
-          <div v-for="i in card.items" :key="i.id" class="raw-row">
-            <span class="raw-name">{{shortLabel(i.name)}}</span>
-            <b class="raw-val">{{isValidItem(i) ? i.display : '—'}}</b>
-          </div>
-        </div>
-      </details>
-    </div>
-  </div>
+      <CapExtrasSection
+        :card="card"
+        :consumed="consumedIds"
+        :online="online"
+        :locked="locked"
+        :collapsible="hasDedicatedControls"
+      />
+
+      <AllEntitiesDrawer :items="card.items" :card-name="card.name" :card-room="card.room"/>
+  </DeviceSheetShell>
 </template>
 
 <style scoped>
-.sheet-mask {
-  position: fixed;
-  inset: 0;
-  z-index: 30;
-  display: flex;
-  align-items: flex-end;
-  justify-content: center;
-  background: rgba(0, 0, 0, 0.36);
-  animation: mask-fade 160ms ease;
-}
-
-.speaker-sheet {
-  width: min(100%, 600px);
-  max-height: 88dvh;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  background: #ffffff;
-  border-radius: 24px 24px 0 0;
-  padding: 0 16px calc(20px + env(safe-area-inset-bottom));
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  animation: sheet-rise 220ms var(--ease-out);
-}
-
-.sheet-grabber {
-  width: 36px;
-  height: 4px;
-  border-radius: 4px;
-  background: #e2e4e7;
-  margin: 0 auto 10px;
-  flex: none;
-}
-
-.s-head {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-
-.s-icon {
-  display: grid;
-  place-items: center;
-  width: 42px;
-  height: 42px;
-  border-radius: 13px;
-  flex: none;
-}
-
-.s-meta {
-  flex: 1;
-  min-width: 0;
-}
-
-.s-meta h3 {
-  margin: 0;
-  font-size: 16.5px;
-  font-weight: 700;
-  color: var(--ink-primary);
-}
-
-.s-meta small {
-  display: block;
-  margin-top: 2px;
-  font-size: 12px;
-  color: var(--ink-muted);
-}
 
 /* Hero Status & Playback */
 .s-hero {
@@ -756,84 +672,4 @@ function isValidItem(i: Item) {
   opacity: 0.45;
 }
 
-/* Collapsible All Entities */
-.all-entities {
-  flex: none;
-  padding: 2px 0 0;
-  border-radius: 14px;
-  transition: background-color 180ms ease, padding 180ms ease;
-}
-
-.all-entities[open] {
-  background: #f5f7f8;
-  padding: 10px 12px;
-}
-
-.all-entities summary {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  padding: 4px 8px;
-  font-size: 11.5px;
-  font-weight: 500;
-  color: var(--ink-muted);
-  opacity: 0.78;
-  cursor: pointer;
-  list-style: none;
-}
-
-.all-entities[open] summary {
-  justify-content: space-between;
-  padding: 0;
-  opacity: 1;
-}
-
-.all-entities summary::-webkit-details-marker {
-  display: none;
-}
-
-.all-entities summary svg {
-  transition: transform 180ms ease;
-}
-
-.all-entities[open] summary svg {
-  transform: rotate(180deg);
-}
-
-.raw-list {
-  margin-top: 8px;
-}
-
-.raw-row {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 7px 0;
-  font-size: 12.5px;
-  border-top: 1px solid rgba(20, 56, 60, 0.06);
-}
-
-.raw-name {
-  color: var(--ink-secondary);
-  flex-shrink: 0;
-}
-
-.raw-val {
-  color: var(--ink-primary);
-  font-weight: 600;
-  text-align: right;
-  word-break: break-word;
-}
-
-@keyframes mask-fade {
-  from { opacity: 0; }
-  to { opacity: 1; }
-}
-
-@keyframes sheet-rise {
-  from { opacity: 0; transform: translateY(36px); }
-  to { opacity: 1; transform: translateY(0); }
-}
 </style>

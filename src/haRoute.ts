@@ -58,6 +58,7 @@ export function createRoute(){
     return local || createSocket(options)
   }
   function watchRoute(c:Connection, idle:()=>boolean, lastTraffic:()=>number){
+    let stopped=false
     let readyAt=Date.now()
     let hiddenAt=0
     let resumeTimer:number|undefined
@@ -69,32 +70,37 @@ export function createRoute(){
     c.addEventListener('ready',update)
 
     async function check(reason:'tick'|'resume'|'online'){
-      if(document.hidden || probing || !c.connected || c.closeRequested) return
+      if(stopped || document.hidden || probing || !c.connected || c.closeRequested) return
       // Avoid racing right after initial connect/reconnect while large startup payloads arrive.
       if(reason==='tick' && !idle() && Date.now()-readyAt<20000) return
       // Skip periodic ping if HA already pushed live traffic recently (keeps Cloudflare Tunnel warm without noise).
-      if(reason==='tick' && Date.now()-Math.max(readyAt, lastTraffic())<25000) return
+      const recent=reason==='tick' && Date.now()-Math.max(readyAt, lastTraffic())<25000
+      // Live remote events prove liveness, but should not starve the trusted LAN route.
+      const interval=reason==='tick' ? 120000 : 15000
+      if(recent && (!lan || usingLan.value || !idle() || Date.now()-lastAttempt<interval)) return
       probing=true
       const previous=c.socket
       try{
         const openNow=previous?.readyState===WebSocket.OPEN
-        let alive=openNow && await probeConnection(c, reason==='tick' ? 6000 : 4000)
+        let alive=openNow && (recent || await probeConnection(c, reason==='tick' ? 6000 : 4000))
         // Never tear down a healthy mobile/tunnel socket on a single jittery ping timeout; confirm once first.
+        if(stopped || previous!==c.socket) return
         if(!alive && c.socket===previous && !c.closeRequested && previous?.readyState===WebSocket.OPEN){
           await new Promise(resolve=>window.setTimeout(resolve, 600))
           if(c.socket===previous && !c.closeRequested && !document.hidden){
             alive=await probeConnection(c, reason==='tick' ? 5000 : 3500)
           }
         }
+        if(stopped || previous!==c.socket || document.hidden) return
         if(!alive){
           if(c.socket===previous && !c.closeRequested && !document.hidden) c.reconnect(true)
           return
         }
-        if(!lan || usingLan.value || !idle() || Date.now()-lastAttempt<15000 || c.closeRequested) return
+        if(!lan || usingLan.value || !idle() || Date.now()-lastAttempt<interval || c.closeRequested) return
         lastAttempt=Date.now()
         const next=await localSocket(c.options)
         if(!next) return
-        if(c.socket!==previous || c.closeRequested || !idle() || document.hidden){next.close();return}
+        if(stopped || c.socket!==previous || c.closeRequested || !idle() || document.hidden){next.close();return}
         spare=next
         c.reconnect(true)
       }finally{probing=false}
@@ -128,6 +134,7 @@ export function createRoute(){
     window.addEventListener('online',onOnline)
     document.addEventListener('visibilitychange',onVisibility)
     return ()=>{
+      stopped=true
       window.clearTimeout(resumeTimer)
       c.removeEventListener('ready',update)
       usingLan.value=false

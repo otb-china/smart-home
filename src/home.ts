@@ -1835,18 +1835,19 @@ async function sync(options?: { force?: boolean }): Promise<boolean> {
       if (!c.connected) return false
       if (err instanceof Error && err.message.endsWith('_timeout')) {
         const alive = await probeConnection(c, 3500)
-        if (connection === c && !alive && !c.closeRequested) {
+        if (connection !== c || c.socket !== socket || version !== syncVersion) return false
+        if (!alive && !c.closeRequested) {
           c.reconnect(true)
           return false
         }
       }
-      if (!registryLoaded.value && syncRetryCount < 3) {
+      if (syncRetryCount < 3) {
         const delays = [2500, 6000, 12000]
         const delay = delays[syncRetryCount++] ?? 12000
         if (syncRetryCount >= 2) syncError.value = '设备列表同步较慢，正在自动重试…'
         syncRetryTimer = window.setTimeout(() => {
           syncRetryTimer = undefined
-          if (connection === c && c.connected) void sync()
+          if (connection === c && c.connected && c.socket === socket && version === syncVersion) void sync()
         }, delay)
       } else {
         syncError.value = '读取设备列表超时或失败，请点击重试或检查网络。'
@@ -2494,6 +2495,7 @@ export async function login(input = home) {
       if (connection !== c) return
       lastTrafficAt = Date.now()
       const version = recoveryVersion
+      syncRetryCount = 0
       if (restrictMeters) void sync({force:true})
       // WebSocket 恢复不代表实体已恢复，保持只读直到新快照到达。
       if (!fullStarted) startFull()

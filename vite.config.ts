@@ -3,7 +3,8 @@ import {createMiotProbe} from './miotLink'
 import {parseIntentWithLlm, type AiIntentRequest} from './server/llmIntent'
 import {synthesizeSpeechWithSiliconFlow, type TtsRequest} from './server/tts'
 import {readFileSync} from 'node:fs'
-import {writeFile} from 'node:fs/promises'
+import {randomUUID} from 'node:crypto'
+import {rename, writeFile} from 'node:fs/promises'
 import {resolve} from 'node:path'
 import { fileURLToPath, URL } from 'node:url'
 import { defineConfig, loadEnv, type UserConfig } from 'vite'
@@ -29,6 +30,27 @@ const siteConfig = (features: ReturnType<typeof resolveFeatures>): UserConfig =>
       name: 'local-miot-link',
       apply: 'serve',
       configureServer(server) {
+        const calls = new Map<string, number[]>()
+        server.middlewares.use('/__smart_home', (req, res, next) => {
+          res.setHeader('Cache-Control', 'no-store')
+          if (req.method !== 'POST') return next()
+          if (req.headers.origin !== 'http://' + req.headers.host ||
+              !req.headers['content-type']?.startsWith('application/json')) {
+            res.writeHead(403).end()
+            return
+          }
+          const route = req.url?.split('?')[0] || ''
+          if (route === '/ai-intent' || route === '/tts') {
+            const now = Date.now()
+            const recent = (calls.get(route) || []).filter(t => now - t < 60000)
+            if (recent.length >= (route === '/tts' ? 30 : 15)) {
+              res.writeHead(429).end()
+              return
+            }
+            calls.set(route, [...recent, now])
+          }
+          next()
+        })
         const env = loadEnv(server.config.mode, server.config.root, 'SMART_HOME_')
         const llmFileEnv = loadEnv(server.config.mode, server.config.root, 'LLM_')
         const llmEnv = {
@@ -116,7 +138,9 @@ const siteConfig = (features: ReturnType<typeof resolveFeatures>): UserConfig =>
               const raw = Buffer.concat(chunks).toString('utf8')
               const parsed = JSON.parse(raw) as {devices?: unknown[]}
               const outPath = resolve(server.config.root, '.dev-ha-snapshot.local.json')
-              await writeFile(outPath, JSON.stringify(parsed, null, 2), 'utf8')
+              const temp = outPath + '.' + randomUUID() + '.local'
+              await writeFile(temp, JSON.stringify(parsed, null, 2), {flag:'wx', mode:0o600})
+              await rename(temp, outPath)
               res.writeHead(200, {'Content-Type':'application/json','Cache-Control':'no-store'})
               res.end(JSON.stringify({ok: true, count: Array.isArray(parsed.devices) ? parsed.devices.length : 0}))
             } catch {
@@ -200,7 +224,7 @@ const siteConfig = (features: ReturnType<typeof resolveFeatures>): UserConfig =>
               if (result.ok) {
                 res.writeHead(200, {
                   'Content-Type': result.contentType,
-                  'Cache-Control': 'private, max-age=3600'
+                  'Cache-Control': 'no-store'
                 })
                 res.end(Buffer.from(result.audio))
               } else {
@@ -217,6 +241,7 @@ const siteConfig = (features: ReturnType<typeof resolveFeatures>): UserConfig =>
     },
   ],
   server: {
+    fs: {deny: ['.env', '.env.*', '*.{crt,pem,key}', '**/.git/**', '**/.dev-ha-snapshot.local.json*', '**/*.bundle', '**/*.bak']},
     host: '127.0.0.1', // 仅本机测试
     port: 5186,      // 指定端口号(可选)
   },

@@ -61,7 +61,7 @@ function persistCacheKey() {
 function readPersistedSvg(entityId: string, version: string): string | null {
   if (!entityId || !version) return null
   try {
-    const raw = localStorage.getItem(persistCacheKey())
+    const raw = sessionStorage.getItem(persistCacheKey())
     if (!raw) return null
     const parsed = JSON.parse(raw) as {entityId?: unknown, version?: unknown, svgText?: unknown}
     if (parsed.entityId === entityId && parsed.version === version && typeof parsed.svgText === 'string' && parsed.svgText.includes('<svg')) {
@@ -74,7 +74,7 @@ function readPersistedSvg(entityId: string, version: string): string | null {
 function writePersistedSvg(entityId: string, version: string, svgText: string) {
   if (!entityId || !version || !svgText.includes('<svg') || svgText.length > MAX_PERSIST_SVG_BYTES) return
   try {
-    localStorage.setItem(persistCacheKey(), JSON.stringify({entityId, version, svgText}))
+    sessionStorage.setItem(persistCacheKey(), JSON.stringify({entityId, version, svgText}))
   } catch { /* ignore quota / private mode */ }
 }
 
@@ -107,7 +107,7 @@ export function clearVacuumMapCache(removePersistent = true) {
   }
   mapCache.clear()
   if (removePersistent) {
-    try { localStorage.removeItem(persistCacheKey()) } catch { /* ignore */ }
+    try { sessionStorage.removeItem(persistCacheKey()) } catch { /* ignore */ }
   }
 }
 

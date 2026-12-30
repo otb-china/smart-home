@@ -2,6 +2,7 @@ import {resolveFeatures} from '../src/featurePolicy'
 import {parseIntentWithLlm, type AiIntentRequest, type LlmEnv} from '../server/llmIntent'
 
 interface WorkerEnv extends LlmEnv {
+  VOICE_PUBLIC_KEY?: string
   ALLOWED_ORIGIN?: string
   QIGUANG_EDITION?: string
   QIGUANG_GRANTS?: string
@@ -66,14 +67,10 @@ export default {
     }
 
     try {
-      const raw = await request.text()
-      if (raw.length > MAX_BODY_BYTES) {
-        return new Response(JSON.stringify({ok: false, fallback: true, reason: 'payload_too_large'}), {
-          status: 413,
-          headers: {...headers, 'Content-Type': 'application/json; charset=utf-8'}
-        })
-      }
-      const parsed = JSON.parse(raw) as AiIntentRequest
+      const {voiceGuard} = await import('./voiceGuard.js')
+      const body = await voiceGuard(request, env, 'intent', headers)
+      if (body instanceof Response) return body
+      const parsed = body as unknown as AiIntentRequest
       const result = await parseIntentWithLlm(parsed, env)
       return new Response(JSON.stringify(result), {
         status: 200,

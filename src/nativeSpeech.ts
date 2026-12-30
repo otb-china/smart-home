@@ -1,3 +1,4 @@
+import {voiceTicket} from './voiceTicket'
 import {features} from './features'
 export interface SuishoukaiSpeechBridge {
   start(lang?: string): void
@@ -536,9 +537,10 @@ export function speakText(raw: string, voiceOverride?: TtsVoiceId): boolean {
   void (async () => {
     try {
       const res = await fetch(endpoint, {
+        redirect: 'error', credentials: 'omit',
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({text, voice}),
+        body: JSON.stringify({text, voice, ...await voiceTicket(endpoint, 'tts')}),
         signal: controller.signal
       })
       if (seq !== speakSeq) return

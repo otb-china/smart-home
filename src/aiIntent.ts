@@ -1,3 +1,4 @@
+import {voiceTicket} from './voiceTicket'
 import {features, isRestrictedQuery} from './features'
 import {electricityAccounts, haScenes, haScripts, lampDisplayName, resolveVacuumRooms, type LightItem, type VacuumItem} from './home'
 import type {VoiceCard, VoiceContext} from './voice'
@@ -163,9 +164,11 @@ export async function requestAiIntent(
 
   try {
     const response = await fetch(endpoint, {
+        redirect: 'error', credentials: 'omit',
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({
+        ...await voiceTicket(endpoint, 'intent'),
         query,
         catalog,
         ...(prevContext ? {

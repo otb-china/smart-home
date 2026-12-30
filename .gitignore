@@ -34,3 +34,10 @@ dist-ssr
 /ha/
 /qiguang-private/
 *.bundle
+
+.env*
+!.env.example
+*.key
+*.pem
+*.bak
+*.tar.gz

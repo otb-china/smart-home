@@ -1789,27 +1789,29 @@ export const switchingAccount = ref(false)
 export const storageWarning = ref('')
 let auth: Auth | undefined
 
-function readCachedAccess(persistent = false): {access_token: string, expires: number, expires_in: number, clientId: string} | null {
-  const stores = persistent ? [localStorage, sessionStorage] : [sessionStorage]
-  for (const store of stores) {
-    try {
-      const raw = store.getItem(accessCacheKey)
-      if (!raw) continue
-      const parsed = JSON.parse(raw) as {access_token?: unknown, expires?: unknown, expires_in?: unknown, clientId?: unknown}
-      if (
-        typeof parsed?.access_token === 'string' && parsed.access_token &&
-        typeof parsed.expires === 'number' && parsed.expires > Date.now() + 30_000 &&
-        typeof parsed.expires_in === 'number'
-      ) {
-        return {
-          access_token: parsed.access_token,
-          expires: parsed.expires,
-          expires_in: parsed.expires_in,
-          clientId: typeof parsed.clientId === 'string' && parsed.clientId ? parsed.clientId : genClientId()
-        }
+// Remove pre-upgrade persistent copies, including on the signed-out landing page.
+for (const stale of [accessCacheKey, registryCacheKey, registryCacheKey.replace('registry:', 'vacuum-map:')]) {
+  try { localStorage.removeItem(stale) } catch {}
+}
+
+function readCachedAccess(): {access_token: string, expires: number, expires_in: number, clientId: string} | null {
+  try {
+    const raw = sessionStorage.getItem(accessCacheKey)
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as {access_token?: unknown, expires?: unknown, expires_in?: unknown, clientId?: unknown}
+    if (
+      typeof parsed?.access_token === 'string' && parsed.access_token &&
+      typeof parsed.expires === 'number' && parsed.expires > Date.now() + 30_000 &&
+      typeof parsed.expires_in === 'number'
+    ) {
+      return {
+        access_token: parsed.access_token,
+        expires: parsed.expires,
+        expires_in: parsed.expires_in,
+        clientId: typeof parsed.clientId === 'string' && parsed.clientId ? parsed.clientId : genClientId()
       }
-    } catch {}
-  }
+    }
+  } catch {}
   return null
 }
 
@@ -2024,19 +2026,19 @@ function saveRegistryCache() {
       entities: entities.value.map(compactEntity),
       segments: vacuumSegments.value
     }
-    localStorage.setItem(registryCacheKey, JSON.stringify(payload))
+    sessionStorage.setItem(registryCacheKey, JSON.stringify(payload))
   } catch {}
 }
 
 function clearRegistryCache() {
-  try { localStorage.removeItem(registryCacheKey) } catch {}
+  try { sessionStorage.removeItem(registryCacheKey) } catch {}
 }
 
 function hydrateRegistryCache(): boolean {
   if (restrictMeters) return false
   if (!hassUrl || registryLoaded.value) return registryLoaded.value
   try {
-    const raw = localStorage.getItem(registryCacheKey)
+    const raw = sessionStorage.getItem(registryCacheKey)
     if (!raw) return false
     const parsed = JSON.parse(raw) as {
       ts?: unknown
@@ -2087,7 +2089,7 @@ function saveTokens(data: AuthData | null) {
   write(key, data.refresh_token, remember.value)
   if (data.access_token && data.expires > Date.now()) {
     try {
-      const store = remember.value ? localStorage : sessionStorage
+      const store = sessionStorage
       store.setItem(accessCacheKey, JSON.stringify({
         access_token: data.access_token,
         expires: data.expires,
@@ -2105,8 +2107,8 @@ function clearSession(remove = true) {
   stopRoute=undefined
   clearPreferences(remove)
   clearCachedAccess()
-  clearVacuumMapCache(remove)
-  if (remove) clearRegistryCache()
+  clearVacuumMapCache(true)
+  clearRegistryCache()
   cancelSync()
   markStatesArrived()
   resetStatesArrival()
@@ -2192,7 +2194,7 @@ function restoreStoredSession(token: string, persistent: boolean) {
   hasSession.value = true
   preloadCachedPreferences()
   hydrateRegistryCache()
-  const cached = readCachedAccess(persistent)
+  const cached = readCachedAccess()
   auth = new Auth({
     hassUrl,
     clientId: cached?.clientId ?? genClientId(),

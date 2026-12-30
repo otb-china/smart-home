@@ -29,3 +29,9 @@ LLM_MODEL=glm-4.7-flash
 ```
 
 运行 `pnpm dev` 时，本地开发服务自动挂载 `POST /__smart_home/ai-intent` 代理，无需部署 Worker 即可本机联调。未配置 `LLM_API_KEY` 时自动静默回退至本地规则。
+
+## 云语音鉴权
+
+先启用中枢签发服务，确认管理员能取到短时票据，再更新网页，最后切换 Worker。两个入口均需配置 VOICE_PUBLIC_KEY，值为中枢独立 P-256 验签公钥的 SPKI DER 标准 Base64。禁止上传签名私钥、HA 登录令牌或复用推送密钥。缺少公钥时语音请求返回 503。个人版保留 QIGUANG_EDITION=personal。旧页面需要刷新。
+
+语音票据分 intent 和 tts，有效期 45 秒。每个 Worker 实例每分钟按来源 IP 限 60 次，另对意图和播报分别限 15、30 次。实例内拒绝重复票据，跨实例不共享记录。可选绑定 VOICE_LIMIT 增加边缘限流。更新 voiceGuard.js 后同步独立部署脚本，运行 node tests/voice-security.mjs。不要记录请求体。生产页面仍在共享 Pages 来源，CSP 和标签页存储无法隔离同源其他项目。迁移独立域名时需一并修改 HA 跨域许可、Worker 来源和应用入口。

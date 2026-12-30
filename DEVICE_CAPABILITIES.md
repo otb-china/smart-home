@@ -72,7 +72,7 @@ HA 实时实体（Devices + Entities + States）
 | `light_dimming` | 调光与色温 | 任意品牌 `light.*` 的 `supported_color_modes`（`brightness`、`color_temp`） | 宽卡片内嵌亮度条；详情内嵌药丸滑块（亮度 1–100%、色温 K） | 「调亮/调暗/调到 X%/暖光/白光」 | **已完成（已放开跨品牌）** |
 | `light_color` | 彩光与灯效 | `light.*` 支持 `hs/xy/rgb/rgbw/rgbww` 或 `effect_list` | 预设柔和色盘 + 色相滑块 + 灯效胶囊/选择器（`CapColorControl.vue`） | 「调成雾海蓝/暖琥珀/粉色/切换灯效」 | **已完成（Phase 3）** |
 | `cover_position` | 窗帘 / 晾衣架开合定位 | `cover.*`（`open/close/stop/position`） | 开 / 停 / 关三段键 + 开合度百分比滑块 | 「打开/关闭/暂停 XX」「开到 X%」 | **已完成** |
-| `multi_channel` | 多路物理通道 | 同设备多路 `switch.*` 物理键（墙壁开关有线/无线通道识别；未来支持多位智能插排） | 墙壁开关拟物翘板卡；多位插排走 `CapToggleList` 逐路开关 | 「打开/关闭 XX 左键/全部开关」 | 已有（墙壁开关）；多位插排可复用 `CapToggleList` |
+| `multi_channel` | 多路物理通道 | 同设备多路 `switch.*` 物理键（墙壁开关有线/无线通道识别；多位智能插排自动识别多孔电源通道） | 墙壁开关拟物翘板卡；多位插排自动展示「全开/全关 + 分控插孔 `CapToggleList`」 | 「打开/关闭 XX 左键/插孔1/全部开关」 | **已完成（Phase 3 收尾）** |
 
 ### 2. 参数与模式调节类（Modes & Parameters）
 
@@ -92,7 +92,7 @@ HA 实时实体（Devices + Entities + States）
 | `job_progress` | 任务阶段与剩余时长 | 运行阶段/状态 `sensor.*` + 剩余时间/预计时长/完成百分比/层数（洗衣机、干衣机、电饭锅、空气炸锅、热水器、加湿器风干、**3D 打印机**） | `CapJobProgress.vue`（进度条 + 阶段徽标 + 层数/剩余时间 + 温度芯片）；3D 打印机接入只读 `PrinterPanel.vue` | 「XX 还剩多久 / 打印完了吗」；自动化触发 | **已完成（Phase 3）** |
 | `interlock_alert` | 运行警示与前置互锁 | 门未关、壶已提起、无内胆、缺水、拖布未装、故障码、抑菌提醒、设备提示消息 | 顶部柔色警示条（禁刺眼高饱和红），并自动向 `cycle_control` 输出禁用拦截原因 | 首页「异常」聚合与主动提醒联动 | **已完成** |
 | `battery` | 单/双电池电量 | `device_class === 'battery'` 或名称匹配电池电量（排除低电量布尔告警），自动识别单电与双电（干电池/锂电池） | `CapBatteryCard.vue`（单电进度环 / 双电并排条），低电量阈值动态读取 `alertThresholds` | 「哪些设备快没电了」；主动低电量提醒 | **已完成（Phase 2A）** |
-| `consumables` | 耗材余量 / 寿命 | 滤芯、滤网、边刷、主刷、拖布等寿命百分比传感器（配合屏蔽表过滤无效项） | `CapConsumables` 折叠进度条组，低于 `alertThresholds.supply` 时柔琥珀提示 | 「滤芯/耗材还剩多少」；主动耗材提醒 | 已有（扫地机/净化器，待抽通用） |
+| `consumables` | 耗材余量 / 寿命 | 滤芯、滤网、边刷、主刷、拖布等寿命百分比传感器（配合屏蔽表过滤无效项） | `CapConsumables.vue` 折叠进度条组，低于 `alertThresholds.supply` 时柔琥珀提示 | 「滤芯/耗材还剩多少」；主动耗材提醒 | **已完成（Phase 3 收尾）** |
 
 ### 4. 传感历史与触发类（History & Triggers）
 
@@ -105,7 +105,7 @@ HA 实时实体（Devices + Entities + States）
 
 | 能力 ID | 名称 | HA 识别规则（跨品牌） | 标准 UI 组件与规范 | 语音 / 自动化映射 | 状态 |
 | --- | --- | --- | --- | --- | --- |
-| `media_playback` | 媒体播放、音量与输入源 | `media_player.*`（播放/暂停/上下曲/静音/音量/输入源 `source_list`） | `CapMediaControl`：播控三键 + 统一药丸音量滑块 + 输入源 `SmartPicker`（补齐原缺失） | 「暂停/播放/静音/音量调到 X%」 | 已有（需统一音量滑块并补齐输入源） |
+| `media_playback` | 媒体播放、音量与输入源 | `media_player.*`（播放/暂停/上下曲/静音/音量/输入源 `source_list`） | 播控三键 + 药丸音量滑块 + `CapModeSelect` 输入源切换 | 「暂停/播放/静音/音量调到 X%/切换 HDMI」；自动化动作 | **已完成（Phase 3 收尾）** |
 | `tts_voice_box` | 音箱文字播报 / 静默指令 | 音箱文字播报实体（`notify.*play_text` / `tts.*`）与文字指令实体（经安全黑名单校验） | `CapVoiceBox`：文本输入框 + 「播报」/「静默执行」双按钮 | 接入「提醒方式」智能播报与固定音箱多选 | 已有（`SpeakerPanel`） |
 
 ### 6. 底座与专属扩展类（Shell & Specialized）

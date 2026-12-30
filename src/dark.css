@@ -780,7 +780,33 @@ html[data-theme="dark"] .sheet-box .room-aura {
   border-color: rgba(114, 218, 202, 0.78);
 }
 
-/* 12. 通用彩光与 3D 打印进度小组件深色适配 */
+/* 12. 通用灯具控制、彩光、耗材与 3D 打印进度小组件深色适配 */
+html[data-theme="dark"] .cap-light-power:not(.on) {
+  background: var(--surface-soft);
+  color: var(--ink-primary);
+}
+html[data-theme="dark"] .cap-light-group {
+  background: var(--surface-soft);
+}
+html[data-theme="dark"] .cap-light-track:not(.temp-track) {
+  background: rgba(255, 255, 255, 0.12);
+}
+html[data-theme="dark"] .cap-cons-card {
+  background: var(--surface-soft);
+}
+html[data-theme="dark"] .cap-cons-card.warn {
+  background: var(--warn-bg);
+}
+html[data-theme="dark"] .cap-cons-item {
+  background: var(--surface-card);
+}
+html[data-theme="dark"] .cap-cons-bar {
+  background: rgba(255, 255, 255, 0.1);
+}
+html[data-theme="dark"] .pl-strip-btn:not(.on) {
+  background: var(--surface-soft);
+  color: var(--ink-primary);
+}
 html[data-theme="dark"] .cap-color-dot {
   box-shadow: 0 0 0 2px var(--surface-card), 0 1px 4px rgba(0, 0, 0, 0.38);
 }

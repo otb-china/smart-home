@@ -34,6 +34,7 @@ export interface CapDeviceCard {
   active: boolean
   isPlug?: boolean
   plug?: CapEntityItem
+  plugOutlets?: readonly CapEntityItem[]
   items: readonly CapEntityItem[]
 }
 
@@ -109,6 +110,7 @@ export interface PlugCapabilities {
   runtimeHint: string
   tempHint: string
   alerts: AlertNotice[]
+  outlets: AuxToggleCap[]
   countdown: CountdownCap | null
   auxToggles: AuxToggleCap[]
   modeSelects: ModeSelectCap[]
@@ -293,6 +295,26 @@ export function extractPlugCapabilities(card: CapDeviceCard, actions: CapActions
   const short = (i: CapEntityItem) => shortEntityLabel(i.name, card.name, card.room)
   const model = card.model ?? ''
 
+  // 0. Multi-outlet power strip channels (multi_channel capability)
+  const outlets: AuxToggleCap[] = []
+  if ((card.plugOutlets?.length ?? 0) > 1) {
+    card.plugOutlets!.forEach((item, idx) => {
+      consumedIds.add(item.id)
+      const raw = short(item)
+        .replace(/\s*(?:开关状态|开关|状态)$/, '')
+        .replace(/^开关\s*/, '')
+        .trim()
+      outlets.push({
+        id: item.id,
+        label: raw || `插孔 ${idx + 1}`,
+        on: actions.online && item.value === 'on',
+        icon: 'zap',
+        disabled: actions.locked || !item.toggle || item.value === 'unavailable',
+        run: () => { void actions.toggleEntity(item.id) }
+      })
+    })
+  }
+
   // 1. Telemetry: Power (W) & Energy (kWh)
   const metrics: TelemetryMetric[] = []
   if (actions.online) {
@@ -457,6 +479,7 @@ export function extractPlugCapabilities(card: CapDeviceCard, actions: CapActions
     runtimeHint,
     tempHint,
     alerts,
+    outlets,
     countdown,
     auxToggles,
     modeSelects,
@@ -754,4 +777,47 @@ export function extractPrinterInfo(card: CapDeviceCard, online: boolean): Printe
     metrics,
     highlights: highlights.slice(0, 2)
   }
+}
+
+export interface ConsumableItem {
+  id: string
+  label: string
+  pct: number
+  low: boolean
+}
+
+const CONSUMABLE_LABEL_MAP: Record<string, string> = {
+  'Cleaning solution lifespan': '清洁液',
+  '主刷寿命': '主刷',
+  '边刷寿命': '边刷',
+  '滤芯寿命': '滤芯',
+  '滤网寿命': '滤网',
+  '滤芯剩余寿命': '滤芯',
+  '滤网剩余寿命': '滤网',
+  '单元护理寿命': '组件护理'
+}
+
+/**
+ * 通用耗材余量/寿命抽取器（适配扫地机、空气净化器、净水器、加湿器等任意品牌耗材传感器）。
+ */
+export function extractConsumables(card: CapDeviceCard, lowThreshold = 15): ConsumableItem[] {
+  const out: ConsumableItem[] = []
+  const seen = new Set<string>()
+  for (const item of card.items) {
+    if (!item.id.startsWith('sensor.') || !isValidEntity(item)) continue
+    if (!/(寿命|lifespan|(?:滤芯|滤网|过滤).*(?:剩余|百分比|比例|life|left|remain))/i.test(item.id + ' ' + item.name)) continue
+    if (/(时间|小时|天|hour|day|重置|复位|reset|hand.?filter|sewage.?box|手持过滤器|污水箱)/i.test(item.id + ' ' + item.name)) continue
+    const num = Number.parseFloat(item.value)
+    if (!Number.isFinite(num) || num < 0 || num > 100) continue
+    const pct = Math.max(0, Math.min(100, Math.round(num)))
+    const short = shortEntityLabel(item.name, card.name, card.room)
+    const label = (CONSUMABLE_LABEL_MAP[short] ?? short
+      .replace(/^(?:滤芯|滤网)\s+/, '')
+      .replace(/(?:剩余寿命|寿命|剩余比例|剩余百分比|剩余)$/, m => short.length > m.length + 1 ? '' : m)
+      .trim()) || '耗材'
+    if (seen.has(label)) continue
+    seen.add(label)
+    out.push({id: item.id, label, pct, low: pct <= lowThreshold})
+  }
+  return out.sort((a, b) => a.pct - b.pct)
 }

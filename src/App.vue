@@ -39,7 +39,7 @@ import WasherPanel from './WasherPanel.vue'
 import SpeakerPanel from './SpeakerPanel.vue'
 import AppliancePanel from './AppliancePanel.vue'
 import PrinterPanel from './PrinterPanel.vue'
-import CapColorControl from './cap/CapColorControl.vue'
+import CapLightControl from './cap/CapLightControl.vue'
 import CapExtrasSection from './cap/CapExtrasSection.vue'
 import AllEntitiesDrawer from './cap/AllEntitiesDrawer.vue'
 import {extractPrinterInfo} from './capabilities'
@@ -75,7 +75,7 @@ import {
   TTS_VOICES, getSavedTtsEnabled, setSavedTtsEnabled, getSavedTtsVoice, setSavedTtsVoice,
   hasCloudTtsEndpoint, primeAudioPlayback, speakText, stopSpeaking, type TtsVoiceId
 } from './nativeSpeech'
-import {home,miotLink,cards,outdoorWeather,electricityAccounts,utilityAccounts,haScenes,haScripts,haAutomations,activateScene,login,reconnectNow,switchAccount as switchHaAccount,switchingAccount,platforms,extras,showPlatform,logout,remember,hasSession,storageWarning,status,registryLoaded,statesLoaded,statesVisible,syncOnReturn,syncError,recoveryWarning,subscriptionWarning,syncing,manualSync,setPlugPower,toggle,adjustLight,setLightColor,setLightEffect,lampDisplayName,notice,busy,exportDevDeviceSnapshot,type LightItem} from './home'
+import {home,miotLink,cards,outdoorWeather,electricityAccounts,utilityAccounts,haScenes,haScripts,haAutomations,activateScene,login,reconnectNow,switchAccount as switchHaAccount,switchingAccount,platforms,extras,showPlatform,logout,remember,hasSession,storageWarning,status,registryLoaded,statesLoaded,statesVisible,syncOnReturn,syncError,recoveryWarning,subscriptionWarning,syncing,manualSync,setPlugPower,toggle,lampDisplayName,notice,busy,exportDevDeviceSnapshot,type LightItem} from './home'
 
 const runningSceneId=ref('')
 let scenePulseTimer:number|undefined
@@ -509,8 +509,13 @@ const rawCards=computed(()=>cards.value.map(card=>{
   }
   if(card.isPlug){
     const cd=resolveCountdownHighlight(card,online.value)
-    return {...card,icon:PlugZap,glyph,highlights:cd ? [cd] : ([] as string[]),
-      plugStatus:online.value ? card.plug?.display ?? '电源未知' : '未知'}
+    const outlets=card.plugOutlets ?? []
+    const plugStatus=!online.value
+      ? '未知'
+      : outlets.length>1
+        ? (outlets.filter(o=>o.value==='on').length ? `${outlets.filter(o=>o.value==='on').length}/${outlets.length} 孔开启` : '已关闭')
+        : (card.plug?.display ?? '电源未知')
+    return {...card,icon:PlugZap,glyph,highlights:cd ? [cd] : ([] as string[]),plugStatus}
   }
   if(card.presence) return {...card,icon:Radar,glyph,active:card.presence==='有人',highlights:[] as string[]}
   if(card.isWirelessSwitch){
@@ -1104,27 +1109,6 @@ const detailLamp=computed(()=>{
 })
 watch(detailCard, found=>{if(!found){ detailCardId.value=''; detailLampId.value='' }})
 
-const detailBright=ref<number>()
-const detailTemp=ref<number>()
-function clearLampPreview(){ detailBright.value=undefined; detailTemp.value=undefined }
-watch([detailLampId,()=>detailLamp.value?.value],clearLampPreview)
-const detailBrightPercent=computed(()=>detailBright.value ?? detailLamp.value?.light.percent ?? 100)
-const detailBrightRatio=computed(()=>Math.max(0,Math.min(1,(detailBrightPercent.value-1)/99)))
-const detailTempRatio=computed(()=>{
-  const temp=detailLamp.value?.light.temperature
-  if(!temp || temp.max<=temp.min) return 0.5
-  const current=detailTemp.value ?? temp.value ?? Math.round((temp.min+temp.max)/2)
-  return Math.max(0,Math.min(1,(current-temp.min)/(temp.max-temp.min)))
-})
-function previewLampDetail(event:Event,field:'brightness'|'color_temp_kelvin'){
-  const value=(event.target as HTMLInputElement).valueAsNumber
-  if(field==='brightness') detailBright.value=value
-  else detailTemp.value=value
-}
-function commitLampDetail(event:Event,field:'brightness'|'color_temp_kelvin'){
-  clearLampPreview()
-  if(detailLamp.value) void adjustLight(detailLamp.value.id,field,(event.target as HTMLInputElement).valueAsNumber)
-}
 function openDeviceDetail(cardId:string,lampId=''){
   detailCardId.value=cardId
   detailLampId.value=lampId
@@ -2717,80 +2701,12 @@ onBeforeUnmount(()=>window.clearTimeout(noticeTimer))
         </div>
 
         <!-- Lamp quick controls when opened from a LightCard -->
-        <div v-if="detailLamp" class="lamp-detail-controls">
-          <button
-            class="lamp-power-btn"
-            :class="{on:detailLamp.value==='on'}"
+        <div v-if="detailLamp" class="lamp-detail-wrap">
+          <CapLightControl
+            :item="detailLamp"
             :disabled="!online || !detailLamp.toggle || detailLamp.powerBusy"
-            @click="toggle(detailLamp.id)"
-          >
-            <Power :size="18" :stroke-width="2.1"/>
-            <span>{{detailLamp.value==='on'?'灯光已开启 · 点击关闭':'灯光已关闭 · 点击开启'}}</span>
-          </button>
-
-          <fieldset
-            v-if="detailLamp.light.dimmable || detailLamp.light.temperature || detailLamp.light.color || detailLamp.light.effects.length"
-            class="lamp-sliders"
-            :disabled="!online || !detailLamp.toggle || detailLamp.powerBusy || detailLamp.value!=='on'"
-          >
-            <div v-if="detailLamp.light.dimmable" class="lamp-slider-group">
-              <div class="lamp-slider-head">
-                <span class="lamp-slider-label"><Sun :size="15"/>亮度</span>
-                <b class="lamp-slider-val">{{detailBright ?? detailLamp.light.percent ?? '—'}}%</b>
-              </div>
-              <div class="lamp-slider">
-                <div class="lamp-track" :style="{'--ratio':String(detailBrightRatio)}">
-                  <div class="lamp-fill"></div>
-                  <div class="lamp-thumb"></div>
-                </div>
-                <input
-                  class="lamp-native"
-                  type="range"
-                  min="1"
-                  max="100"
-                  :value="detailBrightPercent"
-                  aria-label="亮度"
-                  @input="previewLampDetail($event,'brightness')"
-                  @change="commitLampDetail($event,'brightness')"
-                  @pointercancel="clearLampPreview"
-                  @blur="clearLampPreview"
-                />
-              </div>
-            </div>
-
-            <div v-if="detailLamp.light.temperature" class="lamp-slider-group">
-              <div class="lamp-slider-head">
-                <span class="lamp-slider-label"><Thermometer :size="15"/>色温</span>
-                <b class="lamp-slider-val">{{detailTemp ?? detailLamp.light.temperature.value ?? '—'}} K</b>
-              </div>
-              <div class="lamp-slider">
-                <div class="lamp-track temp-track" :style="{'--ratio':String(detailTempRatio)}">
-                  <div class="lamp-thumb"></div>
-                </div>
-                <input
-                  class="lamp-native"
-                  type="range"
-                  :min="detailLamp.light.temperature.min"
-                  :max="detailLamp.light.temperature.max"
-                  :value="detailTemp ?? detailLamp.light.temperature.value"
-                  aria-label="色温"
-                  @input="previewLampDetail($event,'color_temp_kelvin')"
-                  @change="commitLampDetail($event,'color_temp_kelvin')"
-                  @pointercancel="clearLampPreview"
-                  @blur="clearLampPreview"
-                />
-              </div>
-              <span class="temp-scale"><span>暖光</span><span>自然</span><span>冷白</span></span>
-            </div>
-
-            <CapColorControl
-              v-if="detailLamp.light.color || detailLamp.light.effects.length"
-              :light="detailLamp.light"
-              :disabled="!online || !detailLamp.toggle || detailLamp.powerBusy || detailLamp.value!=='on'"
-              @color="hs => setLightColor(detailLamp!.id, hs)"
-              @effect="name => setLightEffect(detailLamp!.id, name)"
-            />
-          </fieldset>
+            @power="toggle(detailLamp.id)"
+          />
         </div>
 
         <AllEntitiesDrawer
@@ -5163,131 +5079,8 @@ button.setting-row:active:not(:disabled) {
   color: var(--ink-muted);
 }
 
-.lamp-detail-controls {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
+.lamp-detail-wrap {
   margin-bottom: 12px;
-}
-
-.lamp-power-btn {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  width: 100%;
-  padding: 13px 16px;
-  border-radius: 15px;
-  background: #eef3f3;
-  color: var(--ink-primary);
-  font-size: 15px;
-  font-weight: 600;
-}
-
-.lamp-power-btn.on {
-  background: linear-gradient(135deg, var(--teal-700), var(--teal-600));
-  color: #ffffff;
-  box-shadow: var(--shadow-teal);
-}
-
-.lamp-sliders {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 0;
-  margin: 0;
-  border: 0;
-}
-
-.lamp-sliders:disabled {
-  opacity: 0.45;
-}
-
-.lamp-slider-group {
-  display: flex;
-  flex-direction: column;
-  gap: 9px;
-  padding: 13px 14px;
-  border-radius: 16px;
-  background: #f3f6f6;
-}
-
-.lamp-slider-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-
-.lamp-slider-label {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 13.5px;
-  font-weight: 500;
-  color: var(--ink-secondary);
-}
-
-.lamp-slider-val {
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--ink-primary);
-}
-
-.lamp-slider {
-  position: relative;
-  height: 36px;
-  display: flex;
-  align-items: center;
-}
-
-.lamp-track {
-  position: relative;
-  width: 100%;
-  height: 28px;
-  border-radius: 999px;
-  background: #e6e7ea;
-  overflow: hidden;
-  pointer-events: none;
-}
-
-.lamp-fill {
-  position: absolute;
-  inset: 0 auto 0 0;
-  width: calc(28px + (100% - 28px) * var(--ratio));
-  border-radius: 999px;
-  background: linear-gradient(90deg, #ffbd2e, #ffca4d);
-}
-
-.temp-track {
-  background: linear-gradient(90deg, #ffb157 0%, #ffe8bf 40%, #fffdf8 68%, #cbe4ff 100%);
-}
-
-.lamp-thumb {
-  position: absolute;
-  top: 3px;
-  left: calc(3px + (100% - 28px) * var(--ratio));
-  width: 22px;
-  height: 22px;
-  border-radius: 50%;
-  background: #ffffff;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.16);
-}
-
-.lamp-native {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  margin: 0;
-  opacity: 0;
-  cursor: pointer;
-}
-
-.temp-scale {
-  display: flex;
-  justify-content: space-between;
-  font-size: 11.5px;
-  color: #8c8e94;
 }
 
 .more-entities summary {

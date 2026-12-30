@@ -9,6 +9,7 @@ import {
 import DeviceGlyph from './DeviceGlyph.vue'
 import SmartPicker from './SmartPicker.vue'
 import CapExtrasSection from './cap/CapExtrasSection.vue'
+import CapConsumables from './cap/CapConsumables.vue'
 import {
   busy, status, signPath, runVacuum, cleanVacuumRooms, enableVacuumEntities, toggle,
   fetchVacuumSegments, resolveVacuumRooms, translateRoomLabel, vacuumSegments, vacuumMapKey,
@@ -960,44 +961,6 @@ async function launchCleaning() {
   await runVacuum(vacuum.value.id, 'start')
 }
 
-function cleanName(raw: string) {
-  const prefix = props.card.name + ' '
-  const trimmed = raw.startsWith(prefix) ? raw.slice(prefix.length) : raw
-  const map: Record<string, string> = {
-    'Auto-empty': '自动集尘',
-    'Cleaning solution lifespan': '清洁液',
-    'Sewage box lifespan': '污水箱',
-    '主刷寿命': '主刷',
-    '边刷寿命': '边刷',
-    '滤芯寿命': '滤芯',
-    '手持过滤器寿命': '手持滤网',
-    '单元护理寿命': '组件护理'
-  }
-  return map[trimmed] ?? trimmed.replace(/寿命$/, '')
-}
-
-const lifespans = computed(() =>
-  props.card.items
-    .flatMap(item => {
-      if (!/(寿命|lifespan)/i.test(item.name)) return []
-      // Skip non-applicable / noisy telemetry on plumbed station models (still viewable in 全部状态)
-      if (/(hand.?filter|sewage.?box|手持过滤器|污水箱)/i.test(item.id + ' ' + item.name)) return []
-      const num = Number.parseFloat(item.value)
-      if (!Number.isFinite(num)) return []
-      const pct = Math.max(0, Math.min(100, Math.round(num)))
-      return [{
-        id: item.id,
-        label: cleanName(item.name),
-        pct,
-        low: pct <= 15
-      }]
-    })
-    .sort((a, b) => a.pct - b.pct)
-)
-
-const lowestLifespan = computed(() => lifespans.value[0] ?? null)
-const lowLifespanCount = computed(() => lifespans.value.filter(i => i.low).length)
-
 const stats = computed(() => [
   totalArea.value && {label: '总清扫面积', value: totalArea.value.display},
   totalTime.value && {label: '总清洁时长', value: totalTime.value.display},
@@ -1521,29 +1484,8 @@ function selectedChoice(item:{id:string,value:string,choices:string[]}) {
         </div>
       </section>
 
-      <!-- Collapsible Single-Row Lifespan Summary -->
-      <details v-if="online && lifespans.length" class="life-details" :class="{warn: lowLifespanCount > 0}">
-        <summary class="life-summary">
-          <span class="life-sum-title">耗材寿命</span>
-          <span class="life-sum-right">
-            <span v-if="lowestLifespan" class="life-sum-val" :class="{low: lowLifespanCount > 0}">
-              <template v-if="lowLifespanCount > 1">{{lowLifespanCount}} 项待更换 · {{lowestLifespan.label}} {{lowestLifespan.pct}}%</template>
-              <template v-else-if="lowestLifespan.low">{{lowestLifespan.label}} 仅余 {{lowestLifespan.pct}}%</template>
-              <template v-else>最低 {{lowestLifespan.label}} {{lowestLifespan.pct}}%</template>
-            </span>
-            <ChevronDown :size="15" class="life-chevron"/>
-          </span>
-        </summary>
-        <div class="life-grid">
-          <div v-for="item in lifespans" :key="item.id" class="life-item" :class="{low: item.low}">
-            <div class="life-head">
-              <span>{{item.label}}</span>
-              <b>{{item.pct}}%</b>
-            </div>
-            <div class="life-bar"><i :style="{width: item.pct + '%'}"/></div>
-          </div>
-        </div>
-      </details>
+      <!-- Unified Collapsible Consumables Summary -->
+      <CapConsumables :card="card" :online="online"/>
 
       <!-- Unified Cumulative Stats Strip -->
       <section v-if="online && stats.length" class="stats-strip">
@@ -2513,122 +2455,6 @@ function selectedChoice(item:{id:string,value:string,choices:string[]}) {
   height: 30px;
   font-size: 13px;
   font-weight: 700;
-}
-
-/* Lifespans (Compact Single-Row Disclosure) */
-.life-details {
-  border-radius: 16px;
-  background: #f6f8f9;
-  padding: 0 14px;
-}
-
-.life-details.warn {
-  background: #fbf4e6;
-}
-
-.life-summary {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  min-height: 44px;
-  cursor: pointer;
-  list-style: none;
-}
-
-.life-summary::-webkit-details-marker {
-  display: none;
-}
-
-.life-sum-title {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--ink-secondary);
-}
-
-.life-sum-right {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--ink-muted);
-}
-
-.life-sum-val {
-  font-size: 12.5px;
-  font-weight: 600;
-  color: var(--ink-primary);
-  font-variant-numeric: tabular-nums;
-}
-
-.life-sum-val.low {
-  color: #b86c08;
-}
-
-.life-chevron {
-  transition: transform 180ms ease;
-  flex: none;
-}
-
-.life-details[open] .life-chevron {
-  transform: rotate(180deg);
-}
-
-.life-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
-  padding: 2px 0 13px;
-}
-
-.life-item {
-  padding: 9px 10px;
-  border-radius: 13px;
-  background: #ffffff;
-}
-
-.life-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 6px;
-  font-size: 12.5px;
-}
-
-.life-head span {
-  color: var(--ink-secondary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.life-head b {
-  font-weight: 700;
-  color: var(--ink-primary);
-  font-size: 12.5px;
-  font-variant-numeric: tabular-nums;
-}
-
-.life-item.low .life-head b {
-  color: #c27803;
-}
-
-.life-bar {
-  height: 5px;
-  border-radius: 999px;
-  background: #e9eef0;
-  margin-top: 7px;
-  overflow: hidden;
-}
-
-.life-bar i {
-  display: block;
-  height: 100%;
-  border-radius: inherit;
-  background: linear-gradient(90deg, var(--teal-700), var(--teal-500));
-}
-
-.life-item.low .life-bar i {
-  background: linear-gradient(90deg, #e59d28, #f0b84b);
 }
 
 /* Unified Cumulative Stats Strip */

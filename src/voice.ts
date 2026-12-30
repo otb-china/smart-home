@@ -1615,6 +1615,22 @@ function handleEnergyQuery(text: string, viewCards: readonly VoiceCard[]): Local
         : {text: `「${device.name}」当前无法执行该操作。`, tone: 'warn'}
     }
 
+    // Media player input source switch (e.g. "把电视切换到 HDMI 2" / "音箱输入源切到蓝牙")
+    const mpSourceItem = device.items.find(i => i.media?.canSelectSource && i.media.sourceList.length)
+    if (mpSourceItem?.media && /(切换|切到|调到|输入源|信号源|hdmi|蓝牙|光纤)/i.test(text)) {
+      const normText = text.toLowerCase().replace(/\s+/g, '')
+      const matchedSource = mpSourceItem.media.sourceList.find(s => {
+        const normS = s.toLowerCase().replace(/\s+/g, '')
+        return normS.length >= 2 && normText.includes(normS)
+      })
+      if (matchedSource) {
+        const ok = await waitForControl(controlMedia(mpSourceItem.id, 'select_source', matchedSource))
+        return ok
+          ? {text: `已将「${device.name}」输入源切换为「${matchedSource}」。`, tone: 'ok'}
+          : {text: `「${device.name}」当前已是「${matchedSource}」或无法切换。`, tone: 'info'}
+      }
+    }
+
     // Power / feature toggle / start-stop button
     if (action || /暂停|停止|取消/.test(text)) {
       const cli = device.items.find(i => i.climate)
@@ -1694,11 +1710,11 @@ function handleEnergyQuery(text: string, viewCards: readonly VoiceCard[]): Local
     return {text: `${device.name}（${shortRoomName(device.room)}）：${summary || '暂无可用状态'}。`, tone: 'info'}
   }
 
-  // 5. Smart Plugs query & control
+  // 5. Smart Plugs & Multi-Outlet Power Strips query & control
   const plugCards = viewCards.filter(c => c.isPlug)
   const namedPlug = plugCards.find(c => c.name.length >= 2 && text.includes(c.name) &&
     (!matchedRooms.length || matchedRooms.some(r=>r.key===c.roomKey)))
-  if (namedPlug || /插座/.test(text)) {
+  if (namedPlug || /插座|插排|排插|插线板/.test(text)) {
     if (!plugCards.length) return {text: '当前未接入智能插座。', tone: 'info'}
     nextContext = {domain: 'plug', subject: namedPlug?.name, room: matchedRooms[0], action: action ?? undefined}
     if (isQuery(text) && !action) {
@@ -1741,7 +1757,26 @@ function handleEnergyQuery(text: string, viewCards: readonly VoiceCard[]): Local
         ]
       }
     }
-    const valid = targets.filter(c => c.plug?.toggle && ['on','off'].includes(c.plug.value))
+    // Multi-outlet power strip individual channel control (e.g. "关闭插排插孔1" / "打开插排USB")
+    if (targets.length === 1 && (targets[0]!.plugOutlets?.length ?? 0) > 1) {
+      const strip = targets[0]!
+      const caps = extractPlugCapabilities(strip, {
+        online: true, locked: false, toggleEntity: toggle, setNumber: setNumberValue
+      })
+      const outlet = caps.outlets.find(o => o.label.length >= 2 && text.toLowerCase().includes(o.label.toLowerCase()))
+      if (outlet) {
+        if ((action === 'on') === outlet.on) {
+          return {text: `${strip.name}${outlet.label}已经是${action === 'on' ? '开启' : '关闭'}状态。`, tone: 'info'}
+        }
+        await confirmRequest(toggle(outlet.id))
+        return {text: `已发送${action === 'on' ? '开启' : '关闭'}「${strip.name} · ${outlet.label}」指令。`, tone: 'ok'}
+      }
+    }
+    const valid = targets.filter(c =>
+      (c.plugOutlets?.length ?? 0) > 1
+        ? c.plugOutlets!.some(o => o.toggle && ['on', 'off'].includes(o.value))
+        : (c.plug?.toggle && ['on', 'off'].includes(c.plug.value))
+    )
     // Safe auxiliary switch control on plugs (e.g. "关闭二弟插座指示灯" / "开启充电保护") — never cuts main power!
     if (targets.length === 1 && /(指示灯|状态灯|勿扰|充电保护|充满断电|过度用电|用电提醒)/.test(text)) {
       const targetPlug = targets[0]!
@@ -1764,7 +1799,11 @@ function handleEnergyQuery(text: string, viewCards: readonly VoiceCard[]): Local
     }
     const skipped=targets.length-valid.length
     if (!valid.length) return {text: '目标插座当前状态不可用，无法操作。', tone: 'warn'}
-    const changed=valid.filter(c=>c.plug?.value!==action)
+    const changed=valid.filter(c =>
+      (c.plugOutlets?.length ?? 0) > 1
+        ? c.plugOutlets!.some(o => o.toggle && o.value !== action)
+        : c.plug?.value !== action
+    )
     if(!changed.length){
       const text=action==='on'?'可用插座都通着电。':'可用插座都已断电。'
       return skipped?batchReply(text,skipped,'台'):{tone:'info',text}

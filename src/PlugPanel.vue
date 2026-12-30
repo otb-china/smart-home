@@ -18,14 +18,6 @@ const emit = defineEmits<{close: []}>()
 const online = computed(() => status.value === '已连接')
 const locked = computed(() => !online.value || !!busy.value)
 
-const isOn = computed(() => online.value && props.card.plug?.value === 'on')
-const canToggle = computed(() => !!props.card.plug?.toggle && props.card.plug.value !== 'unavailable')
-const statusText = computed(() => {
-  if (!online.value) return '未连接'
-  if (!props.card.plug) return '电源未知'
-  return props.card.plug.value === 'on' ? '已开启' : props.card.plug.value === 'off' ? '已关闭' : props.card.plug.display
-})
-
 const caps = computed(() =>
   extractPlugCapabilities(props.card, {
     online: online.value,
@@ -35,11 +27,30 @@ const caps = computed(() =>
   })
 )
 
+const isStrip = computed(() => caps.value.outlets.length > 1)
+const onOutletsCount = computed(() => caps.value.outlets.filter(o => o.on).length)
+const isOn = computed(() =>
+  online.value && (isStrip.value ? onOutletsCount.value > 0 : props.card.plug?.value === 'on')
+)
+const canToggle = computed(() =>
+  isStrip.value
+    ? caps.value.outlets.some(o => !o.disabled)
+    : !!props.card.plug?.toggle && props.card.plug.value !== 'unavailable'
+)
+const statusText = computed(() => {
+  if (!online.value) return '未连接'
+  if (isStrip.value) {
+    return onOutletsCount.value > 0 ? `${onOutletsCount.value}/${caps.value.outlets.length} 孔通电` : '全部关闭'
+  }
+  if (!props.card.plug) return '电源未知'
+  return props.card.plug.value === 'on' ? '已开启' : props.card.plug.value === 'off' ? '已关闭' : props.card.plug.display
+})
+
 const heroChips = computed(() => [caps.value.runtimeHint, caps.value.tempHint].filter(Boolean))
 
-function togglePower() {
+function togglePower(target?: 'on' | 'off') {
   if (!canToggle.value || locked.value) return
-  void setPlugPower([props.card.id], isOn.value ? 'off' : 'on')
+  void setPlugPower([props.card.id], target ?? (isOn.value ? 'off' : 'on'))
 }
 </script>
 
@@ -76,14 +87,40 @@ function togglePower() {
       </div>
     </section>
 
-    <!-- Main Power Control -->
+    <!-- Multi-Outlet Power Strip Master + Per-Outlet Controls -->
+    <template v-if="isStrip">
+      <div class="pl-strip-master">
+        <button
+          type="button"
+          class="pl-strip-btn"
+          :class="{on: onOutletsCount === caps.outlets.length}"
+          :disabled="locked || !canToggle || onOutletsCount === caps.outlets.length"
+          @click="togglePower('on')"
+        >
+          <Power :size="15" :stroke-width="2.2"/>
+          <span>全开</span>
+        </button>
+        <button
+          type="button"
+          class="pl-strip-btn"
+          :disabled="locked || !canToggle || onOutletsCount === 0"
+          @click="togglePower('off')"
+        >
+          <Power :size="15" :stroke-width="2.2"/>
+          <span>全关</span>
+        </button>
+      </div>
+      <CapToggleList title="分控插孔" :items="caps.outlets" :disabled="locked"/>
+    </template>
+
+    <!-- Single-Outlet Main Power Control -->
     <button
-      v-if="card.plug"
+      v-else-if="card.plug"
       type="button"
       class="pl-power-card"
       :class="{on: isOn}"
       :disabled="locked || !canToggle"
-      @click="togglePower"
+      @click="togglePower()"
     >
       <span class="pl-power-copy">
         <b>{{isOn ? '关闭电源' : '开启电源'}}</b>
@@ -281,5 +318,34 @@ function togglePower() {
   background: linear-gradient(135deg, #178e79, #22ae95);
   color: #ffffff;
   box-shadow: 0 3px 10px rgba(23, 142, 121, 0.24);
+}
+
+.pl-strip-master {
+  flex: none;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.pl-strip-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 12px 14px;
+  border-radius: 16px;
+  background: #f5f7f8;
+  color: var(--ink-primary);
+  font-size: 14.5px;
+  font-weight: 600;
+}
+
+.pl-strip-btn.on {
+  background: linear-gradient(135deg, var(--teal-700), var(--teal-600));
+  color: #ffffff;
+}
+
+.pl-strip-btn:disabled {
+  opacity: 0.45;
 }
 </style>

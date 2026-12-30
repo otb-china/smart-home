@@ -2,12 +2,12 @@
 import {computed,nextTick,ref,watch,onBeforeUnmount} from 'vue'
 import {
   ArrowLeft,Check,Move,MousePointerClick,
-  CircleEllipsis,ArrowLeftRight,Hexagon,X,Power,Sun,Thermometer,Plus
+  CircleEllipsis,ArrowLeftRight,Hexagon,X,Plus
 } from 'lucide-vue-next'
 import OverviewCard from './OverviewCard.vue'
 import LightCard from './LightCard.vue'
-import CapColorControl from './cap/CapColorControl.vue'
-import {home,status,statesLoaded,toggleRoomLights,adjustLight,setLightColor,setLightEffect,lampDisplayName,type cards,type LightItem} from './home'
+import CapLightControl from './cap/CapLightControl.vue'
+import {home,status,statesLoaded,toggleRoomLights,lampDisplayName,type cards,type LightItem} from './home'
 import {useLampLayout,type Size} from './lampLayout'
 import {LIGHTING_CARD_ID} from './cardLayout'
 import {vSheetDismiss} from './sheetDismiss'
@@ -101,18 +101,6 @@ const chosen=computed(()=>all.value.filter(l=>selected.value.has(l.item.id)))
 const sheet=ref<'size'|'control'|'more'|'move'|'detail'|''>('')
 const detailId=ref('')
 const detail=computed(()=>all.value.find(l=>l.item.id===detailId.value))
-const detailBrightness=ref<number>()
-const detailKelvin=ref<number>()
-function clearDetailPreview(){detailBrightness.value=undefined;detailKelvin.value=undefined}
-watch([sheet,detailId,()=>detail.value?.item.value],clearDetailPreview)
-const detailBrightPercent=computed(()=>detailBrightness.value ?? detail.value?.item.light.percent ?? 100)
-const detailBrightRatio=computed(()=>Math.max(0,Math.min(1,(detailBrightPercent.value-1)/99)))
-const detailTempRatio=computed(()=>{
-  const temp=detail.value?.item.light.temperature
-  if(!temp || temp.max<=temp.min) return 0.5
-  const current=detailKelvin.value ?? temp.value ?? Math.round((temp.min+temp.max)/2)
-  return Math.max(0,Math.min(1,(current-temp.min)/(temp.max-temp.min)))
-})
 function showDetail(id:string){detailId.value=id;sheet.value='detail'}
 function edit(id:string){
   if(editing.value) return
@@ -193,16 +181,6 @@ useBackLayer(opened, () => {
 })
 useBackLayer(editing, () => { done(false) })
 useBackLayer(computed(() => sheet.value === 'move'), () => { sheet.value = '' })
-function previewDetail(event:Event,field:'brightness'|'color_temp_kelvin'){
-  const value=(event.target as HTMLInputElement).valueAsNumber
-  if(field==='brightness') detailBrightness.value=value
-  else detailKelvin.value=value
-}
-function change(event:Event,field:'brightness'|'color_temp_kelvin'){
-  if(field==='brightness') detailBrightness.value=undefined
-  else detailKelvin.value=undefined
-  if(detail.value) void adjustLight(detail.value.item.id,field,(event.target as HTMLInputElement).valueAsNumber)
-}
 const GAP=10
 const ROW_H=62
 const FULL_H=ROW_H*2+GAP
@@ -480,77 +458,11 @@ onBeforeUnmount(()=>{cancelDrag();window.removeEventListener('keydown',escape)})
         </template>
 
         <template v-else-if="detail">
-          <div class="detail-panel">
-            <button
-              class="detail-power"
-              :class="{on:detail.item.value==='on'}"
-              :disabled="blocked([detail])"
-              @click="power([detail])"
-            >
-              <Power :size="18" :stroke-width="2.1"/>
-              <span>{{detail.item.value==='on'?'灯光已开启 · 点击关闭':'灯光已关闭 · 点击开启'}}</span>
-            </button>
-
-            <fieldset v-if="detail.item.light.dimmable || detail.item.light.temperature || detail.item.light.color || detail.item.light.effects.length" class="sliders" :disabled="blocked([detail]) || detail.item.value!=='on'">
-              <div v-if="detail.item.light.dimmable" class="slider-group">
-                <div class="slider-head">
-                  <span class="slider-label"><Sun :size="15"/>亮度</span>
-                  <b class="slider-val">{{detailBrightness ?? detail.item.light.percent ?? '—'}}%</b>
-                </div>
-                <div class="detail-slider">
-                  <div class="detail-track" :style="{'--ratio':String(detailBrightRatio)}">
-                    <div class="detail-fill"></div>
-                    <div class="detail-thumb"></div>
-                  </div>
-                  <input
-                    class="detail-native"
-                    type="range"
-                    min="1"
-                    max="100"
-                    :value="detailBrightPercent"
-                    aria-label="亮度"
-                    @input="previewDetail($event,'brightness')"
-                    @change="change($event,'brightness')"
-                    @pointercancel="clearDetailPreview"
-                    @blur="clearDetailPreview"
-                  />
-                </div>
-              </div>
-
-              <div v-if="detail.item.light.temperature" class="slider-group">
-                <div class="slider-head">
-                  <span class="slider-label"><Thermometer :size="15"/>色温</span>
-                  <b class="slider-val">{{detailKelvin ?? detail.item.light.temperature.value ?? '—'}} K</b>
-                </div>
-                <div class="detail-slider">
-                  <div class="detail-track temp-track" :style="{'--ratio':String(detailTempRatio)}">
-                    <div class="detail-thumb"></div>
-                  </div>
-                  <input
-                    class="detail-native"
-                    type="range"
-                    :min="detail.item.light.temperature.min"
-                    :max="detail.item.light.temperature.max"
-                    :value="detailKelvin ?? detail.item.light.temperature.value"
-                    aria-label="色温"
-                    @input="previewDetail($event,'color_temp_kelvin')"
-                    @change="change($event,'color_temp_kelvin')"
-                    @pointercancel="clearDetailPreview"
-                    @blur="clearDetailPreview"
-                  />
-                </div>
-                <span class="temp-scale"><span>暖光</span><span>自然</span><span>冷白</span></span>
-              </div>
-
-              <CapColorControl
-                v-if="detail.item.light.color || detail.item.light.effects.length"
-                :light="detail.item.light"
-                :disabled="blocked([detail]) || detail.item.value!=='on'"
-                @color="hs => setLightColor(detail!.item.id, hs)"
-                @effect="name => setLightEffect(detail!.item.id, name)"
-              />
-            </fieldset>
-          </div>
+          <CapLightControl
+            :item="detail.item"
+            :disabled="blocked([detail])"
+            @power="power([detail])"
+          />
         </template>
       </div>
     </div>
@@ -991,133 +903,6 @@ small.lit {
 .new-room-btn {
   padding: 11px 15px;
   flex: none;
-}
-
-/* Light Detail Sheet with Inset Pill Sliders */
-.detail-panel {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-
-.detail-power {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  width: 100%;
-  padding: 14px 18px;
-  border-radius: 16px;
-  background: #eef3f3;
-  color: var(--ink-primary);
-  font-size: 15px;
-  font-weight: 600;
-}
-
-.detail-power.on {
-  background: linear-gradient(135deg, var(--teal-700), var(--teal-600));
-  color: #ffffff;
-  box-shadow: var(--shadow-teal);
-}
-
-.sliders {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  padding: 0;
-  margin: 0;
-  border: 0;
-}
-
-.sliders:disabled {
-  opacity: 0.45;
-}
-
-.slider-group {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 14px 15px;
-  border-radius: 18px;
-  background: #f3f6f6;
-}
-
-.slider-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-
-.slider-label {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 14px;
-  font-weight: 500;
-  color: var(--ink-secondary);
-}
-
-.slider-val {
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--ink-primary);
-}
-
-.detail-slider {
-  position: relative;
-  height: 36px;
-  display: flex;
-  align-items: center;
-}
-
-.detail-track {
-  position: relative;
-  width: 100%;
-  height: 28px;
-  border-radius: 999px;
-  background: #e6e7ea;
-  overflow: hidden;
-  pointer-events: none;
-}
-
-.detail-fill {
-  position: absolute;
-  inset: 0 auto 0 0;
-  width: calc(28px + (100% - 28px) * var(--ratio));
-  border-radius: 999px;
-  background: linear-gradient(90deg, #ffbd2e, #ffca4d);
-}
-
-.temp-track {
-  background: linear-gradient(90deg, #ffb157 0%, #ffe8bf 40%, #fffdf8 68%, #cbe4ff 100%);
-}
-
-.detail-thumb {
-  position: absolute;
-  top: 3px;
-  left: calc(3px + (100% - 28px) * var(--ratio));
-  width: 22px;
-  height: 22px;
-  border-radius: 50%;
-  background: #ffffff;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.16);
-}
-
-.detail-native {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  margin: 0;
-  opacity: 0;
-  cursor: pointer;
-}
-
-.temp-scale {
-  display: flex;
-  justify-content: space-between;
-  font-size: 11.5px;
-  color: #8c8e94;
 }
 
 @keyframes fade-in {

@@ -27,6 +27,7 @@ export interface DeviceCardData {
   isAppliance?:boolean
   applianceType?:ApplianceType | null
   plug?:{id:string,toggle:boolean,value:string,display:string}
+  plugOutlets?:{id:string,toggle:boolean,value:string,display:string}[]
   plugStatus?:string
   presence?:string
   rockers:Rocker[]
@@ -264,11 +265,21 @@ const cardPower=computed<QuickPower | null>(()=>{
     }
   }
 
-  if(c.isPlug && c.plug){
-    const on=c.plug.value==='on'
+  if(c.isPlug && (c.plug || (c.plugOutlets?.length ?? 0) > 1)){
+    const outlets=c.plugOutlets ?? []
+    if(outlets.length>1){
+      const on=outlets.some(o=>o.value==='on')
+      const anyToggle=outlets.some(o=>o.toggle && o.value!=='unavailable')
+      return {
+        on,
+        disabled:!anyToggle,
+        run:()=>{ void setPlugPower([c.id], on ? 'off' : 'on') }
+      }
+    }
+    const on=c.plug!.value==='on'
     return {
       on,
-      disabled:!c.plug.toggle || c.plug.value==='unavailable',
+      disabled:!c.plug!.toggle || c.plug!.value==='unavailable',
       run:()=>{ void setPlugPower([c.id], on ? 'off' : 'on') }
     }
   }

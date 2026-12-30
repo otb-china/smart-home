@@ -74,6 +74,9 @@ export function appliances(cards:readonly VoiceCard[],roomOf:(c:VoiceCard)=>stri
         if(m.canPlay)add('media_play','播放')
         if(m.canPause)add('media_pause','暂停播放')
         if(m.canVolume)range('volume_level','音量',0,100,1,'%')
+        if(m.canSelectSource && m.sourceList.length>1){
+          for(const source of m.sourceList) add('select_source','输入源 · '+source,{source})
+        }
       }else if(b){
         if(b.canOpen)add('open_cover','打开')
         if(b.canClose)add('close_cover','关闭')

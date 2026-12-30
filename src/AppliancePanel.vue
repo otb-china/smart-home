@@ -8,10 +8,13 @@ import {
 import DeviceSheetShell from './cap/DeviceSheetShell.vue'
 import CapCountdownCard from './cap/CapCountdownCard.vue'
 import CapExtrasSection from './cap/CapExtrasSection.vue'
+import CapModeSelect from './cap/CapModeSelect.vue'
+import CapToggleList from './cap/CapToggleList.vue'
+import CapRangeControl from './cap/CapRangeControl.vue'
+import CapConsumables from './cap/CapConsumables.vue'
 import AllEntitiesDrawer from './cap/AllEntitiesDrawer.vue'
-import SmartPicker from './SmartPicker.vue'
 import type {DeviceGlyphKind} from './deviceGlyph'
-import {extractCountdownCap} from './capabilities'
+import {extractCountdownCap, type AuxToggleCap, type ModeSelectCap} from './capabilities'
 import {isValidEntity, shortEntityLabel} from './entityQuirks'
 import {
   busy, status, toggle, pressButton, setNumberValue,
@@ -593,6 +596,16 @@ const mediaView = computed(() => {
   const toggleMute = () => {
     if (mp && m?.canMute) void controlMedia(mp.id, 'volume_mute', !muted)
   }
+  const sourceModeCap: ModeSelectCap | null = m?.canSelectSource && m.sourceList.length > 1 && mp
+    ? {
+        id: mp.id + ':source',
+        label: '输入源',
+        value: m.source ?? '',
+        options: m.sourceList.map(s => ({value: s, label: s})),
+        disabled: locked.value,
+        choose: (src: string) => { void controlMedia(mp.id, 'select_source', src) }
+      }
+    : null
 
   const consumedIds = [mp?.id, swPower?.id, fallbackPlayBtn?.id].filter((x): x is string => !!x)
 
@@ -601,7 +614,8 @@ const mediaView = computed(() => {
     on, standby, playing, statusText, standbyNote, title,
     canPower, togglePower,
     canPlayPause, playPause, canPrev, canNext, prev, next,
-    canVolume, volume, canMute, muted, setVolume, toggleMute, consumedIds
+    canVolume, volume, canMute, muted, setVolume, toggleMute,
+    sourceModeCap, consumedIds
   }
 })
 
@@ -634,12 +648,37 @@ const featureSwitches = computed(() =>
   )
 )
 
+const genericToggleItems = computed<AuxToggleCap[]>(() =>
+  featureSwitches.value.map(sw => ({
+    id: sw.id,
+    label: shortLabel(sw.name),
+    on: online.value && sw.value === 'on',
+    icon: /(指示灯|灯|照明|屏)/.test(sw.name) ? 'indicator'
+      : /(睡眠|勿扰)/.test(sw.name) ? 'moon'
+        : /(保护|除菌|杀菌|uv|负离子)/i.test(sw.name) ? 'shield'
+          : 'generic',
+    disabled: locked.value,
+    run: () => { void toggle(sw.id) }
+  }))
+)
+
 const actionButtons = computed(() =>
   props.card.items.filter(i => i.id.startsWith('button.') && i.pressable)
 )
 
 const selectItems = computed(() =>
   props.card.items.filter(i => i.id.startsWith('select.') && i.choices.length > 0 && isValid(i))
+)
+
+const genericSelectCaps = computed<ModeSelectCap[]>(() =>
+  selectItems.value.map(item => ({
+    id: item.id,
+    label: shortLabel(item.name),
+    value: item.value,
+    options: item.choices.map(opt => ({value: opt, label: labelFor(opt)})),
+    disabled: locked.value,
+    choose: (val: string) => { if (val !== item.value) void toggle(item.id, val) }
+  }))
 )
 
 const numberItems = computed(() =>
@@ -725,14 +764,6 @@ function clearPreview(id: string) {
 function commitNumber(item: Item, val: number) {
   clearPreview(item.id)
   void setNumberValue(item.id, val)
-}
-
-function stepNumber(item: Item, delta: number) {
-  if (!item.range || locked.value) return
-  const cur = Number(item.value)
-  const base = Number.isFinite(cur) ? cur : item.range.min
-  const next = Math.max(item.range.min, Math.min(item.range.max, Number((base + delta * item.range.step).toFixed(4))))
-  void setNumberValue(item.id, next)
 }
 
 // Read-only key sensors (not already controlled)
@@ -1150,6 +1181,12 @@ const hasAnyControls = computed(() =>
             </div>
           </div>
         </section>
+
+        <CapModeSelect
+          v-if="mediaView.sourceModeCap"
+          :item="mediaView.sourceModeCap"
+          :disabled="locked"
+        />
       </template>
 
       <template v-else>
@@ -1493,112 +1530,38 @@ const hasAnyControls = computed(() =>
         </button>
       </section>
 
-      <!-- Mode & Program Selectors (Select entities) -->
-      <section v-if="selectItems.length" class="block-card">
-        <h4 class="block-title">模式与程序</h4>
-        <div v-for="item in selectItems" :key="item.id" class="param-block">
-          <div class="param-head">
-            <span class="param-name">{{shortLabel(item.name)}}</span>
-            <small class="param-val">{{labelFor(item.value)}}</small>
-          </div>
-          <div
-            v-if="item.choices.length <= 4"
-            class="seg-grid"
-            :style="{gridTemplateColumns: `repeat(${item.choices.length}, minmax(0, 1fr))`}"
-          >
-            <button
-              v-for="opt in item.choices"
-              :key="opt"
-              type="button"
-              class="seg-btn"
-              :class="{active: item.value === opt}"
-              :disabled="locked"
-              @click="toggle(item.id, opt)"
-            >{{labelFor(opt)}}</button>
-          </div>
-          <SmartPicker
-            v-else
-            :model-value="item.value"
-            :options="item.choices.map(opt => ({value: opt, label: labelFor(opt)}))"
-            :title="shortLabel(item.name)"
-            :placeholder="labelFor(item.display)"
-            :disabled="locked"
-            @change="val => val !== item.value && toggle(item.id, val)"
-          />
-        </div>
-      </section>
+      <!-- Mode & Program Selectors (Unified CapModeSelect) -->
+      <CapModeSelect
+        v-for="sel in genericSelectCaps"
+        :key="sel.id"
+        :item="sel"
+        :disabled="locked"
+      />
 
-      <!-- Numeric Controls (Temperature / Duration / Wind Speed Sliders & Steppers) -->
-      <section v-if="numberItems.length" class="block-card">
-        <h4 class="block-title">数值调节</h4>
-        <div v-for="item in numberItems" :key="item.id" class="param-block">
-          <div class="param-head">
-            <span class="param-name">{{shortLabel(item.name)}}</span>
-            <b class="param-val">{{liveNum(item.id, Number(item.value))}}{{item.range!.unit}}</b>
-          </div>
-          <div class="stepper-row" data-no-sheet-dismiss>
-            <button
-              type="button"
-              class="step-btn"
-              :disabled="locked || Number(item.value) <= item.range!.min"
-              :aria-label="'减少' + shortLabel(item.name)"
-              @click="stepNumber(item, -1)"
-            ><Minus :size="15"/></button>
-            <div class="pill-slider" :class="{disabled: locked}">
-              <div class="pill-track" :style="{'--ratio': String(sliderRatio(liveNum(item.id, Number(item.value)), item.range!.min, item.range!.max))}">
-                <div class="pill-fill"></div>
-                <div class="pill-thumb"></div>
-              </div>
-              <input
-                class="pill-native"
-                type="range"
-                :min="item.range!.min"
-                :max="item.range!.max"
-                :step="item.range!.step"
-                :value="liveNum(item.id, Number(item.value))"
-                :disabled="locked"
-                :aria-label="shortLabel(item.name)"
-                @input="onRangeInput(item.id, $event)"
-                @change="commitNumber(item, Number(($event.target as HTMLInputElement).value))"
-              >
-            </div>
-            <button
-              type="button"
-              class="step-btn"
-              :disabled="locked || Number(item.value) >= item.range!.max"
-              :aria-label="'增加' + shortLabel(item.name)"
-              @click="stepNumber(item, 1)"
-            ><Plus :size="15"/></button>
-          </div>
-          <div class="range-bounds">
-            <span>{{item.range!.min}}{{item.range!.unit}}</span>
-            <span>{{item.range!.max}}{{item.range!.unit}}</span>
-          </div>
-        </div>
-      </section>
+      <!-- Numeric Controls (Unified CapRangeControl) -->
+      <CapRangeControl
+        v-for="item in numberItems"
+        :key="item.id"
+        :label="shortLabel(item.name)"
+        :value="Number(item.value)"
+        :min="item.range!.min"
+        :max="item.range!.max"
+        :step="item.range!.step"
+        :unit="item.range!.unit"
+        :disabled="locked"
+        @commit="val => commitNumber(item, val)"
+      />
 
-      <!-- Feature Toggles (Switches like 照明、智能换气、速冷、速冻、保温、防皱、抑菌...) -->
-      <section v-if="featureSwitches.length" class="block-card">
-        <h4 class="block-title">功能开关</h4>
-        <div class="switch-list">
-          <div v-for="sw in featureSwitches" :key="sw.id" class="switch-row">
-            <div class="sw-copy">
-              <span>{{shortLabel(sw.name)}}</span>
-              <small :class="{on: sw.value === 'on'}">{{sw.display}}</small>
-            </div>
-            <button
-              type="button"
-              class="power-pill sm"
-              :class="{on: sw.value === 'on'}"
-              :disabled="locked"
-              @click="toggle(sw.id)"
-            >
-              <Power :size="13" :stroke-width="2.3"/>
-              <span>{{sw.value === 'on' ? '关闭' : '开启'}}</span>
-            </button>
-          </div>
-        </div>
-      </section>
+      <!-- Feature Toggles (Unified CapToggleList) -->
+      <CapToggleList
+        v-if="genericToggleItems.length"
+        title="功能开关"
+        :items="genericToggleItems"
+        :disabled="locked"
+      />
+
+      <!-- Consumable / Filter Lifespan (Unified CapConsumables) -->
+      <CapConsumables :card="card" :online="online"/>
 
       <!-- Read-Only Key Sensors -->
       <section v-if="online && keySensors.length" class="block-card">
@@ -1974,15 +1937,6 @@ const hasAnyControls = computed(() =>
   cursor: default;
 }
 
-.range-bounds {
-  display: flex;
-  justify-content: space-between;
-  margin-top: 3px;
-  padding: 0 2px;
-  font-size: 11px;
-  color: var(--ink-muted);
-}
-
 .row-between {
   display: flex;
   align-items: center;
@@ -1997,45 +1951,6 @@ const hasAnyControls = computed(() =>
   font-size: 13.5px;
   font-weight: 600;
   color: var(--ink-primary);
-}
-
-/* Switches */
-.switch-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 9px 0;
-}
-
-.switch-row + .switch-row {
-  border-top: 1px solid rgba(20, 56, 60, 0.06);
-}
-
-.sw-copy {
-  min-width: 0;
-}
-
-.sw-copy span {
-  display: block;
-  font-size: 13.5px;
-  font-weight: 600;
-  color: var(--ink-primary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.sw-copy small {
-  display: block;
-  margin-top: 1px;
-  font-size: 11.5px;
-  color: var(--ink-muted);
-}
-
-.sw-copy small.on {
-  color: var(--teal-700);
-  font-weight: 600;
 }
 
 /* Sensors */

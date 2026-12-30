@@ -1207,11 +1207,17 @@ function mediaSettings(stateVal: string, attrs: Record<string, unknown>) {
   const volume = typeof attrs.volume_level === 'number' ? Math.round(attrs.volume_level * 100) : null
   const muted = typeof attrs.is_volume_muted === 'boolean' ? attrs.is_volume_muted : null
   const title = typeof attrs.media_title === 'string' ? attrs.media_title : ''
+  const sourceList = Array.isArray(attrs.source_list)
+    ? attrs.source_list.filter((v): v is string => typeof v === 'string' && !!v.trim())
+    : []
+  const source = typeof attrs.source === 'string' && attrs.source.trim() ? attrs.source : null
   return {
     state: stateVal,
     volume,
     muted,
     title,
+    source,
+    sourceList,
     canPause: !!(features & 1),
     canVolume: !!(features & 4),
     canMute: !!(features & 8),
@@ -1219,6 +1225,7 @@ function mediaSettings(stateVal: string, attrs: Record<string, unknown>) {
     canNext: !!(features & 32),
     canTurnOn: !!(features & 128),
     canTurnOff: !!(features & 256),
+    canSelectSource: !!(features & 2048) && sourceList.length > 0,
     canPlay: !!(features & 16384)
   }
 }
@@ -1472,7 +1479,10 @@ export const cards = computed(() => devices.value.flatMap(device => {
     const PLUG_AUX = /(保护|充满|断电|倒计时|延时|循环|勿扰|提醒|限制|指示灯|灯光|夜灯|童锁|物理锁|child|lock|led|indicator|countdown|timer|protect)/i
     const plugPower=isPlug && domain==='switch' && safePlugEntity && (
       e.platform==='xiaomi_home'
-        ? [field,state?.attributes.friendly_name].some(name=>name && !name.includes('*') && /(?:^|\s)开关\s+开关(?:状态)?$/.test(name.trim()))
+        ? [field,state?.attributes.friendly_name].some(name=>name && !name.includes('*') && (
+            /(?:^|\s)开关\s+开关(?:状态)?$/.test(name.trim()) ||
+            /(?:^|\s)(?:插孔|孔位|分控|通道|路|usb|socket|outlet)[\s\d一二三四五六]*开关(?:状态)?$/i.test(name.trim())
+          ))
         : (state?.attributes.device_class==='outlet' || !PLUG_AUX.test(field + ' ' + displayName))
     )
     const presence=domain==='binary_sensor' && (
@@ -1535,6 +1545,7 @@ export const cards = computed(() => devices.value.flatMap(device => {
   items.sort((a,b)=>b.priority-a.priority || Number(b.toggle)-Number(a.toggle))
   const mains=items.filter(i=>i.plugPower)
   const plug=mains.length===1 ? mains[0] : undefined
+  const plugOutlets=mains
   const occupancy=items.find(i=>i.presence)
   const isPresence=!!occupancy || (first.platform==='xiaomi_home' &&
     [device.name,device.name_by_user].some(name=>name?.includes('人在传感器')))
@@ -1631,7 +1642,7 @@ export const cards = computed(() => devices.value.flatMap(device => {
   const fryer = fryerLink && status.value==='已连接'
     ? fryerStatus(fryerLink.value,states.value[fryerLink.id]?.attributes ?? {})
     : null
-  return [{fryerEntityId,fryer,isPlug,plug,presence,isWirelessSwitch,isVacuum:!!vacuumItem,isLock,isGateway,isThermometer,isGasGuard,isPrinter,isBathHeater,isAppliance,applianceType,model:device.model || '',haierDeviceId,disabledEntities,id:device.id, name:deviceLabel,
+  return [{fryerEntityId,fryer,isPlug,plug,plugOutlets,presence,isWirelessSwitch,isVacuum:!!vacuumItem,isLock,isGateway,isThermometer,isGasGuard,isPrinter,isBathHeater,isAppliance,applianceType,model:device.model || '',haierDeviceId,disabledEntities,id:device.id, name:deviceLabel,
     rockers,
     isLamp,
     hasLamp,
@@ -1650,7 +1661,7 @@ export const cards = computed(() => devices.value.flatMap(device => {
           ? statesVisible.value && items.some(i=>!['unknown','unavailable'].includes(i.value))
           : isAppliance
             ? applianceActive
-            : isPlug ? statesVisible.value && plug?.value==='on' : items.some(i=>i.toggle && i.value==='on')}]
+            : isPlug ? statesVisible.value && (plugOutlets.length > 1 ? plugOutlets.some(o => o.value === 'on') : plug?.value==='on') : items.some(i=>i.toggle && i.value==='on')}]
 }))
 export const syncError = ref('')
 export const subscriptionWarning = ref('')
@@ -2665,8 +2676,11 @@ export async function setWallGroupPower(deviceIds:string[],target:'on'|'off'){
 export function setPlugPower(deviceIds:string[],target:'on'|'off'){
   if(!connection || status.value!=='已连接' || busy.value) return
   const ids=new Set(deviceIds)
-  const targets=cards.value.flatMap(c=>ids.has(c.id) && c.plug?.toggle && c.plug.value!==target
-    ? [c.plug] : [])
+  const targets=cards.value.flatMap(c => {
+    if (!ids.has(c.id)) return []
+    if (c.plugOutlets.length > 1) return c.plugOutlets.filter(o => o.toggle && o.value !== target)
+    return c.plug?.toggle && c.plug.value !== target ? [c.plug] : []
+  })
   return sendSwitchPower(targets,target)
 }
 
@@ -3366,8 +3380,8 @@ export async function controlCover(
 
 export async function controlMedia(
   id: string,
-  action: 'turn_on' | 'turn_off' | 'media_play_pause' | 'media_previous_track' | 'media_next_track' | 'volume_set' | 'volume_mute',
-  value?: number | boolean
+  action: 'turn_on' | 'turn_off' | 'media_play_pause' | 'media_previous_track' | 'media_next_track' | 'volume_set' | 'volume_mute' | 'select_source',
+  value?: number | boolean | string
 ): Promise<boolean> {
   const item = cards.value.flatMap(c => c.items).find((i): i is MediaItem => i.id === id && !!i.media)
   if (!item || item.value === 'unavailable') return false
@@ -3382,6 +3396,9 @@ export async function controlMedia(
   }
   if (action === 'volume_mute' && typeof value === 'boolean' && m.canMute) {
     return invokeControl(id + ':mute', 'media_player', 'volume_mute', {is_volume_muted: value}, id)
+  }
+  if (action === 'select_source' && typeof value === 'string' && m.canSelectSource && m.sourceList.includes(value) && m.source !== value) {
+    return invokeControl(id + ':src', 'media_player', 'select_source', {source: value}, id)
   }
   return false
 }

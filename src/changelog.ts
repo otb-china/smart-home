@@ -17,6 +17,14 @@ export interface ReleaseNote {
 
 const RAW_RELEASES: readonly ReleaseNote[] = [
   {
+    version: '1.0.23',
+    date: '2026-12-30',
+    items: [
+      {tag: '修复', text: '恢复栖光新站的云语音解析和拟人播报。', requires: ['cloudAI']},
+      {tag: '优化', text: '点击手机提醒直接打开栖光新站。', requires: ['phonePush']}
+    ]
+  },
+  {
     version: '1.0.22',
     date: '2026-12-30',
     items: [

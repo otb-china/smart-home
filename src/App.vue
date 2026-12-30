@@ -2471,7 +2471,7 @@ onBeforeUnmount(()=>window.clearTimeout(noticeTimer))
           <div v-if="brandCounts.length" class="acc-brands-card">
             <div class="acc-brands-head">
               <b>已接入品牌</b>
-              <small>{{brandCounts.length}} 个品牌 · {{totalDevices}} 台设备</small>
+              <small>{{totalDevices}} 设备<template v-if="rooms.size > 1"> · {{rooms.size - 1}} 房间</template> · {{brandCounts.length}} 品牌</small>
             </div>
             <div class="acc-brand-chips">
               <span v-for="p in brandCounts" :key="p.id" class="acc-brand-chip">

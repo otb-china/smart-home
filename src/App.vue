@@ -1881,18 +1881,34 @@ onBeforeUnmount(()=>window.clearTimeout(noticeTimer))
           </div>
 
           <div v-if="brandCounts.length" class="house-brand-strip">
-            <div class="brand-metric">
+            <button
+              type="button"
+              class="brand-metric"
+              aria-label="查看全部设备"
+              @click.stop="switchTab('home')"
+            >
               <b>{{totalDevices}}</b>
               <small>设备</small>
-            </div>
-            <div class="brand-metric">
+            </button>
+            <button
+              type="button"
+              class="brand-metric"
+              aria-label="管理房间"
+              :disabled="!online || !accountName"
+              @click.stop="managing=true"
+            >
               <b>{{Math.max(0, rooms.size - 1)}}</b>
               <small>房间</small>
-            </div>
-            <div class="brand-metric">
+            </button>
+            <button
+              type="button"
+              class="brand-metric"
+              aria-label="查看已接入品牌"
+              @click.stop="accountSheetOpen=true"
+            >
               <b>{{brandCounts.length}}</b>
               <small>品牌</small>
-            </div>
+            </button>
           </div>
           <p v-else class="house-status">{{registryLoaded?'暂无设备':status}}</p>
         </section>
@@ -3374,7 +3390,22 @@ onBeforeUnmount(()=>window.clearTimeout(noticeTimer))
   flex-direction: column;
   align-items: center;
   gap: 2px;
-  padding: 2px 6px;
+  padding: 4px 6px;
+  border-radius: 10px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  transition: background-color 140ms ease;
+}
+
+.brand-metric:active:not(:disabled) {
+  transform: none;
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.brand-metric:disabled {
+  cursor: default;
+  opacity: 0.65;
 }
 
 .brand-metric + .brand-metric::before {

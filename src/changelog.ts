@@ -17,6 +17,15 @@ export interface ReleaseNote {
 
 const RAW_RELEASES: readonly ReleaseNote[] = [
   {
+    version: '1.0.21',
+    date: '2026-12-30',
+    items: [
+      {tag: '优化', text: '栖光启用独立网址，首次打开需重新登录'},
+      {tag: '优化', text: '扫地机进度长时间停滞或与基站状态矛盾时，提示状态待核实'},
+      {tag: '优化', text: '统一家电、插座和传感器详情中的电量、时间线与操作控件'}
+    ]
+  },
+  {
     version: '1.0.20',
     date: '2026-12-30',
     items: [

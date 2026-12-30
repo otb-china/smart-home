@@ -17,6 +17,15 @@ export interface ReleaseNote {
 
 const RAW_RELEASES: readonly ReleaseNote[] = [
   {
+    version: '1.0.24',
+    date: '2026-12-30',
+    items: [
+      {tag: '优化', text: '拓竹打印机自动合并耗材箱与左右外置料盘，详情页同屏展示各槽耗材、余量与双喷嘴温度。', requires: ['bambu']},
+      {tag: '优化', text: '在家优先回切局域网直连，重连后自动复核并补全设备状态。'},
+      {tag: '优化', text: '收紧提醒跳转与设备控制规则校验，提升日常运行稳定性。'}
+    ]
+  },
+  {
     version: '1.0.23',
     date: '2026-12-30',
     items: [

@@ -1884,8 +1884,8 @@ onBeforeUnmount(()=>window.clearTimeout(noticeTimer))
             <button
               type="button"
               class="brand-metric"
-              aria-label="查看全部设备"
-              @click.stop="switchTab('home')"
+              aria-label="查看设备与品牌明细"
+              @click.stop="accountSheetOpen=true"
             >
               <b>{{totalDevices}}</b>
               <small>设备</small>

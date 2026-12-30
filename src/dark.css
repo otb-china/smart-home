@@ -831,3 +831,21 @@ html[data-theme="dark"] .cap-job-chip {
   background: var(--surface-card);
   color: var(--ink-secondary);
 }
+html[data-theme="dark"] .pr-acc-card {
+  background: var(--surface-soft);
+}
+html[data-theme="dark"] .pr-slot {
+  background: var(--surface-card);
+}
+html[data-theme="dark"] .pr-swatch {
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.2);
+}
+html[data-theme="dark"] .pr-swatch.empty {
+  background: repeating-linear-gradient(
+    -45deg,
+    rgba(255, 255, 255, 0.08),
+    rgba(255, 255, 255, 0.08) 3px,
+    rgba(255, 255, 255, 0.03) 3px,
+    rgba(255, 255, 255, 0.03) 6px
+  );
+}

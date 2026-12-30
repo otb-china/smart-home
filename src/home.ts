@@ -14,7 +14,7 @@ import {UNSAFE_CONTROL_RE, MAX_SAFE_NUMBER_STEPS, isEntityReadonlyQuirk} from '.
 import { computed, ref, shallowRef } from 'vue'
 import { Auth, ERR_INVALID_AUTH, genClientId, getAuth, createConnection, subscribeEntities, callService, type AuthData, type Connection, type HassEntities, type HassEntity } from 'home-assistant-js-websocket'
 
-interface Device { entry_type?:string; manufacturer?:string; id:string; name:string; name_by_user?:string; area_id?:string; model?:string; serial_number?:string; identifiers?:[string,string][] }
+interface Device { entry_type?:string; manufacturer?:string; id:string; name:string; name_by_user?:string; area_id?:string; model?:string; serial_number?:string; identifiers?:[string,string][]; via_device_id?:string | null; config_entries?:string[] }
 interface Entity { name?:string; original_name?:string; entity_id:string; platform:string; device_id:string; area_id?:string; disabled_by?:string }
 interface Area { area_id:string; name:string }
 const mideaPlatforms = new Set(['midea', 'midea_auto_cloud', 'midea_ac_lan', 'meiju'])
@@ -876,12 +876,94 @@ const deviceEntities = computed(()=>{
   const ids = new Set(devices.value.filter(d=>d.entry_type!=='service').map(d=>d.id))
   return entities.value.filter(e=>e.platform && !services.has(e.platform) && !e.disabled_by && ids.has(e.device_id))
 })
+const BAMBU_ACCESSORY_RE = /(?:^|[\s_-])(?:ams(?:\s*2|\s*lite|\s*ht)?|external.?spool|spool)(?:$|[\s_-\d])|耗材箱|外置料盘|料盘|供料/i
+const BAMBU_PRINTER_ENTITY_RE = /(print_status|current_stage|print_progress|nozzle_temp|bed_temp|打印状态|当前阶段|打印进度|喷嘴温度|热床温度)/i
+
+// Merge Bambu Lab accessory sub-devices (AMS / Left & Right External Spools) into their parent 3D printer card.
+const printerParentMap = computed(() => {
+  const byDev = new Map<string, Entity[]>()
+  for (const e of deviceEntities.value) {
+    if (e.platform !== 'bambu_lab') continue
+    const list = byDev.get(e.device_id) ?? []
+    list.push(e)
+    byDev.set(e.device_id, list)
+  }
+  const bambuIds = new Set(byDev.keys())
+  if (bambuIds.size <= 1) return new Map<string, string>()
+
+  const devMap = new Map(devices.value.map(d => [d.id, d]))
+  const hasPrinterEntity = (id: string) =>
+    (byDev.get(id) ?? []).some(e => BAMBU_PRINTER_ENTITY_RE.test(`${e.entity_id} ${e.original_name || ''} ${e.name || ''}`))
+  const isAccessoryMeta = (id: string) => {
+    const d = devMap.get(id)
+    if (!d) return false
+    return BAMBU_ACCESSORY_RE.test(`${d.name_by_user || ''} ${d.name || ''} ${d.model || ''}`)
+  }
+
+  const parentOf = new Map<string, string>()
+
+  // Pass 1: Follow HA via_device_id chain to root bambu_lab printer
+  for (const id of bambuIds) {
+    let cur = devMap.get(id)?.via_device_id || ''
+    const seen = new Set([id])
+    while (cur && !seen.has(cur)) {
+      seen.add(cur)
+      const next = devMap.get(cur)?.via_device_id || ''
+      if (!next || !bambuIds.has(next)) break
+      cur = next
+    }
+    if (cur && cur !== id && bambuIds.has(cur)) parentOf.set(id, cur)
+  }
+
+  // Pass 2: Group remaining devices under the same config_entry
+  const pickPrimary = (ids: string[]) =>
+    [...ids].sort((a, b) => {
+      const aAcc = Number(isAccessoryMeta(a)), bAcc = Number(isAccessoryMeta(b))
+      if (aAcc !== bAcc) return aAcc - bAcc
+      const aCore = Number(hasPrinterEntity(a)), bCore = Number(hasPrinterEntity(b))
+      if (aCore !== bCore) return bCore - aCore
+      return (byDev.get(b)?.length ?? 0) - (byDev.get(a)?.length ?? 0)
+    })[0]
+
+  const byEntry = new Map<string, string[]>()
+  for (const id of bambuIds) {
+    if (parentOf.has(id)) continue
+    const entry = devMap.get(id)?.config_entries?.[0]
+    if (!entry) continue
+    const list = byEntry.get(entry) ?? []
+    list.push(id)
+    byEntry.set(entry, list)
+  }
+  for (const group of byEntry.values()) {
+    if (group.length <= 1) continue
+    const mainId = pickPrimary(group)
+    if (!mainId) continue
+    for (const id of group) {
+      if (id !== mainId && (isAccessoryMeta(id) || !hasPrinterEntity(id))) parentOf.set(id, mainId)
+    }
+  }
+
+  // Pass 3: Fallback when via_device_id & config_entries are absent — attach orphan accessories to the matching single main printer
+  const roots = [...bambuIds].filter(id => !parentOf.has(id))
+  const mains = roots.filter(id => !isAccessoryMeta(id) || hasPrinterEntity(id))
+  for (const id of roots) {
+    if (!isAccessoryMeta(id) || hasPrinterEntity(id)) continue
+    const area = devMap.get(id)?.area_id
+    const sameArea = area ? mains.filter(m => devMap.get(m)?.area_id === area) : []
+    const target = sameArea.length === 1 ? sameArea[0] : (mains.length === 1 ? mains[0] : undefined)
+    if (target && target !== id) parentOf.set(id, target)
+  }
+
+  return parentOf
+})
+
 export const platforms = computed(()=>{
   const available = new Map<string,Set<string>>()
   const manufacturers = new Map(devices.value.map(d=>[d.id,d.manufacturer?.trim()]))
+  const parents = printerParentMap.value
   for (const e of deviceEntities.value) {
     const ids = available.get(e.platform) ?? new Set<string>()
-    ids.add(e.device_id)
+    ids.add(parents.get(e.device_id) ?? e.device_id)
     available.set(e.platform,ids)
   }
   return Array.from(available, ([id, ids])=>{
@@ -1282,14 +1364,43 @@ function lightSettings(attrs: Record<string,unknown>) {
 
 const entitiesByDevice = computed(()=>{
   const map = new Map<string, Entity[]>()
+  const parents = printerParentMap.value
   for (const e of deviceEntities.value) {
     if (!brands[e.platform] && !extras.value.includes(e.platform)) continue
-    const list = map.get(e.device_id) ?? []
+    const targetId = parents.get(e.device_id) ?? e.device_id
+    const list = map.get(targetId) ?? []
     list.push(e)
-    map.set(e.device_id,list)
+    map.set(targetId,list)
   }
   return map
 })
+
+const deviceNameById = computed(() =>
+  new Map(devices.value.map(d => [d.id, d.name_by_user || d.name || d.model || '']))
+)
+
+function parseSpoolMeta(stateVal: string, attrs?: Record<string, unknown>) {
+  if (!attrs) return undefined
+  const hasSpoolAttr = 'color' in attrs || 'remain' in attrs || 'empty' in attrs || 'tray_weight' in attrs || 'tray_uuid' in attrs
+  if (!hasSpoolAttr) return undefined
+  const rawColor = typeof attrs.color === 'string' ? attrs.color.trim() : ''
+  const hex = rawColor.replace(/^#/, '')
+  const color = /^[0-9a-f]{6}([0-9a-f]{2})?$/i.test(hex) ? '#' + hex.slice(0, 6) : undefined
+  const remainRaw = typeof attrs.remain === 'number' ? attrs.remain : Number.parseFloat(String(attrs.remain ?? ''))
+  const remain = Number.isFinite(remainRaw) && remainRaw >= 0 && remainRaw <= 100 ? Math.round(remainRaw) : null
+  const empty = attrs.empty === true || /^(empty|none|空)$/i.test(stateVal.trim())
+  const typeStr = typeof attrs.type === 'string' && attrs.type.trim() ? attrs.type.trim() : ''
+  const nameStr = typeof attrs.name === 'string' && attrs.name.trim() ? attrs.name.trim() : ''
+  const material = empty ? '' : (typeStr || (!/^(unknown|unavailable|empty|none)$/i.test(stateVal.trim()) ? stateVal.trim() : ''))
+  return {
+    material,
+    name: empty ? '' : nameStr,
+    color: empty ? undefined : color,
+    remain: empty ? null : remain,
+    active: attrs.active === true,
+    empty
+  }
+}
 
 // Match the relay and its mode by channel name, preserving both physical position and Mijia/HA custom key name.
 const rockerOrder=['按键','左键','中键','右键']
@@ -1365,6 +1476,7 @@ function wallKeys(entries:Entity[], deviceName:string){
 }
 
 export const cards = computed(() => devices.value.flatMap(device => {
+  if (printerParentMap.value.has(device.id)) return []
   const entries = entitiesByDevice.value.get(device.id) ?? []
   const first = entries.find(e=>brands[e.platform]) ?? entries[0]
   if (!first) return []
@@ -1510,6 +1622,8 @@ export const cards = computed(() => devices.value.flatMap(device => {
     )
     return {
       plugPower, presence, rocker, imagePicture, eventType, eventDetails, lastChanged,
+      subDevice: e.device_id !== device.id ? (deviceNameById.value.get(e.device_id) || undefined) : undefined,
+      spool: e.platform === 'bambu_lab' && domain === 'sensor' ? parseSpoolMeta(value, state?.attributes as Record<string, unknown> | undefined) : undefined,
       range: numRange,
       pressable: (ecovacsButton || applianceButton) && value!=='unavailable',
       vacuum: domain==='vacuum' ? vacuumSettings(state?.attributes ?? {}) : null,

@@ -17,6 +17,14 @@ export interface ReleaseNote {
 
 const RAW_RELEASES: readonly ReleaseNote[] = [
   {
+    version: '1.0.25',
+    date: '2026-12-30',
+    items: [
+      {tag: '新增', text: '拓竹打印机详情接入腔灯开关、实时画面、模型预览与打印完成提醒，并按实际进料准确显示外置料盘。', requires: ['bambu']},
+      {tag: '优化', text: '开发者工具升级为独立二级页面，统一分组卡片与浅/深色排版。'}
+    ]
+  },
+  {
     version: '1.0.24',
     date: '2026-12-30',
     items: [

@@ -471,50 +471,58 @@ async function handlePushRequest(request, env) {
   const defaultTestMode = String(env.HW_PUSH_TEST_MODE ?? 'true').trim().toLowerCase() !== 'false';
   const defaultCategory = cleanStr(env.HW_PUSH_CATEGORY, 32) || DEFAULT_PUSH_CATEGORY;
 
-  if (request.method === 'GET') {
-    return new Response(JSON.stringify({
-      ok: true,
-      service: 'qiguang-push',
-      configured: Boolean(secret && creds && defaultTokens.length),
-      hasSecret: Boolean(secret),
-      hasServiceAccount: Boolean(creds),
-      tokenCount: defaultTokens.length,
-      testMode: defaultTestMode,
-      category: defaultCategory
-    }), { status: 200, headers: jsonHeaders });
-  }
+  if (request.method === 'GET') return new Response(JSON.stringify({ok: true}), {headers: jsonHeaders});
 
   if (request.method !== 'POST') {
     return new Response(JSON.stringify({ ok: false, reason: 'method_not_allowed' }), { status: 405, headers: jsonHeaders });
-  }
-
-  if (!secret || !creds) {
-    return new Response(JSON.stringify({ ok: false, reason: 'push_not_configured' }), { status: 503, headers: jsonHeaders });
   }
 
   const authHeader = request.headers.get('Authorization') || '';
   const bearer = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
   const headerSecret = (request.headers.get('X-Push-Secret') || '').trim();
   const provided = bearer || headerSecret;
-  if (!provided || !timingSafeEqual(provided, secret)) {
+  if (!secret || !provided || !timingSafeEqual(provided, secret)) {
     return new Response(JSON.stringify({ ok: false, reason: 'unauthorized' }), { status: 401, headers: jsonHeaders });
   }
 
+  if (!secret || !creds) {
+    return new Response(JSON.stringify({ ok: false, reason: 'push_not_configured' }), { status: 503, headers: jsonHeaders });
+  }
+
   try {
-    const raw = await request.text();
-    if (raw.length > MAX_BODY_BYTES) {
-      return new Response(JSON.stringify({ ok: false, reason: 'payload_too_large' }), { status: 413, headers: jsonHeaders });
+    if (!takeVoiceSlot('push', 30, Math.floor(Date.now()/1000))) return new Response(null, {status: 429});
+    if (!/^application\/json(?:;|$)/i.test(request.headers.get('Content-Type') || '')) return new Response(null, {status: 415});
+    const reader = request.body?.getReader();
+    if (!reader) return new Response(null, {status: 400});
+    const bytes = new Uint8Array(MAX_BODY_BYTES);
+    let size = 0;
+    for (;;) {
+      const {value, done} = await reader.read();
+      if (done) break;
+      if (size + value.byteLength > bytes.length) {
+        void reader.cancel();
+        return new Response(null, {status: 413});
+      }
+      bytes.set(value, size);
+      size += value.byteLength;
     }
-    const req = raw.trim() ? JSON.parse(raw) : {};
+    let req;
+    try { req = JSON.parse(new TextDecoder().decode(bytes.subarray(0, size))); }
+    catch { return new Response(null, {status: 400}); }
+    if (!req || typeof req !== 'object' || Array.isArray(req) ||
+        Object.keys(req).some(k => !['title','body','message','targetUrl','target_url'].includes(k)) ||
+        ![req.title,req.body,req.message].some(v => typeof v === 'string' && v.trim())) {
+      return new Response(null, {status: 400});
+    }
     const title = cleanStr(req.title, 40) || '栖光提醒';
     const body = cleanStr(req.body || req.message, 180) || title;
     const targetUrl = cleanTargetUrl(req.targetUrl || req.target_url);
-    const tokens = parsePushTokens(req.tokens).length ? parsePushTokens(req.tokens) : defaultTokens;
+    const tokens = defaultTokens;
     if (!tokens.length) {
       return new Response(JSON.stringify({ ok: false, reason: 'missing_push_tokens' }), { status: 400, headers: jsonHeaders });
     }
-    const testMessage = typeof req.testMessage === 'boolean' ? req.testMessage : defaultTestMode;
-    let category = cleanStr(req.category, 32) || defaultCategory;
+    const testMessage = defaultTestMode;
+    let category = defaultCategory;
 
     const buildBody = (cat) => ({
       pushOptions: {
@@ -555,19 +563,12 @@ async function handlePushRequest(request, env) {
     }
 
     return new Response(JSON.stringify({
-      ok: result.ok,
-      httpStatus: result.status,
-      code: result.body && result.body.code,
-      msg: result.body && result.body.msg,
-      requestId: result.body && result.body.requestId,
-      category,
-      testMessage
+      ok: Boolean(result.ok)
     }), { status: result.ok ? 200 : 502, headers: jsonHeaders });
   } catch (err) {
     return new Response(JSON.stringify({
       ok: false,
-      reason: 'push_failed',
-      detail: err instanceof Error ? err.message.slice(0, 160) : 'unknown'
+      reason: 'push_failed'
     }), { status: 500, headers: jsonHeaders });
   }
 }
@@ -594,15 +595,7 @@ async function handleTtsRequest(request, env) {
   const model = (env.TTS_MODEL || DEFAULT_TTS_MODEL).trim();
   const defaultVoice = (env.TTS_VOICE || DEFAULT_TTS_VOICE).trim();
 
-  if (request.method === 'GET') {
-    return new Response(JSON.stringify({
-      ok: true,
-      service: 'qiguang-tts',
-      configured: Boolean(apiKey),
-      model,
-      defaultVoice
-    }), { status: 200, headers });
-  }
+  if (request.method === 'GET') return new Response(JSON.stringify({ok: true}), {headers});
 
   if (request.method !== 'POST') {
     return new Response(JSON.stringify({ ok: false, fallback: true, reason: 'method_not_allowed' }), { status: 405, headers });
@@ -744,6 +737,7 @@ export default {
       ? String(env.QIGUANG_GRANTS || '').split(',').map(v => v.trim()) : []);
     const canPush = personal || grants.has('phonePush');
     const canAI = personal || grants.has('cloudAI');
+    if (!['/', '/tts', '/tts/', '/push', '/push/'].includes(url.pathname)) return new Response(null, {status:404});
     const pushRoute = url.pathname === '/push' || url.pathname === '/push/';
     if (!(pushRoute ? canPush : canAI)) return new Response(null, {status: 403});
     if (pushRoute) {
@@ -760,21 +754,7 @@ export default {
       return new Response(null, { status: allowedOrigin ? 204 : 403, headers });
     }
 
-    if (request.method === 'GET') {
-      const pushConfigured = canPush && Boolean(
-        (env.PUSH_SECRET || '').trim() &&
-        readHwServiceAccount(env) &&
-        parsePushTokens(env.HW_PUSH_TOKENS).length
-      );
-      return new Response(JSON.stringify({
-        ok: true,
-        service: 'qiguang-ai-intent',
-        configured: Boolean(env.LLM_API_KEY && env.LLM_API_KEY.trim()),
-        ttsConfigured: Boolean(env.TTS_API_KEY && env.TTS_API_KEY.trim()),
-        pushConfigured,
-        model: (env.LLM_MODEL && env.LLM_MODEL.trim()) || DEFAULT_LLM_MODEL
-      }), { status: 200, headers });
-    }
+    if (request.method === 'GET') return new Response(JSON.stringify({ok: true}), {headers});
 
     if (request.method !== 'POST') {
       return new Response(JSON.stringify({ ok: false, fallback: true, reason: 'method_not_allowed' }), { status: 405, headers });

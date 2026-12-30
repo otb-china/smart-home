@@ -26,6 +26,8 @@ jobs:
         run: npm install --global pnpm@10
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+      - name: Offline security and control checks
+        run: node tests/security.mjs
       - name: Build site
         env:
           QIGUANG_EDITION: ${{ vars.QIGUANG_EDITION || (github.repository == 'otb-china/smart-home' && 'personal') || 'commercial' }}

@@ -63,9 +63,7 @@
 - 域名：`https://ai.otblab.cc`
 - 源码模板：`worker/cloudflare-dashboard-worker.js`（唯一入口，按 [Worker 发布步骤](worker/README.md) 校验、上传并切换版本）
 - 端点与自检（浏览器直接打开即可看健康状态，不暴露密钥）：
-  - `GET https://ai.otblab.cc`：检查 `configured`（AI）、`ttsConfigured`（拟人播报）与 `pushConfigured`（推送）
-  - `GET https://ai.otblab.cc/tts`：检查拟人语音合成配置状态与默认音色
-  - `GET https://ai.otblab.cc/push`：检查 `configured`、`hasSecret`、`hasServiceAccount`、`tokenCount`、`testMode`
+  - GET /、/tts、/push 仅返回服务存活信息。密钥绑定和接收手机在控制台核对。电话接收列表、测试模式和类别均由服务端控制。
   - `POST /`：AI 语音意图与自动化草稿解析（校验 `Origin`）
   - `POST /tts`：硅基流动 `CosyVoice2-0.5B` 拟人语音合成代理（校验 `Origin`，未配密钥或异常时前端自动降级回系统语音）
   - `POST /push`：华为 Push Kit v3 通知转发（校验 `Authorization: Bearer <PUSH_SECRET>`）
@@ -120,14 +118,14 @@ git push origin master
 ### 换手机 / 重装「随手开」/ 新增家人手机收提醒
 1. 在新手机的「随手开」中复制新的 **Push Token**；
 2. 打开 Cloudflare `qiguang-ai-intent → 设置 → 运行时变量和密钥 → 编辑 HW_PUSH_TOKENS`（多台设备用英文逗号拼接）→ 保存部署；
-3. 访问 `https://ai.otblab.cc/push` 确认 `tokenCount` 正确；
+3. 在服务端核对授权接收目标；
 4. 在栖光 **「我的 → 智能场景与自动化」** 打开任意一条提醒规则点 **「立即试运行」**（或在 HA 开发者工具调用 `rest_command.qiguang_push`）验收。
 
 ### 调试签名到期（约半年）
 - 用 DevEco Studio 重新安装一次「随手开」；若安装后 Push Token 变化，按上面 4 步更新 `HW_PUSH_TOKENS` 即可，其他任何配置无需修改。
 
 ### 推送收不到时的 3 步排查
-1. 浏览器打开 `https://ai.otblab.cc/push`，确认 `"configured": true` 且 `tokenCount >= 1`；
+1. 浏览器打开 `https://ai.otblab.cc/push`，确认仅返回 `{"ok":true}`，不代表通知已送达；
 2. 确认家里 Mac / UTM 虚拟机处于开机且未休眠状态（HA 在线）；
 3. 在栖光打开任意一条提醒规则点 **「立即试运行」**（或在 HA 开发者工具调用 `rest_command.qiguang_push`）：
    - 若提示未配置 `rest_command.qiguang_push`：检查 HA `/config/configuration.yaml` 与 `secrets.yaml`；

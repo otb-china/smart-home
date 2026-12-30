@@ -1,3 +1,4 @@
+import {createRuleGuard} from './ruleExecution'
 import {features, restrictMeters} from './features'
 import {filterRegistry, permitsPayload} from './featurePolicy'
 import {readUtilityAccounts} from './utilityAccounts'
@@ -2186,7 +2187,17 @@ function saveTokens(data: AuthData | null) {
   }
 }
 
+async function revokeSession(address:string, token:string) {
+  const body = new FormData()
+  body.append('token', token)
+  const result = await fetch(address+'/auth/revoke', {
+    method:'POST', body, credentials:'omit', redirect:'error', signal:AbortSignal.timeout(8000)
+  })
+  if (!result.ok) throw new Error('revoke_failed')
+}
+
 function clearSession(remove = true) {
+  runRule = createRuleGuard()
   stopRoute?.()
   stopRoute=undefined
   clearPreferences(remove)
@@ -2235,10 +2246,7 @@ export async function logout() {
   if (!current) return
   status.value = '退出中'
   try {
-    await Promise.race([
-      current.revoke(),
-      new Promise((_, reject) => setTimeout(reject, 8000))
-    ])
+    await revokeSession(current.data.hassUrl, current.data.refresh_token)
   } catch {
     notice.value = '未能确认中枢已撤销授权，请在 Home Assistant 个人资料中检查。'
   } finally {
@@ -2340,9 +2348,9 @@ export async function login(input = home) {
       hasSession.value = true
       switchingAccount.value = false
       if (switching && prevToken && prevToken !== current.data.refresh_token) {
-        const form = new FormData()
-        form.append('token', prevToken)
-        void fetch(`${address}/auth/revoke`, {method: 'POST', credentials: 'same-origin', body: form}).catch(() => {})
+        void revokeSession(address, prevToken).catch(() => {
+          if (auth === current) notice.value = '原账号授权撤销未确认，请在中枢个人资料中核对'
+        })
       }
     } else {
       usedCachedAccess = !current.expired && !!current.accessToken
@@ -3480,16 +3488,25 @@ export async function stopSpeakerAlarm(buttonId: string): Promise<boolean> {
   return invokeControl(buttonId, 'button', 'press', {}, buttonId)
 }
 
+let runRule = createRuleGuard()
+
 export async function activateScene(sceneId: string): Promise<boolean> {
   const st = states.value[sceneId]
   if (!st || st.state === 'unavailable') return false
-  if (sceneId.startsWith('scene.')) return invokeControl(sceneId, 'scene', 'turn_on', {}, sceneId)
-  if (sceneId.startsWith('script.')) {
-    try { await checkRuleAccess('script',sceneId) }
-    catch { notice.value='当前版本无法核验或执行此场景'; return false }
-    return invokeControl(sceneId, 'script', 'turn_on', {}, sceneId)
+  const domain = sceneId.startsWith('script.') ? 'script' : sceneId.startsWith('scene.') ? 'scene' : ''
+  if (!domain) return false
+  const session = connection
+  const socket = session?.socket
+  try {
+    return await runRule(sceneId, st, async () => {
+      if (domain === 'script') await checkRuleAccess('script',sceneId)
+      if (session !== connection || !session?.connected || session.socket !== socket) return false
+      return invokeControl(sceneId, domain, 'turn_on', {}, sceneId)
+    })
+  } catch (err) {
+    notice.value = err instanceof Error ? err.message : '场景执行未确认'
+    return false
   }
-  return false
 }
 
 // Decoupled HA config & service bridge for Smart Automations / Scripts (two-way HA sync)
@@ -3515,17 +3532,17 @@ async function checkRuleAccess(domain:string, id:string) {
 }
 
 export async function haRequestConfig<T = unknown>(path: string, init: RequestInit = {}): Promise<T> {
-  if (restrictMeters && typeof init.body === 'string') {
+  if ((restrictMeters || !features.phonePush) && typeof init.body === 'string') {
     if (!registryLoaded.value || !statesReceived) throw new Error('请等待设备同步')
     checkPermission(JSON.parse(init.body))
   }
   if (!auth || !hassUrl || status.value !== '已连接') {
     throw new Error('中枢未连接，请稍后重试')
   }
-  if (auth.expired) {
-    await auth.refreshAccessToken()
-  }
-  const token = auth.accessToken
+  const current = auth
+  if (current.expired) await current.refreshAccessToken()
+  if (auth !== current) throw new Error('账号已切换，请重新核对')
+  const token = current.accessToken
   if (!token) throw new Error('登录状态已过期，请重新登录')
   const controller = new AbortController()
   const timer = window.setTimeout(() => controller.abort(), 12000)
@@ -3537,15 +3554,18 @@ export async function haRequestConfig<T = unknown>(path: string, init: RequestIn
         ...(init.body ? {'Content-Type': 'application/json'} : {}),
         ...(init.headers as Record<string, string> | undefined)
       },
+      redirect: 'error',
       signal: controller.signal
     })
     if (!res.ok) {
-      const txt = await res.text().catch(() => '')
-      throw new Error(txt ? `HA 返回 ${res.status}：${txt.slice(0, 120)}` : `HA 请求失败（HTTP ${res.status}）`)
+      throw new Error(`HA 请求失败（HTTP ${res.status}）`)
     }
     const text = await res.text()
     return (text ? JSON.parse(text) : null) as T
   } catch (err) {
+    if (init.method && init.method !== 'GET' && (err instanceof TypeError || err instanceof DOMException || err instanceof SyntaxError)) {
+      throw new Error('写入结果未确认，请先核对中枢列表，避免重复保存')
+    }
     if (err instanceof DOMException && err.name === 'AbortError') {
       throw new Error('请求 HA 超时，请检查中枢连接后重试')
     }
@@ -3588,14 +3608,21 @@ export async function haCallHaService(
   target?: {entity_id?: string | string[]}
 ): Promise<void> {
   checkPermission([domain+'.'+service,data,target])
-  if (restrictMeters && ['script','automation'].includes(domain) && ['turn_on','trigger'].includes(service)) {
-    const id = target?.entity_id
-    if (typeof id !== 'string') throw new Error('请指定单条规则')
-    await checkRuleAccess(domain,id)
-  }
   const c = connection
   if (!c || status.value !== '已连接') throw new Error('中枢未连接')
-  await withTimeout(callService(c, domain, service, data, target), 10000, 'ha_service_timeout')
+  const socket = c.socket
+  const send = () => withTimeout(callService(c, domain, service, data, target), 10000, 'ha_service_timeout')
+  if (['script','automation'].includes(domain) && ['turn_on','trigger'].includes(service)) {
+    const id = target?.entity_id
+    if (typeof id !== 'string' || !id.startsWith(domain+'.')) throw new Error('请指定单条规则')
+    await checkRuleAccess(domain,id)
+    if (connection !== c || !c.connected || c.socket !== socket) throw new Error('连接已变化，请重新核对')
+    if (service === 'trigger' || domain === 'script') {
+      await runRule(id, states.value[id], send)
+      return
+    }
+  }
+  await send()
 }
 
 export async function toggle(id:string, choice?:string) {

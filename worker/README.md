@@ -16,8 +16,7 @@
 ```sh
 set -e
 node --check worker/cloudflare-dashboard-worker.js
-node tests/permissions.cjs
-node tests/voice-security.mjs
+node tests/security.mjs
 cd worker
 npx wrangler@4.177.0 deployments status
 npx wrangler@4.177.0 versions upload --no-bundle --keep-vars
@@ -49,5 +48,7 @@ LLM_MODEL=glm-4.7-flash
 ## 云语音鉴权
 
 先启用中枢签发服务，确认管理员能取到短时票据，再更新网页，最后切换 Worker。Worker 需配置 VOICE_PUBLIC_KEY，值为中枢独立 P-256 验签公钥的 SPKI DER 标准 Base64。禁止上传签名私钥、HA 登录令牌或复用推送密钥。缺少公钥时语音请求返回 503。个人版保留 QIGUANG_EDITION=personal。旧页面需要刷新。
+
+个人中枢按最近 60 秒限制签发意图 15 张、播报 30 张，重启计数重置。推送仅使用服务器端接收列表、类别与测试模式，每实例每分钟最多 30 次。公开 GET 只表示服务存活。
 
 语音票据分 intent 和 tts，有效期 45 秒。每个 Worker 实例每分钟按来源 IP 限 60 次，另对意图和播报分别限 15、30 次。实例内拒绝重复票据，跨实例不共享记录。可选绑定 VOICE_LIMIT 增加边缘限流。更新 voiceGuard.js 后同步独立部署脚本，运行 node tests/voice-security.mjs。不要记录请求体。生产站点使用 https://home.otblab.cc 独立来源。核对 ALLOWED_ORIGIN 覆盖值，移除旧 Pages 来源。禁止把旧域名下的登录令牌传至新站。

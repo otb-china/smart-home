@@ -17,6 +17,15 @@ export interface ReleaseNote {
 
 const RAW_RELEASES: readonly ReleaseNote[] = [
   {
+    version: '1.0.26',
+    date: '2026-12-30',
+    items: [
+      {tag: '优化', text: '「我的家」主卡精简为设备、房间、品牌三列概览并支持点击直达，品牌明细收纳至弹窗查看。'},
+      {tag: '优化', text: '默认隐藏设备弹窗底部的原始「全部状态」列表，需要排障时可在开发者模式一键开启。'},
+      {tag: '优化', text: '精简开发者工具页排版，聚焦自动化自检与控制耗时诊断。'}
+    ]
+  },
+  {
     version: '1.0.25',
     date: '2026-12-30',
     items: [

@@ -66,7 +66,7 @@ import {
   WashingMachine, Wind, Flame, Fan, AlertTriangle, Info, ExternalLink,
   RefreshCw, X, Check, CheckSquare,
   Sun, Thermometer, SlidersHorizontal, EyeOff, Lock, Tv, Router, Droplets, Sparkles, Home,
-  CookingPot, Coffee, AirVent, Blinds, Speaker, Download, Wrench
+  CookingPot, Coffee, AirVent, Blinds, Speaker, Download
 } from 'lucide-vue-next'
 import {securePage,hubAddress} from './hub'
 import {usingLan} from './haRoute'
@@ -113,12 +113,7 @@ async function syncDevSnapshot(){
 
 const address=ref(home)
 const addressError=ref('')
-const DEV_MODE_KEY='qiguang_dev_mode'
-function readSavedDevMode(){
-  if(!isDev) return false
-  try{ return window.localStorage.getItem(DEV_MODE_KEY)==='1' }catch{ return false }
-}
-const developerOpen=ref(readSavedDevMode())
+const developerOpen=ref(false)
 const changelogOpen=ref(false)
 const releases=computed(()=>visibleReleases())
 let taps=0
@@ -127,27 +122,19 @@ function openChangelog(){
   taps=0
   changelogOpen.value=true
 }
-function setDeveloperMode(enabled:boolean){
-  taps=0
-  developerOpen.value=enabled
-  if(isDev){
-    try{ window.localStorage.setItem(DEV_MODE_KEY,enabled?'1':'0') }catch{}
-  }
-  if(enabled){
-    accountSheetOpen.value=false
-    changelogOpen.value=false
-    nextTick(()=>document.getElementById('developer-tools')?.scrollIntoView({block:'nearest'}))
-  }
-}
 function tapVersion(){
   const now=Date.now()
   taps=now-lastTap<1000 ? taps+1 : 1
   lastTap=now
   if(taps<5) return
-  setDeveloperMode(true)
+  taps=0
+  changelogOpen.value=false
+  developerOpen.value=true
+  nextTick(()=>document.getElementById('developer-tools')?.scrollIntoView({block:'nearest'}))
 }
 function closeDeveloper(){
-  setDeveloperMode(false)
+  taps=0
+  developerOpen.value=false
 }
 const brandsOpen=ref(false)
 const tab=ref<'home'|'me'>('home')
@@ -155,7 +142,7 @@ const tool=ref<'issues'|'offline'|null>(null)
 let homeScroll=0
 function switchTab(next:typeof tab.value){
   if(tab.value===next) return
-  if(!isDev) closeDeveloper()
+  closeDeveloper()
   if(cardEditing.value) exitCardEdit()
   closeDetail()
   tool.value=null
@@ -1469,7 +1456,7 @@ watch(hasSession, active=>{
   if(active) return
   accountSheetOpen.value=false
   changelogOpen.value=false
-  if(!isDev) closeDeveloper()
+  closeDeveloper()
   if(cardEditing.value) exitCardEdit()
   closeDetail()
   tool.value=null
@@ -2502,26 +2489,6 @@ onBeforeUnmount(()=>window.clearTimeout(noticeTimer))
               </span>
               <ChevronRight :size="16" class="chevron"/>
             </button>
-          </div>
-
-          <div v-if="isDev" class="acc-actions-card">
-            <label class="acc-row acc-toggle-row">
-              <span class="setting-icon tone-indigo"><Wrench :size="16" :stroke-width="2"/></span>
-              <span class="acc-row-copy">
-                <b>开发者模式</b>
-                <small>仅本地开发可见，展示链路、自检与结构导出</small>
-              </span>
-              <span class="switch-wrap">
-                <input
-                  class="switch-input"
-                  type="checkbox"
-                  role="switch"
-                  aria-label="开发者模式"
-                  :checked="developerOpen"
-                  @change="setDeveloperMode(($event.target as HTMLInputElement).checked)"
-                >
-              </span>
-            </label>
           </div>
         </section>
       </div>
@@ -3952,10 +3919,6 @@ button.setting-row:active:not(:disabled) {
 
 .acc-row:active:not(:disabled) {
   transform: none;
-}
-
-.acc-toggle-row {
-  cursor: pointer;
 }
 
 .acc-row-copy {

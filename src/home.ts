@@ -1,4 +1,4 @@
-import {printerRole} from './printer'
+import {printerRole, printerCacheRoot} from './printer'
 import {createRuleGuard} from './ruleExecution'
 import {features, restrictMeters} from './features'
 import {filterRegistry, permitsPayload} from './featurePolicy'
@@ -3217,6 +3217,20 @@ export function exportDevDeviceSnapshot() {
     deviceCount: snapshotDevices.length,
     devices: snapshotDevices
   }
+}
+
+export function printCacheFor(deviceId:string) {
+  const device=deviceById.value.get(deviceId)
+  return printerCacheRoot(device?.identifiers?.find(([domain])=>domain==='bambu_lab')?.[1])
+}
+
+export async function resolvePrintCover(deviceId:string,id:string) {
+  const root=printCacheFor(deviceId)
+  if(!root || !id.startsWith(root))return ''
+  const {url}=await haSendWsMessage<{url:string}>({type:'media_source/resolve_media', media_content_id:id})
+  const image=new URL(url,hassUrl)
+  if(image.origin!==new URL(hassUrl).origin || !image.pathname.startsWith('/media/local/ha-bambulab/'))return ''
+  return image.href
 }
 
 export async function signPath(path:string, expires=300):Promise<string | null> {

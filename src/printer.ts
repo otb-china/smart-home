@@ -13,3 +13,37 @@ export function printerMediaPath(kind:'camera'|'cover', id:string) {
   if (kind === 'cover' && /^image\.[a-z0-9_]+$/.test(id)) return '/api/image_proxy/' + id
   return ''
 }
+
+export function printerCacheRoot(serial?:string) {
+  return serial && /^[a-z0-9_-]+$/i.test(serial)
+    ? 'media-source://media_source/local/ha-bambulab/'+serial+'/prints/' : ''
+}
+
+export type PrintCover = {id:string; name:string}
+type MediaNode = {media_content_id:string; can_expand:boolean}
+
+// HA stores the PNG beside its model, sometimes in a nested cache directory.
+export async function cachedPrintCovers(root:string, browse:(id:string)=>Promise<MediaNode[]>,
+  active:()=>boolean, current:string) {
+  const folders=[root]
+  const covers=new Map<string,PrintCover>()
+  const normalize=(s:string)=>s.replace(/^\d+-/,'').replace(/(\.gcode)?\.3mf$/i,'').replace(/\.gcode$/i,'').trim()
+  for(let n=0;root && n<folders.length && n<24 && active();n++){
+    const dir=folders[n]!
+    const nodes=await browse(dir.slice(0,-1))
+    for(const node of nodes){
+      const id=node.media_content_id
+      if(!id?.startsWith(dir))continue
+      const file=id.slice(dir.length)
+      if(!file || /^[.]/.test(file) || /[\\/%?#]/.test(file))continue
+      if(node.can_expand){
+        if(!folders.includes(id+'/'))folders.push(id+'/')
+        continue
+      }
+      if(!/\.(png|jpe?g)$/i.test(file) || /^active-(cover|pick)/i.test(file))continue
+      const name=normalize(file.replace(/\.[^.]+$/,''))
+      if(name && name!==normalize(current))covers.set(name,{id,name})
+    }
+  }
+  return Array.from(covers.values())
+}

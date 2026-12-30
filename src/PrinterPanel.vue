@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import {computed, ref, watch, onUnmounted} from 'vue'
-import {status, type cards, signPath, haCallHaService, notice} from './home'
+import {status, type cards, signPath, haCallHaService, notice, printCacheFor, resolvePrintCover, haSendWsMessage} from './home'
 import type {DeviceGlyphKind} from './deviceGlyph'
 import {extractPrinterInfo} from './capabilities'
 import {Lightbulb, Camera, Box} from 'lucide-vue-next'
-import {printerMediaPath} from './printer'
+import {printerMediaPath, cachedPrintCovers, type PrintCover} from './printer'
 import DeviceSheetShell from './cap/DeviceSheetShell.vue'
 import CapJobProgress from './cap/CapJobProgress.vue'
 import AllEntitiesDrawer from './cap/AllEntitiesDrawer.vue'
@@ -61,6 +61,54 @@ watch([path,()=>selected.value==='cover'?media.value.find(m=>m.kind==='cover')?.
   if(signed)source.value=signed
   else failed.value=true
 })
+const history=ref<PrintCover[]>([])
+const urls=ref<Record<string,string>>({})
+const picked=ref<PrintCover>()
+const historyHint=ref('')
+const preview=computed(()=>picked.value ? urls.value[picked.value.id] : source.value)
+const previewHint=computed(()=>{
+  if(picked.value)return urls.value[picked.value.id]===undefined?'加载中…':'暂无模型预览'
+  if(!failed.value && path.value)return '加载中…'
+  return selected.value==='camera'?'摄像头暂不可用':'暂无模型预览'
+})
+const cache=computed(()=>selected.value==='cover' && online.value && visible.value ? printCacheFor(props.card.id) : '')
+const limit=ref(12)
+function moreCovers(event:Event){
+  const row=event.currentTarget as HTMLElement
+  if(row.scrollLeft+row.clientWidth>=row.scrollWidth-120 && limit.value<history.value.length)limit.value+=8
+}
+watch([cache,()=>media.value.find(m=>m.kind==='cover')?.value,()=>info.value.subtitle],async ([root],_,cleanup)=>{
+  let active=true
+  cleanup(()=>{active=false})
+  picked.value=undefined
+  history.value=[]
+  historyHint.value=''
+  limit.value=12
+  if(!root)return
+  try {
+    const list=await cachedPrintCovers(root,async id=>{
+      const result=await haSendWsMessage<{children:{media_content_id:string;can_expand:boolean}[]}>({
+        type:'media_source/browse_media',media_content_id:id
+      })
+      return result.children??[]
+    },()=>active,info.value.subtitle)
+    if(active){
+      history.value=list
+      if(!list.length)historyHint.value='暂无其他模型封面'
+    }
+  } catch { if(active)historyHint.value='暂时无法读取历史模型' }
+})
+watch(history,()=>{urls.value={}})
+watch([history,limit],async ([list,count],_,cleanup)=>{
+  let active=true
+  cleanup(()=>{active=false})
+  for(const item of list.slice(0,count)){
+    if(!active)return
+    if(item.id in urls.value)continue
+    const url=await resolvePrintCover(props.card.id,item.id).catch(()=>'')
+    if(active)urls.value[item.id]=url
+  }
+})
 </script>
 
 <template>
@@ -93,10 +141,25 @@ watch([path,()=>selected.value==='cover'?media.value.find(m=>m.kind==='cover')?.
       </button>
     </div>
     <div v-if="selected && visible" class="pr-preview">
-      <img v-if="source && !failed" :key="source" :src="source" referrerpolicy="no-referrer"
-        :alt="selected==='camera'?'打印机画面':'打印模型'" @error="failed=true"/>
-      <span v-else>{{failed || !path ? (selected==='camera'?'摄像头暂不可用':'暂无模型预览') : '加载中…'}}</span>
+      <img v-if="preview && (picked || !failed)" :key="preview" :src="preview" referrerpolicy="no-referrer"
+        :alt="selected==='camera'?'打印机画面':'打印模型'" @error="picked ? urls[picked.id]='' : failed=true"/>
+      <span v-else>{{previewHint}}</span>
     </div>
+
+    <template v-if="cache">
+      <div v-if="history.length" class="pr-history">
+        <small>{{picked?.name || '当前模型'}}</small>
+        <div class="pr-strip" aria-label="模型封面" @scroll.passive="moreCovers">
+          <button :aria-pressed="!picked" @click="picked=undefined">当前</button>
+          <button v-for="item in history.slice(0,limit)" :key="item.id" :aria-label="item.name"
+            :aria-pressed="picked?.id===item.id" @click="picked=item">
+            <img v-if="urls[item.id]" :src="urls[item.id]" alt="" referrerpolicy="no-referrer" @error="urls[item.id]=''"/>
+            <span v-else>{{item.name}}</span>
+          </button>
+        </div>
+      </div>
+      <small v-else-if="historyHint" class="pr-hint">{{historyHint}}</small>
+    </template>
 
     <!-- Merged AMS Units (Slots + Temp/Humidity) -->
     <section v-for="acc in amsGroups" :key="acc.name" class="pr-acc-card">
@@ -160,6 +223,13 @@ watch([path,()=>selected.value==='cover'?media.value.find(m=>m.kind==='cover')?.
 </template>
 
 <style scoped>
+.pr-history {min-width:0;flex:none;text-align:center}
+.pr-history small,.pr-hint {display:block;color:var(--ink-secondary);font-size:12px;text-align:center;overflow-wrap:anywhere}
+.pr-strip {display:flex;gap:8px;overflow-x:auto;scrollbar-width:none;padding:8px 0 2px;overscroll-behavior-x:contain}
+.pr-strip button {flex:0 0 60px;height:60px;overflow:hidden;padding:4px;border-radius:14px;border:2px solid transparent;background:color-mix(in srgb,var(--ink-primary) 6%,transparent);color:var(--ink-primary);font-size:12px}
+.pr-strip button[aria-pressed="true"] {border-color:var(--teal-600);color:var(--teal-600)}
+.pr-strip img {width:100%;height:100%;object-fit:contain}
+.pr-strip span {display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
 .pr-actions { display:flex; gap:8px; flex:none }
 .pr-actions button {
   display:flex; align-items:center; justify-content:center; gap:5px;

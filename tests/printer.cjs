@@ -43,3 +43,20 @@ assert.equal(printerRole('bambu_lab','sensor.job','','打印状态'),'job')
 assert.equal(printerMediaPath('camera','camera.x2d'),'/api/camera_proxy_stream/camera.x2d')
 assert.equal(printerMediaPath('cover','image.x2d'),'/api/image_proxy/image.x2d')
 assert.equal(printerMediaPath('camera','camera.foo/../other'),'')
+
+async function galleryTest(){
+  const printer=load(read('printer'))
+  const root=printer.printerCacheRoot('X2D_TEST')
+  assert.equal(printer.printerCacheRoot('../another'),'')
+  const node=(file,dir=false)=>({media_content_id:root+file,can_expand:dir})
+  const browse=async id=>id===root+'cache' ?
+    [node('cache/10-上一次.gcode.png'),node('cache/上一次.png'),node('cache/另一件.jpg')] :
+    [node('cache',true),node('active-cover.png'),node('本次.png'),node('../other.png'),node('foo.3mf'),
+      {media_content_id:root.replace('TEST','OTHER')+'secret.png'}]
+  const list=await printer.cachedPrintCovers(root,browse,()=>true,'本次')
+  assert.deepEqual(list.map(x=>x.name),['上一次','另一件'])
+  assert.deepEqual(await printer.cachedPrintCovers(root,browse,()=>false,''),[])
+  assert.deepEqual(await printer.cachedPrintCovers(root,async()=>[],()=>true,''),[])
+  console.log('Printer gallery checks passed')
+}
+galleryTest().catch(e=>{console.error(e);process.exitCode=1})

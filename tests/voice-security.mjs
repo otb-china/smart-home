@@ -15,10 +15,13 @@ async function ticket(scope='intent',exp=now+45){
   return input+'.'+Buffer.from(await crypto.subtle.sign({name:'ECDSA',hash:'SHA-256'},pair.privateKey,Buffer.from(input))).toString('base64url')
 }
 function req(voiceTicket,path='/'){
-  return new Request('https://example.org'+path,{method:'POST',headers:{'content-type':'application/json',origin:'https://otb-china.github.io'},body:JSON.stringify({voiceTicket})})
+  return new Request('https://example.org'+path,{method:'POST',headers:{'content-type':'application/json',origin:'https://home.otblab.cc'},body:JSON.stringify({voiceTicket})})
 }
 globalThis.fetch = () => { throw Error('Unexpected network') }
 for (const path of ['/','/tts']) {
+  const legacy = req(undefined,path)
+  legacy.headers.set('Origin','https://otb-china.github.io')
+  assert.equal((await dashboard.fetch(legacy,env)).status,403)
   assert.equal((await dashboard.fetch(req(undefined,path),env)).status,401)
   assert.equal((await dashboard.fetch(req(await ticket(path==='/'?'tts':'intent'),path),env)).status,401)
   assert.equal((await dashboard.fetch(req(undefined,path),{...env,VOICE_PUBLIC_KEY:''})).status,503)

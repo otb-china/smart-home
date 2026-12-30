@@ -24,7 +24,7 @@
 
 ```text
 手机「随手开」(HarmonyOS NEXT) / 电脑浏览器
-   ├── 前端页面 ──▶ GitHub Pages (https://otb-china.github.io/smart-home/)
+   ├── 前端页面 ──▶ GitHub Pages (https://home.otblab.cc/)
    ├── 语音 AI  ──▶ Cloudflare Worker (https://ai.otblab.cc/) ──▶ 智谱 GLM-4.7-Flash
    ├── 拟人播报 ──▶ Cloudflare Worker (https://ai.otblab.cc/tts) ──▶ 硅基流动 CosyVoice2-0.5B
    └── 设备控制 ──▶ Cloudflare Tunnel (https://ha.otblab.cc)
@@ -51,7 +51,7 @@
 
 ### 1. 前端（GitHub Pages）
 - 仓库：`otb-china/smart-home`（`master` 分支）
-- 线上地址：`https://otb-china.github.io/smart-home/`
+- 线上地址：`https://home.otblab.cc/`
 - 自动部署：`.github/workflows/deploy-pages.yml`（推送 `master` 后约 1 分钟自动上线；**禁止本地运行 `pnpm build`**）
 - 仓库变量（GitHub `Settings → Secrets and variables → Actions → Variables`）：
   - `VITE_HA_URL`：默认 `https://ha.otblab.cc`
@@ -88,7 +88,7 @@ HA 组件、维护脚本、配置模板、离线测试与部署回退记录统�
 - 已接入核心集成：`Xiaomi Home`（直连小米中枢网关）、`Haier`、`Ecovacs`、`IMPC Energy`（蒙电e家双电表）、`QWeather Pro`（和风天气 Pro，JWT 私钥由 HA 内部托管）
 - HA `/config/` 自定义文件（模板都在私有仓库的 `ha/` 目录）：
   - `/config/configuration.yaml`：包含 `automation/script/scene` 引入、`command_line`（米家链路检测）与 `rest_command: !include rest_command.yaml`
-  - `/config/.storage/http`（HA 2026.12 UI 管理，位于「设置 → 系统 → 网络」）：`cors_allowed_origins` 已放行 `https://otb-china.github.io`、`http://127.0.0.1:5186`、`http://localhost:5186`（允许网页直接创建/编辑/删除自动化与场景）
+  - `/config/.storage/http`（HA 2026.12 UI 管理，位于「设置 → 系统 → 网络」）：`cors_allowed_origins` 已放行 `https://home.otblab.cc`、`http://127.0.0.1:5186`、`http://localhost:5186`（允许网页直接创建/编辑/删除自动化与场景）
   - `/config/qiguang_miot.py`：米家通道探测脚本（模板 `ha/qiguang_miot.py`）
   - `/config/rest_command.yaml`：手机推送服务 `rest_command.qiguang_push`（模板 `ha/rest_command.yaml`）
   - `/config/secrets.yaml`（权限 `600`）：存放 `qiguang_push_url` 与 `qiguang_push_bearer`
@@ -98,7 +98,7 @@ HA 组件、维护脚本、配置模板、离线测试与部署回退记录统�
 
 ### 4. 纯血鸿蒙「随手开」
 - 包名：`com.hzq.harmonytoolbox`
-- 推送点击约定：`clickAction.action = "action.suishoukai.open_url"`，`data.targetUrl = "https://otb-china.github.io/smart-home/"`
+- 推送点击约定：`clickAction.action = "action.suishoukai.open_url"`，`data.targetUrl = "https://home.otblab.cc/"`
 - 强提醒设置：在手机 **「设置 → 通知和状态栏 → 随手开」** 开启横幅、锁屏、响铃与振动。
 
 ### 5. 本机私密文件（切勿提交到 Git）
@@ -145,3 +145,10 @@ git push origin master
 - 新版规则随 HA 运行。无人补关在原持续时间之后额外留出 30 秒，再按两分钟周期检查仍亮的灯。HA 能识别的手动操作受 5 分钟保护。物理按键或其他应用的操作未必带有用户标记。
 - 判断只依据当前状态，断线或重启期间缺失的持续时间不推算。不会重放错过的定时任务、通知或家电动作。主机休眠或停机期间 HA 无法执行。
 - 进入「我的」后自动只读检查启用中的栖光规则。「智能」显示异常规则数，打开后可在对应规则下查看原因。开发者工具保留手动复查和控制耗时，设备结构导出仅本机开发环境可见。控制耗时取当前页面最近 50 次设备服务调用。中枢回报表示实体状态变化，不能测量灯具实际通电时间。
+
+
+## 独立域名与回退
+
+home.otblab.cc 使用仅 DNS 的 CNAME 指向 otb-china.github.io，由 GitHub Pages 负责证书，启用强制 HTTPS。切换时检查新站 HTTPS 和旧站跳转，HA 与语音 Worker 只允许生产新来源和必要的本机调试来源。随手开中的自定义网页收藏可改为新网址，保留原地址时依赖 Pages 跳转。登录状态不会跨域迁移，旧站授权应在 HA 个人资料中按客户端撤销，避免影响其他应用。
+
+回退时先准备旧来源的允许列表，移除自定义域名前删除对应 DNS 别名，避免悬空解析。恢复旧网址、推送目标和授权配置，确认可登录后移除不再使用的来源。

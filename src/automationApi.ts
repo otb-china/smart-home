@@ -681,7 +681,7 @@ export async function sendTestPhonePush(
   await haCallHaService('rest_command', 'qiguang_push', {
     title,
     body,
-    target_url: 'https://otb-china.github.io/smart-home/'
+    target_url: 'https://home.otblab.cc/'
   })
 }
 

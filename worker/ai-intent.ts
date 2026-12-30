@@ -8,7 +8,7 @@ interface WorkerEnv extends LlmEnv {
   QIGUANG_GRANTS?: string
 }
 
-const DEFAULT_ORIGIN = 'https://otb-china.github.io'
+const DEFAULT_ORIGIN = 'https://home.otblab.cc'
 const MAX_BODY_BYTES = 32 * 1024
 
 function resolveAllowedOrigin(request: Request, env: WorkerEnv): string | null {

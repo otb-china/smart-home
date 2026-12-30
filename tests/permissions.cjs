@@ -58,7 +58,7 @@ async function run(){
       const f=resolveFeatures(edition,grants)
       for(const path of ['/','/tts','/push','/push/']){
         const enabled=path.startsWith('/push')?f.phonePush:f.cloudAI
-        const req=new Request('https://example.org'+path,{headers:{Origin:'https://otb-china.github.io','X-Qiguang-Edition':'personal'}})
+        const req=new Request('https://example.org'+path,{headers:{Origin:'https://home.otblab.cc','X-Qiguang-Edition':'personal'}})
         const answer=await dashboard.fetch(req,env)
         assert.equal(answer.status!==403,enabled,JSON.stringify({env,path,status:answer.status}))
         if(path==='/')assert.equal((await cli.fetch(req,env)).status!==403,enabled)

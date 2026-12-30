@@ -17,7 +17,7 @@ interface Entity { name?:string; original_name?:string; entity_id:string; platfo
 interface Area { area_id:string; name:string }
 const mideaPlatforms = new Set(['midea', 'midea_auto_cloud', 'midea_ac_lan', 'meiju'])
 const brands:Record<string,string> = {
-  xiaomi_home:'米家', haier:'海尔智家', ecovacs:'科沃斯',
+  xiaomi_home:'米家', haier:'海尔智家', ecovacs:'科沃斯', bambu_lab:'拓竹',
   ...Object.fromEntries([...mideaPlatforms].map(id => [id, '美的']))
 }
 const services = new Set(['sun','backup','google_translate','met','hassio','radio_browser','shopping_list','impc_energy','qiguang_gas','qiguang_water','qweather','ha_qweather_pro','qweather_pro','tianqi','colorfulclouds','caiyun'])
@@ -1506,7 +1506,7 @@ export const cards = computed(() => devices.value.flatMap(device => {
     [device.name,device.name_by_user].some(name=>name?.includes('无线开关'))
   )
   const isAppliance = !!applianceType && !isPlug && !isLamp && !isPresence && !rockers.length && !isLock && !isWirelessSwitch && !vacuumItem
-  const isThermometer = !isPlug && !isLamp && !isPresence && !rockers.length && !isLock && !isWirelessSwitch && !vacuumItem && !isGateway && !isAppliance && (
+  const isThermometer = first.platform!=='bambu_lab' && !isPlug && !isLamp && !isPresence && !rockers.length && !isLock && !isWirelessSwitch && !vacuumItem && !isGateway && !isAppliance && (
     kind==='sensor_ht' ||
     /温湿度|温度计|湿度计/.test(deviceLabel) ||
     (items.some(i=>i.id.startsWith('sensor.') && (i.deviceClass==='temperature' || /温度/.test(i.name))) &&

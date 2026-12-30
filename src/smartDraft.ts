@@ -64,11 +64,12 @@ export function utilityBalanceDraft(id:string,value=30):PendingSmartDraft | null
     summary:describeTrigger(trigger)+' → '+describeAction(action)}
 }
 
+const printerReminder = /(?:打印|拓竹).*(?:提醒|通知|推送|告诉我)|(?:提醒|通知|推送|告诉我).*(?:打印|拓竹)/
 const fryerReminder = /炸锅.*(?:提醒|通知|推送|告诉我)|(?:提醒|通知|推送).*炸锅/
 export function isSmartCreationRequest(raw: string): boolean {
   const text = cleanSpeechTranscript(raw)
   if (!text) return false
-  if (utilityReminder(text) || pairRequest.test(text) || fryerReminder.test(text)) return true
+  if (utilityReminder(text) || pairRequest.test(text) || printerReminder.test(text) || fryerReminder.test(text)) return true
   if (/(?:创建|新建|添加|建一个|建个|加一个|加个|设一个|设置一个|做个|做一个|新增).{0,18}(?:场景|自动化|联动|规则|定时|提醒|通知)/.test(text)) {
     return true
   }
@@ -874,6 +875,22 @@ export async function parseSmartVoiceDraft(
     return {error: '家庭设备列表仍在同步中，请稍候 2 秒再试。'}
   }
 
+  if(printerReminder.test(query)){
+    if(!/完成|结束|打完|打印完|打印好/.test(query) || /提前|剩余|失败|异常|暂停|取消/.test(query))
+      return {error:'目前支持打印完成提醒。'}
+    const printers=toSafeCards(viewCards).flatMap(card=>card.items.filter(i=>i.printerPart==='job').map(item=>({card,item})))
+    const named=printers.filter(({card})=>query.includes(card.name) || (shortRoom(card.room) && query.includes(shortRoom(card.room))))
+    const matches=named.length?named:printers
+    if(!matches.length)return {error:'暂未找到打印状态实体。'}
+    if(matches.length!==1)return {error:'请指定打印机所在房间。'}
+    const {card,item}=matches[0]!
+    const name=card.name+'打印完成提醒'
+    const trigger:SmartTrigger={type:'device_state',label:card.name,entityId:item.id,from:'running',state:'finish',forMinutes:0}
+    const action:SmartAction={type:'notify',title:name,body:card.name+'已完成打印'}
+    return {viaAi:false,draft:{kind:'automation',viaAi:false,useDefaultMode:true,notes:[],
+      draft:{name,triggers:[trigger],actions:[action],window:defaultConditionWindow()},
+      summary:describeTrigger(trigger)+' → '+describeAction(action)}}
+  }
   if(fryerReminder.test(query))return fryerReminderDraft(query,viewCards)
 
   // 同一句的两个方向绝不能折叠成一条先开再关的规则。

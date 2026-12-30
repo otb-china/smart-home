@@ -755,6 +755,10 @@ const stateDeviceGroups = computed<{group: string, options: StateDeviceOption[]}
   }
   for(const c of safeCards.value)for(const i of c.items){
     if(i.presence || /童锁|复位|恢复出厂|报警|校准|密码|物理锁/.test(i.name))continue
+    if(i.printerPart==='job'){
+      byRoomItems.push({id:i.id,room:roomLabelOf(c),label:c.name+' · 打印状态',states:['finish','running','pause','failed','idle','prepare','slicing','offline','init'],kind:'attribute'})
+      continue
+    }
     if(i.id===c.fryerEntityId){
       byRoomItems.push({id:i.id,room:roomLabelOf(c),label:lookupEntityName(i.id)+' · 连通性',states:['on','off'],kind:'attribute'})
       continue
@@ -1018,6 +1022,10 @@ const trigDevId = ref('')
 const trigDevState = ref<DeviceTriggerState>('on')
 const trigDevFor = ref(0)
 function triggerStateName(value:string){
+  if(safeCards.value.some(c=>c.items.some(i=>i.id===trigDevId.value && i.printerPart==='job'))){
+    const labels:Record<string,string>={finish:'打印完成',running:'打印中',pause:'暂停',failed:'失败',idle:'待机',prepare:'准备中',slicing:'切片中',offline:'离线',init:'初始化'}
+    return labels[value]??value
+  }
   if(fryerOptions.value.some(o=>o.id===trigDevId.value)) return value==='on'?'在线':'离线'
   return DEVICE_STATE_LABELS[value]??value
 }
@@ -1713,6 +1721,12 @@ function removeTrigger(idx: number) {
 function onSelectTrigDevice() {
   const dev = stateDeviceOptions.value.find(d => d.id === trigDevId.value)
   if (!dev) return
+  if(safeCards.value.some(c=>c.items.some(i=>i.id===dev.id && i.printerPart==='job'))){
+    fromState.value='running'
+    trigDevState.value='finish'
+    trigExtraOpen.value=true
+    return
+  }
   fromState.value=''
   if(dev.states?.length){trigDevState.value=dev.states[0]!;return}
   if (dev.kind === 'vacuum') {

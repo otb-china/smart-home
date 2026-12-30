@@ -1,3 +1,4 @@
+import {printerRole} from './printer'
 import {createRuleGuard} from './ruleExecution'
 import {features, restrictMeters} from './features'
 import {filterRegistry, permitsPayload} from './featurePolicy'
@@ -15,7 +16,7 @@ import { computed, ref, shallowRef } from 'vue'
 import { Auth, ERR_INVALID_AUTH, genClientId, getAuth, createConnection, subscribeEntities, callService, type AuthData, type Connection, type HassEntities, type HassEntity } from 'home-assistant-js-websocket'
 
 interface Device { entry_type?:string; manufacturer?:string; id:string; name:string; name_by_user?:string; area_id?:string; model?:string; serial_number?:string; identifiers?:[string,string][]; via_device_id?:string | null; config_entries?:string[] }
-interface Entity { name?:string; original_name?:string; entity_id:string; platform:string; device_id:string; area_id?:string; disabled_by?:string }
+interface Entity { translation_key?:string; name?:string; original_name?:string; entity_id:string; platform:string; device_id:string; area_id?:string; disabled_by?:string }
 interface Area { area_id:string; name:string }
 const mideaPlatforms = new Set(['midea', 'midea_auto_cloud', 'midea_ac_lan', 'meiju'])
 const brands:Record<string,string> = {
@@ -1617,14 +1618,15 @@ export const cards = computed(() => devices.value.flatMap(device => {
     const isPowerSwitch = (hoodSwitch || applianceSwitch) &&
       !AUX_SWITCH.test(field || displayName) &&
       /(开关机|电源|总开关|开机|开关状态|(?:^|\s)(?:主|主机|设备|加湿器|净化器|空气净化器|风扇|电风扇|空调|热水器|油烟机|洗衣机|干衣机|电水壶|水壶|电饭煲|电饭锅|电视|音箱)?开关$)/.test((field || displayName).trim())
-    const standardLamp = domain==='light' && (
+    const printerPart = printerRole(e.platform, e.entity_id, e.translation_key || '', field, state?.attributes.qiguang_role)
+    const standardLamp = e.platform !== 'bambu_lab' && domain==='light' && (
       e.platform==='xiaomi_home'
         ? (kind==='light' || kind==='bhf_light')
         : (!isPlug && !isGateway && !isLockCandidate && !applianceType && !hasVacuumDomain && !/(指示灯|状态灯|indicator|led)/i.test(displayName || field))
     )
     const accessory = e.device_id !== device.id ? deviceById.value.get(e.device_id) : undefined
     return {
-      plugPower, presence, rocker, imagePicture, eventType, eventDetails, lastChanged,
+      printerPart, plugPower, presence, rocker, imagePicture, eventType, eventDetails, lastChanged,
       subDevice: accessory?.name_by_user || accessory?.name || accessory?.model || undefined,
       subDeviceModel: accessory?.model,
       spool: e.platform === 'bambu_lab' && domain === 'sensor' ? parseSpoolMeta(value, state?.attributes as Record<string, unknown> | undefined) : undefined,
@@ -2212,6 +2214,7 @@ function compactDevice(d: Device): Device {
 function compactEntity(e: Entity): Entity {
   const out: Entity = {entity_id: e.entity_id, platform: e.platform, device_id: e.device_id}
   if (e.name) out.name = e.name
+  if (e.translation_key) out.translation_key = e.translation_key
   if (e.original_name) out.original_name = e.original_name
   if (e.area_id) out.area_id = e.area_id
   if (e.disabled_by) out.disabled_by = e.disabled_by

@@ -26,6 +26,8 @@ const ALLOWED_DEVICE_STATES = new Set<string>(['on', 'off', 'cleaning', 'docked'
 export const DEVICE_STATE_LABELS: Record<DeviceTriggerState, string> = {
   on: '开启',
   off: '关闭',
+  running: '运行中',
+  finish: '完成',
   cleaning: '开始清扫',
   docked: '回到基站（清扫完成）',
   returning: '正在回充',

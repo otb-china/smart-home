@@ -1,8 +1,10 @@
 <script setup lang="ts">
-import {computed} from 'vue'
-import {status, type cards} from './home'
+import {computed, ref, watch, onUnmounted} from 'vue'
+import {status, type cards, signPath, haCallHaService, notice} from './home'
 import type {DeviceGlyphKind} from './deviceGlyph'
 import {extractPrinterInfo} from './capabilities'
+import {Lightbulb, Camera, Box} from 'lucide-vue-next'
+import {printerMediaPath} from './printer'
 import DeviceSheetShell from './cap/DeviceSheetShell.vue'
 import CapJobProgress from './cap/CapJobProgress.vue'
 import AllEntitiesDrawer from './cap/AllEntitiesDrawer.vue'
@@ -16,13 +18,56 @@ const info = computed(() => extractPrinterInfo(props.card, online.value))
 
 const amsGroups = computed(() => info.value.accessories.filter(g => g.slots.length > 1 || !!g.envText))
 const singleSpools = computed(() => info.value.accessories.filter(g => g.slots.length === 1 && !g.envText))
+const lamp = computed(() => props.card.items.find(i => i.printerPart === 'lamp'))
+const pending = ref(false)
+async function switchLamp() {
+  const item = lamp.value
+  if (!online.value || pending.value || !item || !['on','off'].includes(item.value)) return
+  pending.value = true
+  try {
+    await haCallHaService('light',item.value === 'on' ? 'turn_off' : 'turn_on',{}, {entity_id:item.id})
+    for (let n=0; n<24 && lamp.value?.id === item.id && lamp.value.value === item.value && online.value; n++)
+      await new Promise(resolve => setTimeout(resolve,250))
+    if (lamp.value?.id === item.id && lamp.value.value !== (item.value === 'on' ? 'off' : 'on')) notice.value='腔灯状态未确认'
+  } catch { notice.value='腔灯操作失败' }
+  finally { pending.value=false }
+}
+
+type Media = 'camera' | 'cover'
+const media = computed(() => (['camera','cover'] as const).flatMap(kind => {
+  const item = props.card.items.find(i => i.printerPart === kind)
+  return item ? [{kind, id:item.id, label:kind==='camera'?'画面':'模型', value:item.value}] : []
+}))
+const selected = ref<Media>()
+const visible = ref(!document.hidden)
+const onVisibility = () => { visible.value = !document.hidden }
+document.addEventListener('visibilitychange',onVisibility)
+onUnmounted(()=>document.removeEventListener('visibilitychange',onVisibility))
+const source = ref('')
+const failed = ref(false)
+const path = computed(()=>{
+  const item=media.value.find(m=>m.kind===selected.value)
+  return item && online.value && visible.value && item.value!=='unavailable' ? printerMediaPath(item.kind,item.id) : ''
+})
+watch(()=>props.card.id,()=>{selected.value=undefined})
+watch([path,()=>selected.value==='cover'?media.value.find(m=>m.kind==='cover')?.value:''],async ([url],_,cleanup)=>{
+  let current=true
+  cleanup(()=>{current=false})
+  source.value=''
+  failed.value=false
+  if(!url)return
+  const signed=await signPath(url,60)
+  if(!current)return
+  if(signed)source.value=signed
+  else failed.value=true
+})
 </script>
 
 <template>
   <DeviceSheetShell
     :card="card"
     :active="info.printing"
-    :show-rules="false"
+    :show-rules="card.items.some(i=>i.printerPart==='job')"
     sheet-class="printer-sheet"
     @close="emit('close')"
   >
@@ -37,6 +82,21 @@ const singleSpools = computed(() => info.value.accessories.filter(g => g.slots.l
       :hint-text="info.hintText"
       :metrics="info.metrics"
     />
+
+    <div v-if="lamp || media.length" class="pr-actions">
+      <button v-if="lamp" :aria-pressed="lamp.value==='on'" :disabled="pending || !online || !['on','off'].includes(lamp.value)" @click="switchLamp">
+        <Lightbulb :size="16"/>腔灯
+      </button>
+      <button v-for="m in media" :key="m.id" :aria-pressed="selected===m.kind" :disabled="!online && !selected"
+        @click="selected=selected===m.kind ? undefined : m.kind">
+        <component :is="m.kind==='camera'?Camera:Box" :size="16"/>{{m.label}}
+      </button>
+    </div>
+    <div v-if="selected && visible" class="pr-preview">
+      <img v-if="source && !failed" :key="source" :src="source" referrerpolicy="no-referrer"
+        :alt="selected==='camera'?'打印机画面':'打印模型'" @error="failed=true"/>
+      <span v-else>{{failed || !path ? (selected==='camera'?'摄像头暂不可用':'暂无模型预览') : '加载中…'}}</span>
+    </div>
 
     <!-- Merged AMS Units (Slots + Temp/Humidity) -->
     <section v-for="acc in amsGroups" :key="acc.name" class="pr-acc-card">
@@ -100,6 +160,17 @@ const singleSpools = computed(() => info.value.accessories.filter(g => g.slots.l
 </template>
 
 <style scoped>
+.pr-actions { display:flex; gap:8px; flex:none }
+.pr-actions button {
+  display:flex; align-items:center; justify-content:center; gap:5px;
+  flex:1; min-height:42px; border:0; border-radius:16px; font-size:13px;
+  color:var(--ink-primary); background:color-mix(in srgb,var(--ink-primary) 6%, transparent);
+}
+.pr-actions button[aria-pressed="true"] {background:var(--teal-600);color:white}
+.pr-actions button:disabled {opacity:.5}
+.pr-preview {display:grid;place-items:center;color:var(--ink-muted);font-size:13px;flex:none;min-height:44px}
+.pr-preview img {display:block;width:100%;max-height:32vh;object-fit:contain;border-radius:16px}
+
 .pr-acc-card {
   flex: none;
   border-radius: 18px;

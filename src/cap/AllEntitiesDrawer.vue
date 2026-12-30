@@ -2,6 +2,7 @@
 import {computed, ref} from 'vue'
 import {ChevronDown, Search} from 'lucide-vue-next'
 import {shortEntityLabel} from '../entityQuirks'
+import {developerMode} from '../devMode'
 
 const props = withDefaults(defineProps<{
   items: readonly {id: string; name: string; display: string; eventDetails?: string}[]
@@ -35,7 +36,7 @@ const filtered = computed(() => {
 </script>
 
 <template>
-  <details class="all-entities">
+  <details v-if="developerMode" class="all-entities">
     <summary>全部状态 ({{items.length}})<ChevronDown :size="13" aria-hidden="true"/></summary>
     <label v-if="showSearch" class="entity-search" data-no-sheet-dismiss>
       <Search :size="14" aria-hidden="true"/>

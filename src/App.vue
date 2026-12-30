@@ -51,6 +51,7 @@ import HomeStatusStrip from './HomeStatusStrip.vue'
 import WeatherCard from './WeatherCard.vue'
 import EnergyCard from './EnergyCard.vue'
 import DeveloperView from './DeveloperView.vue'
+import {developerMode, setDeveloperMode} from './devMode'
 import {useRuleHealth} from './ruleHealth'
 import DeviceRules from './DeviceRules.vue'
 import type {HaAutomation} from './home'
@@ -135,10 +136,12 @@ function tapVersion(){
   taps=0
   changelogOpen.value=false
   developerUnlocked.value=true
+  setDeveloperMode(true)
   openDeveloperPage()
 }
 function exitDeveloperMode(){
   taps=0
+  setDeveloperMode(false)
   managingDeveloper.value=false
   developerUnlocked.value=false
 }
@@ -1456,6 +1459,7 @@ watch(hasSession, active=>{
   accountSheetOpen.value=false
   changelogOpen.value=false
   managingDeveloper.value=false
+  setDeveloperMode(false)
   if(!isDev) developerUnlocked.value=false
   if(cardEditing.value) exitCardEdit()
   closeDetail()
@@ -2050,7 +2054,7 @@ onBeforeUnmount(()=>window.clearTimeout(noticeTimer))
             <span class="setting-icon tone-indigo"><Wrench :size="16" :stroke-width="1.95"/></span>
             <span class="setting-title">开发</span>
             <span class="setting-meta" :class="{'has-issues':health.report.issues.size}">
-              {{health.report.issues.size ? `${health.report.issues.size} 项异常` : (health.ready && health.count ? `${health.count} 条正常` : '诊断与调试')}}
+              {{health.report.issues.size ? `${health.report.issues.size} 项异常` : (developerMode ? '已开启' : '未开启')}}
             </span>
             <ChevronRight :size="16" class="chevron"/>
           </button>

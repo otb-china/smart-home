@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import {computed} from 'vue'
 import {
-  ChevronLeft, ShieldCheck, AlertTriangle, RefreshCw, Activity, Download
+  ChevronLeft, ShieldCheck, AlertTriangle, RefreshCw, Activity, Download, Code2
 } from 'lucide-vue-next'
 import type {RuleHealth} from './ruleHealth'
 import {controlSamples} from './controlFeedback'
+import {developerMode, setDeveloperMode} from './devMode'
 
 const props = defineProps<{
   appVersion: string
@@ -67,10 +68,33 @@ const healthSummary = computed(() => {
       <span class="head-ver">v{{appVersion}}</span>
     </div>
 
-    <!-- 分组 1：运行诊断（自动化自检 + 控制耗时） -->
+    <!-- 分组 1：运行诊断（全部状态开关 + 自动化自检 + 控制耗时） -->
     <p class="dev-sec-title">运行诊断</p>
     <section class="dev-card">
-      <!-- 1. 自动化自检 -->
+      <!-- 1. 设备弹窗全部状态 -->
+      <div class="dev-item">
+        <label class="dev-row dev-toggle-row">
+          <span class="dev-ico tone-indigo" aria-hidden="true">
+            <Code2 :size="16" :stroke-width="1.95"/>
+          </span>
+          <span class="dev-copy">
+            <b>显示全部状态</b>
+            <small class="one-line">在设备详情底部展示原始实体与诊断</small>
+          </span>
+          <span class="switch-wrap">
+            <input
+              class="switch-input"
+              type="checkbox"
+              role="switch"
+              aria-label="在设备详情展示全部状态"
+              :checked="developerMode"
+              @change="setDeveloperMode(($event.target as HTMLInputElement).checked)"
+            >
+          </span>
+        </label>
+      </div>
+
+      <!-- 2. 自动化自检 -->
       <div class="dev-item">
         <div class="dev-row">
           <span class="dev-ico" :class="hasIssues ? 'tone-amber' : 'tone-teal'" aria-hidden="true">
@@ -160,7 +184,7 @@ const healthSummary = computed(() => {
 
     <div class="dev-foot">
       <button type="button" class="dev-exit-btn" @click="emit('exitDev')">
-        隐藏开发者入口
+        退出开发者模式
       </button>
     </div>
   </div>
@@ -267,6 +291,51 @@ const healthSummary = computed(() => {
 .dev-row-btn:disabled {
   opacity: 0.5;
   cursor: default;
+}
+
+.dev-toggle-row {
+  cursor: pointer;
+}
+
+.switch-wrap {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+}
+
+.switch-input {
+  appearance: none;
+  -webkit-appearance: none;
+  position: relative;
+  width: 44px;
+  height: 26px;
+  margin: 0;
+  border: 0;
+  border-radius: 999px;
+  background: #d7e0e2;
+  cursor: pointer;
+  transition: background-color 180ms ease;
+}
+
+.switch-input::after {
+  content: '';
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.16);
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.switch-input:checked {
+  background: var(--teal-700);
+}
+
+.switch-input:checked::after {
+  transform: translateX(18px);
 }
 
 .dev-ico {

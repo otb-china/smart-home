@@ -10,6 +10,7 @@ import DeviceGlyph from './DeviceGlyph.vue'
 import SmartPicker from './SmartPicker.vue'
 import CapExtrasSection from './cap/CapExtrasSection.vue'
 import CapConsumables from './cap/CapConsumables.vue'
+import {developerMode} from './devMode'
 import {
   busy, status, signPath, runVacuum, cleanVacuumRooms, enableVacuumEntities, toggle,
   fetchVacuumSegments, resolveVacuumRooms, translateRoomLabel, vacuumSegments, vacuumMapKey,
@@ -1505,8 +1506,8 @@ function selectedChoice(item:{id:string,value:string,choices:string[]}) {
         title="基站与更多控制"
       />
 
-      <!-- Collapsible Raw Entities & Diagnostics -->
-      <details class="all-entities">
+      <!-- Collapsible Raw Entities & Diagnostics (Developer Mode Only) -->
+      <details v-if="developerMode" class="all-entities">
         <summary>全部状态 ({{card.items.length}})<ChevronDown :size="13"/></summary>
         <div v-if="vacuum && cap" class="diag-box">
           <div class="diag-title">选区能力核对（只读）</div>

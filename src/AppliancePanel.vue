@@ -14,6 +14,7 @@ import CapRangeControl from './cap/CapRangeControl.vue'
 import CapConsumables from './cap/CapConsumables.vue'
 import AllEntitiesDrawer from './cap/AllEntitiesDrawer.vue'
 import type {DeviceGlyphKind} from './deviceGlyph'
+import {developerMode} from './devMode'
 import {extractCountdownCap, type AuxToggleCap, type ModeSelectCap} from './capabilities'
 import {isValidEntity, shortEntityLabel} from './entityQuirks'
 import {
@@ -1575,7 +1576,7 @@ const hasAnyControls = computed(() =>
       </section>
 
       <div v-if="online && !hasAnyControls && !keySensors.length" class="readonly-empty">
-        当前设备在 Home Assistant 中仅上报只读属性，可展开下方查看全部状态。
+        {{developerMode ? '当前设备仅上报只读属性，可展开下方查看全部状态。' : '当前设备暂未上报可展示的实时状态。'}}
       </div>
       </template>
 

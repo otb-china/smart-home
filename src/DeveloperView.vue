@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {computed} from 'vue'
 import {
-  ChevronLeft, Radio, ShieldCheck, AlertTriangle, RefreshCw, Activity, Download
+  ChevronLeft, ShieldCheck, AlertTriangle, RefreshCw, Activity, Download
 } from 'lucide-vue-next'
 import type {RuleHealth} from './ruleHealth'
 import {controlSamples} from './controlFeedback'
@@ -9,9 +9,6 @@ import {controlSamples} from './controlFeedback'
 const props = defineProps<{
   appVersion: string
   online: boolean
-  usingLan: boolean
-  hubUrl: string
-  hubRouteText: string
   health: RuleHealth
   isDev: boolean
   exportingSnapshot: boolean
@@ -50,29 +47,6 @@ const responseStat = computed(() => metricOf('response'))
 const confirmedStat = computed(() => metricOf('confirmed'))
 const recentSamples = computed(() => controlSamples.value.slice(0, 5))
 
-const routeParts = computed(() => {
-  const raw = props.hubRouteText || ''
-  const [primary, ...rest] = raw.split(' · ')
-  return {
-    badge: primary || (props.online ? '在线' : '未连接'),
-    detail: rest.join(' · ')
-  }
-})
-
-const isLocalLink = computed(() =>
-  props.online && (props.usingLan || /本地直连/.test(routeParts.value.badge))
-)
-
-const shortHubHost = computed(() => {
-  if (!props.hubUrl) return ''
-  return props.hubUrl.replace(/^https?:\/\//i, '').replace(/\/+$/, '')
-})
-
-const routeSubtitle = computed(() => {
-  const parts = [routeParts.value.detail, shortHubHost.value].filter(Boolean)
-  return parts.join(' · ') || '未配置中枢地址'
-})
-
 const hasIssues = computed(() => props.health.report.lines.length > 0)
 const healthSummary = computed(() => {
   if (!props.health.ready) return '等待状态同步'
@@ -93,25 +67,10 @@ const healthSummary = computed(() => {
       <span class="head-ver">v{{appVersion}}</span>
     </div>
 
-    <!-- 分组 1：运行诊断（当前链路 + 自动化自检 + 控制耗时） -->
+    <!-- 分组 1：运行诊断（自动化自检 + 控制耗时） -->
     <p class="dev-sec-title">运行诊断</p>
     <section class="dev-card">
-      <!-- 1. 当前链路 -->
-      <div class="dev-item dev-row">
-        <span class="dev-ico" :class="online ? 'tone-teal' : 'tone-muted'" aria-hidden="true">
-          <Radio :size="16" :stroke-width="1.95"/>
-        </span>
-        <div class="dev-copy">
-          <b>当前链路</b>
-          <small class="one-line">{{routeSubtitle}}</small>
-        </div>
-        <span class="dev-pill" :class="{ok: isLocalLink, neutral: !isLocalLink}">
-          <i v-if="isLocalLink" class="pill-dot" aria-hidden="true"/>
-          {{routeParts.badge}}
-        </span>
-      </div>
-
-      <!-- 2. 自动化自检 -->
+      <!-- 1. 自动化自检 -->
       <div class="dev-item">
         <div class="dev-row">
           <span class="dev-ico" :class="hasIssues ? 'tone-amber' : 'tone-teal'" aria-hidden="true">
@@ -138,7 +97,7 @@ const healthSummary = computed(() => {
         </ul>
       </div>
 
-      <!-- 3. 控制耗时 -->
+      <!-- 2. 控制耗时 -->
       <div class="dev-item dev-stats-item">
         <div class="dev-row stats-head">
           <span class="dev-ico tone-sky" aria-hidden="true">
@@ -339,11 +298,6 @@ const healthSummary = computed(() => {
   color: #4d5ba6;
 }
 
-.dev-ico.tone-muted {
-  background: #eef2f3;
-  color: var(--ink-muted);
-}
-
 .dev-copy {
   flex: 1;
   min-width: 0;
@@ -372,35 +326,6 @@ const healthSummary = computed(() => {
 
 .dev-copy small.warn {
   color: #b56c16;
-}
-
-.dev-pill {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 5px 10px;
-  border-radius: 999px;
-  font-size: 11.5px;
-  font-weight: 600;
-}
-
-.dev-pill.ok {
-  background: #e4f5ef;
-  color: var(--teal-700);
-}
-
-.pill-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: #1b9b7e;
-  flex: none;
-}
-
-.dev-pill.neutral {
-  background: #eff3f4;
-  color: var(--ink-secondary);
 }
 
 .dev-action-pill {

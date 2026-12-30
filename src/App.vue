@@ -69,13 +69,12 @@ import {
   CookingPot, Coffee, AirVent, Blinds, Speaker, Wrench
 } from 'lucide-vue-next'
 import {securePage,hubAddress} from './hub'
-import {usingLan} from './haRoute'
 import {visibleReleases} from './changelog'
 import {
   TTS_VOICES, getSavedTtsEnabled, setSavedTtsEnabled, getSavedTtsVoice, setSavedTtsVoice,
   hasCloudTtsEndpoint, primeAudioPlayback, speakText, stopSpeaking, type TtsVoiceId
 } from './nativeSpeech'
-import {home,miotLink,cards,outdoorWeather,electricityAccounts,utilityAccounts,haScenes,haScripts,haAutomations,activateScene,login,reconnectNow,switchAccount as switchHaAccount,switchingAccount,platforms,extras,showPlatform,logout,remember,hasSession,storageWarning,status,registryLoaded,statesLoaded,statesVisible,syncOnReturn,syncError,recoveryWarning,subscriptionWarning,syncing,manualSync,setPlugPower,toggle,lampDisplayName,notice,busy,exportDevDeviceSnapshot,type LightItem} from './home'
+import {home,cards,outdoorWeather,electricityAccounts,utilityAccounts,haScenes,haScripts,haAutomations,activateScene,login,reconnectNow,switchAccount as switchHaAccount,switchingAccount,platforms,extras,showPlatform,logout,remember,hasSession,storageWarning,status,registryLoaded,statesLoaded,statesVisible,syncOnReturn,syncError,recoveryWarning,subscriptionWarning,syncing,manualSync,setPlugPower,toggle,lampDisplayName,notice,busy,exportDevDeviceSnapshot,type LightItem} from './home'
 
 const runningSceneId=ref('')
 let scenePulseTimer:number|undefined
@@ -433,16 +432,6 @@ const appearanceOptions = [
 const appearanceLabel=computed(()=>appearanceOptions.find(o=>o.id===appearance.value)?.label ?? '跟随系统')
 const themeOpen=ref(false)
 const accountSheetOpen=ref(false)
-const hubRouteText=computed(()=>{
-  if(status.value!=='已连接') return status.value
-  const route=!usingLan.value && home==='https://ha.otblab.cc'
-    ? '远程连接'
-    : (home==='http://homeassistant.local:8123' || usingLan.value) ? '本地直连' : '已连接'
-  const miot=miotLink.value==='gateway' ? '米家中枢网关'
-    : miotLink.value==='cloud' ? '米家云端'
-    : miotLink.value==='offline' ? '米家离线' : ''
-  return miot ? `${route} · ${miot}` : route
-})
 function switchAccount(){
   accountSheetOpen.value=false
   void switchHaAccount()
@@ -1847,9 +1836,6 @@ onBeforeUnmount(()=>window.clearTimeout(noticeTimer))
         v-else-if="managingDeveloper"
         :app-version="appVersion"
         :online="online"
-        :using-lan="usingLan"
-        :hub-url="home"
-        :hub-route-text="hubRouteText"
         :health="health"
         :is-dev="isDev"
         :exporting-snapshot="exportingSnapshot"
@@ -2064,7 +2050,7 @@ onBeforeUnmount(()=>window.clearTimeout(noticeTimer))
             <span class="setting-icon tone-indigo"><Wrench :size="16" :stroke-width="1.95"/></span>
             <span class="setting-title">开发</span>
             <span class="setting-meta" :class="{'has-issues':health.report.issues.size}">
-              {{health.report.issues.size ? `${health.report.issues.size} 项异常` : (online ? (usingLan ? '本地直连' : '链路与自检') : status)}}
+              {{health.report.issues.size ? `${health.report.issues.size} 项异常` : (health.ready && health.count ? `${health.count} 条正常` : '诊断与调试')}}
             </span>
             <ChevronRight :size="16" class="chevron"/>
           </button>

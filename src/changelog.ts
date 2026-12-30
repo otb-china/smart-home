@@ -17,6 +17,16 @@ export interface ReleaseNote {
 
 const RAW_RELEASES: readonly ReleaseNote[] = [
   {
+    version: '1.0.20',
+    date: '2026-12-30',
+    items: [
+      {tag: '优化', text: '短期登录凭据、设备清单和户型图只在当前标签页缓存'},
+      {tag: '优化', text: '云端语音改用短时授权，授权失败时保留本地语音能力', requires: ['cloudAI']},
+      {tag: '优化', text: '更准确地识别“几分钟后叫我”，减少误设每日提醒'},
+      {tag: '优化', text: '识别拓竹打印机品牌，区分温湿度设备', requires: ['bambu']}
+    ]
+  },
+  {
     version: '1.0.19',
     date: '2026-12-29',
     items: [

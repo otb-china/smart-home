@@ -17,6 +17,24 @@ export interface ReleaseNote {
 
 const RAW_RELEASES: readonly ReleaseNote[] = [
   {
+    version: '1.0.22',
+    date: '2026-12-30',
+    items: [
+      {
+        tag: '优化',
+        text: 'Phase3B: 补齐输入源/多位插排并抽离灯具控制与耗材通用组件'
+      },
+      {
+        tag: '优化',
+        text: 'Phase3: 补齐彩光与3D打印能力并打通卡片/语音/自动化四端统一适配'
+      },
+      {
+        tag: '优化',
+        text: 'Phase2C: 精简通用家电/扫地机/墙壁开关面板并完善倒计时与基站集尘能力'
+      }
+    ]
+  },
+  {
     version: '1.0.21',
     date: '2026-12-30',
     items: [

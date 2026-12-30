@@ -1,21 +1,24 @@
 <script setup lang="ts">
-import DeviceRules from './DeviceRules.vue'
 import {computed, ref, type Component} from 'vue'
 import {
-  Power, Play, Pause, Square, Minus, Plus, ChevronDown, Search,
+  Power, Play, Pause, Square, Minus, Plus,
   SkipBack, SkipForward, Volume2, VolumeX, ArrowUp, ArrowDown, Wind,
   Droplets, Moon, Sparkles, Clock, Hand, Fan, Lightbulb, Sun
 } from 'lucide-vue-next'
-import DeviceGlyph from './DeviceGlyph.vue'
+import DeviceSheetShell from './cap/DeviceSheetShell.vue'
+import CapCountdownCard from './cap/CapCountdownCard.vue'
+import CapExtrasSection from './cap/CapExtrasSection.vue'
+import AllEntitiesDrawer from './cap/AllEntitiesDrawer.vue'
 import SmartPicker from './SmartPicker.vue'
 import type {DeviceGlyphKind} from './deviceGlyph'
+import {extractCountdownCap} from './capabilities'
+import {isValidEntity, shortEntityLabel} from './entityQuirks'
 import {
   busy, status, toggle, pressButton, setNumberValue,
   controlClimate, controlWaterHeater, controlFan, controlHumidifier, controlCover, controlMedia,
   type cards, type ClimateItem, type WaterHeaterItem, type FanItem,
   type HumidifierItem, type CoverItem, type MediaItem
 } from './home'
-import {vSheetDismiss} from './sheetDismiss'
 
 type Card = (typeof cards.value)[number] & {icon: Component, glyph: DeviceGlyphKind}
 type Item = Card['items'][number]
@@ -25,15 +28,10 @@ const emit = defineEmits<{close: []}>()
 const online = computed(() => status.value === '已连接')
 const locked = computed(() => !online.value || !!busy.value)
 
-function isValid(i?: Item) {
-  return !!i && !['unknown', 'unavailable'].includes(i.value)
-}
+const isValid = isValidEntity
 
 function shortLabel(raw: string) {
-  const prefix = props.card.name + ' '
-  let s = raw.startsWith(prefix) ? raw.slice(prefix.length) : raw
-  if (props.card.room && s.startsWith(props.card.room + ' ')) s = s.slice(props.card.room.length + 1)
-  return s.trim() || raw
+  return shortEntityLabel(raw, props.card.name, props.card.room)
 }
 
 const modeLabels: Record<string, string> = {
@@ -201,12 +199,14 @@ const humidifierView = computed(() => {
     else if (swPower) void toggle(swPower.id)
   }
 
+  const consumedIds = [hum?.id, swPower?.id, modeSelect?.id, targetNumItem?.id].filter((x): x is string => !!x)
+
   return {
     on, drying, dryRemain, heroText, heroTone,
     curHum, waterText, waterIsPct,
     canPower, powerLabel, togglePower,
     modeOptions, currentMode, setMode,
-    target
+    target, consumedIds
   }
 })
 
@@ -502,11 +502,17 @@ const purifierView = computed(() => {
     else if (swPower) void toggle(swPower.id)
   }
 
+  const consumedIds = [
+    fan?.id, swPower?.id, modeSelect?.id, speedSelect?.id, speedNumber?.id,
+    ...featureToggles.map(t => t.id),
+    ...featureSelects.map(s => s.id)
+  ].filter((x): x is string => !!x)
+
   return {
     on, pm25Text, grade, tone, filterPct, subMetrics,
     canPower, togglePower,
     modeOptions, currentMode, setMode,
-    speed, featureToggles, featureSelects
+    speed, featureToggles, featureSelects, consumedIds
   }
 })
 
@@ -588,13 +594,27 @@ const mediaView = computed(() => {
     if (mp && m?.canMute) void controlMedia(mp.id, 'volume_mute', !muted)
   }
 
+  const consumedIds = [mp?.id, swPower?.id, fallbackPlayBtn?.id].filter((x): x is string => !!x)
+
   return {
     id: mp?.id ?? props.card.id,
     on, standby, playing, statusText, standbyNote, title,
     canPower, togglePower,
     canPlayPause, playPause, canPrev, canNext, prev, next,
-    canVolume, volume, canMute, muted, setVolume, toggleMute
+    canVolume, volume, canMute, muted, setVolume, toggleMute, consumedIds
   }
+})
+
+// Hardware countdown capability for generic appliance fallback (e.g. Fan delay-off)
+const genericCountdownInfo = computed(() => {
+  const consumed = new Set<string>()
+  const cap = extractCountdownCap(props.card, {
+    online: online.value,
+    locked: locked.value,
+    toggleEntity: toggle,
+    setNumber: setNumberValue
+  }, consumed)
+  return {cap, consumed}
 })
 
 // Whitelisted switch / button / select / number entities
@@ -607,7 +627,11 @@ const powerSwitch = computed(() => {
 })
 
 const featureSwitches = computed(() =>
-  props.card.items.filter(i => i.id.startsWith('switch.') && i.toggle && i.id !== powerSwitch.value?.id)
+  props.card.items.filter(i =>
+    i.id.startsWith('switch.') && i.toggle &&
+    i.id !== powerSwitch.value?.id &&
+    !genericCountdownInfo.value.consumed.has(i.id)
+  )
 )
 
 const actionButtons = computed(() =>
@@ -619,8 +643,19 @@ const selectItems = computed(() =>
 )
 
 const numberItems = computed(() =>
-  props.card.items.filter(i => i.id.startsWith('number.') && !!i.range && isValid(i))
+  props.card.items.filter(i =>
+    i.id.startsWith('number.') && !!i.range && isValid(i) &&
+    !genericCountdownInfo.value.consumed.has(i.id)
+  )
 )
+
+// Focused views consumed IDs (prevents duplicating rendered controls inside CapExtrasSection)
+const focusedConsumedIds = computed(() => {
+  if (isHumidifier.value && humidifierView.value) return humidifierView.value.consumedIds
+  if (isPurifier.value && purifierView.value) return purifierView.value.consumedIds
+  if (isMedia.value && mediaView.value) return mediaView.value.consumedIds
+  return []
+})
 
 // Hero metrics tailored per applianceType (all read dynamically from live HA entities)
 const heroMetrics = computed(() => {
@@ -652,71 +687,12 @@ const heroMetrics = computed(() => {
     if (f.percentage !== null) add('风速', `${f.percentage}%`, f.on)
     if (f.presetMode) add('模式', labelFor(f.presetMode))
   }
-  if (humidifierItem.value) {
-    const h = humidifierItem.value.humidifier
-    add('状态', h.on ? '运行中' : '已关闭', h.on)
-    if (h.currentHumidity !== null) add('当前湿度', `${h.currentHumidity}%`)
-    if (h.targetHumidity !== null) add('目标湿度', `${h.targetHumidity}%`, h.on)
-  }
   if (coverItem.value) {
     const cv = coverItem.value.cover
     add('状态', coverItem.value.display, cv.state === 'open')
     if (cv.position !== null) add('开合度', `${cv.position}%`)
   }
-  if (mediaItem.value) {
-    const m = mediaItem.value.media
-    add('状态', mediaItem.value.display, m.state === 'playing' || m.state === 'on')
-    if (m.volume !== null) add('音量', `${m.volume}%`)
-  }
-
-  const t = props.card.applianceType
-  if (t === 'fridge') {
-    for (const [label, re] of [
-      ['冷藏室', /冷藏.*显示温度|冷藏.*当前温度|冷藏室温度|冷藏.*设定温度/],
-      ['冷冻室', /冷冻.*显示温度|冷冻.*当前温度|冷冻室温度|冷冻.*设定温度/],
-      ['变温室', /变温.*显示温度|变温.*温度|珍品.*温度/]
-    ] as const) {
-      const hit = findSensor(re)
-      if (hit) add(label, hit.display)
-    }
-  } else if (t === 'water_heater') {
-    const cur = findSensor(/当前温度|当前水温|实时水温|出水温度/)
-    const tgt = findSensor(/目标温度|设定温度/)
-    const st = findSensor(/加热状态|运行状态|工作状态|开关机状态/)
-    if (cur) add('当前水温', cur.display)
-    if (tgt) add('目标温度', tgt.display, props.card.active)
-    if (st) add('状态', st.display, props.card.active)
-  } else if (t === 'kettle') {
-    const temp = findSensor(/当前温度|当前水温|实时温度|水温/)
-    const keep = findSensor(/保温温度|目标温度|设定温度/)
-    const st = findSensor(/工作状态|运行状态|状态$/)
-    if (temp) add('当前水温', temp.display, props.card.active)
-    if (keep) add('保温温度', keep.display)
-    if (st) add('状态', st.display, props.card.active)
-  } else if (t === 'cooker') {
-    const st = findSensor(/工作状态|运行状态|烹饪状态|状态$/)
-    const rem = findSensor(/剩余时间|剩余时长/)
-    const mode = findSensor(/模式|菜单|功能/)
-    const temp = findSensor(/温度/)
-    if (st) add('状态', st.display, props.card.active)
-    if (rem) add('剩余时间', rem.display)
-    if (mode) add('模式', mode.display)
-    else if (temp) add('温度', temp.display)
-  } else if (t === 'washer' || t === 'dryer') {
-    const st = findSensor(/运行状态|工作状态|阶段|状态$/)
-    const rem = findSensor(/剩余时间|剩余时长/)
-    const prog = findSensor(/干燥程序|洗涤程序|烘干程序|程序/)
-    if (st) add('运行状态', st.display, props.card.active)
-    if (rem) add('剩余时间', rem.display)
-    if (prog) add(t === 'dryer' ? '干燥程序' : '洗涤程序', prog.display)
-  } else if (t === 'hood') {
-    const pwr = findSensor(/开关机状态/)
-    const mode = findSensor(/工作模式/)
-    const light = findSensor(/照明状态/)
-    if (pwr) add('电源', pwr.display, pwr.value === 'on')
-    if (mode) add('工作模式', mode.display)
-    if (light) add('照明', light.display, light.value === 'on')
-  } else if (t === 'fan' && metrics.length < 3) {
+  if (props.card.applianceType === 'fan' && metrics.length < 3) {
     const pm = findSensor(/PM2\.5|空气质量|湿度|温度/)
     const life = findSensor(/滤芯/)
     if (pm) add(shortLabel(pm.name), pm.display)
@@ -785,39 +761,13 @@ const keySensors = computed(() =>
 )
 
 const hasAnyControls = computed(() =>
-  hasPrimaryDomain.value || !!powerSwitch.value || featureSwitches.value.length > 0 ||
+  hasPrimaryDomain.value || !!genericCountdownInfo.value.cap || !!powerSwitch.value || featureSwitches.value.length > 0 ||
   actionButtons.value.length > 0 || selectItems.value.length > 0 || numberItems.value.length > 0
 )
-
-// Searchable full raw entities
-const entityFilter = ref('')
-const filteredItems = computed(() => {
-  const q = entityFilter.value.trim().toLowerCase()
-  if (!q) return props.card.items
-  return props.card.items.filter(i =>
-    i.name.toLowerCase().includes(q) || i.display.toLowerCase().includes(q)
-  )
-})
 </script>
 
 <template>
-  <div class="sheet-mask device-sheet-mask" @click.self="emit('close')">
-    <div v-sheet-dismiss="() => emit('close')" class="sheet-box appliance-sheet" role="dialog" aria-modal="true" :aria-label="card.name">
-      <div class="sheet-sticky-top">
-        <div class="sheet-grabber" aria-hidden="true"></div>
-
-        <!-- Header -->
-        <div class="a-head">
-          <span class="a-icon">
-            <DeviceGlyph :kind="card.glyph" :active="card.active"/>
-          </span>
-          <div class="a-meta">
-            <h3>{{card.name}}</h3>
-            <small>{{card.room}} · {{card.brand}}</small>
-          </div>
-          <DeviceRules :card="card"/>
-        </div>
-      </div>
+  <DeviceSheetShell :card="card" :active="card.active" sheet-class="appliance-sheet" @close="emit('close')">
 
       <!-- Focused Minimalist Humidifier View (Power, Mode, Target Humidity Only) -->
       <template v-if="isHumidifier && humidifierView">
@@ -1466,81 +1416,7 @@ const filteredItems = computed(() => {
         </div>
       </section>
 
-      <!-- 4. Humidifier Domain Control -->
-      <section v-if="humidifierItem" class="block-card">
-        <div class="ctrl-top">
-          <div class="ctrl-title">
-            <b>{{shortLabel(humidifierItem.name)}}</b>
-            <small>{{humidifierItem.humidifier.on ? '运行中' : '已关闭'}}</small>
-          </div>
-          <button
-            type="button"
-            class="power-pill"
-            :class="{on: humidifierItem.humidifier.on}"
-            :disabled="locked"
-            @click="controlHumidifier(humidifierItem.id, humidifierItem.humidifier.on ? 'turn_off' : 'turn_on')"
-          >
-            <Power :size="14" :stroke-width="2.3"/>
-            <span>{{humidifierItem.humidifier.on ? '关闭' : '开启'}}</span>
-          </button>
-        </div>
-
-        <div v-if="humidifierItem.humidifier.targetHumidity !== null" class="stepper-box">
-          <div class="param-head">
-            <span>目标湿度</span>
-            <b>{{liveNum(humidifierItem.id, humidifierItem.humidifier.targetHumidity)}}%</b>
-          </div>
-          <div class="stepper-row" data-no-sheet-dismiss>
-            <button
-              type="button"
-              class="step-btn"
-              :disabled="locked || humidifierItem.humidifier.targetHumidity <= humidifierItem.humidifier.minHumidity"
-              @click="controlHumidifier(humidifierItem.id, 'humidity', Math.max(humidifierItem.humidifier.minHumidity, humidifierItem.humidifier.targetHumidity - 5))"
-            ><Minus :size="16"/></button>
-            <div class="pill-slider" :class="{disabled: locked}">
-              <div class="pill-track" :style="{'--ratio': String(sliderRatio(liveNum(humidifierItem.id, humidifierItem.humidifier.targetHumidity), humidifierItem.humidifier.minHumidity, humidifierItem.humidifier.maxHumidity))}">
-                <div class="pill-fill"></div>
-                <div class="pill-thumb"></div>
-              </div>
-              <input
-                class="pill-native"
-                type="range"
-                :min="humidifierItem.humidifier.minHumidity"
-                :max="humidifierItem.humidifier.maxHumidity"
-                step="1"
-                :value="liveNum(humidifierItem.id, humidifierItem.humidifier.targetHumidity)"
-                :disabled="locked"
-                aria-label="目标湿度"
-                @input="onRangeInput(humidifierItem.id, $event)"
-                @change="controlHumidifier(humidifierItem.id, 'humidity', Number(($event.target as HTMLInputElement).value)); clearPreview(humidifierItem.id)"
-              >
-            </div>
-            <button
-              type="button"
-              class="step-btn"
-              :disabled="locked || humidifierItem.humidifier.targetHumidity >= humidifierItem.humidifier.maxHumidity"
-              @click="controlHumidifier(humidifierItem.id, 'humidity', Math.min(humidifierItem.humidifier.maxHumidity, humidifierItem.humidifier.targetHumidity + 5))"
-            ><Plus :size="16"/></button>
-          </div>
-        </div>
-
-        <div v-if="humidifierItem.humidifier.modes.length" class="sub-block">
-          <div class="param-head"><span>模式</span><small>{{humidifierItem.humidifier.mode ? labelFor(humidifierItem.humidifier.mode) : '—'}}</small></div>
-          <div class="chip-grid">
-            <button
-              v-for="m in humidifierItem.humidifier.modes"
-              :key="m"
-              type="button"
-              class="opt-chip"
-              :class="{active: humidifierItem.humidifier.mode === m}"
-              :disabled="locked"
-              @click="controlHumidifier(humidifierItem.id, 'mode', m)"
-            >{{labelFor(m)}}</button>
-          </div>
-        </div>
-      </section>
-
-      <!-- 5. Cover (Curtain / Drying Rack) Domain Control -->
+      <!-- 4. Cover (Curtain / Drying Rack) Domain Control -->
       <section v-if="coverItem" class="block-card">
         <div class="cover-actions">
           <button v-if="coverItem.cover.canOpen" type="button" class="act-btn primary" :disabled="locked" @click="controlCover(coverItem.id, 'open_cover')">
@@ -1582,77 +1458,12 @@ const filteredItems = computed(() => {
         </div>
       </section>
 
-      <!-- 6. Media Player (TV / Speaker) Domain Control -->
-      <section v-if="mediaItem" class="block-card">
-        <div class="ctrl-top">
-          <div class="ctrl-title">
-            <b>{{mediaItem.media.title || shortLabel(mediaItem.name)}}</b>
-            <small>{{mediaItem.display}}</small>
-          </div>
-          <button
-            v-if="mediaItem.media.canTurnOn || mediaItem.media.canTurnOff"
-            type="button"
-            class="power-pill"
-            :class="{on: !['off','standby','unavailable','unknown'].includes(mediaItem.media.state)}"
-            :disabled="locked"
-            @click="controlMedia(mediaItem.id, ['off','standby'].includes(mediaItem.media.state) ? 'turn_on' : 'turn_off')"
-          >
-            <Power :size="14" :stroke-width="2.3"/>
-            <span>{{['off','standby'].includes(mediaItem.media.state) ? '开机' : '关机'}}</span>
-          </button>
-        </div>
-
-        <div v-if="mediaItem.media.canPlay || mediaItem.media.canPause || mediaItem.media.canPrev || mediaItem.media.canNext" class="cover-actions">
-          <button v-if="mediaItem.media.canPrev" type="button" class="act-btn" :disabled="locked" @click="controlMedia(mediaItem.id, 'media_previous_track')">
-            <SkipBack :size="16"/>
-          </button>
-          <button v-if="mediaItem.media.canPlay || mediaItem.media.canPause" type="button" class="act-btn primary" :disabled="locked" @click="controlMedia(mediaItem.id, 'media_play_pause')">
-            <Pause v-if="mediaItem.media.state === 'playing'" :size="16"/>
-            <Play v-else :size="16" fill="currentColor"/>
-            <span>{{mediaItem.media.state === 'playing' ? '暂停' : '播放'}}</span>
-          </button>
-          <button v-if="mediaItem.media.canNext" type="button" class="act-btn" :disabled="locked" @click="controlMedia(mediaItem.id, 'media_next_track')">
-            <SkipForward :size="16"/>
-          </button>
-        </div>
-
-        <div v-if="mediaItem.media.canVolume && mediaItem.media.volume !== null" class="stepper-box">
-          <div class="param-head">
-            <span>音量</span>
-            <b>{{mediaItem.media.muted ? '静音' : liveNum(mediaItem.id, mediaItem.media.volume) + '%'}}</b>
-          </div>
-          <div class="stepper-row" data-no-sheet-dismiss>
-            <button
-              v-if="mediaItem.media.canMute"
-              type="button"
-              class="step-btn"
-              :disabled="locked"
-              @click="controlMedia(mediaItem.id, 'volume_mute', !mediaItem.media.muted)"
-            >
-              <VolumeX v-if="mediaItem.media.muted" :size="16"/>
-              <Volume2 v-else :size="16"/>
-            </button>
-            <div class="pill-slider" :class="{disabled: locked}">
-              <div class="pill-track" :style="{'--ratio': String(sliderRatio(liveNum(mediaItem.id, mediaItem.media.volume), 0, 100))}">
-                <div class="pill-fill"></div>
-                <div class="pill-thumb"></div>
-              </div>
-              <input
-                class="pill-native"
-                type="range"
-                min="0"
-                max="100"
-                step="1"
-                :value="liveNum(mediaItem.id, mediaItem.media.volume)"
-                :disabled="locked"
-                aria-label="音量"
-                @input="onRangeInput(mediaItem.id, $event)"
-                @change="controlMedia(mediaItem.id, 'volume_set', Number(($event.target as HTMLInputElement).value)); clearPreview(mediaItem.id)"
-              >
-            </div>
-          </div>
-        </div>
-      </section>
+      <!-- Hardware Countdown Timer (auto-enabled on Fans/Appliances exposing delay-off) -->
+      <CapCountdownCard
+        v-if="genericCountdownInfo.cap"
+        :cap="genericCountdownInfo.cap"
+        :disabled="locked"
+      />
 
       <!-- Primary Power Switch (for Haier Hood / Water Heater / Washer / Dryer / Kettle / Cooker) -->
       <button
@@ -1805,92 +1616,22 @@ const filteredItems = computed(() => {
       </div>
       </template>
 
-      <!-- Collapsible All Raw Entities with Search -->
-      <details class="all-entities">
-        <summary>全部状态 ({{card.items.length}})<ChevronDown :size="13"/></summary>
-        <label v-if="card.items.length > 10" class="entity-search" data-no-sheet-dismiss>
-          <Search :size="14"/>
-          <input v-model="entityFilter" type="search" placeholder="筛选属性名称或状态">
-        </label>
-        <div class="raw-list">
-          <div v-for="i in filteredItems" :key="i.id" class="raw-row">
-            <span class="raw-name">{{shortLabel(i.name)}}</span>
-            <b class="raw-val">{{i.display}}</b>
-          </div>
-        </div>
-      </details>
-    </div>
-  </div>
+      <!-- Auto-detected Countdown & Remaining Controls for Focused Views (Humidifier / Purifier / TV) -->
+      <CapExtrasSection
+        v-if="(isHumidifier && humidifierView) || (isPurifier && purifierView) || (isMedia && mediaView)"
+        :card="card"
+        :consumed="focusedConsumedIds"
+        :online="online"
+        :locked="locked"
+        :collapsible="true"
+      />
+
+      <!-- Unified Collapsible All Raw Entities -->
+      <AllEntitiesDrawer :items="card.items" :card-name="card.name" :card-room="card.room" :search-threshold="10"/>
+  </DeviceSheetShell>
 </template>
 
 <style scoped>
-.sheet-mask {
-  position: fixed;
-  inset: 0;
-  z-index: 20;
-  display: flex;
-  align-items: flex-end;
-  justify-content: center;
-  background: rgba(0, 0, 0, 0.36);
-  animation: mask-fade 160ms ease;
-}
-
-.appliance-sheet {
-  width: min(100%, 600px);
-  max-height: 88dvh;
-  display: flex;
-  flex-direction: column;
-  gap: 11px;
-  background: #ffffff;
-  border-radius: 24px 24px 0 0;
-  padding: 0 16px calc(22px + env(safe-area-inset-bottom));
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  animation: sheet-rise 220ms var(--ease-out);
-}
-
-.sheet-grabber {
-  width: 36px;
-  height: 4px;
-  border-radius: 4px;
-  background: #e2e4e7;
-  margin: 0 auto 10px;
-  flex: none;
-}
-
-.a-head {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-
-.a-icon {
-  display: grid;
-  place-items: center;
-  width: 44px;
-  height: 44px;
-  border-radius: 14px;
-  flex: none;
-}
-
-.a-meta {
-  flex: 1;
-  min-width: 0;
-}
-
-.a-meta h3 {
-  margin: 0;
-  font-size: 17px;
-  font-weight: 700;
-  color: var(--ink-primary);
-}
-
-.a-meta small {
-  display: block;
-  margin-top: 2px;
-  font-size: 12.5px;
-  color: var(--ink-muted);
-}
 
 /* Hero Metrics */
 .hero-metrics {
@@ -2336,100 +2077,6 @@ const filteredItems = computed(() => {
   font-size: 12.5px;
   color: var(--ink-muted);
   text-align: center;
-}
-
-/* Collapsible Raw Entities */
-.all-entities {
-  padding: 2px 0 0;
-  border-radius: 14px;
-  transition: background-color 180ms ease, padding 180ms ease;
-}
-
-.all-entities[open] {
-  background: #f5f7f8;
-  padding: 10px 12px;
-}
-
-.all-entities summary {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  padding: 4px 8px;
-  font-size: 11.5px;
-  font-weight: 500;
-  color: var(--ink-muted);
-  opacity: 0.78;
-  cursor: pointer;
-  list-style: none;
-}
-
-.all-entities[open] summary {
-  justify-content: space-between;
-  padding: 0;
-  opacity: 1;
-}
-
-.all-entities summary::-webkit-details-marker {
-  display: none;
-}
-
-.all-entities summary svg {
-  transition: transform 180ms ease;
-}
-
-.all-entities[open] summary svg {
-  transform: rotate(180deg);
-}
-
-.entity-search {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  margin-top: 10px;
-  padding: 7px 11px;
-  border-radius: 11px;
-  background: #ffffff;
-  color: var(--ink-muted);
-}
-
-.entity-search input {
-  flex: 1;
-  min-width: 0;
-  border: 0;
-  outline: none;
-  background: transparent;
-  font-size: 12.5px;
-  color: var(--ink-primary);
-}
-
-.raw-list {
-  margin-top: 8px;
-}
-
-.raw-row {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 7px 0;
-  font-size: 12.5px;
-  border-top: 1px solid rgba(20, 56, 60, 0.06);
-}
-
-.raw-name {
-  color: var(--ink-secondary);
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-.raw-val {
-  color: var(--ink-primary);
-  font-weight: 600;
-  text-align: right;
-  flex-shrink: 0;
-  max-width: 52%;
-  word-break: break-word;
 }
 
 /* Focused Minimalist Humidifier Styles */
@@ -3219,13 +2866,4 @@ const filteredItems = computed(() => {
   color: var(--teal-700);
 }
 
-@keyframes mask-fade {
-  from { opacity: 0; }
-  to { opacity: 1; }
-}
-
-@keyframes sheet-rise {
-  from { opacity: 0; transform: translateY(36px); }
-  to { opacity: 1; transform: translateY(0); }
-}
 </style>

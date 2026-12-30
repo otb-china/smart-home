@@ -1,7 +1,10 @@
 <script setup lang="ts">
 import DeviceRules from './DeviceRules.vue'
 import {computed, onMounted, ref, watch} from 'vue'
-import {Lightbulb, Power, PowerOff, Radio, ChevronDown, Search, Zap} from 'lucide-vue-next'
+import {Lightbulb, Power, PowerOff, Radio} from 'lucide-vue-next'
+import CapLinkedRules, {type LinkedRuleGroup} from './cap/CapLinkedRules.vue'
+import AllEntitiesDrawer from './cap/AllEntitiesDrawer.vue'
+import {shortEntityLabel} from './entityQuirks'
 import {
   busy,
   status,
@@ -45,10 +48,7 @@ function description(key: Rocker) {
 }
 
 function shortLabel(raw: string) {
-  const prefix = props.card.name + ' '
-  let s = raw.startsWith(prefix) ? raw.slice(prefix.length) : raw
-  if (props.card.room && s.startsWith(props.card.room + ' ')) s = s.slice(props.card.room.length + 1)
-  return s.replace(/^\*+\s*/, '').trim() || raw
+  return shortEntityLabel(raw, props.card.name, props.card.room)
 }
 
 // Auto-read HA automations linked to wireless-key event entities (hidden when none are bound)
@@ -68,13 +68,19 @@ const wirelessEvents = computed(() => {
 })
 const wirelessEventKey = computed(() => wirelessEvents.value.map(e => e.id).join(','))
 const related = ref<RelatedAutomationsResult>({byEntity: {}, byDevice: [], ok: false})
+const loadingAuto = ref(false)
 let loadSeq = 0
 
 async function loadWirelessAutomations() {
   if (!online.value || !wirelessEvents.value.length) return
   const seq = ++loadSeq
-  const res = await fetchRelatedAutomations('', wirelessEvents.value.map(e => e.id))
-  if (seq === loadSeq) related.value = res
+  loadingAuto.value = true
+  try {
+    const res = await fetchRelatedAutomations('', wirelessEvents.value.map(e => e.id))
+    if (seq === loadSeq) related.value = res
+  } finally {
+    if (seq === loadSeq) loadingAuto.value = false
+  }
 }
 
 onMounted(() => { void loadWirelessAutomations() })
@@ -83,22 +89,20 @@ watch([() => props.card.id, online, wirelessEventKey], ([id, isOnline], [prevId]
   if (isOnline) void loadWirelessAutomations()
 })
 
-const linkedWirelessRows = computed(() =>
+const linkedRuleGroups = computed<LinkedRuleGroup[]>(() =>
   wirelessEvents.value
     .map(e => ({
-      ...e,
+      id: e.id,
+      badge: e.label,
       automations: (related.value.byEntity[e.id] ?? []).map(resolveAutomation)
     }))
     .filter(r => r.automations.length > 0)
 )
 
-const entityFilter = ref('')
-const filteredItems = computed(() => {
-  const q = entityFilter.value.trim().toLowerCase()
-  if (!q) return props.card.items
-  return props.card.items.filter(i =>
-    i.name.toLowerCase().includes(q) || i.display.toLowerCase().includes(q)
-  )
+const totalAutoCount = computed(() => {
+  const ids = new Set<string>()
+  for (const g of linkedRuleGroups.value) for (const a of g.automations) ids.add(a.id)
+  return ids.size
 })
 </script>
 
@@ -175,20 +179,14 @@ const filteredItems = computed(() => {
         </div>
       </section>
 
-      <!-- Auto-Read HA Automations for Wireless Keys (shown only when linked) -->
-      <section v-if="linkedWirelessRows.length" class="w-card auto-card">
-        <h4 class="w-card-title">无线按键联动</h4>
-        <div v-for="row in linkedWirelessRows" :key="row.id" class="auto-row">
-          <span class="auto-trigger">{{row.label}}</span>
-          <div class="auto-chips">
-            <span v-for="a in row.automations" :key="a.id" class="auto-chip" :class="{off: !a.enabled}">
-              <Zap :size="12" aria-hidden="true"/>
-              <span>{{a.name}}</span>
-              <em v-if="!a.enabled">停用</em>
-            </span>
-          </div>
-        </div>
-      </section>
+      <CapLinkedRules
+        title="无线按键联动"
+        :groups="linkedRuleGroups"
+        :total-count="totalAutoCount"
+        :loading="loadingAuto"
+        :online="online"
+        @refresh="loadWirelessAutomations"
+      />
 
       <!-- Batch All On / All Off (only when 2+ controllable wired keys exist) -->
       <div v-if="wiredKeys.length >= 2" class="batch">
@@ -208,20 +206,7 @@ const filteredItems = computed(() => {
         </button>
       </div>
 
-      <!-- Slim Collapsible All Raw Entities -->
-      <details class="all-entities">
-        <summary>全部状态 ({{card.items.length}})<ChevronDown :size="13"/></summary>
-        <label v-if="card.items.length > 8" class="entity-search" data-no-sheet-dismiss>
-          <Search :size="14"/>
-          <input v-model="entityFilter" type="search" placeholder="筛选属性名称或状态">
-        </label>
-        <div class="raw-list">
-          <div v-for="i in filteredItems" :key="i.id" class="raw-row">
-            <span class="raw-name">{{shortLabel(i.name)}}</span>
-            <b class="raw-val">{{i.display}}</b>
-          </div>
-        </div>
-      </details>
+      <AllEntitiesDrawer :items="card.items" :card-name="card.name" :card-room="card.room"/>
     </div>
   </div>
 </template>
@@ -532,74 +517,6 @@ em.wireless {
   flex: none;
 }
 
-/* Wireless Key HA Automations */
-.auto-card {
-  padding-bottom: 10px;
-}
-
-.auto-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 9px 0;
-  border-top: 1px solid rgba(20, 56, 60, 0.06);
-}
-
-.auto-trigger {
-  font-size: 12.5px;
-  font-weight: 600;
-  color: var(--ink-secondary);
-  flex: none;
-}
-
-.auto-chips {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: 6px;
-}
-
-.auto-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  max-width: 100%;
-  padding: 4px 9px;
-  border-radius: 9px;
-  background: #ffffff;
-  color: var(--ink-primary);
-  font-size: 12px;
-  font-weight: 600;
-  box-shadow: 0 1px 2px rgba(15, 28, 36, 0.05);
-}
-
-.auto-chip svg {
-  color: var(--teal-600);
-  flex: none;
-}
-
-.auto-chip.off {
-  background: #eef1f3;
-  color: var(--ink-muted);
-  font-weight: 500;
-  box-shadow: none;
-}
-
-.auto-chip.off svg {
-  color: var(--ink-muted);
-}
-
-.auto-chip em {
-  font-size: 10.5px;
-  padding: 1px 5px;
-  border-radius: 5px;
-  background: rgba(15, 28, 36, 0.07);
-  color: var(--ink-muted);
-}
-
 /* Batch All On / All Off */
 .batch {
   flex: none;
@@ -637,100 +554,6 @@ em.wireless {
 .batch-icon.off {
   background: #ffffff;
   color: #5c6570;
-}
-
-/* Slim Collapsible Raw Entities */
-.all-entities {
-  padding: 2px 0 0;
-  border-radius: 14px;
-  transition: background-color 180ms ease, padding 180ms ease;
-}
-
-.all-entities[open] {
-  background: #f5f7f8;
-  padding: 10px 12px;
-}
-
-.all-entities summary {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  padding: 4px 8px;
-  font-size: 11.5px;
-  font-weight: 500;
-  color: var(--ink-muted);
-  opacity: 0.78;
-  cursor: pointer;
-  list-style: none;
-}
-
-.all-entities[open] summary {
-  justify-content: space-between;
-  padding: 0;
-  opacity: 1;
-}
-
-.all-entities summary::-webkit-details-marker {
-  display: none;
-}
-
-.all-entities summary svg {
-  transition: transform 180ms ease;
-}
-
-.all-entities[open] summary svg {
-  transform: rotate(180deg);
-}
-
-.entity-search {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  margin-top: 10px;
-  padding: 7px 11px;
-  border-radius: 11px;
-  background: #ffffff;
-  color: var(--ink-muted);
-}
-
-.entity-search input {
-  flex: 1;
-  min-width: 0;
-  border: 0;
-  outline: none;
-  background: transparent;
-  font-size: 12.5px;
-  color: var(--ink-primary);
-}
-
-.raw-list {
-  margin-top: 8px;
-}
-
-.raw-row {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 7px 0;
-  font-size: 12.5px;
-  border-top: 1px solid rgba(20, 56, 60, 0.06);
-}
-
-.raw-name {
-  color: var(--ink-secondary);
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-.raw-val {
-  color: var(--ink-primary);
-  font-weight: 600;
-  text-align: right;
-  flex-shrink: 0;
-  max-width: 52%;
-  word-break: break-word;
 }
 
 @keyframes mask-fade {

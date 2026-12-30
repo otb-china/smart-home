@@ -211,9 +211,9 @@ export function extractCountdownCap(
 
   const unit = durationNum.range.unit || durationNum.unit || 'min'
   const rawMin = toMinutes(durationNum.range.min, unit)
-  const minMinutes = Math.max(1, rawMin)
-  const maxMinutes = Math.max(minMinutes, toMinutes(durationNum.range.max, unit))
   const stepMinutes = Math.max(1, toMinutes(durationNum.range.step, unit) || 1)
+  const minMinutes = Math.max(stepMinutes, rawMin)
+  const maxMinutes = Math.max(minMinutes, toMinutes(durationNum.range.max, unit))
   const rawVal = Number.parseFloat(durationNum.value)
   const configuredMinutes = Number.isFinite(rawVal) ? toMinutes(rawVal, unit) : 0
 
@@ -229,15 +229,17 @@ export function extractCountdownCap(
   consumedIds.add(durationNum.id)
   if (remainItem) consumedIds.add(remainItem.id)
 
-  const presets = [15, 30, 60, 120].filter(m => m >= minMinutes && m <= maxMinutes)
+  const candidatePresets = stepMinutes >= 60 ? [60, 120, 240, 480] : [15, 30, 60, 120]
+  const presets = candidatePresets.filter(m => m >= minMinutes && m <= maxMinutes && m % stepMinutes === 0)
+  const defaultMins = presets[0] ?? minMinutes
   const standbyHint = sw && active && remainingMinutes === 0 && !card.active
-    ? `通电后 ${configuredMinutes || 30} 分钟自动关闭`
+    ? `通电后 ${configuredMinutes || defaultMins} 分钟自动关闭`
     : undefined
 
   return {
     label: '倒计时关闭',
     active,
-    configuredMinutes: configuredMinutes > 0 ? configuredMinutes : 30,
+    configuredMinutes: configuredMinutes > 0 ? configuredMinutes : defaultMins,
     remainingMinutes,
     minMinutes,
     maxMinutes: Math.min(maxMinutes, 720),
@@ -246,7 +248,8 @@ export function extractCountdownCap(
     standbyHint,
     disabled: actions.locked,
     start: async (minutes: number) => {
-      const clamped = Math.max(minMinutes, Math.min(maxMinutes, Math.round(minutes)))
+      const snapped = Math.round(minutes / stepMinutes) * stepMinutes
+      const clamped = Math.max(minMinutes, Math.min(maxMinutes, snapped))
       const targetVal = fromMinutes(clamped, unit)
       await actions.setNumber(durationNum.id, targetVal)
       if (sw && sw.value !== 'on') {
@@ -495,10 +498,24 @@ function guessAuxIcon(label: string): AuxIconKind {
   return 'generic'
 }
 
+const GENERIC_OPTION_LABELS: Record<string, string> = {
+  auto: '自动', smart: '智能', normal: '标准', standard: '标准',
+  quiet: '静音', silent: '静音', sleep: '睡眠', eco: '节能',
+  low: '低', medium: '中', high: '高', strong: '强劲', max: '强劲', turbo: '超强',
+  off: '关闭', on: '开启', none: '无', once: '单次', twice: '两次'
+}
+
+function localizeOptionLabel(raw: string): string {
+  const key = raw.trim().toLowerCase().replace(/[\s-]+/g, '_')
+  return GENERIC_OPTION_LABELS[key] ?? raw
+}
+
 function cleanGenericLabel(raw: string): string {
+  if (/^auto[-_\s]?empty$/i.test(raw.trim())) return '自动集尘'
   const s = raw
-    .replace(/^(?:自定义功能|自定义服务|自定义|加湿器|空气净化器|净化器|热水壶|电饭煲|风扇|开关|智能音箱|电视|显示屏|提示音|勿扰)\s+/, '')
+    .replace(/^(?:自定义功能|自定义服务|自定义|加湿器|空气净化器|净化器|热水壶|电饭煲|风扇|开关|智能音箱|电视|清洁|提示音|勿扰)\s+/, '')
     .replace(/(?:功能状态|程序状态|开关状态|状态|功能)$/, m => raw.length > m.length + 1 ? '' : m)
+    .replace(/^(显示屏|指示灯)\s+(开关|亮度)$/, '$1$2')
     .trim()
   return s || raw
 }
@@ -528,7 +545,7 @@ export function extractGenericExtras(
     if (UNSAFE_CONTROL_RE.test(item.id + ' ' + item.name) || isEntityReadonlyQuirk(item.id, item.name, model)) continue
     const label = short(item)
 
-    if ((item.id.startsWith('switch.') || item.id.startsWith('light.')) && item.toggle) {
+    if ((item.id.startsWith('switch.') || item.id.startsWith('light.')) && item.toggle && isValidEntity(item)) {
       if (NOISE_SWITCH_RE.test(label)) continue
       consumed.add(item.id)
       const nice = cleanGenericLabel(label)
@@ -540,14 +557,14 @@ export function extractGenericExtras(
         disabled: actions.locked,
         run: () => { void actions.toggleEntity(item.id) }
       })
-    } else if (item.id.startsWith('select.') && item.choices.length > 0 && isValidEntity(item)) {
+    } else if (item.id.startsWith('select.') && item.choices.length > 1 && isValidEntity(item)) {
       if (NOISE_SELECT_RE.test(label)) continue
       consumed.add(item.id)
       modeSelects.push({
         id: item.id,
         label: cleanGenericLabel(label),
         value: item.value,
-        options: item.choices.map(c => ({value: c, label: c})),
+        options: item.choices.map(c => ({value: c, label: localizeOptionLabel(c)})),
         disabled: actions.locked,
         choose: val => { void actions.toggleEntity(item.id, val) }
       })
@@ -581,7 +598,7 @@ export function extractGenericExtras(
         commit: val => { void actions.setNumber(item.id, val) }
       })
     } else if (item.id.startsWith('button.') && item.pressable) {
-      if (/(开关状态切换|循环切换|向左转|向右转|滑动|按下|Home|Back|menu|系统设置)/i.test(label)) continue
+      if (/(开关状态切换|循环切换|向左转|向右转|滑动|按下|Home|Back|menu|系统设置|自检|诊断|测试)/i.test(label)) continue
       consumed.add(item.id)
       buttons.push({
         id: item.id,

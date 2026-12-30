@@ -127,7 +127,7 @@ async function onCommitCustom(mins: number) {
             :value="cap.configuredMinutes"
             :min="cap.maxMinutes >= 60 ? Math.max(5, cap.minMinutes) : cap.minMinutes"
             :max="cap.maxMinutes"
-            :step="cap.maxMinutes >= 60 ? 5 : cap.stepMinutes"
+            :step="cap.maxMinutes >= 60 ? Math.max(5, cap.stepMinutes) : cap.stepMinutes"
             :format-value="formatDurationMinutes"
             :disabled="isDisabled"
             @commit="onCommitCustom"

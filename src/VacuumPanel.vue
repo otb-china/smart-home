@@ -8,6 +8,7 @@ import {
 } from 'lucide-vue-next'
 import DeviceGlyph from './DeviceGlyph.vue'
 import SmartPicker from './SmartPicker.vue'
+import CapExtrasSection from './cap/CapExtrasSection.vue'
 import {
   busy, status, signPath, runVacuum, cleanVacuumRooms, enableVacuumEntities, toggle,
   fetchVacuumSegments, resolveVacuumRooms, translateRoomLabel, vacuumSegments, vacuumMapKey,
@@ -825,6 +826,13 @@ const waterItem = computed(() =>
 const cleanCountItem = computed(() =>
   props.card.items.find(i => i.id.startsWith('number.') && i.choices.length > 0 && /(清扫次数|清洁次数|clean.?count)/i.test(i.name))
 )
+const vacuumConsumedIds = computed(() => [
+  vacuum.value?.id,
+  workModeItem.value?.id,
+  waterItem.value?.id,
+  cleanCountItem.value?.id,
+  activeMap.value?.id
+].filter((id): id is string => !!id))
 
 const isVacuumOnlyMode = computed(() => {
   const v = workModeItem.value?.value.toLowerCase().replace(/[\s-]+/g, '_') ?? ''
@@ -1544,6 +1552,16 @@ function selectedChoice(item:{id:string,value:string,choices:string[]}) {
           <small>{{s.label}}</small>
         </div>
       </section>
+
+      <!-- Auto-discovered Station & Extra Safe Controls (e.g. Auto-empty, Dustbin Empty, Frequency) -->
+      <CapExtrasSection
+        :card="card"
+        :consumed="vacuumConsumedIds"
+        :online="online"
+        :locked="locked"
+        :collapsible="true"
+        title="基站与更多控制"
+      />
 
       <!-- Collapsible Raw Entities & Diagnostics -->
       <details class="all-entities">

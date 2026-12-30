@@ -50,7 +50,7 @@ import SiriOrb from './SiriOrb.vue'
 import HomeStatusStrip from './HomeStatusStrip.vue'
 import WeatherCard from './WeatherCard.vue'
 import EnergyCard from './EnergyCard.vue'
-import ReliabilityPanel from './ReliabilityPanel.vue'
+import DeveloperView from './DeveloperView.vue'
 import {useRuleHealth} from './ruleHealth'
 import DeviceRules from './DeviceRules.vue'
 import type {HaAutomation} from './home'
@@ -66,7 +66,7 @@ import {
   WashingMachine, Wind, Flame, Fan, AlertTriangle, Info, ExternalLink,
   RefreshCw, X, Check, CheckSquare,
   Sun, Thermometer, SlidersHorizontal, EyeOff, Lock, Tv, Router, Droplets, Sparkles, Home,
-  CookingPot, Coffee, AirVent, Blinds, Speaker, Download
+  CookingPot, Coffee, AirVent, Blinds, Speaker, Wrench
 } from 'lucide-vue-next'
 import {securePage,hubAddress} from './hub'
 import {usingLan} from './haRoute'
@@ -113,7 +113,8 @@ async function syncDevSnapshot(){
 
 const address=ref(home)
 const addressError=ref('')
-const developerOpen=ref(false)
+const developerUnlocked=ref(isDev)
+const managingDeveloper=ref(false)
 const changelogOpen=ref(false)
 const releases=computed(()=>visibleReleases())
 let taps=0
@@ -122,6 +123,11 @@ function openChangelog(){
   taps=0
   changelogOpen.value=true
 }
+function openDeveloperPage(){
+  themeOpen.value=false
+  if(voiceOpen.value){ voiceOpen.value=false; stopSpeaking() }
+  managingDeveloper.value=true
+}
 function tapVersion(){
   const now=Date.now()
   taps=now-lastTap<1000 ? taps+1 : 1
@@ -129,12 +135,13 @@ function tapVersion(){
   if(taps<5) return
   taps=0
   changelogOpen.value=false
-  developerOpen.value=true
-  nextTick(()=>document.getElementById('developer-tools')?.scrollIntoView({block:'nearest'}))
+  developerUnlocked.value=true
+  openDeveloperPage()
 }
-function closeDeveloper(){
+function exitDeveloperMode(){
   taps=0
-  developerOpen.value=false
+  managingDeveloper.value=false
+  developerUnlocked.value=false
 }
 const brandsOpen=ref(false)
 const tab=ref<'home'|'me'>('home')
@@ -142,7 +149,7 @@ const tool=ref<'issues'|'offline'|null>(null)
 let homeScroll=0
 function switchTab(next:typeof tab.value){
   if(tab.value===next) return
-  closeDeveloper()
+  managingDeveloper.value=false
   if(cardEditing.value) exitCardEdit()
   closeDetail()
   tool.value=null
@@ -384,7 +391,7 @@ const managingDisplay=ref(false)
 const managingSmart=ref(false)
 const managingReminder=ref(false)
 const reminderSection=ref<ReminderSection | null>(null)
-const inSubpage=computed(()=>inLights.value || (tab.value==='me' && (managing.value || managingDisplay.value || managingSmart.value || managingReminder.value)))
+const inSubpage=computed(()=>inLights.value || (tab.value==='me' && (managing.value || managingDisplay.value || managingSmart.value || managingReminder.value || managingDeveloper.value)))
 const inVoice=ref(false)
 const deviceRule=ref<{cardId:string,rule?:HaAutomation}>()
 provide('deviceRules',(cardId:string,rule?:HaAutomation)=>{
@@ -399,6 +406,7 @@ function openSmartDraft(draft: PendingSmartDraft, choices?: PendingSmartDraft[])
   managing.value=false
   managingDisplay.value=false
   managingReminder.value=false
+  managingDeveloper.value=false
   pendingSmartDraft.value=draft
   managingSmart.value=true
   switchTab('me')
@@ -1411,6 +1419,7 @@ function onEscape(event:KeyboardEvent){
   if(inSwitches.value){ inSwitches.value=false; return }
   if(managingSmart.value){ managingSmart.value=false; return }
   if(managingReminder.value){ managingReminder.value=false; return }
+  if(managingDeveloper.value){ managingDeveloper.value=false; return }
   if(managingDisplay.value){ managingDisplay.value=false; return }
   if(cardEditing.value){ exitCardEdit() }
 }
@@ -1426,6 +1435,7 @@ useBackLayer(managing, () => { managing.value = false })
 useBackLayer(managingDisplay, () => { managingDisplay.value = false })
 useBackLayer(managingSmart, () => { managingSmart.value = false })
 useBackLayer(managingReminder, () => { managingReminder.value = false })
+useBackLayer(managingDeveloper, () => { managingDeveloper.value = false })
 useBackLayer(cardEditing, () => { exitCardEdit() })
 onBeforeUnmount(()=>{
   roomAnim?.cancel()
@@ -1456,7 +1466,8 @@ watch(hasSession, active=>{
   if(active) return
   accountSheetOpen.value=false
   changelogOpen.value=false
-  closeDeveloper()
+  managingDeveloper.value=false
+  if(!isDev) developerUnlocked.value=false
   if(cardEditing.value) exitCardEdit()
   closeDetail()
   tool.value=null
@@ -1521,6 +1532,7 @@ watch(tab, next=>{
   if(next!=='me'){
     themeOpen.value=false
     managingReminder.value=false
+    managingDeveloper.value=false
     accountSheetOpen.value=false
     if(voiceOpen.value){
       voiceOpen.value=false
@@ -1831,6 +1843,20 @@ onBeforeUnmount(()=>window.clearTimeout(noticeTimer))
         @update:model-value="saveReminder"
         @back="managingReminder=false"
       />
+      <DeveloperView
+        v-else-if="managingDeveloper"
+        :app-version="appVersion"
+        :online="online"
+        :using-lan="usingLan"
+        :hub-url="home"
+        :hub-route-text="hubRouteText"
+        :health="health"
+        :is-dev="isDev"
+        :exporting-snapshot="exportingSnapshot"
+        @back="managingDeveloper=false"
+        @export-snapshot="syncDevSnapshot"
+        @exit-dev="exitDeveloperMode"
+      />
       <SmartTab
         v-else-if="managingSmart"
         :health="health"
@@ -2033,25 +2059,16 @@ onBeforeUnmount(()=>window.clearTimeout(noticeTimer))
               >
             </span>
           </div>
+
+          <button v-if="developerUnlocked" class="setting-row" @click="openDeveloperPage()">
+            <span class="setting-icon tone-indigo"><Wrench :size="16" :stroke-width="1.95"/></span>
+            <span class="setting-title">开发</span>
+            <span class="setting-meta" :class="{'has-issues':health.report.issues.size}">
+              {{health.report.issues.size ? `${health.report.issues.size} 项异常` : (online ? (usingLan ? '本地直连' : '链路与自检') : status)}}
+            </span>
+            <ChevronRight :size="16" class="chevron"/>
+          </button>
         </div>
-
-        <section v-if="developerOpen" id="developer-tools" class="developer-tools">
-          <header><strong>开发者工具</strong><button type="button" @click="closeDeveloper">收起</button></header>
-          <p class="dev-link-meta">当前链路：{{hubRouteText}}</p>
-          <ReliabilityPanel :health="health"/>
-
-          <div v-if="isDev" class="dev-tools-bar">
-            <button
-              type="button"
-              class="dev-tool-btn"
-              :disabled="!online || exportingSnapshot"
-              @click="syncDevSnapshot"
-            >
-              <Download :size="13"/>
-              <span>{{exportingSnapshot ? '正在导出设备结构…' : '导出设备结构（开发用）'}}</span>
-            </button>
-          </div>
-        </section>
       </template>
     </div>
 
@@ -2376,7 +2393,7 @@ onBeforeUnmount(()=>window.clearTimeout(noticeTimer))
     </div>
 
     <!-- Floating Centered Symmetric Dock: 栖光 · 居中语音光环 · 我的 -->
-    <div v-else-if="!managing && !managingDisplay && !managingSmart && !managingReminder && !inLights" class="bottom-dock">
+    <div v-else-if="!managing && !managingDisplay && !managingSmart && !managingReminder && !managingDeveloper && !inLights" class="bottom-dock">
       <nav class="tabbar" :class="{'no-orb': !showVoiceOrb}" :data-tab="tab" aria-label="主导航">
         <span class="tab-slider" aria-hidden="true"></span>
         <button class="tab-btn" :aria-current="tab==='home'?'page':undefined" @click="switchTab('home')">
@@ -4106,41 +4123,6 @@ button.setting-row:active:not(:disabled) {
 }
 
 .setting-meta.has-issues { color: var(--danger-text); }
-.developer-tools { margin-top: 12px; padding: 16px; background: var(--surface-soft); border-radius: 18px; }
-.developer-tools header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
-.developer-tools header button { color: var(--teal-700); padding: 6px; }
-.dev-link-meta { margin: 0 0 10px; font-size: 12px; color: var(--ink-secondary); }
-
-.dev-tools-bar {
-  display: flex;
-  justify-content: center;
-  margin-top: 12px;
-}
-
-.dev-tool-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 5px 12px;
-  border-radius: var(--radius-pill);
-  font-size: 11.5px;
-  font-weight: 500;
-  color: var(--ink-muted);
-  opacity: 0.72;
-  background: transparent;
-  transition: opacity var(--t-fast) ease, color var(--t-fast) ease, background-color var(--t-fast) ease;
-}
-
-.dev-tool-btn:hover:not(:disabled) {
-  opacity: 1;
-  color: var(--ink-secondary);
-  background: rgba(255, 255, 255, 0.55);
-}
-
-.dev-tool-btn:disabled {
-  opacity: 0.45;
-  cursor: default;
-}
 
 /* Home Swipe Area & Directional Transition */
 .home-view {

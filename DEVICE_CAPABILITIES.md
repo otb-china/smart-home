@@ -67,21 +67,21 @@ HA 实时实体（Devices + Entities + States）
 
 | 能力 ID | 名称 | HA 识别规则（跨品牌） | 标准 UI 组件与规范 | 语音 / 自动化映射 | 状态 |
 | --- | --- | --- | --- | --- | --- |
-| `power` | 主电源开关 | 标准域 `climate` / `water_heater` / `fan` / `humidifier` / `media_player` / `light` 电源能力；或通过安全过滤且匹配主电源优先级（排除指示灯/保护/定时等辅助开关）的唯一 `switch.*` | 卡片右上角快捷电源键 + 详情大电源卡（`CapPowerCard`）；双任务家电用底部「电源 + 启停」双圆 Dock | 「打开/关闭 XX」；自动化动作开启/关闭 | 已有（需跨品牌放开插座/灯门禁） |
-| `cycle_control` | 任务启停 / 暂停 / 取消 | `vacuum` 启停/暂停/回充/定位；`select.*` 运行控制（启动/暂停）；白名单 `button.*`（开始/启动/暂停/停止/取消/烧水/煮饭/集尘/除菌等） | 主操作 CTA 按钮或底部启停 Dock（`CapActionDock`）；与 `interlock_alert` 联动，门开/提起/无内胆时自动禁用启动 | 「启动/暂停/停止/回充 XX」；自动化动作 | 已有（分散在 6 个面板，待收编） |
-| `light_dimming` | 调光与色温 | 任意品牌 `light.*` 的 `supported_color_modes`（`brightness`、`color_temp`） | 宽卡片内嵌亮度条；详情内嵌药丸滑块（亮度 1–100%、色温 K，`CapLightControl`） | 「调亮/调暗/调到 X%/暖光/白光」 | 已有（需放开非米家 `light.*` 门禁） |
-| `light_color` | 彩光与灯效 | `light.*` 支持 `hs/xy/rgb/rgbw/rgbww` 或 `effect_list` | 预设柔和色盘 + 色相滑块 + 灯效胶囊（`CapColorControl`） | 「调成暖黄/蓝色/切换灯效」 | **待补齐（规范预留）** |
-| `cover_position` | 窗帘 / 晾衣架开合定位 | `cover.*`（`open/close/stop/position`） | 开 / 停 / 关三段键 + 开合度百分比滑块（`CapCoverControl`） | 「打开/关闭/暂停 XX」「开到 X%」 | 已有（在 `AppliancePanel` 通用区） |
-| `multi_channel` | 多路物理通道 | 同设备多路 `switch.*` 物理键（墙壁开关有线/无线通道识别；未来支持多位智能插排） | 墙壁开关用拟物翘板卡（`CapWallRockers`）；多位插排用逐路开关列表 + 全开/全关 | 「打开/关闭 XX 左键/全部开关」 | 已有（墙壁开关）；多位插排待扩展 |
+| `power` | 主电源开关 | 标准域 `climate` / `water_heater` / `fan` / `humidifier` / `media_player` / `light` 电源能力；或通过安全过滤且匹配主电源优先级（排除指示灯/保护/定时等辅助开关）的唯一 `switch.*` | 卡片右上角快捷电源键 + 详情大电源卡；双任务家电用底部「电源 + 启停」双圆 Dock | 「打开/关闭 XX」；自动化动作开启/关闭 | **已完成（跨品牌已放开）** |
+| `cycle_control` | 任务启停 / 暂停 / 取消 | `vacuum` 启停/暂停/回充/定位；`select.*` 运行控制（启动/暂停）；白名单 `button.*`（开始/启动/暂停/停止/取消/烧水/煮饭/集尘/除菌等） | 主操作 CTA 按钮或底部启停 Dock + `CapExtrasSection` 安全动作胶囊；与 `interlock_alert` 联动自动禁用危险启动 | 「启动/暂停/停止/回充 XX」；自动化动作 | **已完成** |
+| `light_dimming` | 调光与色温 | 任意品牌 `light.*` 的 `supported_color_modes`（`brightness`、`color_temp`） | 宽卡片内嵌亮度条；详情内嵌药丸滑块（亮度 1–100%、色温 K） | 「调亮/调暗/调到 X%/暖光/白光」 | **已完成（已放开跨品牌）** |
+| `light_color` | 彩光与灯效 | `light.*` 支持 `hs/xy/rgb/rgbw/rgbww` 或 `effect_list` | 预设柔和色盘 + 色相滑块 + 灯效胶囊/选择器（`CapColorControl.vue`） | 「调成雾海蓝/暖琥珀/粉色/切换灯效」 | **已完成（Phase 3）** |
+| `cover_position` | 窗帘 / 晾衣架开合定位 | `cover.*`（`open/close/stop/position`） | 开 / 停 / 关三段键 + 开合度百分比滑块 | 「打开/关闭/暂停 XX」「开到 X%」 | **已完成** |
+| `multi_channel` | 多路物理通道 | 同设备多路 `switch.*` 物理键（墙壁开关有线/无线通道识别；未来支持多位智能插排） | 墙壁开关拟物翘板卡；多位插排走 `CapToggleList` 逐路开关 | 「打开/关闭 XX 左键/全部开关」 | 已有（墙壁开关）；多位插排可复用 `CapToggleList` |
 
 ### 2. 参数与模式调节类（Modes & Parameters）
 
 | 能力 ID | 名称 | HA 识别规则（跨品牌） | 标准 UI 组件与规范 | 语音 / 自动化映射 | 状态 |
 | --- | --- | --- | --- | --- | --- |
-| `mode_select` | 模式 / 程序 / 档位选择 | 标准域模式列表（`hvac_modes`/`preset_modes`/`fan_modes`/`swing_modes`/`operation_list`/`available_modes`/`fan_speed`）及安全 `select.*` | 统一分级渲染（禁原生 `<select>`）：**2–4 项**用分段轨道或圆钮格；**5–6 项**用双行药丸格；**> 6 项**用常用快捷胶囊 + `SmartPicker` 底部选择器 | 「XX 设为节能/强力/静音/爆炒」；自动化动作 | 已有（需统一到 `CapModeSelect`） |
-| `target_range` | 目标数值调节 | 标准域目标值（温度/湿度/风速%/音量%）与安全 `number.*`（全部上下限与步长实时读 HA 属性，不硬编码） | 统一 1 套 `CapRangeControl`：离散 ≤ 6 档用分段档位条；连续范围用 `− / +` 步进 + 内嵌药丸滑块（拖动预览、松手提交），可选附常用预设胶囊 | 「调到 X 度 / 湿度设到 X% / 风速 X%」 | 已有（5 套滑块待合并为 1 套） |
-| `aux_switches` | 安全辅助开关与附加项 | 经 `UNSAFE_CONTROL` 与 `entityQuirks` 过滤后的非主电源 `switch.*` 与非主灯 `light.*`（指示灯、照明、夜灯、摇头、UV/除菌、快烘、加速洗、超大水量、云智能、自动集尘、麦克风静音、睡眠模式、充电保护、上电状态等） | 统一 1 套圆角开关控件 `CapToggleList`；照明/夜灯等高频项可置顶为强调卡，其余按分组收纳，**不再被专属面板吞掉** | 「打开/关闭 XX 照明/指示灯/摇头」 | 已有（4 套开关待合并；插座/扫地机/专属面板待放通） |
-| `countdown_timer` | 倒计时关闭 / 延时定时 / 预约 | ① 硬件实体：匹配 `/倒计时\|延时关闭\|延迟关\|定时关\|预约\|delay_off\|countdown/i` 的安全 `switch.*` + `number.*` / `sensor.*`（如 `cuco.plug.v3` 快捷倒计时关闭）及 HA `timer.*`/`time.*`；② 可选扩展：无硬件倒计时的可控开关复用栖光临时延时关任务 | `CapCountdownCard`：快捷时长胶囊（`15分 / 30分 / 1小时 / 2小时 / 自定义`）+ 开启后显示实时剩余时间徽标与「取消定时」 | 「30分钟后关闭 XX 插座」「取消 XX 定时」 | **重点补齐（当前全站缺失）** |
+| `mode_select` | 模式 / 程序 / 档位选择 | 标准域模式列表（`hvac_modes`/`preset_modes`/`fan_modes`/`swing_modes`/`operation_list`/`available_modes`/`fan_speed`）及安全 `select.*`、MIoT 枚举型 `number.*` | 统一分级渲染 `CapModeSelect.vue`（禁原生 `<select>`）：**2–4 项**分段轨道；**5–6 项**药丸格；**> 6 项** `SmartPicker` 底部选择器 | 「XX 设为节能/强力/静音/爆炒」；自动化动作 | **已完成（Phase 1–2）** |
+| `target_range` | 目标数值调节 | 标准域目标值（温度/湿度/风速%/音量%）与安全 `number.*`（全部上下限与步长实时读 HA 属性，过滤位打包大寄存器） | 统一 `CapRangeControl.vue`：`− / +` 步进 + 内嵌药丸滑块（拖动预览、松手提交） | 「调到 X 度 / 湿度设到 X% / 风速 X%」 | **已完成（Phase 1–2）** |
+| `aux_switches` | 安全辅助开关与附加项 | 经 `UNSAFE_CONTROL_RE` 与 `ENTITY_QUIRKS` 过滤后的非主电源 `switch.*` 与非主灯 `light.*` | 统一 `CapToggleList.vue` + `CapExtrasSection.vue`，专属面板不再吞掉剩余安全实体 | 「打开/关闭 XX 指示灯/显示屏/自动集尘/充电保护」；自动化动作 | **已完成（Phase 1–3）** |
+| `countdown_timer` | 倒计时关闭 / 延时定时 / 预约 | 硬件实体：匹配 `/倒计时\|延时关机?\|延迟关\|定时关\|countdown\|delay.?off\|延时/` 的安全 `switch.*` + `number.*` / `sensor.*`（兼容分钟与小时步进，如插座/加湿器/净化器/风扇） | `CapCountdownCard.vue`：快捷时长胶囊 + 自选步进滑块 + 实时剩余时间 + 首页卡片摘要徽标 | 「30分钟后关闭 XX」「取消 XX 倒计时」「XX 倒计时还剩多久」；自动化动作 | **已完成（Phase 1–3）** |
 
 ### 3. 状态感知与遥测类（Hero & Telemetry）
 
@@ -89,17 +89,17 @@ HA 实时实体（Devices + Entities + States）
 | --- | --- | --- | --- | --- | --- |
 | `status_hero` | 顶部主状态视觉 | 根据设备主状态与核心遥测自动选用 4 种标准视觉变体之一 | `CapHero` 4 变体：`word`（大状态词+标签）、`metric`（大数字+单位）、`ring`（光环/雷达/AQI 环）、`hardware`（拟物面板） | 无（纯展示） | 已有（19 份各自手写，待统一） |
 | `telemetry_stats` | 核心指标条与只读状态格 | 功率(W)、累计耗电(kWh)、温湿度、PM2.5/AQI、水位/水量、燃气浓度(%LEL)、风量/风压、水电统计、设备温度、已运行时长等 | 横排分隔指标条 `CapStatStrip`（2–3 项）+ 两列状态卡片格 `CapInfoGrid`（≤ 8 项），统一数值等宽字体与空值过滤 | 「XX 现在多少度 / 功率多少 / 空气质量怎么样」 | 已有（分散各面板，待统一） |
-| `job_progress` | 任务阶段与剩余时长 | 运行阶段/状态 `sensor.*` + 剩余时间/预计时长/完成百分比/层数（洗衣机、干衣机、电饭锅、空气炸锅、热水器、加湿器风干、**未来 3D 打印机**） | Hero 副标倒计时胶囊或进度条（`CapJobProgress`），统一时长格式化（`X小时Y分` / `Y分钟`） | 「XX 还剩多久 / 洗完了吗」；自动化触发（完成/剩余 ≤ N 分钟） | 部分已有（各写各的，待抽通用组件） |
-| `interlock_alert` | 运行警示与前置互锁 | 门未关、壶已提起、无内胆、缺水、拖布未装、故障码、抑菌提醒、设备提示消息 | 顶部柔色警示条 `CapAlertBanner`（禁刺眼高饱和红），并自动向 `cycle_control` 输出禁用拦截原因 | 首页「异常」聚合与主动提醒联动 | 已有（分散在 9 个面板，待统一） |
-| `battery` | 单/双电池电量 | `device_class === 'battery'` 或名称匹配电池电量（排除低电量布尔告警），自动识别单电与双电（干电池/锂电池） | `CapBatteryCard`（单电进度环+条 / 双电并排条），低电量阈值严格读取 `alertThresholds` | 「哪些设备快没电了」；主动低电量提醒 | 已有（3 处复制代码，待合并） |
+| `job_progress` | 任务阶段与剩余时长 | 运行阶段/状态 `sensor.*` + 剩余时间/预计时长/完成百分比/层数（洗衣机、干衣机、电饭锅、空气炸锅、热水器、加湿器风干、**3D 打印机**） | `CapJobProgress.vue`（进度条 + 阶段徽标 + 层数/剩余时间 + 温度芯片）；3D 打印机接入只读 `PrinterPanel.vue` | 「XX 还剩多久 / 打印完了吗」；自动化触发 | **已完成（Phase 3）** |
+| `interlock_alert` | 运行警示与前置互锁 | 门未关、壶已提起、无内胆、缺水、拖布未装、故障码、抑菌提醒、设备提示消息 | 顶部柔色警示条（禁刺眼高饱和红），并自动向 `cycle_control` 输出禁用拦截原因 | 首页「异常」聚合与主动提醒联动 | **已完成** |
+| `battery` | 单/双电池电量 | `device_class === 'battery'` 或名称匹配电池电量（排除低电量布尔告警），自动识别单电与双电（干电池/锂电池） | `CapBatteryCard.vue`（单电进度环 / 双电并排条），低电量阈值动态读取 `alertThresholds` | 「哪些设备快没电了」；主动低电量提醒 | **已完成（Phase 2A）** |
 | `consumables` | 耗材余量 / 寿命 | 滤芯、滤网、边刷、主刷、拖布等寿命百分比传感器（配合屏蔽表过滤无效项） | `CapConsumables` 折叠进度条组，低于 `alertThresholds.supply` 时柔琥珀提示 | 「滤芯/耗材还剩多少」；主动耗材提醒 | 已有（扫地机/净化器，待抽通用） |
 
 ### 4. 传感历史与触发类（History & Triggers）
 
 | 能力 ID | 名称 | HA 识别规则（跨品牌） | 标准 UI 组件与规范 | 语音 / 自动化映射 | 状态 |
 | --- | --- | --- | --- | --- | --- |
-| `sensing_timeline` | 传感 / 告警历史时间线 | 人在感应、燃气/烟雾报警、未来门窗开合、水浸传感器的状态变更历史（HA History API + 事件回退）；**门锁默认关闭纯文字时间线** | `CapTimeline`：竖轴时间线 + 今日/24h 切换 + 折叠展开 + 手动刷新 | 「刚才有人吗 / 天然气正常吗」 | 已有（Presence/GasGuard 重复 2 份，待合并） |
-| `gesture_triggers` | 无线按键手势与关联规则 | `event.*` 单击/双击/长按/旋转等触发实体 + `fetchRelatedAutomations` | `CapTriggerEvents`：最近触发动作与时间 + 已绑定 HA 自动化芯片列表 | 自动化触发器来源 | 已有（WirelessSwitch/WallSwitch 重复 2 份，待合并） |
+| `sensing_timeline` | 传感 / 告警历史时间线 | 人在感应、燃气/烟雾报警、未来门窗开合、水浸传感器的状态变更历史（HA History API + 事件回退）；**门锁默认关闭纯文字时间线** | `CapTimeline.vue`：竖轴时间线 + 折叠展开 + 手动刷新 | 「刚才有人吗 / 天然气正常吗」 | **已完成（Phase 2A）** |
+| `gesture_triggers` | 无线按键手势与关联规则 | `event.*` 单击/双击/长按/旋转等触发实体 + `fetchRelatedAutomations` | `CapLinkedRules.vue`：最近触发动作与时间 + 已绑定 HA 自动化芯片列表 | 自动化触发器来源 | **已完成（Phase 2A/2C）** |
 
 ### 5. 媒体与语音交互类（Media & Audio）
 
@@ -112,8 +112,8 @@ HA 实时实体（Devices + Entities + States）
 
 | 能力 ID | 名称 | 规则与定位 | 状态 |
 | --- | --- | --- | --- |
-| `device_sheet_shell` | 统一详情弹窗壳 | 唯一 `DeviceSheetShell.vue`：统一下拉手势、`z-index`、返回栈、吸顶头（图标/标题/房间·品牌/`DeviceRules`）、浅/深色背景与动画；彻底消除 20 份重复壳代码 | **待抽出（Phase 1 首要）** |
-| `all_entities_drawer` | 统一「全部状态」抽屉 | 唯一 `AllEntitiesDrawer.vue`：统一 `> 8` 项显示搜索框、自动剥离设备名前缀、展示事件详情，并可配置是否对未收录安全实体提供只读/可控查看 | **待抽出（Phase 1 首要）** |
+| `device_sheet_shell` | 统一详情弹窗壳 | 唯一 `DeviceSheetShell.vue`：统一下拉手势、`z-index`、返回栈、吸顶头（图标/标题/房间·品牌/`DeviceRules`）、浅/深色背景与动画；已覆盖全站面板 | **已完成（Phase 1–2）** |
+| `all_entities_drawer` | 统一「全部状态」抽屉 | 唯一 `AllEntitiesDrawer.vue`：统一 `> 8` 项显示搜索框、自动剥离设备名前缀、展示事件详情 | **已完成（Phase 1–2）** |
 | `specialized_slots` | 专属硬件能力槽 | 仅用于无法通用的深度硬件 UI：① `vacuum_map`（扫地机交互式户型图与选区）；② `multi_zone_temp`（冰箱多温区卡片）。所有外围控制仍复用上述标准能力 | 已有（保留并瘦身） |
 
 ---
@@ -166,9 +166,9 @@ HA 实时实体（Devices + Entities + States）
 
 | 阶段 | 核心交付 | 立即收益 | 风险控制 |
 | --- | --- | --- | --- |
-| **Phase 1：底座统一 + 插座通用化试点** | ① 抽出 `DeviceSheetShell.vue`、`AllEntitiesDrawer.vue`、统一原子控件（`CapToggleList`、`CapRangeControl`、`CapModeSelect`、`CapCountdownCard`、`CapBatteryCard`）；② 新建 `src/capabilities.ts`（跨品牌品类识别 + 能力抽取 + `entityQuirks`）；③ **先重构插座**（放开跨品牌插座识别、接入 `cuco.plug.v3` 倒计时关闭与指示灯 + 通用兜底开关） | 立刻验证「新插座自动按能力装配」闭环；家里现有 `cuco.plug.v3` 立马解锁倒计时关闭与指示灯；消除基础控件碎片化 | 其余面板先不动，零回归风险；只在插座上跑通整套通用引擎 |
-| **Phase 2：家电能力化收编** | ① 将加湿器、净化器、风扇、空调、窗帘、电视统一收编到通用能力渲染器（拆掉 `AppliancePanel.vue` 3,231 行里的重复分支与死代码）；② 将云米水壶、纯米电饭锅、海尔洗/干/热/烟/冰的特有协议抽为轻量 Adapter，让所有面板自动支持**剩余安全实体兜底**与 `countdown_timer`；③ 补齐扫地机被遗漏的自动集尘开关/按钮/频率与跨品牌 `vacuum.*` 支持 | 删除数千行重复代码；以后接入任意新品牌家电（新电水壶、新电饭锅、新空调、新扫地机、拓竹 X2D）都能即插即用 | 按品类逐个切换、逐个用 `vue-tsc` + 浅/深色核对 |
-| **Phase 3：传感器底座化 + 语音/自动化能力直连** | ① 将人在、温湿度、燃气、网关、门锁、无线开关迁移到 `DeviceSheetShell` + `CapBatteryCard` + `CapTimeline` + `CapTriggerEvents`；② 让 `src/applianceRules.ts`、`src/voice.ts`、`src/DeviceCard.vue` 直接读取统一 `capabilities` 清单（不再各自重扫 `card.items`） | 真正做到「加 1 个能力 = 卡片 + 详情 + 语音 + 自动化四端同时生效」 | 保留现有语音与自动化用例做回归核对 |
+| **Phase 1：底座统一 + 插座通用化试点**（已完成） | ① 抽出 `DeviceSheetShell.vue`、`AllEntitiesDrawer.vue`、统一原子控件（`CapToggleList`、`CapRangeControl`、`CapModeSelect`、`CapCountdownCard`）；② 新建 `src/capabilities.ts` + `src/entityQuirks.ts`；③ 重构跨品牌插座，解锁 `cuco.plug.v3` 倒计时与辅助开关 | 跑通「新设备自动按能力装配」闭环 | 已交付（`9bba37b`） |
+| **Phase 2：全量面板收编与剩余能力兜底**（已完成） | ① 抽离 `CapBatteryCard` / `CapTimeline` / `CapLinkedRules` / `CapExtrasSection`；② 将 7 套传感器/门锁/网关面板 + 9 套专属家电面板 + `AppliancePanel`/`VacuumPanel`/`WallSwitch` 迁入统一底座；③ 放开跨品牌 `light`/`vacuum`/`lock`/`presence`/`gateway`/`wireless_switch` 识别 | 累计净删 3,528 行重复代码；加湿器/净化器/风扇自动解锁硬件倒计时，扫地机解锁基站集尘控制 | 已交付（`8bd30a7`、`83e9679`、`1a84505`） |
+| **Phase 3：四端能力直连 + 彩光/3D打印补齐**（已完成） | ① 补齐 `light_color`（`CapColorControl.vue`）与 `job_progress`（`CapJobProgress.vue` + 只读 `PrinterPanel.vue`）；② 抽离 `src/cardHighlights.ts` 统一首页摘要，未知新设备自动走 `CapExtrasSection` 兜底；③ 升级 `src/applianceRules.ts` 与 `src/voice.ts` 直连统一能力与安全护栏 | 实现「卡片 + 详情 + 语音 + 自动化」四端一致消费同一套能力与安全护栏 | 已交付（Phase 3） |
 
 ---
 

@@ -4,7 +4,7 @@ export type DeviceGlyphKind =
   | 'vacuum' | 'lock' | 'fridge' | 'washer' | 'dryer' | 'water_heater'
   | 'hood' | 'kettle' | 'cooker' | 'air_fryer' | 'climate' | 'bathheater' | 'fan'
   | 'purifier' | 'humidifier' | 'cover' | 'tv' | 'speaker' | 'gateway'
-  | 'plug' | 'presence' | 'wireless_switch' | 'gas' | 'sensor' | 'generic'
+  | 'plug' | 'presence' | 'wireless_switch' | 'gas' | 'printer' | 'sensor' | 'generic'
 
 export function resolveDeviceGlyph(card: {
   name: string
@@ -15,6 +15,7 @@ export function resolveDeviceGlyph(card: {
   isVacuum?: boolean
   isLock?: boolean
   isGasGuard?: boolean
+  isPrinter?: boolean
   applianceType?: ApplianceType | null
 }): DeviceGlyphKind {
   if (card.isVacuum) return 'vacuum'
@@ -23,6 +24,7 @@ export function resolveDeviceGlyph(card: {
   if (card.presence) return 'presence'
   if (card.isWirelessSwitch) return 'wireless_switch'
   if (card.isGasGuard) return 'gas'
+  if (card.isPrinter) return 'printer'
 
   const name = card.name || ''
   const kind = card.model?.split('.')[1] ?? ''

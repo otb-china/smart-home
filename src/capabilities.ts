@@ -612,3 +612,146 @@ export function extractGenericExtras(
   const totalCount = auxToggles.length + modeSelects.length + ranges.length + buttons.length
   return {countdown, buttons, auxToggles, modeSelects, ranges, totalCount}
 }
+
+export interface PrinterJobInfo {
+  stateText: string
+  tone: 'running' | 'paused' | 'done' | 'warn' | 'idle' | 'unknown'
+  printing: boolean
+  progress: number | null
+  subtitle: string
+  remainText: string
+  layerText: string
+  alertText: string
+  hintText: string
+  metrics: {label: string; value: string; highlight?: boolean}[]
+  highlights: string[]
+}
+
+const PRINTER_STATE_MAP: Record<string, {text: string; tone: PrinterJobInfo['tone']}> = {
+  running: {text: '打印中', tone: 'running'},
+  printing: {text: '打印中', tone: 'running'},
+  prepare: {text: '准备中', tone: 'running'},
+  preparing: {text: '准备中', tone: 'running'},
+  slicing: {text: '切片中', tone: 'running'},
+  pause: {text: '已暂停', tone: 'paused'},
+  paused: {text: '已暂停', tone: 'paused'},
+  finish: {text: '已完成', tone: 'done'},
+  finished: {text: '已完成', tone: 'done'},
+  complete: {text: '已完成', tone: 'done'},
+  idle: {text: '待机中', tone: 'idle'},
+  standby: {text: '待机中', tone: 'idle'},
+  failed: {text: '打印异常', tone: 'warn'},
+  error: {text: '打印异常', tone: 'warn'},
+  offline: {text: '未连接', tone: 'unknown'},
+  unavailable: {text: '未连接', tone: 'unknown'},
+  unknown: {text: '状态待确认', tone: 'unknown'}
+}
+
+/**
+ * 3D 打印机（拓竹 / OctoPrint / Klipper 等）通用只读状态抽取器。
+ * 严格只读，且遵循「连接超时/离线不直接认定为关机」原则。
+ */
+export function extractPrinterInfo(card: CapDeviceCard, online: boolean): PrinterJobInfo {
+  if (!online) {
+    return {
+      stateText: '未连接中枢',
+      tone: 'unknown',
+      printing: false,
+      progress: null,
+      subtitle: '',
+      remainText: '',
+      layerText: '',
+      alertText: '',
+      hintText: '当前未连接中枢，无法确认打印机状态',
+      metrics: [],
+      highlights: []
+    }
+  }
+
+  const valid = (re: RegExp) =>
+    card.items.find(i => i.id.startsWith('sensor.') && isValidEntity(i) && re.test(i.id + ' ' + i.name))
+
+  const statusItem = valid(/(print_status|current_stage|打印状态|工作状态|运行状态)/i)
+  const rawState = statusItem?.value.trim().toLowerCase() ?? ''
+  const mapped = rawState ? PRINTER_STATE_MAP[rawState] : undefined
+  const anyAvail = card.items.some(i => isValidEntity(i))
+
+  let stateText = mapped?.text ?? (statusItem ? statusItem.display : (anyAvail ? '待机中' : '未连接'))
+  let tone: PrinterJobInfo['tone'] = mapped?.tone ?? (anyAvail ? 'idle' : 'unknown')
+  if (/打印中|加热|校准|进料|调平|printing|running|heating/i.test(stateText) && tone === 'idle') {
+    tone = 'running'
+  } else if (/暂停|pause/i.test(stateText)) {
+    tone = 'paused'
+  } else if (/异常|错误|故障|断料|失败|fail|error/i.test(stateText)) {
+    tone = 'warn'
+  }
+
+  const progItem = valid(/(print_progress|打印进度|进度$)/i)
+  const progNum = progItem ? Number.parseFloat(progItem.value) : NaN
+  const progress = Number.isFinite(progNum) && progNum >= 0 && progNum <= 100 ? Math.round(progNum) : null
+  const printing = tone === 'running' || (tone === 'paused' && (progress ?? 0) > 0)
+
+  const remainItem = valid(/(remaining_time|remain.*time|剩余时间|剩余时长)/i)
+  let remainText = ''
+  if (remainItem && (tone === 'running' || tone === 'paused')) {
+    const r = Number.parseFloat(remainItem.value)
+    if (Number.isFinite(r) && r > 0) {
+      const mins = toMinutes(r, remainItem.unit || 'min')
+      if (mins > 0) remainText = `剩余 ${mins >= 60 ? `${Math.floor(mins / 60)}小时${mins % 60 ? `${mins % 60}分` : ''}` : `${mins}分钟`}`
+    }
+  }
+
+  const curLayer = valid(/(current_layer|当前层数)/i)
+  const totLayer = valid(/(total_layer|总层数)/i)
+  const layerText = curLayer && totLayer && (tone === 'running' || tone === 'paused' || tone === 'done')
+    ? `${Math.round(Number.parseFloat(curLayer.value) || 0)} / ${Math.round(Number.parseFloat(totLayer.value) || 0)} 层`
+    : ''
+
+  const fileItem = valid(/(subtask_name|gcode_file|任务名称|文件名|当前任务)/i)
+  const subtitle = fileItem && !/^(none|null|unknown|-)$/i.test(fileItem.value.trim()) ? fileItem.display : ''
+
+  const errItem = card.items.find(i =>
+    isValidEntity(i) &&
+    /(hms_errors|print_error|故障|报错|断料)/i.test(i.id + ' ' + i.name) &&
+    !['0', 'off', 'false', 'none', 'ok', '无', '正常'].includes(i.value.trim().toLowerCase())
+  )
+  const alertText = errItem ? `检测到异常：${errItem.display}` : ''
+  const hintText = tone === 'unknown'
+    ? '暂未收到打印机回传（连接超时或断网时无法确认是否已关机）'
+    : ''
+
+  const metrics: {label: string; value: string; highlight?: boolean}[] = []
+  const nozzle = valid(/(nozzle_temp|喷嘴温度|热端温度)/i)
+  const bed = valid(/(bed_temp|热床温度)/i)
+  const chamber = valid(/(chamber_temp|腔体温度|箱体温度)/i)
+  const speed = valid(/(speed_profile|打印速度)/i)
+  if (nozzle) metrics.push({label: '喷嘴温度', value: nozzle.display, highlight: Number.parseFloat(nozzle.value) >= 50})
+  if (bed) metrics.push({label: '热床温度', value: bed.display, highlight: Number.parseFloat(bed.value) >= 40})
+  if (chamber) metrics.push({label: '腔体温度', value: chamber.display})
+  if (speed && printing) metrics.push({label: '速度档位', value: speed.display})
+
+  const highlights: string[] = []
+  if (tone === 'running' || tone === 'paused') {
+    highlights.push(progress !== null ? `${stateText} ${progress}%` : stateText)
+    if (remainText) highlights.push(remainText)
+    else if (layerText) highlights.push(layerText)
+  } else {
+    highlights.push(stateText)
+    if (nozzle) highlights.push(`喷嘴 ${nozzle.display}`)
+    else if (bed) highlights.push(`热床 ${bed.display}`)
+  }
+
+  return {
+    stateText,
+    tone,
+    printing,
+    progress: (tone === 'running' || tone === 'paused' || tone === 'done') ? progress : null,
+    subtitle,
+    remainText,
+    layerText,
+    alertText,
+    hintText,
+    metrics,
+    highlights: highlights.slice(0, 2)
+  }
+}

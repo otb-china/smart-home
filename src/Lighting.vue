@@ -6,7 +6,8 @@ import {
 } from 'lucide-vue-next'
 import OverviewCard from './OverviewCard.vue'
 import LightCard from './LightCard.vue'
-import {home,status,statesLoaded,toggleRoomLights,adjustLight,lampDisplayName,type cards,type LightItem} from './home'
+import CapColorControl from './cap/CapColorControl.vue'
+import {home,status,statesLoaded,toggleRoomLights,adjustLight,setLightColor,setLightEffect,lampDisplayName,type cards,type LightItem} from './home'
 import {useLampLayout,type Size} from './lampLayout'
 import {LIGHTING_CARD_ID} from './cardLayout'
 import {vSheetDismiss} from './sheetDismiss'
@@ -490,7 +491,7 @@ onBeforeUnmount(()=>{cancelDrag();window.removeEventListener('keydown',escape)})
               <span>{{detail.item.value==='on'?'灯光已开启 · 点击关闭':'灯光已关闭 · 点击开启'}}</span>
             </button>
 
-            <fieldset v-if="detail.item.light.dimmable || detail.item.light.temperature" class="sliders" :disabled="blocked([detail]) || detail.item.value!=='on'">
+            <fieldset v-if="detail.item.light.dimmable || detail.item.light.temperature || detail.item.light.color || detail.item.light.effects.length" class="sliders" :disabled="blocked([detail]) || detail.item.value!=='on'">
               <div v-if="detail.item.light.dimmable" class="slider-group">
                 <div class="slider-head">
                   <span class="slider-label"><Sun :size="15"/>亮度</span>
@@ -540,6 +541,14 @@ onBeforeUnmount(()=>{cancelDrag();window.removeEventListener('keydown',escape)})
                 </div>
                 <span class="temp-scale"><span>暖光</span><span>自然</span><span>冷白</span></span>
               </div>
+
+              <CapColorControl
+                v-if="detail.item.light.color || detail.item.light.effects.length"
+                :light="detail.item.light"
+                :disabled="blocked([detail]) || detail.item.value!=='on'"
+                @color="hs => setLightColor(detail!.item.id, hs)"
+                @effect="name => setLightEffect(detail!.item.id, name)"
+              />
             </fieldset>
           </div>
         </template>

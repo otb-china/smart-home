@@ -20,6 +20,7 @@ export interface DeviceCardData {
   isLock?:boolean
   isGateway?:boolean
   isGasGuard?:boolean
+  isPrinter?:boolean
   isBathHeater?:boolean
   isVacuum?:boolean
   isWirelessSwitch?:boolean
@@ -236,7 +237,7 @@ const bathActions=computed(()=>{
 
 const cardPower=computed<QuickPower | null>(()=>{
   const c=props.card
-  if(c.isLock || c.isGateway || c.isGasGuard || c.isBathHeater || c.rockers.length || c.isWirelessSwitch || c.presence) return null
+  if(c.isLock || c.isGateway || c.isGasGuard || c.isPrinter || c.isBathHeater || c.rockers.length || c.isWirelessSwitch || c.presence) return null
   if(c.applianceType==='fridge' || c.applianceType==='cover') return null
 
   if(c.isVacuum){

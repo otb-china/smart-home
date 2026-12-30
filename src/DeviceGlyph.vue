@@ -267,7 +267,17 @@ defineProps<{
       <circle cx="20" cy="21" r="1.2" fill="#ffffff"/>
     </svg>
 
-    <!-- 23. Generic Sensor (传感器) -->
+    <!-- 23. 3D Printer (3D 打印机) -->
+    <svg v-else-if="kind==='printer'" viewBox="0 0 40 40" fill="none">
+      <rect x="7" y="7" width="26" height="26" rx="5.5" fill="#f7f9fa" :stroke="active ? '#1f8578' : '#b7c4ca'" stroke-width="1.5"/>
+      <rect x="11" y="11.5" width="18" height="16.5" rx="2.5" :fill="active ? '#e6f5f2' : '#edf2f4'" stroke="#cdd8dc" stroke-width="1.1"/>
+      <path d="M12.5 16h15" :stroke="active ? '#1f8578' : '#8da0a7'" stroke-width="1.5" stroke-linecap="round"/>
+      <rect x="17.5" y="14.2" width="5" height="4.2" rx="1.2" :fill="active ? '#1f8578' : '#6c7e85'"/>
+      <path d="M20 18.4v2.6" :stroke="active ? '#df9727' : '#8da0a7'" stroke-width="1.6" stroke-linecap="round"/>
+      <path d="M14.5 25.5h11" stroke="#6c7e85" stroke-width="1.8" stroke-linecap="round"/>
+    </svg>
+
+    <!-- 24. Generic Sensor (传感器) -->
     <svg v-else-if="kind==='sensor'" viewBox="0 0 40 40" fill="none">
       <rect x="8.5" y="8.5" width="23" height="23" rx="6.5" fill="#f6f9fa" stroke="#b5c4ca" stroke-width="1.5"/>
       <path d="M20 14v8.2" stroke="#1f8578" stroke-width="2.2" stroke-linecap="round"/>

@@ -779,3 +779,29 @@ html[data-theme="dark"] .sheet-box .room-aura {
   background: rgba(38, 168, 150, 0.34);
   border-color: rgba(114, 218, 202, 0.78);
 }
+
+/* 12. 通用彩光与 3D 打印进度小组件深色适配 */
+html[data-theme="dark"] .cap-color-dot {
+  box-shadow: 0 0 0 2px var(--surface-card), 0 1px 4px rgba(0, 0, 0, 0.38);
+}
+html[data-theme="dark"] .cap-swatch.on {
+  box-shadow: 0 0 0 2px var(--surface-card), 0 0 0 4px var(--teal-500);
+}
+html[data-theme="dark"] .cap-effect-pill:not(.on) {
+  background: var(--surface-soft);
+  color: var(--ink-secondary);
+}
+html[data-theme="dark"] .cap-effect-pill.on {
+  background: var(--teal-600);
+  color: #f4faf9;
+}
+html[data-theme="dark"] .cap-job-card {
+  background: var(--surface-soft);
+}
+html[data-theme="dark"] .cap-job-track {
+  background: rgba(255, 255, 255, 0.1);
+}
+html[data-theme="dark"] .cap-job-chip {
+  background: var(--surface-card);
+  color: var(--ink-secondary);
+}

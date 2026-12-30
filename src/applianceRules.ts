@@ -1,15 +1,36 @@
 import type {VoiceCard} from './voice'
 import type {SmartAction} from './automationApi'
 import {resolveVacuumRooms,ECOVACS_V2_FREECLEAN_MODEL} from './home'
+import {
+  UNSAFE_CONTROL_RE,
+  isEntityReadonlyQuirk,
+  shortEntityLabel,
+  formatDurationMinutes
+} from './entityQuirks'
+import {parseEnumNumberMeta} from './capabilities'
 
 type Step={service:string,summary:string,data?:Record<string,unknown>}
 export type ApplianceOption={key:string,room:string,label:string,domain:string,entityId:string,actions:Step[]}
+
+const AUTOMATABLE_AUX_SWITCH_RE = /(照明|夜灯|指示灯|氛围灯|显示屏|uv|紫外|杀菌|除菌|抑菌|负离子|自动风干|过湿保护|自动集尘|auto[-_\s]?empty|速冷|速冻|深冷|快烘|加速洗|睡眠模式|勿扰|云智能|动态增容|自动定温|保温)/i
+const AUTOMATABLE_BTN_RE = /(清空垃圾桶|集尘|开始自清洁|停止自清洁|停止烹饪|取消烹饪|停止工作)/i
+
+function cleanRuleSuffix(raw: string, cardName: string, cardRoom: string): string {
+  const short = shortEntityLabel(raw, cardName, cardRoom)
+  if (/^auto[-_\s]?empty$/i.test(short)) return '自动集尘'
+  return short
+    .replace(/^(?:自定义功能|自定义服务|自定义|加湿器|空气净化器|净化器|热水壶|电饭煲|风扇|开关|清洁)\s+/, '')
+    .replace(/^(显示屏|指示灯)\s+(开关|亮度)$/, '$1$2')
+    .trim() || short
+}
+
 export function appliances(cards:readonly VoiceCard[],roomOf:(c:VoiceCard)=>string) {
   const out:ApplianceOption[]=[]
   for(const c of cards){
-    if(c.isLock||c.isLamp||c.isPlug||c.rockers.length||c.isWirelessSwitch||c.presence) continue
+    if(c.isLock||c.isLamp||c.isPlug||c.rockers.length||c.isWirelessSwitch||c.presence||c.isPrinter||c.isGasGuard||c.isThermometer||c.fryerEntityId) continue
     const room=roomOf(c)
     for(const i of c.items){
+      if(UNSAFE_CONTROL_RE.test(i.id+' '+i.name) || isEntityReadonlyQuirk(i.id,i.name,c.model)) continue
       const actions:Step[]=[]
       const add=(service:string,summary:string,data?:Record<string,unknown>)=>actions.push({service,summary,data})
       const power=(on=true,off=true)=>{if(on)add('turn_on','开启');if(off)add('turn_off','关闭')}
@@ -61,24 +82,41 @@ export function appliances(cards:readonly VoiceCard[],roomOf:(c:VoiceCard)=>stri
         for(const a of actions) if(a.data)a.data={position:a.data.cover_position}
       }else if(v){
         modes('fan_speed','吸力',v.fanSpeeds)
-      }else if(i.id.startsWith('switch.')&&i.toggle&&i.priority>=5)power()
-      else if(i.id.startsWith('select.') && /工作模式|清洁模式|清扫模式|work_mode|风速|风档|水量|水流|water_level|净化模式|加湿模式/.test(i.name+i.id)
-        && !/效率|童锁|报警|复位|重置|校准|efficiency/.test(i.name+i.id)){
+      }else if((i.id.startsWith('switch.')||i.id.startsWith('light.'))&&i.toggle&&(i.priority>=5||AUTOMATABLE_AUX_SWITCH_RE.test(i.id+' '+i.name))){
+        power()
+      }else if(i.id.startsWith('button.')&&i.pressable&&AUTOMATABLE_BTN_RE.test(i.id+' '+i.name)){
+        add('press','执行')
+      }else if(i.id.startsWith('select.')&&i.choices.length>1 && /工作模式|清洁模式|清扫模式|work_mode|风速|风档|水量|水流|water_level|净化模式|加湿模式|自动清空频率|珍品变温|亮度|加热模式|烘干方式|烘干强度/.test(i.name+i.id)){
         for(const option of i.choices)add('select_option',option,{option})
-      }else if(i.id.startsWith('number.') && i.range && /targettemperature|目标温度|设定温度|目标湿度|targethumidity|风速|转速/i.test(i.id+i.name)
-        && !/预约|resn|节能|saving|保温|keep|校准|保护|阈值|报警/i.test(i.id+i.name)){
-        const {min,max,step}=i.range
-        if(step>0 && max>=min && (max-min)/step<=1000){
-          for(let j=0;j<=Math.round((max-min)/step);j++){
-            const value=Number((min+j*step).toFixed(4))
-            if(value<=max)add('set_value',value+i.unit,{value})
+      }else if(i.id.startsWith('number.')&&i.range){
+        const short=shortEntityLabel(i.name,c.name,c.room)
+        const enumMeta=parseEnumNumberMeta(short,i.range)
+        if(enumMeta){
+          for(const opt of enumMeta.options) add('set_value',opt.label,{value:Number(opt.value)})
+        }else if(/(倒计时.*时长|延时.*(?:时长|时间)|定时.*时长|倒计时关闭|delay.?off|countdown)/i.test(i.id+' '+short) && !/(剩余|left_time|remain|预约)/.test(i.id+' '+short)){
+          const unit=(i.range.unit||i.unit||'min').toLowerCase()
+          const isHour=unit==='h'||unit==='hr'||unit==='hour'||unit==='小时'
+          const presets=isHour?[0,1,2,4,8]:[0,15,30,60,120]
+          for(const val of presets){
+            if(val>=i.range.min&&val<=i.range.max){
+              add('set_value',val===0?'关闭倒计时':(isHour?`${val}小时后关闭`:`${formatDurationMinutes(val)}后关闭`),{value:val})
+            }
           }
+        }else if(/targettemperature|目标温度|设定温度|目标湿度|targethumidity|风速|转速/i.test(i.id+i.name)
+          && !/预约|resn|节能|saving|保温|keep|校准|保护|阈值|报警/i.test(i.id+i.name)){
+          const {min,max,step}=i.range
+          if(step>0 && max>=min && (max-min)/step<=1000){
+            for(let j=0;j<=Math.round((max-min)/step);j++){
+              const value=Number((min+j*step).toFixed(4))
+              if(value<=max)add('set_value',value+i.unit,{value})
+            }
+          }
+        }else if(c.isVacuum && /清扫次数|清洁次数|clean.?count/i.test(i.name+i.id)){
+          for(const value of i.choices.map(Number).filter(n=>Number.isInteger(n)&&n>0))add('set_value',value+' 次',{value})
         }
-      }else if(c.isVacuum && i.id.startsWith('number.') && /清扫次数|清洁次数|clean.?count/i.test(i.name+i.id)){
-        for(const value of i.choices.map(Number).filter(n=>Number.isInteger(n)&&n>0))add('set_value',value+' 次',{value})
       }
       if(!actions.length)continue
-      const suffix=/^(select|number|switch)\./.test(i.id)?' · '+i.name.replace(c.name,'').trim():''
+      const suffix=/^(select|number|switch|light|button)\./.test(i.id)?' · '+cleanRuleSuffix(i.name,c.name,c.room):''
       out.push({key:i.id,entityId:i.id,domain:i.id.split('.')[0]!,room,label:room+' · '+c.name+suffix,actions})
     }
   }

@@ -1,7 +1,12 @@
 import {reactive} from 'vue'
 import {type callService, type Connection, type HassEntities} from 'home-assistant-js-websocket'
 
-type Settings = {brightness?:number, color_temp_kelvin?:number}
+type Settings = {
+  brightness?: number
+  color_temp_kelvin?: number
+  hs_color?: [number, number]
+  effect?: string
+}
 type Pending = {
   power?:'on'|'off'
   settings:Settings
@@ -38,10 +43,18 @@ export function createLightCommands(fail:(message:string)=>void, send:typeof cal
       } else if(state.state==='off') {
         clear(id)
       } else if(!p.sending) {
-        const {brightness,color_temp_kelvin}=p.settings
+        const {brightness,color_temp_kelvin,hs_color,effect}=p.settings
         const attrs=state.attributes
+        const hsActual = Array.isArray(attrs.hs_color) ? attrs.hs_color : null
+        const hsOk = hs_color===undefined || (
+          !!hsActual && hsActual.length>=2 &&
+          Math.min(Math.abs(Number(hsActual[0])-hs_color[0]), 360-Math.abs(Number(hsActual[0])-hs_color[0]))<=6 &&
+          Math.abs(Number(hsActual[1])-hs_color[1])<=8
+        )
+        const effectOk = effect===undefined || attrs.effect===effect
         if((brightness===undefined || Math.abs(Number(attrs.brightness)-brightness)<=2) &&
-           (color_temp_kelvin===undefined || Math.abs(Number(attrs.color_temp_kelvin)-color_temp_kelvin)<=50)) clear(id)
+           (color_temp_kelvin===undefined || Math.abs(Number(attrs.color_temp_kelvin)-color_temp_kelvin)<=50) &&
+           hsOk && effectOk) clear(id)
       }
     }
   }
@@ -84,6 +97,13 @@ export function createLightCommands(fail:(message:string)=>void, send:typeof cal
     const current=pending.get(id)
     if(current?.power) return
     const command=current ?? reactive<Pending>({settings:{},queued:{},sending:false,timer:0})
+    if(change.hs_color) {
+      delete command.settings.color_temp_kelvin
+      delete command.queued.color_temp_kelvin
+    } else if(change.color_temp_kelvin) {
+      delete command.settings.hs_color
+      delete command.queued.hs_color
+    }
     Object.assign(command.settings,change)
     Object.assign(command.queued,change)
     if(command.sending) return

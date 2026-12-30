@@ -38,6 +38,12 @@ import DryerPanel from './DryerPanel.vue'
 import WasherPanel from './WasherPanel.vue'
 import SpeakerPanel from './SpeakerPanel.vue'
 import AppliancePanel from './AppliancePanel.vue'
+import PrinterPanel from './PrinterPanel.vue'
+import CapColorControl from './cap/CapColorControl.vue'
+import CapExtrasSection from './cap/CapExtrasSection.vue'
+import AllEntitiesDrawer from './cap/AllEntitiesDrawer.vue'
+import {extractPrinterInfo} from './capabilities'
+import {resolveCountdownHighlight, resolveFallbackHighlights} from './cardHighlights'
 import {timerFinished, dismissTimer, snoozeTimer, timerSpeechText} from './voiceTimer'
 import VoiceAssistant from './VoiceAssistant.vue'
 import SiriOrb from './SiriOrb.vue'
@@ -49,7 +55,6 @@ import {useRuleHealth} from './ruleHealth'
 import DeviceRules from './DeviceRules.vue'
 import type {HaAutomation} from './home'
 import SmartTab from './SmartTab.vue'
-import SmartPicker from './SmartPicker.vue'
 import type {PendingSmartDraft} from './smartDraft'
 import {vSheetDismiss} from './sheetDismiss'
 import {useBackLayer} from './backStack'
@@ -70,7 +75,7 @@ import {
   TTS_VOICES, getSavedTtsEnabled, setSavedTtsEnabled, getSavedTtsVoice, setSavedTtsVoice,
   hasCloudTtsEndpoint, primeAudioPlayback, speakText, stopSpeaking, type TtsVoiceId
 } from './nativeSpeech'
-import {home,miotLink,cards,outdoorWeather,electricityAccounts,utilityAccounts,haScenes,haScripts,haAutomations,activateScene,login,reconnectNow,switchAccount as switchHaAccount,switchingAccount,platforms,extras,showPlatform,logout,remember,hasSession,storageWarning,status,registryLoaded,statesLoaded,statesVisible,syncOnReturn,syncError,recoveryWarning,subscriptionWarning,syncing,manualSync,setPlugPower,toggle,adjustLight,lampDisplayName,notice,busy,exportDevDeviceSnapshot,type LightItem} from './home'
+import {home,miotLink,cards,outdoorWeather,electricityAccounts,utilityAccounts,haScenes,haScripts,haAutomations,activateScene,login,reconnectNow,switchAccount as switchHaAccount,switchingAccount,platforms,extras,showPlatform,logout,remember,hasSession,storageWarning,status,registryLoaded,statesLoaded,statesVisible,syncOnReturn,syncError,recoveryWarning,subscriptionWarning,syncing,manualSync,setPlugPower,toggle,adjustLight,setLightColor,setLightEffect,lampDisplayName,notice,busy,exportDevDeviceSnapshot,type LightItem} from './home'
 
 const runningSceneId=ref('')
 let scenePulseTimer:number|undefined
@@ -502,8 +507,11 @@ const rawCards=computed(()=>cards.value.map(card=>{
     const highlights=online.value && link ? [link.display] : []
     return {...card,icon:CookingPot,glyph,highlights}
   }
-  if(card.isPlug) return {...card,icon:PlugZap,glyph,highlights:[] as string[],
-    plugStatus:online.value ? card.plug?.display ?? '电源未知' : '未知'}
+  if(card.isPlug){
+    const cd=resolveCountdownHighlight(card,online.value)
+    return {...card,icon:PlugZap,glyph,highlights:cd ? [cd] : ([] as string[]),
+      plugStatus:online.value ? card.plug?.display ?? '电源未知' : '未知'}
+  }
   if(card.presence) return {...card,icon:Radar,glyph,active:card.presence==='有人',highlights:[] as string[]}
   if(card.isWirelessSwitch){
     const validItem=(match:(i:(typeof card.items)[number])=>boolean)=>
@@ -577,7 +585,11 @@ const rawCards=computed(()=>cards.value.map(card=>{
       : []
     return {...card,icon:Router,glyph,highlights}
   }
-  if(card.brandKey==='ecovacs'){
+  if(card.isPrinter){
+    if(syncingStates.value) return {...card,icon:Layers,glyph,highlights:['同步中…']}
+    return {...card,icon:Layers,glyph,highlights:extractPrinterInfo(card,online.value).highlights}
+  }
+  if(card.isVacuum){
     if(syncingStates.value) return {...card,icon:Bot,glyph,highlights:['同步状态中…']}
     const vacuum=card.items.find(i=>i.id.startsWith('vacuum.'))
     const battery=card.items.find(i=>i.battery)
@@ -752,6 +764,10 @@ const rawCards=computed(()=>cards.value.map(card=>{
         if(st) hl.push(st.display)
         if(temp) hl.push(temp.display)
       }
+      if(hl.length<2){
+        const cd=resolveCountdownHighlight(card,true)
+        if(cd && !hl.includes(cd)) hl.push(cd)
+      }
     }
     return {...card, icon, glyph, highlights:hl.slice(0,2)}
   }
@@ -762,7 +778,7 @@ const rawCards=computed(()=>cards.value.map(card=>{
     : /风扇|落地扇|循环扇/.test(card.name) ? Fan
     : /净化|新风|空调/.test(card.name) ? Wind
     : card.active ? LampDesk : Layers
-  return {...card,icon:fallbackIcon, glyph, highlights:[] as string[]}
+  return {...card,icon:fallbackIcon, glyph, highlights:online.value ? resolveFallbackHighlights(card) : ([] as string[])}
 }))
 const {groups,sources,save,assignments,sourceKey}=useRooms(rawCards)
 const viewCards=computed(()=>rawCards.value.map(card=>{
@@ -2682,6 +2698,7 @@ onBeforeUnmount(()=>window.clearTimeout(noticeTimer))
     <WasherPanel v-else-if="detailCard?.applianceType==='washer' && !inLights" :card="detailCard" @close="closeDetail"/>
     <SpeakerPanel v-else-if="detailCard?.applianceType==='media' && detailCard.glyph==='speaker' && !inLights" :card="detailCard" @close="closeDetail"/>
     <AppliancePanel v-else-if="detailCard?.isAppliance && !inLights" :card="detailCard" @close="closeDetail"/>
+    <PrinterPanel v-else-if="detailCard?.isPrinter && !inLights" :card="detailCard" @close="closeDetail"/>
     <div v-else-if="detailCard && !inLights" class="sheet-mask device-sheet-mask" @click.self="backFromDetail">
       <div v-sheet-dismiss="backFromDetail" class="sheet-box detail-sheet" role="dialog" aria-modal="true" :aria-label="detailCard.name">
         <div class="sheet-sticky-top">
@@ -2712,7 +2729,7 @@ onBeforeUnmount(()=>window.clearTimeout(noticeTimer))
           </button>
 
           <fieldset
-            v-if="detailLamp.light.dimmable || detailLamp.light.temperature"
+            v-if="detailLamp.light.dimmable || detailLamp.light.temperature || detailLamp.light.color || detailLamp.light.effects.length"
             class="lamp-sliders"
             :disabled="!online || !detailLamp.toggle || detailLamp.powerBusy || detailLamp.value!=='on'"
           >
@@ -2765,75 +2782,37 @@ onBeforeUnmount(()=>window.clearTimeout(noticeTimer))
               </div>
               <span class="temp-scale"><span>暖光</span><span>自然</span><span>冷白</span></span>
             </div>
+
+            <CapColorControl
+              v-if="detailLamp.light.color || detailLamp.light.effects.length"
+              :light="detailLamp.light"
+              :disabled="!online || !detailLamp.toggle || detailLamp.powerBusy || detailLamp.value!=='on'"
+              @color="hs => setLightColor(detailLamp!.id, hs)"
+              @effect="name => setLightEffect(detailLamp!.id, name)"
+            />
           </fieldset>
         </div>
 
-        <details v-if="detailLamp" class="more-entities">
-          <summary>全部状态 ({{detailCard.items.length}})<ChevronDown :size="13"/></summary>
-          <div class="entity-list">
-            <div class="entity-row" v-for="i in detailCard.items" :key="i.id">
-              <div class="entity-label">
-                <span class="entity-name">{{i.name}}</span>
-                <span v-if="i.toggle" class="entity-sub" :class="{on:i.value==='on'}">{{i.display}}</span>
-              </div>
-              <button
-                v-if="i.toggle"
-                class="entity-toggle"
-                :class="{on:i.value==='on', busy:i.id.startsWith('light.') ? i.powerBusy : busy===i.id}"
-                :disabled="!online || (i.id.startsWith('light.') ? i.powerBusy : !!busy)"
-                @click="toggle(i.id)"
-              >
-                <Power :size="14" :stroke-width="2.3"/>
-                <span>{{i.value==='on'?'关闭':'开启'}}</span>
-              </button>
-              <SmartPicker
-                v-else-if="i.choices.length"
-                compact
-                :model-value="i.value"
-                :options="i.choices.map(choice => ({value: choice, label: choice}))"
-                :title="i.name"
-                :placeholder="i.display"
-                :disabled="!!busy||!online"
-                @change="val => toggle(i.id, val)"
-              />
-              <b v-else class="entity-val">{{i.display}}</b>
-            </div>
-          </div>
-        </details>
+        <AllEntitiesDrawer
+          v-if="detailLamp"
+          :items="detailCard.items"
+          :card-name="detailCard.name"
+          :card-room="detailCard.room"
+        />
 
-        <div v-else class="entity-list">
-          <div class="entity-row" v-for="row in detailCard.fryer?.rows" :key="row.name">
-            <div class="entity-label"><span class="entity-name">{{row.name}}</span></div>
-            <b class="entity-val">{{row.display}}</b>
-          </div>
-          <div class="entity-row" v-for="i in detailCard.items" :key="i.id">
-            <div class="entity-label">
-              <span class="entity-name">{{i.name}}</span>
-              <span v-if="i.toggle" class="entity-sub" :class="{on:i.value==='on'}">{{i.display}}</span>
-            </div>
-            <button
-              v-if="i.toggle"
-              class="entity-toggle"
-              :class="{on:i.value==='on', busy:i.id.startsWith('light.') ? i.powerBusy : busy===i.id}"
-              :disabled="!online || (i.id.startsWith('light.') ? i.powerBusy : !!busy)"
-              @click="toggle(i.id)"
-            >
-              <Power :size="14" :stroke-width="2.3"/>
-              <span>{{i.value==='on'?'关闭':'开启'}}</span>
-            </button>
-            <SmartPicker
-              v-else-if="i.choices.length"
-              compact
-              :model-value="i.value"
-              :options="i.choices.map(choice => ({value: choice, label: choice}))"
-              :title="i.name"
-              :placeholder="i.display"
-              :disabled="!!busy||!online"
-              @change="val => toggle(i.id, val)"
-            />
-            <b v-else class="entity-val">{{i.display}}</b>
-          </div>
-        </div>
+        <template v-else>
+          <CapExtrasSection
+            :card="detailCard"
+            :online="online"
+            :locked="!online || !!busy"
+            :collapsible="false"
+          />
+          <AllEntitiesDrawer
+            :items="detailCard.items"
+            :card-name="detailCard.name"
+            :card-room="detailCard.room"
+          />
+        </template>
       </div>
     </div>
 

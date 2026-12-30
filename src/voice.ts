@@ -2,9 +2,17 @@ import {features, isRestrictedQuery} from './features'
 import {gasAnswer,waterAnswer} from './utilityAccounts'
 import {todayCN} from './energyAnalysis'
 import {timerCommand} from './voiceTimer'
+import {parseDurationSeconds} from './timerSpeech'
 import {voiceHomeRequest} from './voiceHome'
 import {
-  status, conditions, outdoorWeather, electricityAccounts, utilityAccounts, fetchWeatherForecast, haScenes, haScripts, activateScene, toggleRoomLights, adjustLight, lampDisplayName,
+  extractCountdownCap,
+  extractGenericExtras,
+  extractPlugCapabilities,
+  extractPrinterInfo
+} from './capabilities'
+import {formatDurationMinutes} from './entityQuirks'
+import {
+  status, conditions, outdoorWeather, electricityAccounts, utilityAccounts, fetchWeatherForecast, haScenes, haScripts, activateScene, toggleRoomLights, adjustLight, setLightColor, setLightEffect, lampDisplayName,
   setWallGroupPower, setPlugPower, runVacuum, cleanVacuumRooms, resolveVacuumRooms,
   pressButton, toggle,
   setNumberValue, controlClimate,
@@ -152,7 +160,19 @@ function normalize(raw: string) {
   return normalizeSpokenNumbers(normalizeHomophones(cleaned))
 }
 
-const explicitTargetRe = /(门锁|智能锁|开门|开锁|解锁|报警|天气|日出|日落|室外温度|电费|用电|电表|阶梯电价|几度电|有人|无人|人在|天然气|燃气|煤气|温湿度|扫地|机器人|地宝|小科|浴霸|热水器|水壶|烧水|电饭锅|电饭煲|煮饭|煮粥|洗衣机|干衣机|油烟机|烟机|冰箱|空调|净化器|空气质量|风扇|加湿器|窗帘|晾衣架|音箱|小爱|电视|插座|墙壁开关|面板开关|开关|场景|全屋|全部|所有)/
+const explicitTargetRe = /(门锁|智能锁|开门|开锁|解锁|报警|天气|日出|日落|室外温度|电费|用电|电表|阶梯电价|几度电|有人|无人|人在|天然气|燃气|煤气|温湿度|扫地|机器人|地宝|小科|3d打印|打印机|拓竹|浴霸|热水器|水壶|烧水|电饭锅|电饭煲|煮饭|煮粥|洗衣机|干衣机|油烟机|烟机|冰箱|空调|净化器|空气质量|风扇|加湿器|窗帘|晾衣架|音箱|小爱|电视|插座|墙壁开关|面板开关|开关|场景|全屋|全部|所有)/
+
+const VOICE_LIGHT_COLORS: readonly {re: RegExp; label: string; hs: [number, number]}[] = [
+  {re: /(绯红|红色|红光|红一点|正红)/, label: '绯红', hs: [350, 78]},
+  {re: /(夕阳橙|橙色|橘色|橘红|橙光)/, label: '夕阳橙', hs: [20, 86]},
+  {re: /(暖琥珀|琥珀色?|暖黄色?|金黄色?|黄色|黄光)/, label: '暖琥珀', hs: [36, 78]},
+  {re: /(森绿|绿色|绿光|青绿)/, label: '森绿', hs: [136, 64]},
+  {re: /(青岚|青色|青光|薄荷|水蓝)/, label: '青岚', hs: [174, 68]},
+  {re: /(雾海蓝|蓝色|蓝光|海蓝|天蓝|冰蓝)/, label: '雾海蓝', hs: [212, 76]},
+  {re: /(熏衣紫|薰衣草|紫色|紫光|浅紫)/, label: '熏衣紫', hs: [268, 64]},
+  {re: /(柔粉|粉色|粉红|桃粉|樱花粉|粉光)/, label: '柔粉', hs: [328, 54]}
+]
+const COLOR_CUE_RE = /(绯红|红色|红光|夕阳橙|橙色|橘色|橙光|暖琥珀|琥珀|暖黄|金黄|黄色|黄光|森绿|绿色|绿光|青岚|青色|薄荷|雾海蓝|蓝色|蓝光|海蓝|天蓝|熏衣紫|薰衣草|紫色|紫光|柔粉|粉色|粉红|桃粉|彩光|灯效)/
 
 function expandWithContext(
   text: string,
@@ -169,7 +189,7 @@ function expandWithContext(
       return (prev.pendingLightRoom==='on'?'打开':'关闭')+room.label+'灯'
     }
   }
-  const hasLightWord = /(灯|亮|暗|色温|暖光|冷白|自然光)/.test(text)
+  const hasLightWord = /(灯|亮|暗|色温|暖光|冷白|自然光)/.test(text) || COLOR_CUE_RE.test(text)
 
   // Case 1: User mentioned a new room without repeating device/domain (e.g. "主卧也打开", "厨房呢")
   if (roomsInText.length && !hasLightWord) {
@@ -810,6 +830,18 @@ function handleEnergyQuery(text: string, viewCards: readonly VoiceCard[]): Local
       return {text: `${vacuumCard.name}当前${bits.join('，')}。`, tone: 'info'}
     }
 
+    if (/自动集尘/.test(text) && action) {
+      const extras = extractGenericExtras(vacuumCard, {
+        online: true, locked: false, toggleEntity: toggle, setNumber: setNumberValue, pressButton
+      })
+      const autoEmpty = extras.auxToggles.find(t => /自动集尘|auto.?empty/i.test(t.label + ' ' + t.id))
+      if (!autoEmpty) return {text: `未找到「${vacuumCard.name}」的自动集尘开关。`, tone: 'warn'}
+      if ((action === 'on') === autoEmpty.on) {
+        return {text: `${vacuumCard.name}自动集尘已经是${action === 'on' ? '开启' : '关闭'}状态。`, tone: 'info'}
+      }
+      await confirmRequest(toggle(autoEmpty.id))
+      return {text: `已发送${action === 'on' ? '开启' : '关闭'}「${vacuumCard.name}」自动集尘指令。`, tone: 'ok'}
+    }
     if (/(清空垃圾桶|集尘|倒垃圾)/.test(text)) {
       const btn = vacuumCard.items.find(i => i.pressable)
       if (!btn) return {text: `${vacuumCard.name}暂未找到可用的清空垃圾桶按钮。`, tone: 'warn'}
@@ -960,6 +992,27 @@ function handleEnergyQuery(text: string, viewCards: readonly VoiceCard[]): Local
         {label: '全屋清扫', command: `让${vacuumCard.name}开始扫地`},
         {label: '返回充电', command: `让${vacuumCard.name}回去充电`}
       ]
+    }
+  }
+
+  // 3b. 3D Printer read-only monitoring query (strictly read-only per safety policy)
+  const printerCard = viewCards.find(c => c.isPrinter)
+  if (/(3d\s*打印|打印机|拓竹)/i.test(text) || (printerCard && printerCard.name.length >= 2 && text.includes(printerCard.name))) {
+    if (!printerCard) return {text: '当前未接入 3D 打印机监测设备。', tone: 'info'}
+    if (!isQuery(text) && (action || /(开始|启动|暂停|继续|停止|取消|加热|预热)/.test(text))) {
+      return {text: '出于安全考虑，栖光对 3D 打印机保持严格只读，暂不支持通过语音控制打印。', tone: 'warn'}
+    }
+    const info = extractPrinterInfo(printerCard, true)
+    const bits = [
+      info.progress !== null ? `${info.stateText}（${info.progress}%）` : info.stateText,
+      info.remainText,
+      info.layerText,
+      ...info.metrics.slice(0, 2).map(m => `${m.label} ${m.value}`),
+      info.alertText
+    ].filter(Boolean)
+    return {
+      text: `${printerCard.name}：${bits.join('，')}。${info.hintText ? info.hintText + '。' : ''}`,
+      tone: info.tone === 'warn' ? 'warn' : 'info'
     }
   }
 
@@ -1590,6 +1643,25 @@ function handleEnergyQuery(text: string, viewCards: readonly VoiceCard[]): Local
         const ok = await waitForControl(controlMedia(mp.id, act))
         return ok ? {text: `已向「${device.name}」发送指令。`, tone: 'ok'} : {text: `「${device.name}」暂不支持此操作。`, tone: 'warn'}
       }
+      const extras = extractGenericExtras(device, {
+        online: true, locked: false, toggleEntity: toggle, setNumber: setNumberValue, pressButton
+      })
+      const matchedAux = action
+        ? extras.auxToggles.find(t => t.label.length >= 2 && text.includes(t.label))
+          ?? (/显示屏|屏幕/.test(text) ? extras.auxToggles.find(t => /显示屏|屏幕/.test(t.label)) : undefined)
+        : undefined
+      if (matchedAux && action) {
+        if ((action === 'on') === matchedAux.on) {
+          return {text: `${device.name}${matchedAux.label}目前已经是${action === 'on' ? '开启' : '关闭'}状态。`, tone: 'info'}
+        }
+        await confirmRequest(toggle(matchedAux.id))
+        return {text: `已发送${action === 'on' ? '开启' : '关闭'}「${device.name} · ${matchedAux.label}」指令。`, tone: 'ok'}
+      }
+      const matchedExtraBtn = extras.buttons.find(b => b.label.length >= 2 && text.includes(b.label))
+      if (matchedExtraBtn) {
+        await confirmRequest(pressButton(matchedExtraBtn.id))
+        return {text: `已向「${device.name}」发送「${matchedExtraBtn.label}」指令。`, tone: 'ok'}
+      }
       const targetSwitch = (/照明|灯/.test(text) && device.items.find(i => i.toggle && i.name.includes('照明')))
         || (/保温/.test(text) && device.items.find(i => i.toggle && i.name.includes('保温')))
         || (/速冷/.test(text) && device.items.find(i => i.toggle && i.name.includes('速冷')))
@@ -1670,6 +1742,26 @@ function handleEnergyQuery(text: string, viewCards: readonly VoiceCard[]): Local
       }
     }
     const valid = targets.filter(c => c.plug?.toggle && ['on','off'].includes(c.plug.value))
+    // Safe auxiliary switch control on plugs (e.g. "关闭二弟插座指示灯" / "开启充电保护") — never cuts main power!
+    if (targets.length === 1 && /(指示灯|状态灯|勿扰|充电保护|充满断电|过度用电|用电提醒)/.test(text)) {
+      const targetPlug = targets[0]!
+      const caps = extractPlugCapabilities(targetPlug, {
+        online: true, locked: false, toggleEntity: toggle, setNumber: setNumberValue
+      })
+      const aux = caps.auxToggles.find(t =>
+        (t.label.length >= 2 && text.includes(t.label)) ||
+        (/指示灯|状态灯/.test(text) && t.icon === 'indicator') ||
+        (/勿扰/.test(text) && t.icon === 'moon') ||
+        (/充满断电/.test(text) && /充满断电/.test(t.label)) ||
+        (/充电保护/.test(text) && /充电保护/.test(t.label))
+      )
+      if (!aux) return {text: `「${targetPlug.name}」未暴露该辅助开关。`, tone: 'warn'}
+      if ((action === 'on') === aux.on) {
+        return {text: `${targetPlug.name}${aux.label}已经是${action === 'on' ? '开启' : '关闭'}状态。`, tone: 'info'}
+      }
+      await confirmRequest(toggle(aux.id))
+      return {text: `已发送${action === 'on' ? '开启' : '关闭'}「${targetPlug.name} · ${aux.label}」指令。`, tone: 'ok'}
+    }
     const skipped=targets.length-valid.length
     if (!valid.length) return {text: '目标插座当前状态不可用，无法操作。', tone: 'warn'}
     const changed=valid.filter(c=>c.plug?.value!==action)
@@ -1736,8 +1828,8 @@ function handleEnergyQuery(text: string, viewCards: readonly VoiceCard[]): Local
     return batchReply(`已发送${action === 'on' ? '开启' : '关闭'}${label}指令。`,skipped,'个按键','不可控')
   }
 
-  // 7. Lights query & control (power / brightness / color temp)
-  const mentionsLight = /(灯|亮|暗|色温|暖光|冷白|自然光)/.test(text)
+  // 7. Lights query & control (power / brightness / color temp / color / effects)
+  const mentionsLight = /(灯|亮|暗|色温|暖光|冷白|自然光)/.test(text) || COLOR_CUE_RE.test(text)
   if (mentionsLight) {
     nextContext = {
       domain: 'light',
@@ -1861,6 +1953,29 @@ function handleEnergyQuery(text: string, viewCards: readonly VoiceCard[]): Local
         return adjustLight(l.item.id, 'color_temp_kelvin', Math.round(next))
       })))
       return batchReply(`已发送${label}色温调节指令。`,lamps.length-tempLamps.length,'盏','未开启或不可调')
+    }
+
+    // 7c-2. Color & Light Effect adjustment (light_color capability)
+    const matchedColor = VOICE_LIGHT_COLORS.find(c => c.re.test(text))
+    const matchedEffectTarget = !matchedColor && lamps.length
+      ? lamps.flatMap(l => (l.item.light.effects ?? []).map(eff => ({eff, lamp: l}))).find(x => x.eff.length >= 2 && text.includes(x.eff))
+      : undefined
+    if (matchedColor || matchedEffectTarget) {
+      if (!lamps.length) {
+        return {text: '请说明要调节哪盏灯的颜色或灯效，例如“把氛围灯调成雾海蓝”。', tone: 'info'}
+      }
+      if (matchedColor) {
+        const colorLamps = lamps.filter(l => l.item.light.color && availableLamp(l))
+        if (!colorLamps.length) return {text: `${label}不支持彩光调节。`, tone: 'warn'}
+        await confirmRequest(Promise.all(colorLamps.map(l => setLightColor(l.item.id, matchedColor.hs))))
+        return batchReply(`已发送指令，将${label}调为「${matchedColor.label}」。`, lamps.length - colorLamps.length, '盏', '不支持彩光')
+      }
+      if (matchedEffectTarget) {
+        const effectName = matchedEffectTarget.eff
+        const effectLamps = lamps.filter(l => (l.item.light.effects ?? []).includes(effectName) && availableLamp(l))
+        await confirmRequest(Promise.all(effectLamps.map(l => setLightEffect(l.item.id, effectName))))
+        return batchReply(`已发送指令，将${label}灯效切换为「${effectName}」。`, lamps.length - effectLamps.length, '盏', '不支持该灯效')
+      }
     }
 
     // 7d. Light power on/off
@@ -2276,7 +2391,7 @@ export async function runVoiceCommand(
   if(!prev?.domain && !prev?.pendingLightRoom && /^(?:那就|那|再)?(?:把)?(?:它|这个|那个|那盏|这盏|上一台|关掉$|调暗一点$|调亮一点$)/.test(text)
     && !explicitTargetRe.test(text) && !findMatchingRooms(text,rooms).length && !/灯|计时|定时|闹钟/.test(text))
     return stop('你指的是哪个房间的哪台设备？')
-  const deviceQuestion=question && /开|关|亮|暗|(?<!空)调|设为|设置|启动|暂停|停止|打扫|清扫|回充|执行|切换|运行|加热|取消|灯|插座|它|播放|拉上|拉起|煮饭|烧水|换气|暖风|吸力|清空|集尘|模式|设成|断电|通电|熄灭|点亮|重启|开始|继续|切到|拉开/.test(text)
+  const deviceQuestion=question && !/(倒计时|延时关|定时).*(?:还剩|还有|剩余|剩下|多久)/.test(text) && /开|关|亮|暗|(?<!空)调|设为|设置|启动|暂停|停止|打扫|清扫|回充|执行|切换|运行|加热|取消|灯|插座|它|播放|拉上|拉起|煮饭|烧水|换气|暖风|吸力|清空|集尘|模式|设成|断电|通电|熄灭|点亮|重启|开始|继续|切到|拉开|打印/.test(text)
   let reply:VoiceReply
   if(deviceQuestion && !/为什么|为何|怎么没|怎么不|咋没|没触发|没自动/.test(text)){
     if(status.value!=='已连接')return stop('中枢还没连接，暂时查不到状态。')
@@ -2292,16 +2407,28 @@ export async function runVoiceCommand(
       if(scope.length===1)reply.context={domain:'plug',subject:scope[0]!.name,room:matches[0]}
     }else{
       const matches=findMatchingRooms(text,rooms)
-      const label=text.match(/热水器|洗衣机|干衣机|浴霸|风扇|净化器|加湿器|空调|电视|窗帘|烟机|水壶|冰箱|电饭锅/)?.[0]
-      const candidates=viewCards.filter(c=>!c.isLock && (c.isAppliance || c.isVacuum || c.isBathHeater)
+      const label=text.match(/热水器|洗衣机|干衣机|浴霸|风扇|净化器|加湿器|空调|电视|窗帘|烟机|水壶|冰箱|电饭锅|打印机|拓竹/)?.[0]
+      const candidates=viewCards.filter(c=>!c.isLock && (c.isAppliance || c.isVacuum || c.isBathHeater || c.isPrinter)
         && (!matches.length || matches.some(r=>r.key===c.roomKey))
         && (text.includes(c.name) || (prev?.subject===c.name && !explicitTargetRe.test(text))
-          || (label && c.name.includes(label))))
+          || (label && (c.name.includes(label) || (c.isPrinter && /打印|拓竹/.test(label))))))
       if(candidates.length!==1)return stop('我没法确认这个状态，没有执行操作。')
       const device=candidates[0]!
-      const details=device.highlights.slice(0,3).join('，')
-      reply=stop(details?device.name+'，'+details+'。':device.name+'的状态暂时查不到。')
-      reply.context={domain:device.isVacuum?'vacuum':'appliance',subject:device.name,room:{key:device.roomKey,label:shortRoomName(device.room)}}
+      if(device.isPrinter){
+        const info=extractPrinterInfo(device,true)
+        const bits=[
+          info.progress!==null?`${info.stateText}（${info.progress}%）`:info.stateText,
+          info.remainText,
+          info.layerText,
+          ...info.metrics.slice(0,2).map(m=>`${m.label} ${m.value}`),
+          info.alertText
+        ].filter(Boolean)
+        reply=stop(`${device.name}，${bits.join('，')}。${info.hintText?info.hintText+'。':''}`)
+      }else{
+        const details=device.highlights.slice(0,3).join('，')
+        reply=stop(details?device.name+'，'+details+'。':device.name+'的状态暂时查不到。')
+        reply.context={domain:device.isVacuum?'vacuum':'appliance',subject:device.name,room:{key:device.roomKey,label:shortRoomName(device.room)}}
+      }
     }
   }else if(deviceQuestion){
     return await voiceHomeRequest(text,viewCards,rooms) ?? stop('暂时查不到原因，没有执行操作。')
@@ -2315,6 +2442,106 @@ export async function runVoiceCommand(
     ctx.recent=[target,...history.filter(t=>!sameTarget(t,target))].slice(0,4)
   }
   return reply
+}
+
+const COUNTDOWN_DUR_PAT = '([零〇一二两三四五六七八九十百半刻\\d.]+(?:个)?(?:小时|钟头|分钟?))'
+const COUNTDOWN_AFTER_VERB_RE = new RegExp(`${COUNTDOWN_DUR_PAT}(?:之?后|以后)?(?:关闭|关掉|断电|停掉|关上)`)
+const COUNTDOWN_AFTER_OBJ_RE = new RegExp(`${COUNTDOWN_DUR_PAT}(?:之?后|以后)?(?:把|将)?.{0,18}?(?:关闭|关掉|断电|停掉|关上)`)
+const COUNTDOWN_DEV_FIRST_RE = new RegExp(`(?:倒计时|延时关机?|延迟关|定时关?)(?:为)?${COUNTDOWN_DUR_PAT}`)
+
+function findCountdownDevice(text: string, viewCards: readonly VoiceCard[], rooms: Map<string, string>): VoiceCard | undefined {
+  const eligible = viewCards.filter(c =>
+    !c.isLock && !c.isGasGuard && !c.isPrinter && !c.isThermometer && !c.isWirelessSwitch && !c.presence
+  )
+  const matchedRooms = findMatchingRooms(text, rooms)
+  const byName = eligible
+    .filter(c => c.name.length >= 2 && text.includes(c.name))
+    .sort((a, b) => b.name.length - a.name.length)
+  if (byName.length) {
+    return byName.find(c => !matchedRooms.length || matchedRooms.some(r => r.key === c.roomKey)) ?? byName[0]
+  }
+  const catTests: [RegExp, (c: VoiceCard) => boolean][] = [
+    [/插座/, c => !!c.isPlug],
+    [/加湿器|除湿机/, c => c.applianceType === 'humidifier'],
+    [/空气净化器|净化器/, c => /净化/.test(c.name)],
+    [/电风扇|落地扇|循环扇|风扇/, c => c.applianceType === 'fan' && !/净化/.test(c.name)],
+    [/浴霸/, c => !!c.isBathHeater],
+    [/空调/, c => c.applianceType === 'climate' && !c.isBathHeater],
+    [/热水器/, c => c.applianceType === 'water_heater'],
+    [/油烟机|烟机/, c => c.applianceType === 'hood']
+  ]
+  for (const [re, pred] of catTests) {
+    if (!re.test(text)) continue
+    const list = eligible.filter(pred)
+    const scoped = matchedRooms.length ? list.filter(c => matchedRooms.some(r => r.key === c.roomKey)) : list
+    if (scoped.length === 1) return scoped[0]
+    const withCap = scoped.filter(c => !!extractCountdownCap(c, {online: true, locked: false, toggleEntity: toggle, setNumber: setNumberValue}, new Set()))
+    if (withCap.length === 1) return withCap[0]
+  }
+  return undefined
+}
+
+async function handleDeviceCountdown(
+  text: string,
+  viewCards: readonly VoiceCard[],
+  rooms: Map<string, string>
+): Promise<VoiceReply | undefined> {
+  if (/(每天|每晚|每早|工作日|周末|日出|日落|创建|新建|添加|自动化|规则|联动|场景|提醒|叫我|叫醒|喊我|闹钟|\d+\s*点)/.test(text)) {
+    return undefined
+  }
+  const isCancel = /(?:取消|关闭|关掉|停掉|停止).{0,16}(?:倒计时|延时关机?|延迟关|定时)|(?:倒计时|延时关机?|延迟关|定时).{0,6}(?:取消|关闭|关掉|停掉|停止)/.test(text)
+  const isQueryCd = /(?:倒计时|延时关机?|延迟关|定时).{0,8}(?:还剩|还有|剩余|剩下|多久|状态|开着吗|开了吗)/.test(text)
+  const afterMatch = !isCancel && !isQueryCd ? (text.match(COUNTDOWN_AFTER_VERB_RE) ?? text.match(COUNTDOWN_AFTER_OBJ_RE)) : null
+  const devFirstMatch = !isCancel && !isQueryCd && !afterMatch ? text.match(COUNTDOWN_DEV_FIRST_RE) : null
+  if (!isCancel && !isQueryCd && !afterMatch && !devFirstMatch) return undefined
+
+  const target = findCountdownDevice(text, viewCards, rooms)
+  if (!target) return undefined
+
+  const cap = extractCountdownCap(target, {
+    online: true,
+    locked: false,
+    toggleEntity: toggle,
+    setNumber: setNumberValue
+  }, new Set())
+  const ctx: VoiceContext = {
+    domain: target.isPlug ? 'plug' : 'appliance',
+    subject: target.name,
+    room: {key: target.roomKey, label: shortRoomName(target.room)}
+  }
+  if (!cap) {
+    return {text: `「${target.name}」暂不支持硬件倒计时关闭。`, tone: 'warn', context: ctx}
+  }
+  if (isQueryCd) {
+    if (!cap.active) return {text: `「${target.name}」当前未开启倒计时关闭。`, tone: 'info', context: ctx}
+    const detail = cap.remainingMinutes > 0
+      ? `剩余 ${formatDurationMinutes(cap.remainingMinutes)}`
+      : `已设定 ${formatDurationMinutes(cap.configuredMinutes)}后关闭`
+    return {text: `「${target.name}」倒计时关闭进行中，${detail}。`, tone: 'info', context: ctx}
+  }
+  if (isCancel) {
+    if (!cap.active) return {text: `「${target.name}」当前没有进行中的倒计时。`, tone: 'info', context: ctx}
+    await waitForControl(cap.cancel())
+    return {text: `已取消「${target.name}」的倒计时关闭。`, tone: 'ok', context: ctx}
+  }
+  const durRaw = afterMatch?.[1] ?? devFirstMatch?.[1] ?? ''
+  const secs = parseDurationSeconds(durRaw)
+  if (!secs || secs <= 0) return undefined
+  const mins = Math.max(1, Math.round(secs / 60))
+  if (mins < cap.minMinutes || mins > cap.maxMinutes) {
+    return {
+      text: `「${target.name}」硬件倒计时仅支持 ${formatDurationMinutes(cap.minMinutes)}～${formatDurationMinutes(cap.maxMinutes)}。`,
+      tone: 'warn',
+      context: ctx
+    }
+  }
+  const snapped = Math.max(cap.minMinutes, Math.min(cap.maxMinutes, Math.round(mins / cap.stepMinutes) * cap.stepMinutes))
+  await waitForControl(cap.start(snapped))
+  return {
+    text: `已为「${target.name}」设定 ${formatDurationMinutes(snapped)}后自动关闭。`,
+    tone: 'ok',
+    context: ctx
+  }
 }
 
 async function routeCommand(
@@ -2346,6 +2573,11 @@ async function routeCommand(
   const homeReply = await voiceHomeRequest(baseText, viewCards, rooms, prevContext?.pendingPair)
   if(inactive(signal))return cancelled
   if (homeReply) return homeReply
+
+  // 0a. Hardware Countdown Control for devices (e.g. "30分钟后关闭二弟插座", "2小时后关闭净化器", "取消二弟插座倒计时")
+  const countdownReply = await handleDeviceCountdown(baseText, viewCards, rooms).catch(controlWarning)
+  if (inactive(signal)) return cancelled
+  if (countdownReply) return countdownReply
 
   // 0. Smart scene / automation creation intent (always preview & confirm, never silent-save)
   if (isSmartCreationRequest(baseText)) {

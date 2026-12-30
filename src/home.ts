@@ -1227,15 +1227,45 @@ function formatNumberDisplay(value:string, unit:string) {
   if (!/^-?\d+\.\d{3,}$/.test(value)) return value + unit
   return Number(Number(value).toFixed(1)) + unit
 }
+function rgbToHs(rgb: unknown): [number, number] | null {
+  if (!Array.isArray(rgb) || rgb.length < 3) return null
+  const r = Number(rgb[0]) / 255, g = Number(rgb[1]) / 255, b = Number(rgb[2]) / 255
+  if (![r, g, b].every(n => Number.isFinite(n) && n >= 0 && n <= 1)) return null
+  const max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min
+  const s = max === 0 ? 0 : (d / max) * 100
+  let h = 0
+  if (d !== 0) {
+    if (max === r) h = ((g - b) / d + (g < b ? 6 : 0)) * 60
+    else if (max === g) h = ((b - r) / d + 2) * 60
+    else h = ((r - g) / d + 4) * 60
+  }
+  return [Math.round(h) % 360, Math.round(s)]
+}
+
 function lightSettings(attrs: Record<string,unknown>) {
   const modes = Array.isArray(attrs.supported_color_modes) ? attrs.supported_color_modes : []
   const dimmable = modes.some(mode => ['brightness','color_temp','hs','xy','rgb','rgbw','rgbww','white'].includes(mode))
+  const color = modes.some(mode => ['hs','xy','rgb','rgbw','rgbww'].includes(mode))
   const min = Number(attrs.min_color_temp_kelvin)
   const max = Number(attrs.max_color_temp_kelvin)
   const kelvin = Number(attrs.color_temp_kelvin)
   const level = attrs.brightness
+  const rawHs = Array.isArray(attrs.hs_color) && attrs.hs_color.length >= 2
+    ? [Number(attrs.hs_color[0]), Number(attrs.hs_color[1])] as const
+    : null
+  const hs: [number, number] | null = rawHs && Number.isFinite(rawHs[0]) && Number.isFinite(rawHs[1])
+    ? [((Math.round(rawHs[0]) % 360) + 360) % 360, Math.max(0, Math.min(100, Math.round(rawHs[1])))]
+    : rgbToHs(attrs.rgb_color)
+  const effects = Array.isArray(attrs.effect_list)
+    ? attrs.effect_list.filter((v): v is string => typeof v === 'string' && !!v.trim())
+    : []
+  const effect = typeof attrs.effect === 'string' && attrs.effect.trim() ? attrs.effect : null
   return {
     dimmable,
+    color,
+    hs,
+    effects,
+    effect,
     percent: typeof level === 'number' && level > 0 && level <= 255 ? Math.max(1,Math.round(level*100/255)) : null,
     temperature: modes.includes('color_temp') && Number.isInteger(min) && Number.isInteger(max) && min>0 && min<max
       ? {min,max,value:kelvin>=min && kelvin<=max ? kelvin : null} : null
@@ -1547,6 +1577,16 @@ export const cards = computed(() => devices.value.flatMap(device => {
     /天然气|燃气|可燃气体|烟雾卫士|烟感/.test(deviceLabel) ||
     items.some(i => /(天然气浓度|燃气浓度|%LEL|烟雾浓度)/i.test(i.name))
   )
+  const isPrinter = !isPlug && !isLamp && !isPresence && !rockers.length && !isLock && !isWirelessSwitch && !vacuumItem && !isGateway && !isBathHeater && !isAppliance && !isThermometer && !isGasGuard && (
+    first.platform === 'bambu_lab' ||
+    /3d\s*打印|打印机|bambu|拓竹/i.test(deviceLabel + ' ' + (device.model || '')) ||
+    items.some(i => /(print_progress|nozzle_temp|打印进度|喷嘴温度)/i.test(i.id + ' ' + i.name))
+  )
+  const printerActive = isPrinter && statesVisible.value && items.some(i =>
+    i.id.startsWith('sensor.') &&
+    /(print_status|current_stage|打印状态|工作状态)/i.test(i.id + ' ' + i.name) &&
+    /(running|printing|prepare|preparing|slicing|打印中|准备中)/i.test(i.value + ' ' + i.display)
+  )
   const gasGuardActive = isGasGuard && statesVisible.value && items.some(i => {
     if (i.id.startsWith('event.') || ['unknown','unavailable'].includes(i.value)) return false
     if (/(工作状态|监测状态|状态$)/.test(i.name)) return /(报警|告警|泄漏|超标|异常|故障|alarm|leak|warning)/i.test(i.display)
@@ -1591,7 +1631,7 @@ export const cards = computed(() => devices.value.flatMap(device => {
   const fryer = fryerLink && status.value==='已连接'
     ? fryerStatus(fryerLink.value,states.value[fryerLink.id]?.attributes ?? {})
     : null
-  return [{fryerEntityId,fryer,isPlug,plug,presence,isWirelessSwitch,isVacuum:!!vacuumItem,isLock,isGateway,isThermometer,isGasGuard,isBathHeater,isAppliance,applianceType,model:device.model || '',haierDeviceId,disabledEntities,id:device.id, name:deviceLabel,
+  return [{fryerEntityId,fryer,isPlug,plug,presence,isWirelessSwitch,isVacuum:!!vacuumItem,isLock,isGateway,isThermometer,isGasGuard,isPrinter,isBathHeater,isAppliance,applianceType,model:device.model || '',haierDeviceId,disabledEntities,id:device.id, name:deviceLabel,
     rockers,
     isLamp,
     hasLamp,
@@ -1602,6 +1642,8 @@ export const cards = computed(() => devices.value.flatMap(device => {
       ? statesVisible.value && !vacuumDisputed && ['cleaning','returning'].includes(vacuumItem.value)
       : isGasGuard
         ? gasGuardActive
+      : isPrinter
+        ? printerActive
       : isBathHeater
         ? bathHeaterActive
         : isGateway
@@ -2588,6 +2630,22 @@ export async function adjustLight(id:string, field:Adjustment, value:number) {
   if (lightCommands.pending.get(id)?.settings[field]===value) return
   notice.value=''
   return lightCommands.adjust(connection,id,{[field]:value},()=>states.value)
+}
+
+export async function setLightColor(id: string, hs: [number, number]) {
+  const item = cards.value.flatMap(c => c.items).find(i => i.id === id)
+  if (!connection || status.value !== '已连接' || !item?.toggle || item.switching || !item.light?.color) return
+  const h = ((Math.round(hs[0]) % 360) + 360) % 360
+  const s = Math.max(0, Math.min(100, Math.round(hs[1])))
+  notice.value = ''
+  return lightCommands.adjust(connection, id, {hs_color: [h, s]}, () => states.value)
+}
+
+export async function setLightEffect(id: string, effect: string) {
+  const item = cards.value.flatMap(c => c.items).find(i => i.id === id)
+  if (!connection || status.value !== '已连接' || !item?.toggle || item.switching || !item.light?.effects.includes(effect)) return
+  notice.value = ''
+  return lightCommands.adjust(connection, id, {effect}, () => states.value)
 }
 
 export type Rocker=(typeof cards.value)[number]['rockers'][number]

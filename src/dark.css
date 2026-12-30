@@ -885,8 +885,10 @@ html[data-theme="dark"] .dev-pill.ok {
   background: var(--ok-bg);
   color: var(--ok-text);
 }
-html[data-theme="dark"] .dev-pill.neutral,
-html[data-theme="dark"] .dev-metric {
+html[data-theme="dark"] .dev-pill.ok .pill-dot {
+  background: #48c9ad;
+}
+html[data-theme="dark"] .dev-pill.neutral {
   background: var(--surface-soft);
 }
 html[data-theme="dark"] .dev-action-pill {

@@ -51,7 +51,6 @@ assert(permitsPayload(base,{actions:[{action:'light.turn_on',target:{entity_id:'
 
 async function run(){
   const dashboard=(await import('../worker/cloudflare-dashboard-worker.js')).default
-  const cli=load('worker/ai-intent.ts',{'../src/featurePolicy':policy,'../server/llmIntent':{}}).default
   for(const edition of [undefined,'personal','commercial','typo']){
     for(const grants of ['', 'cloudAI','phonePush','phonePush,cloudAI']){
       const env={QIGUANG_EDITION:edition,QIGUANG_GRANTS:grants}
@@ -61,7 +60,6 @@ async function run(){
         const req=new Request('https://example.org'+path,{headers:{Origin:'https://home.otblab.cc','X-Qiguang-Edition':'personal'}})
         const answer=await dashboard.fetch(req,env)
         assert.equal(answer.status!==403,enabled,JSON.stringify({env,path,status:answer.status}))
-        if(path==='/')assert.equal((await cli.fetch(req,env)).status!==403,enabled)
       }
     }
   }
@@ -75,6 +73,6 @@ async function run(){
       assert.deepEqual(JSON.parse(config.define.__QG_FEATURES__),resolveFeatures(edition))
     }
   }
-  console.log('部署权限、实体过滤、自动化请求、两种 Worker 权限矩阵通过')
+  console.log('部署权限、实体过滤、自动化请求、Worker 三个接口 权限矩阵通过')
 }
 run().catch(err=>{console.error(err);process.exitCode=1})

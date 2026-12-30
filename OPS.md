@@ -61,7 +61,7 @@
 
 ### 2. Cloudflare Worker（`qiguang-ai-intent`）
 - 域名：`https://ai.otblab.cc`
-- 源码模板：`worker/cloudflare-dashboard-worker.js`（改动后粘贴到 Cloudflare 编辑器点 **Deploy**）
+- 源码模板：`worker/cloudflare-dashboard-worker.js`（唯一入口，按 [Worker 发布步骤](worker/README.md) 校验、上传并切换版本）
 - 端点与自检（浏览器直接打开即可看健康状态，不暴露密钥）：
   - `GET https://ai.otblab.cc`：检查 `configured`（AI）、`ttsConfigured`（拟人播报）与 `pushConfigured`（推送）
   - `GET https://ai.otblab.cc/tts`：检查拟人语音合成配置状态与默认音色

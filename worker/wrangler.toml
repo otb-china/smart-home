@@ -1,8 +1,7 @@
 name = "qiguang-ai-intent"
-main = "ai-intent.ts"
-compatibility_date = "2026-01-01"
+main = "cloudflare-dashboard-worker.js"
+keep_vars = true
+compatibility_date = "2026-12-25"
 
 [vars]
-LLM_BASE_URL = "https://open.bigmodel.cn/api/paas/v4"
-LLM_MODEL = "glm-4.7-flash"
 ALLOWED_ORIGIN = "https://home.otblab.cc"

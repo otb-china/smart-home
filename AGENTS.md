@@ -120,6 +120,11 @@
 - 手动开关 `light`、墙壁开关、智能插座以及经白名单核对的扫地机、家电常规操作，均按用户偏好免浏览器确认弹窗、免“指令已发送”成功提示（直接以页面实时状态回报为准），仅在操作失败或明确提示场景（如首页显隐变更、同步失败）时弹出居中轻提示。所有操作保留连接状态检查、防重复提交和参数校验。未经用户明确授权，不为调试向真实设备发指令。
 - 收到实测反馈后更新本节，区分用户实测、HA 注册信息和代码已支持的能力。
 
+## 独立站点与手机实测（2026-12-30）
+
+- 自用站点已切换到 `https://home.otblab.cc/`。按用户确认撤销三条原共享域名授权，复查剩余 0 条。HA 状态接口与云语音预检均已验证新来源放行、原来源拒绝。
+- 云语音、播报和手机推送共用同一 Worker，发布见 worker/README.md。用户实测随手开收到新站测试通知、点击跳转和播报正常。本次从 HA 容器用现有推送配置发出测试通知，未触发自动化。未确认本次问答是否调用云模型或使用系统播报兜底。
+
 ## 功能待办
 
 - **自动化优化（已实现，待实测）**：手动或语音成对创建（如“玄关有人开灯，无人三分钟关灯”）、复制换房、保存前冲突提醒、当前条件诊断与 HA 追踪记录见 SmartTab.vue、AutomationReview.vue、automationReview.ts。单个有人触发开灯优先使用同一传感器有效的 lx/lux 数值，默认低于 50 lx，可调整。创建时无可用读数则默认仅夜间，已保存的光照规则读数失效时暂停触发，不以天气代替。关灯默认全天。新建或重新保存的灯光自动化由 HA 逐灯判断是否需要动作，能识别为直接用户操作的关灯保护 5 分钟，物理按键及厂商侧来源未核实。旧规则不自动修改。参见 automationLighting.ts、automationApi.ts。
@@ -128,7 +133,7 @@
 - [x] **智能与手机推送提醒（已实测）**：已收纳在「我的 → 智能场景与自动化」二级页（`SmartTab.vue`、`automationApi.ts`、`smartDraft.ts`），底部导航保持居中对称「栖光 · 语音光环 · 我的」，已建好的一键场景自动呈现在首页顶部快捷胶囊。复用 HA 原生配置接口（`/api/config/script/config/{id}` 与 `/api/config/automation/config/{id}`）及 WebSocket 实时订阅，支持跨品牌一键场景与条件自动化（定时、日出日落、人在传感器、室内温湿度/电费余额阈值、设备及扫地机状态、生效时段）可视化创建、**手机原生系统提醒动作（`rest_command.qiguang_push` → Cloudflare Worker `/push` → 华为 Push Kit v3 → 随手开）与一键测试推送**、**AI 语音一句话生成规则草稿（预览确认后写入，绝不静默保存）**、编辑、启停、试运行、删除及与 HA 双向同步；严格屏蔽门锁与报警实体；HA 配置见 `ha/rest_command.yaml`，Worker 代理见 `worker/cloudflare-dashboard-worker.js`。用户已实测栖光「测试推送」与创建提醒全链路送达纯血鸿蒙「随手开」（未申请 AGC 自分类权益前默认为静默通知），HA 的 `Terminal & SSH` 插件已停止关闭。
 - [x] **家庭用电（蒙电e家，已实测）**：接入 HA 市场 `IMPC Energy`（`impc_energy`）双电表（居民阶梯表 + 车位充电桩表），首页展示双电表余额与最近日用电（`EnergyCard.vue`），支持 HA 账号同步的自定义别名（`qiguang_v1_cards.meterAliases`）、居民表本月三档进度估算与分档明细、充电桩基于近 3 月账单反推非阶梯单价与预估电费、近 7 天柱图/全部每日明细、历史月度账单及语音问答。
 - [x] **国内天气适配（已实测）**：`src/home.ts` 与 `HomeStatusStrip.vue` 已接入 HA 市场 `QWeather Pro`（`qweather_pro`，JWT 认证）并自动优先于 `met`，实测读取呼和浩特实时温度（`-20.5°`）、天气概况、体感温度（`-25°`）、室外实时 `AQI`（`优 47`）并过滤 `without_warning` 无预警状态，同时同步至语音天气播报。
-- [x] **AI 语音意图分析（方案 A，已实现，待实测）**：已采用「本地规则优先 + 智谱 GLM-4.7-Flash 兜底」混合解析架构（核心逻辑见 `server/llmIntent.ts`，本地开发由 `vite.config.ts` 的 `/__smart_home/ai-intent` 读取 `.env.local` 中 `LLM_BASE_URL` / `LLM_API_KEY` / `LLM_MODEL`，线上部署提供独立 Cloudflare Worker 代理 `worker/ai-intent.ts`，密钥严禁进入前端；前端由 `src/aiIntent.ts` 与 `src/voice.ts` 处理复合句检测、脱敏设备名录构建与白名单逐条执行）。简单单动作走本地 0 延迟执行，复合句或自然口语未命中时才调用 GLM-4.7-Flash（`thinking: { type: "disabled" }`、`temperature: 0.1`、`response_format: { type: "json_object" }`、`max_tokens: 256`），未配密钥或调用失败时自动无感降级回本地规则与简单分句。门锁/报警仍由本地硬拦截；各复合句与 Cloudflare Worker 线上部署待实测。
+- [x] **AI 语音意图分析（方案 A，已实现，待实测）**：已采用「本地规则优先 + 智谱 GLM-4.7-Flash 兜底」混合解析架构（核心逻辑见 `server/llmIntent.ts`，本地开发由 `vite.config.ts` 的 `/__smart_home/ai-intent` 读取 `.env.local` 中 `LLM_BASE_URL` / `LLM_API_KEY` / `LLM_MODEL`，线上部署提供独立 Cloudflare Worker 代理 `worker/cloudflare-dashboard-worker.js`，密钥严禁进入前端；前端由 `src/aiIntent.ts` 与 `src/voice.ts` 处理复合句检测、脱敏设备名录构建与白名单逐条执行）。简单单动作走本地 0 延迟执行，复合句或自然口语未命中时才调用 GLM-4.7-Flash（`thinking: { type: "disabled" }`、`temperature: 0.1`、`response_format: { type: "json_object" }`、`max_tokens: 256`），未配密钥或调用失败时自动无感降级回本地规则与简单分句。门锁/报警仍由本地硬拦截；Worker 已部署，复合句云端解析待单独实测。
 - [ ] **长期历史统计（电热水器用电统计 & 冰箱净化周期统计）**：海尔 HA 集成仅同步设备实时属性，不拉取海尔智家云端历史月报/周报；当前 HA 运行在 Mac 虚拟机上，夜间休眠停机会漏记热水器补热与冰箱每小时净化。待后续迁移至 24 小时常开主机（NAS / Mac mini / 迷你主机）且历史采集稳定后，再补回按日/月/年的长期归档统计（电热水器近14天/近3月/年度估算用电与加热时长、冰箱近7天净化次数与记录）。
 
 ## 未来 AI 智能版（规划，尚未接入）

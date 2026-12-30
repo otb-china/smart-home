@@ -4,6 +4,10 @@ import {voiceGuard} from '../worker/voiceGuard.js'
 import dashboard from '../worker/cloudflare-dashboard-worker.js'
 const source = readFileSync('worker/voiceGuard.js','utf8').split('export {voiceGuard}')[0]
 assert(readFileSync('worker/cloudflare-dashboard-worker.js','utf8').includes(source))
+const config = readFileSync('worker/wrangler.toml','utf8')
+assert.match(config, /^main = "cloudflare-dashboard-worker.js"$/m)
+assert.match(config, /^keep_vars = true$/m)
+assert.match(config, /^ALLOWED_ORIGIN = "https:\/\/home\.otblab\.cc"$/m)
 const alg = {name:'ECDSA',namedCurve:'P-256'}
 const pair = await crypto.subtle.generateKey(alg,true,['sign','verify'])
 const env = {QIGUANG_EDITION:'personal',LLM_API_KEY:'fixture',TTS_API_KEY:'fixture',
@@ -19,6 +23,12 @@ function req(voiceTicket,path='/'){
 }
 globalThis.fetch = () => { throw Error('Unexpected network') }
 for (const path of ['/','/tts']) {
+  for (const [origin, status] of [['https://home.otblab.cc',204],['https://otb-china.github.io',403]]) {
+    const preflight = new Request('https://example.org'+path, {method:'OPTIONS',headers:{origin,'Access-Control-Request-Method':'POST'}})
+    const response = await dashboard.fetch(preflight,env)
+    assert.equal(response.status,status)
+    assert.equal(response.headers.get('Access-Control-Allow-Origin'),status===204?origin:null)
+  }
   const legacy = req(undefined,path)
   legacy.headers.set('Origin','https://otb-china.github.io')
   assert.equal((await dashboard.fetch(legacy,env)).status,403)

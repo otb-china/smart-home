@@ -1,24 +1,19 @@
 <script setup lang="ts">
-import {computed, ref} from 'vue'
-import {
-  ShieldCheck, ShieldAlert, ChevronDown,
-  Battery, BatteryWarning, Search
-} from 'lucide-vue-next'
+import {computed} from 'vue'
+import {ShieldCheck, ShieldAlert, Battery, BatteryWarning} from 'lucide-vue-next'
+import DeviceSheetShell from './cap/DeviceSheetShell.vue'
+import AllEntitiesDrawer from './cap/AllEntitiesDrawer.vue'
+import {alertThresholds} from './alertThresholds'
+import {isValidEntity} from './entityQuirks'
 import {lockState} from './homeTools'
-import DeviceGlyph from './DeviceGlyph.vue'
+import type {DeviceGlyphKind} from './deviceGlyph'
 import {status, type cards} from './home'
-import {vSheetDismiss} from './sheetDismiss'
 
-type Card = (typeof cards.value)[number]
-type Item = Card['items'][number]
+type Card = (typeof cards.value)[number] & {glyph: DeviceGlyphKind}
 const props = defineProps<{card: Card}>()
 const emit = defineEmits<{close: []}>()
 
 const online = computed(() => status.value === '已连接')
-
-function isValid(i?: Item) {
-  return !!i && !['unknown', 'unavailable'].includes(i.value)
-}
 
 function shortLabel(raw: string) {
   const prefix = props.card.name + ' '
@@ -34,43 +29,39 @@ function cleanBasicLabel(raw: string) {
   return s.replace(/\s+/g, ' ').trim() || shortLabel(raw)
 }
 
-// 1. Batteries (supports dual batteries: 干电池 + 锂电池)
 const batteries = computed(() => {
   const list = props.card.items.filter(i =>
     (i.battery || /(电池电量|电池百分比|锂电池|干电池|猫眼电量|电量)$/.test(shortLabel(i.name))) &&
     !/(低电量|电量低|报警|告警|开关|阈值)/.test(i.name) &&
-    isValid(i)
+    isValidEntity(i)
   )
   return list.map(i => {
     const raw = shortLabel(i.name)
-    const label = /锂|猫眼/.test(raw)
-      ? '猫眼锂电池'
-      : list.length > 1
-        ? '门锁干电池'
-        : '电池电量'
+    const isLithium = /锂|猫眼/.test(raw)
+    const label = isLithium ? '猫眼锂电池' : list.length > 1 ? '门锁干电池' : '电池电量'
     const num = Number.parseFloat(i.value)
     const pct = Number.isFinite(num) ? Math.max(0, Math.min(100, Math.round(num))) : null
+    const limit = isLithium ? alertThresholds.value.lithium : alertThresholds.value.dry
     return {
       id: i.id,
       label,
       display: i.display,
       pct,
-      low: pct !== null && pct <= 20
+      low: pct !== null && pct <= Math.max(limit, 1)
     }
   })
 })
 
 const lowBatteryAlert = computed(() =>
   batteries.value.some(b => b.low) ||
-  props.card.items.some(i => isValid(i) && /(低电量|电量低)/.test(i.name) && i.value === 'on')
+  props.card.items.some(i => isValidEntity(i) && /(低电量|电量低)/.test(i.name) && i.value === 'on')
 )
 
-// 2. Hero status (strictly read-only)
 const alarmItem = computed(() =>
   props.card.items.find(i =>
     !i.id.startsWith('event.') &&
     /(防撬|异常告警|门锁异常|报警状态|强行|试错)/.test(i.name) &&
-    isValid(i) &&
+    isValidEntity(i) &&
     (i.value === 'on' || /告警|异常|报警/.test(i.display))
   )
 )
@@ -87,13 +78,12 @@ const heroStatus = computed<{title: string, sub: string, tone: 'safe' | 'warn' |
   return {title: lock.text, sub: lowBatteryAlert.value ? '电量偏低，请及时充电或更换电池' : '只读监测中', tone: lowBatteryAlert.value ? 'warn' : 'safe'}
 })
 
-// 3. Concise core info tiles (non-battery meaningful read-only states)
 const basicInfoCards = computed(() => {
   const batIds = new Set(batteries.value.map(b => b.id))
   const seen = new Set<string>()
   const list: {id: string, label: string, value: string, warn?: boolean}[] = []
   for (const i of props.card.items) {
-    if (batIds.has(i.id) || seen.has(i.id) || !isValid(i) || i.id.startsWith('event.')) continue
+    if (batIds.has(i.id) || seen.has(i.id) || !isValidEntity(i) || i.id.startsWith('event.')) continue
     if (!/(门状态|门开关|门磁|锁舌|反锁|童锁|离家|布防|勿扰|防撬|虚掩|充电)/.test(i.name)) continue
     seen.add(i.id)
     const label = cleanBasicLabel(i.name)
@@ -103,163 +93,67 @@ const basicInfoCards = computed(() => {
   return list.slice(0, 6)
 })
 
-// 4. Optional collapsible all entities with search
-const entityFilter = ref('')
-const filteredItems = computed(() => {
-  const q = entityFilter.value.trim().toLowerCase()
-  if (!q) return props.card.items
-  return props.card.items.filter(i =>
-    i.name.toLowerCase().includes(q) || i.display.toLowerCase().includes(q)
-  )
-})
+const drawerItems = computed(() =>
+  props.card.items.map(i => ({
+    id: i.id,
+    name: shortLabel(i.name),
+    display: i.display,
+    eventDetails: i.eventDetails
+  }))
+)
 </script>
 
 <template>
-  <div class="sheet-mask device-sheet-mask" @click.self="emit('close')">
-    <div v-sheet-dismiss="() => emit('close')" class="sheet-box lock-sheet" role="dialog" aria-modal="true" :aria-label="card.name">
-      <div class="sheet-sticky-top">
-        <div class="sheet-grabber" aria-hidden="true"></div>
+  <DeviceSheetShell
+    :card="card"
+    :active="heroStatus.tone === 'safe'"
+    :subtitle="`${card.room} · ${card.brand} · 只读`"
+    :show-rules="false"
+    sheet-class="lock-sheet"
+    @close="emit('close')"
+  >
+    <!-- Hero Status + Dual Battery Overview -->
+    <section class="hero-card" :class="heroStatus.tone">
+      <div class="hero-state">
+        <ShieldCheck v-if="heroStatus.tone === 'safe'" :size="20"/>
+        <ShieldAlert v-else-if="heroStatus.tone === 'warn'" :size="20"/>
+        <strong>{{heroStatus.title}}</strong>
+      </div>
+      <p class="hero-sub">{{heroStatus.sub}}</p>
 
-        <!-- Header -->
-        <div class="l-head">
-          <span class="l-icon">
-            <DeviceGlyph kind="lock" :active="heroStatus.tone === 'safe'"/>
-          </span>
-          <div class="l-meta">
-            <h3>{{card.name}}</h3>
-            <small>{{card.room}} · {{card.brand}} · 只读</small>
+      <div v-if="online && batteries.length" class="battery-row" :class="{single: batteries.length === 1}">
+        <div v-for="b in batteries" :key="b.id" class="bat-card" :class="{low: b.low}">
+          <div class="bat-top">
+            <span class="bat-label">
+              <BatteryWarning v-if="b.low" :size="14"/>
+              <Battery v-else :size="14"/>
+              {{b.label}}
+            </span>
+            <b>{{b.display}}</b>
+          </div>
+          <div v-if="b.pct !== null" class="bat-bar">
+            <i :style="{width: b.pct + '%'}"/>
           </div>
         </div>
       </div>
+    </section>
 
-      <!-- Hero Status + Dual Battery Overview -->
-      <section class="hero-card" :class="heroStatus.tone">
-        <div class="hero-state">
-          <ShieldCheck v-if="heroStatus.tone === 'safe'" :size="20"/>
-          <ShieldAlert v-else-if="heroStatus.tone === 'warn'" :size="20"/>
-          <strong>{{heroStatus.title}}</strong>
+    <!-- Core Read-Only Info -->
+    <section v-if="online && basicInfoCards.length" class="block-card">
+      <h4 class="block-title">基础状态</h4>
+      <div class="info-grid">
+        <div v-for="item in basicInfoCards" :key="item.id" class="info-tile" :class="{warn: item.warn}">
+          <span class="info-name">{{item.label}}</span>
+          <b class="info-val">{{item.value}}</b>
         </div>
-        <p class="hero-sub">{{heroStatus.sub}}</p>
+      </div>
+    </section>
 
-        <div v-if="online && batteries.length" class="battery-row" :class="{single: batteries.length === 1}">
-          <div v-for="b in batteries" :key="b.id" class="bat-card" :class="{low: b.low}">
-            <div class="bat-top">
-              <span class="bat-label">
-                <BatteryWarning v-if="b.low" :size="14"/>
-                <Battery v-else :size="14"/>
-                {{b.label}}
-              </span>
-              <b>{{b.display}}</b>
-            </div>
-            <div v-if="b.pct !== null" class="bat-bar">
-              <i :style="{width: b.pct + '%'}"/>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <!-- Core Read-Only Info -->
-      <section v-if="online && basicInfoCards.length" class="block-card">
-        <h4 class="block-title">基础状态</h4>
-        <div class="info-grid">
-          <div v-for="item in basicInfoCards" :key="item.id" class="info-tile" :class="{warn: item.warn}">
-            <span class="info-name">{{item.label}}</span>
-            <b class="info-val">{{item.value}}</b>
-          </div>
-        </div>
-      </section>
-
-      <!-- Slim Collapsible All Attributes -->
-      <details class="all-entities">
-        <summary>全部状态 ({{card.items.length}})<ChevronDown :size="13"/></summary>
-        <label class="entity-search" data-no-sheet-dismiss>
-          <Search :size="14"/>
-          <input v-model="entityFilter" type="search" placeholder="筛选状态（如 电池、反锁、门铃）">
-        </label>
-        <div class="raw-list">
-          <div v-for="i in filteredItems" :key="i.id" class="raw-row">
-            <span class="raw-name">
-              {{shortLabel(i.name)}}
-              <small v-if="i.eventDetails" class="raw-sub">{{i.eventDetails}}</small>
-            </span>
-            <b class="raw-val">{{i.display}}</b>
-          </div>
-        </div>
-      </details>
-    </div>
-  </div>
+    <AllEntitiesDrawer :items="drawerItems" :card-name="card.name" always-search/>
+  </DeviceSheetShell>
 </template>
 
 <style scoped>
-.sheet-mask {
-  position: fixed;
-  inset: 0;
-  z-index: 20;
-  display: flex;
-  align-items: flex-end;
-  justify-content: center;
-  background: rgba(0, 0, 0, 0.36);
-  animation: mask-fade 160ms ease;
-}
-
-.lock-sheet {
-  width: min(100%, 600px);
-  max-height: 88dvh;
-  display: flex;
-  flex-direction: column;
-  gap: 11px;
-  background: #ffffff;
-  border-radius: 24px 24px 0 0;
-  padding: 0 16px calc(22px + env(safe-area-inset-bottom));
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  animation: sheet-rise 220ms var(--ease-out);
-}
-
-.sheet-grabber {
-  width: 36px;
-  height: 4px;
-  border-radius: 4px;
-  background: #e2e4e7;
-  margin: 0 auto 10px;
-  flex: none;
-}
-
-.l-head {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-
-.l-icon {
-  display: grid;
-  place-items: center;
-  width: 42px;
-  height: 42px;
-  border-radius: 13px;
-  flex: none;
-}
-
-.l-meta {
-  flex: 1;
-  min-width: 0;
-}
-
-.l-meta h3 {
-  margin: 0;
-  font-size: 16.5px;
-  font-weight: 700;
-  color: var(--ink-primary);
-}
-
-.l-meta small {
-  display: block;
-  margin-top: 2px;
-  font-size: 12px;
-  color: var(--ink-muted);
-}
-
-/* Hero Status + Batteries */
 .hero-card {
   padding: 16px 14px 14px;
   border-radius: 18px;
@@ -369,7 +263,6 @@ const filteredItems = computed(() => {
   background: linear-gradient(90deg, #e59d28, #f2be5c);
 }
 
-/* Blocks */
 .block-card {
   padding: 13px 14px;
   border-radius: 18px;
@@ -416,116 +309,5 @@ const filteredItems = computed(() => {
 
 .info-tile.warn .info-val {
   color: #c27803;
-}
-
-/* Collapsible Raw Entities */
-.all-entities {
-  padding: 2px 0 0;
-  border-radius: 14px;
-  transition: background-color 180ms ease, padding 180ms ease;
-}
-
-.all-entities[open] {
-  background: #f5f7f8;
-  padding: 10px 12px;
-}
-
-.all-entities summary {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  padding: 4px 8px;
-  font-size: 11.5px;
-  font-weight: 500;
-  color: var(--ink-muted);
-  opacity: 0.78;
-  cursor: pointer;
-  list-style: none;
-}
-
-.all-entities[open] summary {
-  justify-content: space-between;
-  padding: 0;
-  opacity: 1;
-}
-
-.all-entities summary::-webkit-details-marker {
-  display: none;
-}
-
-.all-entities summary svg {
-  transition: transform 180ms ease;
-}
-
-.all-entities[open] summary svg {
-  transform: rotate(180deg);
-}
-
-.entity-search {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  margin-top: 10px;
-  padding: 7px 11px;
-  border-radius: 11px;
-  background: #ffffff;
-  color: var(--ink-muted);
-}
-
-.entity-search input {
-  flex: 1;
-  min-width: 0;
-  border: 0;
-  outline: none;
-  background: transparent;
-  font-size: 12.5px;
-  color: var(--ink-primary);
-}
-
-.raw-list {
-  margin-top: 8px;
-}
-
-.raw-row {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 7px 0;
-  font-size: 12.5px;
-  border-top: 1px solid rgba(20, 56, 60, 0.06);
-}
-
-.raw-name {
-  color: var(--ink-secondary);
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-.raw-sub {
-  display: block;
-  margin-top: 2px;
-  font-size: 11px;
-  color: var(--ink-muted);
-}
-
-.raw-val {
-  color: var(--ink-primary);
-  font-weight: 600;
-  text-align: right;
-  flex-shrink: 0;
-  max-width: 52%;
-  word-break: break-word;
-}
-
-@keyframes mask-fade {
-  from { opacity: 0; }
-  to { opacity: 1; }
-}
-
-@keyframes sheet-rise {
-  from { opacity: 0; transform: translateY(36px); }
-  to { opacity: 1; transform: translateY(0); }
 }
 </style>

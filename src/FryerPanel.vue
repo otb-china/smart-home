@@ -1,11 +1,10 @@
 <script setup lang="ts">
 import {computed, type Component} from 'vue'
-import {ChevronDown, Flame, Clock, Thermometer, CheckCircle2, WifiOff} from 'lucide-vue-next'
-import DeviceGlyph from './DeviceGlyph.vue'
-import DeviceRules from './DeviceRules.vue'
+import {Flame, Clock, Thermometer, CheckCircle2, WifiOff} from 'lucide-vue-next'
+import DeviceSheetShell from './cap/DeviceSheetShell.vue'
+import AllEntitiesDrawer from './cap/AllEntitiesDrawer.vue'
 import type {DeviceGlyphKind} from './deviceGlyph'
 import {status, type cards} from './home'
-import {vSheetDismiss} from './sheetDismiss'
 
 type Card = (typeof cards.value)[number] & {icon: Component, glyph: DeviceGlyphKind}
 const props = defineProps<{card: Card}>()
@@ -45,164 +44,72 @@ const showActiveMetrics = computed(() =>
   (info.value.targetTemp !== undefined || !!info.value.remainingText)
 )
 
-const rawRows = computed(() => {
-  const out: {key: string, name: string, display: string}[] = []
+const rawItems = computed(() => {
+  const out: {id: string; name: string; display: string}[] = []
   for (const r of info.value?.rows ?? []) {
-    out.push({key: 'f:' + r.name, name: r.name, display: r.display})
+    out.push({id: 'f:' + r.name, name: r.name, display: r.display})
   }
   for (const i of props.card.items) {
-    const prefix = props.card.name + ' '
-    const clean = i.name.startsWith(prefix) ? i.name.slice(prefix.length) : i.name
-    out.push({key: i.id, name: clean || i.name, display: i.display})
+    out.push({id: i.id, name: i.name, display: i.display})
   }
   return out
 })
 </script>
 
 <template>
-  <div class="sheet-mask device-sheet-mask" @click.self="emit('close')">
-    <div v-sheet-dismiss="() => emit('close')" class="sheet-box fryer-sheet" role="dialog" aria-modal="true" :aria-label="card.name">
-      <div class="sheet-sticky-top">
-        <div class="sheet-grabber" aria-hidden="true"></div>
-        <div class="af-head">
-          <span class="af-icon" :class="{active: isWorking}">
-            <DeviceGlyph kind="air_fryer" :active="isWorking"/>
-          </span>
-          <div class="af-meta">
-            <h3>{{card.name}}</h3>
-            <small>{{card.room}} · {{card.brand}} · 只读</small>
-          </div>
-          <DeviceRules :card="card"/>
+  <DeviceSheetShell
+    :card="card"
+    :active="isWorking"
+    :subtitle="`${card.room} · ${card.brand} · 只读`"
+    sheet-class="fryer-sheet"
+    @close="emit('close')"
+  >
+    <section class="af-hero" :class="heroTone">
+      <div class="af-hero-top">
+        <span class="af-badge" :class="heroTone">
+          <WifiOff v-if="heroTone === 'offline'" :size="12.5" :stroke-width="2.1"/>
+          <Flame v-else-if="heroTone === 'working'" :size="12.5" :stroke-width="2.1"/>
+          <Clock v-else-if="heroTone === 'paused'" :size="12.5" :stroke-width="2.1"/>
+          <CheckCircle2 v-else-if="heroTone === 'done'" :size="12.5" :stroke-width="2.1"/>
+          <i v-else class="af-dot" aria-hidden="true"></i>
+          <span>{{badgeText}}</span>
+        </span>
+        <span v-if="!showActiveMetrics && !isOffline && info?.currentTemp !== undefined" class="af-inline-temp">
+          <Thermometer :size="13" :stroke-width="2"/>
+          <span>炉内 {{info.currentTemp}}°C</span>
+        </span>
+      </div>
+
+      <strong class="af-word">{{statusWord}}</strong>
+
+      <div v-if="showActiveMetrics" class="af-metrics">
+        <div v-if="info?.currentTemp !== undefined" class="af-metric">
+          <small>当前温度</small>
+          <b>{{info.currentTemp}}°C</b>
+        </div>
+        <div v-if="info?.targetTemp !== undefined" class="af-metric">
+          <small>目标温度</small>
+          <b>{{info.targetTemp}}°C</b>
+        </div>
+        <div v-if="info?.remainingText" class="af-metric accent">
+          <small>剩余时间</small>
+          <b>{{info.remainingText}}</b>
         </div>
       </div>
 
-      <!-- Restrained Architectural Status Hero -->
-      <section class="af-hero" :class="heroTone">
-        <div class="af-hero-top">
-          <span class="af-badge" :class="heroTone">
-            <WifiOff v-if="heroTone === 'offline'" :size="12.5" :stroke-width="2.1"/>
-            <Flame v-else-if="heroTone === 'working'" :size="12.5" :stroke-width="2.1"/>
-            <Clock v-else-if="heroTone === 'paused'" :size="12.5" :stroke-width="2.1"/>
-            <CheckCircle2 v-else-if="heroTone === 'done'" :size="12.5" :stroke-width="2.1"/>
-            <i v-else class="af-dot" aria-hidden="true"></i>
-            <span>{{badgeText}}</span>
-          </span>
-          <span v-if="!showActiveMetrics && !isOffline && info?.currentTemp !== undefined" class="af-inline-temp">
-            <Thermometer :size="13" :stroke-width="2"/>
-            <span>炉内 {{info.currentTemp}}°C</span>
-          </span>
-        </div>
+      <p v-else-if="heroTone === 'offline'" class="af-hint">请确认设备供电与网络连接</p>
+    </section>
 
-        <strong class="af-word">{{statusWord}}</strong>
-
-        <div v-if="showActiveMetrics" class="af-metrics">
-          <div v-if="info?.currentTemp !== undefined" class="af-metric">
-            <small>当前温度</small>
-            <b>{{info.currentTemp}}°C</b>
-          </div>
-          <div v-if="info?.targetTemp !== undefined" class="af-metric">
-            <small>目标温度</small>
-            <b>{{info.targetTemp}}°C</b>
-          </div>
-          <div v-if="info?.remainingText" class="af-metric accent">
-            <small>剩余时间</small>
-            <b>{{info.remainingText}}</b>
-          </div>
-        </div>
-
-        <p v-else-if="heroTone === 'offline'" class="af-hint">请确认设备供电与网络连接</p>
-      </section>
-
-      <!-- Slim Collapsible Raw Entities -->
-      <details v-if="rawRows.length" class="all-entities">
-        <summary>全部状态 ({{rawRows.length}})<ChevronDown :size="13"/></summary>
-        <div class="raw-list">
-          <div v-for="r in rawRows" :key="r.key" class="raw-row">
-            <span class="raw-name">{{r.name}}</span>
-            <b class="raw-val">{{r.display}}</b>
-          </div>
-        </div>
-      </details>
-    </div>
-  </div>
+    <AllEntitiesDrawer
+      v-if="rawItems.length"
+      :items="rawItems"
+      :card-name="card.name"
+      :card-room="card.room"
+    />
+  </DeviceSheetShell>
 </template>
 
 <style scoped>
-.sheet-mask {
-  position: fixed;
-  inset: 0;
-  z-index: 30;
-  display: flex;
-  align-items: flex-end;
-  justify-content: center;
-  background: rgba(0, 0, 0, 0.36);
-  animation: mask-fade 160ms ease;
-}
-
-.fryer-sheet {
-  width: min(100%, 600px);
-  max-height: 88dvh;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  background: #ffffff;
-  border-radius: 24px 24px 0 0;
-  padding: 0 16px calc(22px + env(safe-area-inset-bottom));
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  animation: sheet-rise 220ms var(--ease-out);
-}
-
-.sheet-grabber {
-  width: 36px;
-  height: 4px;
-  border-radius: 4px;
-  background: #e2e4e7;
-  margin: 0 auto 10px;
-  flex: none;
-}
-
-.af-head {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-
-.af-icon {
-  display: grid;
-  place-items: center;
-  width: 42px;
-  height: 42px;
-  border-radius: 13px;
-  background: linear-gradient(145deg, #fbf4e6, #f4e6cc);
-  padding: 4px;
-  flex: none;
-}
-
-.af-icon.active {
-  background: linear-gradient(145deg, #fdecc8, #f7d99b);
-  box-shadow: 0 3px 10px rgba(216, 138, 34, 0.18);
-}
-
-.af-meta {
-  flex: 1;
-  min-width: 0;
-}
-
-.af-meta h3 {
-  margin: 0;
-  font-size: 16.5px;
-  font-weight: 700;
-  color: var(--ink-primary);
-}
-
-.af-meta small {
-  display: block;
-  margin-top: 2px;
-  font-size: 12px;
-  color: var(--ink-muted);
-}
-
 .af-hero {
   display: flex;
   flex-direction: column;
@@ -323,88 +230,5 @@ const rawRows = computed(() => {
   margin: 0;
   font-size: 12.5px;
   color: var(--ink-muted);
-}
-
-/* Slim Collapsible Raw Entities */
-.all-entities {
-  padding: 2px 0 0;
-  border-radius: 14px;
-  transition: background-color 180ms ease, padding 180ms ease;
-}
-
-.all-entities[open] {
-  background: #f5f7f8;
-  padding: 10px 12px;
-}
-
-.all-entities summary {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  padding: 4px 8px;
-  font-size: 11.5px;
-  font-weight: 500;
-  color: var(--ink-muted);
-  opacity: 0.78;
-  cursor: pointer;
-  list-style: none;
-}
-
-.all-entities[open] summary {
-  justify-content: space-between;
-  padding: 0;
-  opacity: 1;
-}
-
-.all-entities summary::-webkit-details-marker {
-  display: none;
-}
-
-.all-entities summary svg {
-  transition: transform 180ms ease;
-}
-
-.all-entities[open] summary svg {
-  transform: rotate(180deg);
-}
-
-.raw-list {
-  margin-top: 8px;
-}
-
-.raw-row {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 7px 0;
-  font-size: 12.5px;
-  border-top: 1px solid rgba(20, 56, 60, 0.06);
-}
-
-.raw-name {
-  color: var(--ink-secondary);
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-.raw-val {
-  color: var(--ink-primary);
-  font-weight: 600;
-  text-align: right;
-  flex-shrink: 0;
-  max-width: 52%;
-  word-break: break-word;
-}
-
-@keyframes mask-fade {
-  from { opacity: 0; }
-  to { opacity: 1; }
-}
-
-@keyframes sheet-rise {
-  from { opacity: 0; transform: translateY(36px); }
-  to { opacity: 1; transform: translateY(0); }
 }
 </style>

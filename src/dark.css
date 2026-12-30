@@ -652,6 +652,19 @@ html[data-theme="dark"] .sheet-box .pl-runtime {
   background: rgba(255, 255, 255, 0.08);
   color: var(--ink-secondary);
 }
+html[data-theme="dark"] .sheet-box .bat-ring:not(.low) {
+  background: var(--ok-bg);
+  color: var(--ok-text);
+}
+html[data-theme="dark"] .sheet-box .tl-title.active {
+  color: var(--ok-text);
+}
+html[data-theme="dark"] .sheet-box .tl-title.warn {
+  color: var(--warn-text);
+}
+html[data-theme="dark"] .sheet-box .g-ro-ico {
+  background: rgba(255, 255, 255, 0.06);
+}
 html[data-theme="dark"] .sheet-box :is(.dock-btn:not(.on) .dock-orb,.gear-btn:not(.active) .gear-orb) {
   background-color: rgba(11, 19, 22, 0.42) !important;
   color: var(--ink-secondary);

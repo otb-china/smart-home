@@ -111,6 +111,28 @@ assert.equal(printerMediaPath('camera','camera.x2d'),'/api/camera_proxy/camera.x
 assert.equal(printerMediaPath('cover','image.x2d'),'/api/image_proxy/image.x2d')
 assert.equal(printerMediaPath('camera','camera.foo/../other'),'')
 
+const applianceRules = load(read('applianceRules'), {
+  './home': {resolveVacuumRooms: () => [], ECOVACS_V2_FREECLEAN_MODEL: /^$/},
+  './entityQuirks': load(read('entityQuirks')),
+  './capabilities': load(read('capabilities'), {'./entityQuirks': load(read('entityQuirks'))})
+})
+const printerAutoOpts = applianceRules.appliances([{
+  id: 'printer_1',
+  name: '拓竹打印机',
+  room: '客厅',
+  isPrinter: true,
+  rockers: [],
+  items: [
+    {id: 'light.x2d_chamber_light', name: '腔灯', printerPart: 'lamp', toggle: true, choices: [], value: 'off', display: '关闭'},
+    {id: 'select.x2d_speed', name: '打印速度', printerPart: 'speed', toggle: false, choices: ['silent', 'standard'], value: 'standard', display: '标准'},
+    {id: 'button.x2d_stop', name: '停止工作', toggle: false, pressable: true, choices: [], value: '', display: ''}
+  ]
+}], c => c.room)
+assert.equal(printerAutoOpts.length, 1)
+assert.equal(printerAutoOpts[0].entityId, 'light.x2d_chamber_light')
+assert.equal(printerAutoOpts[0].domain, 'light')
+assert.deepEqual(printerAutoOpts[0].actions.map(a => a.service), ['turn_on', 'turn_off'])
+
 async function galleryTest(){
   const printer=load(read('printer'))
   const root=printer.printerCacheRoot('X2D_TEST')

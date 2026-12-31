@@ -27,7 +27,23 @@ function cleanRuleSuffix(raw: string, cardName: string, cardRoom: string): strin
 export function appliances(cards:readonly VoiceCard[],roomOf:(c:VoiceCard)=>string) {
   const out:ApplianceOption[]=[]
   for(const c of cards){
-    if(c.isLock||c.isLamp||c.isPlug||c.rockers.length||c.isWirelessSwitch||c.presence||c.isPrinter||c.isGasGuard||c.isThermometer||c.fryerEntityId) continue
+    if(c.isPrinter){
+      const room=roomOf(c)
+      for(const i of c.items){
+        if(i.printerPart==='lamp' && i.id.startsWith('light.')){
+          out.push({
+            key:i.id,
+            entityId:i.id,
+            domain:'light',
+            room,
+            label:`${room} · ${c.name} · 照明`,
+            actions:[{service:'turn_on',summary:'开启'},{service:'turn_off',summary:'关闭'}]
+          })
+        }
+      }
+      continue
+    }
+    if(c.isLock||c.isLamp||c.isPlug||c.rockers.length||c.isWirelessSwitch||c.presence||c.isGasGuard||c.isThermometer||c.fryerEntityId) continue
     const room=roomOf(c)
     for(const i of c.items){
       if(UNSAFE_CONTROL_RE.test(i.id+' '+i.name) || isEntityReadonlyQuirk(i.id,i.name,c.model)) continue

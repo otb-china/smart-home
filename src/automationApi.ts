@@ -405,6 +405,13 @@ function parseHaActions(
       continue
     }
 
+    if (domain === 'light' && (service === 'turn_on' || service === 'turn_off') && entityIds.length===1 && data.brightness_pct===undefined && typeof item.alias==='string' && item.alias.includes(' · ') && !/^(打开|关闭)/.test(item.alias)) {
+      const parts=item.alias.split(' · ')
+      const summary=parts.pop()!
+      actions.push({type:'appliance',domain,service,entityId:entityIds[0]!,label:parts.join(' · '),summary})
+      continue
+    }
+
     if (domain === 'light' && (service === 'turn_on' || service === 'turn_off')) {
       const pct = typeof data.brightness_pct === 'number' ? Math.round(data.brightness_pct) : undefined
       const label = typeof item.alias === 'string' && item.alias.trim()

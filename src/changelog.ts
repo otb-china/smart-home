@@ -17,6 +17,15 @@ export interface ReleaseNote {
 
 const RAW_RELEASES: readonly ReleaseNote[] = [
   {
+    version: '1.0.33',
+    date: '2027-01-01',
+    items: [
+      {tag: '新增', text: '关联插座断电保护扩展至洗衣机、干衣机、电饭煲、水壶与热水器，运行中切电源会自动二次确认防误断电。'},
+      {tag: '新增', text: '智能数值触发开放拓竹喷嘴、热床与腔体温度，支持打印完成冷却后自动断电，同时排除打印机内部温湿度干扰室内环境统计。', requires: ['bambu']},
+      {tag: '修复', text: '补齐深色模式部分弹窗卡片底色变量，并完成实时画面、单次消耗及主界面/智能页模块轻量化拆分。'}
+    ]
+  },
+  {
     version: '1.0.32',
     date: '2026-12-31',
     items: [

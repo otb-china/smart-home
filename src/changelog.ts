@@ -17,6 +17,14 @@ export interface ReleaseNote {
 
 const RAW_RELEASES: readonly ReleaseNote[] = [
   {
+    version: '1.0.31',
+    date: '2026-12-31',
+    items: [
+      {tag: '新增', text: '拓竹打印完成提醒支持附带本次耗材克数、耗电度数与估算金额，弹窗内可直接配置各材质单价与电价并查看近期消耗记录。', requires: ['bambu', 'electricity']},
+      {tag: '优化', text: '精简拓竹打印机任务卡并统一四角温控为等宽柔和标签，同时放宽顶部留白与语音提醒听写纠错。', requires: ['bambu']}
+    ]
+  },
+  {
     version: '1.0.30',
     date: '2026-12-31',
     items: [

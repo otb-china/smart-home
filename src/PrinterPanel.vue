@@ -3,9 +3,9 @@ import {computed, inject, ref, watch, onUnmounted} from 'vue'
 import {busy, status, type cards, signPath, haCallHaService, notice} from './home'
 import {features} from './features'
 import type {DeviceGlyphKind} from './deviceGlyph'
-import {extractPrinterInfo, type PrinterSpoolSlot} from './capabilities'
-import {AlertTriangle, Box, Camera, ChevronRight, Droplets, Flame, Lightbulb, PlugZap, Power, Thermometer, X} from 'lucide-vue-next'
-import {printerMediaPath, filamentColorLabel} from './printer'
+import {extractPrinterInfo} from './capabilities'
+import {AlertTriangle, Box, ChevronRight, PlugZap} from 'lucide-vue-next'
+import {printerMediaPath} from './printer'
 import {PLUG_LINKS_KEY, type PlugLinksApi} from './plugLinks'
 import {
   FILAMENT_PRICE_FIELDS,
@@ -18,11 +18,12 @@ import {
   type PrinterCostSnapshot,
   type PrinterJobRecord
 } from './printerCost'
-import {vSheetDismiss} from './sheetDismiss'
-import {useBackLayer} from './backStack'
-import PrinterCamera from './PrinterCamera.vue'
 import DeviceSheetShell from './cap/DeviceSheetShell.vue'
 import AllEntitiesDrawer from './cap/AllEntitiesDrawer.vue'
+import CapCameraPreview from './cap/CapCameraPreview.vue'
+import CapJobCostSheet, {type JobCostElectricityState, type JobCostHistoryItem, type JobCostUnitField} from './cap/CapJobCostSheet.vue'
+import PrinterHero from './printer/PrinterHero.vue'
+import PrinterSpools from './printer/PrinterSpools.vue'
 
 type Card = (typeof cards.value)[number] & {glyph: DeviceGlyphKind}
 const props = defineProps<{card: Card}>()
@@ -70,9 +71,7 @@ const leftNozzle = computed(() => info.value.nozzles.find(n => n.side === 'left'
 const rightNozzle = computed(() => info.value.nozzles.find(n => n.side === 'right'))
 const singleNozzle = computed(() => info.value.nozzles.find(n => n.side === 'single'))
 const primaryLeftNozzle = computed(() => leftNozzle.value ?? singleNozzle.value)
-const hasChassisHero = computed(() =>
-  !!(info.value.nozzles.length || info.value.bed || info.value.chamber)
-)
+const hasChassisHero = computed(() => !!(info.value.nozzles.length || info.value.bed || info.value.chamber))
 const chamberLit = computed(() => lamp.value?.value === 'on')
 const anyNozzleHot = computed(() => info.value.nozzles.some(n => n.hot))
 
@@ -80,32 +79,16 @@ const plugLinks = inject<PlugLinksApi>(PLUG_LINKS_KEY)
 const linkedPlug = computed(() => plugLinks?.linkedPlugReadoutFor(props.card.id) ?? null)
 const poweredOff = computed(() => !!linkedPlug.value?.off)
 const showChassis = computed(() => hasChassisHero.value || poweredOff.value)
-const hasHeroStage = computed(() =>
-  !!(showChassis.value || lamp.value || cameraItem.value || linkedPlug.value)
-)
-
-function displayTarget(target?: string): string {
-  if (target === undefined) return '0'
-  const n = Number.parseFloat(target)
-  return Number.isFinite(n) && n >= 0 ? String(Math.round(n)) : '0'
-}
-
-function hasActiveTarget(target?: string): boolean {
-  if (target === undefined) return false
-  const n = Number.parseFloat(target)
-  return Number.isFinite(n) && n > 0
-}
-
-function thermalAria(label: string, current: string, unit: string, target?: string): string {
-  return hasActiveTarget(target)
-    ? `${label}当前 ${current}${unit}，目标 ${target}${unit}`
-    : `${label} ${current}${unit}`
-}
+const hasHeroStage = computed(() => !!(showChassis.value || lamp.value || cameraItem.value || linkedPlug.value))
 
 const pending = ref(false)
+const lampDisabled = computed(() =>
+  pending.value || !online.value || poweredOff.value || !lamp.value || !['on', 'off'].includes(lamp.value.value)
+)
+
 async function switchLamp() {
   const item = lamp.value
-  if (!online.value || pending.value || !item || !['on', 'off'].includes(item.value)) return
+  if (lampDisabled.value || !item) return
   pending.value = true
   try {
     await haCallHaService('light', item.value === 'on' ? 'turn_off' : 'turn_on', {}, {entity_id: item.id})
@@ -146,9 +129,9 @@ const onVisibility = () => { visible.value = !document.hidden }
 document.addEventListener('visibilitychange', onVisibility)
 onUnmounted(() => document.removeEventListener('visibilitychange', onVisibility))
 
-const cameraPath = computed(() =>
+const activeCameraEntityId = computed(() =>
   cameraItem.value && online.value && visible.value && cameraItem.value.value !== 'unavailable'
-    ? printerMediaPath('camera', cameraItem.value.id)
+    ? cameraItem.value.id
     : ''
 )
 
@@ -158,7 +141,6 @@ const coverPath = computed(() =>
     : ''
 )
 
-// Auto-sign live cover thumbnail so the job status card shows the current model plate preview
 const coverSource = ref('')
 const coverFailed = ref(false)
 watch(() => props.card.id, () => { cameraOpen.value = false })
@@ -179,70 +161,13 @@ function toggleCamera() {
   cameraOpen.value = !cameraOpen.value
 }
 
-function spoolCode(accIdx: number, slot: PrinterSpoolSlot, slotIdx: number): string {
-  const prefix = String.fromCharCode(65 + Math.min(accIdx, 25))
-  const m = slot.label.match(/(\d+)/)
-  return `${prefix}${m ? m[1] : slotIdx + 1}`
-}
-
-function isSpoolLoaded(slot?: PrinterSpoolSlot): boolean {
-  if (!slot || slot.empty) return false
-  return !['空', '未进料', '待确认'].includes(slot.material)
-}
-
-function isLowSpool(slot: PrinterSpoolSlot): boolean {
-  return !slot.empty && slot.remain != null && slot.remain <= 15
-}
-
-function spoolFill(slot?: PrinterSpoolSlot): string {
-  if (!slot || slot.empty || !slot.color) return 'var(--pr-spool-empty)'
-  return slot.color
-}
-
-function spoolColorName(slot?: PrinterSpoolSlot): string {
-  if (!isSpoolLoaded(slot)) return ''
-  return filamentColorLabel(slot?.colorName, slot?.color, slot?.transparent)
-}
-
-function spoolInk(slot?: PrinterSpoolSlot): string {
-  if (!slot || slot.empty || !slot.color) return 'var(--pr-spool-empty-ink)'
-  const clean = slot.color.replace('#', '')
-  if (clean.length !== 6) return 'rgba(255, 255, 255, 0.88)'
-  const r = Number.parseInt(clean.slice(0, 2), 16)
-  const g = Number.parseInt(clean.slice(2, 4), 16)
-  const b = Number.parseInt(clean.slice(4, 6), 16)
-  const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255
-  return lum > 0.6 ? 'rgba(46, 62, 66, 0.84)' : 'rgba(255, 255, 255, 0.88)'
-}
-
-function isLightFilament(hex?: string): boolean {
-  if (!hex) return false
-  const clean = hex.replace('#', '')
-  if (clean.length !== 6) return false
-  const r = Number.parseInt(clean.slice(0, 2), 16)
-  const g = Number.parseInt(clean.slice(2, 4), 16)
-  const b = Number.parseInt(clean.slice(4, 6), 16)
-  return (0.299 * r + 0.587 * g + 0.114 * b) / 255 > 0.78
-}
-
-function shortExtName(name: string): string {
-  if (/左/.test(name)) return '左外置'
-  if (/右/.test(name)) return '右外置'
-  return name.replace(/料盘$/, '') || name
-}
-
 const clampedProgress = computed(() =>
   info.value.progress === null ? null : Math.max(0, Math.min(100, Math.round(info.value.progress)))
 )
-
-const isActiveJob = computed(() =>
-  !poweredOff.value && (info.value.tone === 'running' || info.value.tone === 'paused')
-)
-
+const isActiveJob = computed(() => !poweredOff.value && (info.value.tone === 'running' || info.value.tone === 'paused'))
 const jobStateText = computed(() => poweredOff.value ? '已断电' : info.value.stateText)
 const jobTone = computed(() => poweredOff.value ? 'idle' : info.value.tone)
 const jobHintText = computed(() => poweredOff.value ? '' : info.value.hintText)
-
 const doneLayerLabel = computed(() => {
   const s = info.value.layerShort
   if (!s) return ''
@@ -262,8 +187,6 @@ const costSheetOpen = ref(false)
 const elecMode = ref<'auto' | 'custom'>('auto')
 const elecInput = ref('')
 const filamentInputs = ref<Record<string, string>>({})
-
-useBackLayer(costSheetOpen, () => { costSheetOpen.value = false })
 
 function fillCostForm(snap: PrinterCostSnapshot) {
   if (snap.config.electricity_price !== null) {
@@ -324,10 +247,9 @@ const latestCostJob = computed<PrinterJobRecord | null>(() => {
   return snap.jobs.find(j => !eid || j.printer_entity_id === eid) ?? snap.jobs[0] ?? null
 })
 
-const displayCostJob = computed<PrinterJobRecord | null>(() => {
-  if (isActiveJob.value) return activeCostJob.value
-  return latestCostJob.value
-})
+const displayCostJob = computed<PrinterJobRecord | null>(() =>
+  isActiveJob.value ? activeCostJob.value : latestCostJob.value
+)
 
 const costSummaryParts = computed(() => {
   const job = displayCostJob.value
@@ -353,13 +275,6 @@ const plugMeterLabel = computed(() => {
   return `${linkedPlug.value.plugName}（无计量实体）`
 })
 
-const costHistory = computed(() => {
-  const snap = costSnap.value
-  if (!snap?.jobs.length) return []
-  const eid = jobStatusEntityId.value
-  return snap.jobs.filter(j => !eid || j.printer_entity_id === eid).slice(0, 8)
-})
-
 function fmtFinishedAt(iso: string): string {
   const ts = Date.parse(iso)
   if (!Number.isFinite(ts)) return ''
@@ -370,9 +285,62 @@ function fmtFinishedAt(iso: string): string {
   return `${d.getMonth() + 1}/${d.getDate()} ${hhmm}`
 }
 
+const costElectricityState = computed<JobCostElectricityState | null>(() => {
+  const snap = costSnap.value
+  if (!snap) return null
+  return {
+    mode: elecMode.value,
+    input: elecInput.value,
+    resolvedPrice: snap.resolved_electricity_price,
+    sourceLabel: snap.electricity_source === 'meter' ? '蒙电居民档位' : '默认参考价'
+  }
+})
+
+const costUnitFields = computed<JobCostUnitField[]>(() =>
+  FILAMENT_PRICE_FIELDS.map(f => ({
+    key: f.key,
+    label: f.label,
+    value: filamentInputs.value[f.key] ?? f.placeholder,
+    unit: '元',
+    placeholder: f.placeholder
+  }))
+)
+
+const costHistoryItems = computed<JobCostHistoryItem[]>(() => {
+  const snap = costSnap.value
+  if (!snap?.jobs.length) return []
+  const eid = jobStatusEntityId.value
+  return snap.jobs
+    .filter(j => !eid || j.printer_entity_id === eid)
+    .slice(0, 8)
+    .map((job, idx) => {
+      const meta: string[] = []
+      const at = fmtFinishedAt(job.finished_at)
+      if (at) meta.push(at)
+      const dur = fmtJobDuration(job.duration_sec)
+      if (dur) meta.push(dur)
+      if (job.weight_g !== null && job.weight_g > 0) {
+        meta.push(`耗材 ${fmtGrams(job.weight_g)}${job.filament_cost !== null ? ` (${fmtYuan(job.filament_cost)})` : ''}`)
+      }
+      if (job.energy_kwh !== null) {
+        meta.push(`耗电 ${fmtKwh(job.energy_kwh)}${job.energy_cost !== null ? ` (${fmtYuan(job.energy_cost)})` : ''}`)
+      }
+      return {
+        key: job.finished_at + idx,
+        title: job.task_name || '未命名任务',
+        total: job.total_cost !== null ? fmtYuan(job.total_cost) : undefined,
+        meta
+      }
+    })
+})
+
 function openCostSheet() {
   costSheetOpen.value = true
   if (online.value && costSupported.value) void loadPrinterCost()
+}
+
+function onUpdateUnitPrice(key: string, value: string) {
+  filamentInputs.value = {...filamentInputs.value, [key]: value}
 }
 
 async function submitCostSettings() {
@@ -436,319 +404,41 @@ async function submitCostSettings() {
         <PlugZap :size="14" :stroke-width="2" aria-hidden="true"/>
       </button>
     </template>
-    <!-- Shared vector shading definitions for 3D filament spools -->
-    <svg class="pr-svg-defs" width="0" height="0" aria-hidden="true">
-      <defs>
-        <linearGradient id="pr-spool-cyl-shade" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stop-color="#f7fafa" stop-opacity="0.22"/>
-          <stop offset="22%" stop-color="#ffffff" stop-opacity="0.34"/>
-          <stop offset="46%" stop-color="#f4f8f8" stop-opacity="0.1"/>
-          <stop offset="78%" stop-color="#1a2629" stop-opacity="0.08"/>
-          <stop offset="100%" stop-color="#141e21" stop-opacity="0.24"/>
-        </linearGradient>
-        <linearGradient id="pr-spool-flange-shadow" x1="0" y1="0" x2="1" y2="0">
-          <stop offset="0%" stop-color="#000000" stop-opacity="0.1"/>
-          <stop offset="16%" stop-color="#000000" stop-opacity="0"/>
-          <stop offset="50%" stop-color="#000000" stop-opacity="0"/>
-          <stop offset="66%" stop-color="#000000" stop-opacity="0.24"/>
-          <stop offset="100%" stop-color="#000000" stop-opacity="0.24"/>
-        </linearGradient>
-      </defs>
-    </svg>
 
-    <!-- 1. Open Borderless Hardware Hero Stage: Enlarged 3D Printer + Floating Frosted Temp Pills + Compact Dock -->
-    <section v-if="hasHeroStage" class="pr-stage" :class="{lit: chamberLit && !poweredOff, off: poweredOff}" aria-label="设备状态与快捷控制">
-      <div v-if="showChassis" class="pr-hero-visual">
-        <!-- Center 3D Precision Printer Illustration (Tap chassis directly to toggle chamber light) -->
-        <component
-          :is="lamp ? 'button' : 'div'"
-          :type="lamp ? 'button' : undefined"
-          class="pr-chassis-wrap"
-          :class="{interactive: !!lamp}"
-          :disabled="lamp ? (pending || !online || !['on', 'off'].includes(lamp.value)) : undefined"
-          :aria-label="lamp ? (lamp.value === 'on' ? '点击关闭腔灯' : '点击开启腔灯') : undefined"
-          @click="lamp ? switchLamp() : undefined"
-        >
-          <svg class="pr-chassis-svg" viewBox="28 16 170 198" aria-hidden="true">
-            <defs>
-              <radialGradient id="pr-floor-shadow" cx="50%" cy="50%" r="50%">
-                <stop offset="0%" stop-color="#1a2e32" stop-opacity="0.18"/>
-                <stop offset="56%" stop-color="#1a2e32" stop-opacity="0.07"/>
-                <stop offset="100%" stop-color="#1a2e32" stop-opacity="0"/>
-              </radialGradient>
-              <linearGradient id="pr-roof-metal" x1="0" y1="0" x2="1" y2="0.6">
-                <stop offset="0%" stop-color="#a8b4ba"/>
-                <stop offset="52%" stop-color="#8d9aa0"/>
-                <stop offset="100%" stop-color="#768389"/>
-              </linearGradient>
-              <linearGradient id="pr-roof-glass" x1="0" y1="0" x2="1" y2="1">
-                <stop offset="0%" stop-color="#455158"/>
-                <stop offset="55%" stop-color="#333e44"/>
-                <stop offset="100%" stop-color="#273035"/>
-              </linearGradient>
-              <linearGradient id="pr-front-metal" x1="0" y1="0" x2="1" y2="0.35">
-                <stop offset="0%" stop-color="#849197"/>
-                <stop offset="48%" stop-color="#6b777d"/>
-                <stop offset="92%" stop-color="#78858b"/>
-                <stop offset="100%" stop-color="#5d686e"/>
-              </linearGradient>
-              <linearGradient id="pr-side-metal" x1="0" y1="0" x2="1" y2="0.2">
-                <stop offset="0%" stop-color="#5b666c"/>
-                <stop offset="55%" stop-color="#4b555b"/>
-                <stop offset="100%" stop-color="#3f484e"/>
-              </linearGradient>
-              <linearGradient id="pr-chamber-wall" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stop-color="#303c42"/>
-                <stop offset="54%" stop-color="#252f34"/>
-                <stop offset="100%" stop-color="#1c2428"/>
-              </linearGradient>
-              <radialGradient id="pr-chamber-glow" cx="50%" cy="6%" r="78%">
-                <stop offset="0%" stop-color="#fff4d6" stop-opacity="0.62"/>
-                <stop offset="42%" stop-color="#f8dfa4" stop-opacity="0.24"/>
-                <stop offset="100%" stop-color="#f8dfa4" stop-opacity="0"/>
-              </radialGradient>
-              <radialGradient id="pr-nozzle-heat" cx="50%" cy="50%" r="50%">
-                <stop offset="0%" stop-color="#f6ae3c" stop-opacity="0.72"/>
-                <stop offset="100%" stop-color="#f6ae3c" stop-opacity="0"/>
-              </radialGradient>
-              <linearGradient id="pr-glass-sheen" x1="0" y1="0" x2="0.9" y2="1">
-                <stop offset="0%" stop-color="#ffffff" stop-opacity="0.2"/>
-                <stop offset="42%" stop-color="#ffffff" stop-opacity="0.06"/>
-                <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
-              </linearGradient>
-              <linearGradient id="pr-handle-metal" x1="0" y1="0" x2="1" y2="0">
-                <stop offset="0%" stop-color="#d2dce0"/>
-                <stop offset="60%" stop-color="#a5b2b8"/>
-                <stop offset="100%" stop-color="#7f8c92"/>
-              </linearGradient>
-              <clipPath id="pr-door-clip">
-                <path d="M48 56.8 L132 63.2 Q134 63.4 134 65.4 L134 182.4 Q134 184.4 132 184.2 L48 177.8 Q46 177.6 46 175.6 L46 58.6 Q46 56.6 48 56.8 Z"/>
-              </clipPath>
-            </defs>
+    <!-- 1. Enlarged 3D Printer + Floating Frosted Temp Pills + Compact Dock -->
+    <PrinterHero
+      v-if="hasHeroStage"
+      :info="info"
+      :primary-left-nozzle="primaryLeftNozzle"
+      :right-nozzle="rightNozzle"
+      :show-chassis="showChassis"
+      :chamber-lit="chamberLit"
+      :any-nozzle-hot="anyNozzleHot"
+      :powered-off="poweredOff"
+      :online="online"
+      :busy="!!busy"
+      :has-lamp="!!lamp"
+      :lamp-on="lamp?.value === 'on'"
+      :lamp-disabled="lampDisabled"
+      :has-camera="!!cameraItem"
+      :camera-open="cameraOpen"
+      :linked-plug="linkedPlug"
+      @toggle-lamp="switchLamp"
+      @toggle-camera="toggleCamera"
+      @toggle-power="plugLinks?.toggleLinkedPlug(card.id)"
+    />
 
-            <!-- Soft Studio Plinth Contact Shadow -->
-            <ellipse cx="114" cy="196" rx="75" ry="13" fill="url(#pr-floor-shadow)"/>
+    <!-- Inline Reusable Live Camera Preview -->
+    <CapCameraPreview
+      v-if="cameraOpen && visible"
+      :key="activeCameraEntityId"
+      :entity-id="activeCameraEntityId"
+      title="实时画面"
+      aria-label="打印机实时画面"
+      @close="cameraOpen = false"
+    />
 
-            <!-- Precision Rubber Feet -->
-            <path d="M43 189 L57 190.1 L55.5 195.4 L44.5 194.5 Z" fill="#232a2e"/>
-            <path d="M126 195.5 L140 196.6 L138.5 202 L127.5 201.1 Z" fill="#232a2e"/>
-            <path d="M170 186.8 L183 182.4 L181.5 188 L171.2 191.5 Z" fill="#1b2124"/>
-
-            <!-- Top Brushed Aluminum Roof Frame -->
-            <path d="M82 24 L186 32 L142 47 L38 39 Z" fill="url(#pr-roof-metal)"/>
-            <!-- Recessed Tinted Top Glass Lid -->
-            <path d="M84 27 L171 33.7 L140 44.2 L53 37.5 Z" fill="url(#pr-roof-glass)" stroke="rgba(255,255,255,0.16)" stroke-width="0.7"/>
-            <path d="M84 27 L124 30.1 L93 40.6 L53 37.5 Z" fill="rgba(255,255,255,0.06)"/>
-
-            <!-- Right 3D Brushed Side Panel -->
-            <path d="M142 47 L186 32 L186 179 Q186 182 183 183 L142 197 Z" fill="url(#pr-side-metal)"/>
-            <!-- Signature Smoked Side Observation Window -->
-            <path d="M150 61.5 Q150 59.5 152 58.8 L176 50.7 Q178 50 178 52 L178 97 Q178 99 176 99.7 L152 107.8 Q150 108.5 150 106.5 Z" fill="#1a2226" stroke="rgba(255,255,255,0.1)" stroke-width="0.75"/>
-            <path d="M152 72 L176 63.8 L176 74 L152 82.2 Z" fill="rgba(255,255,255,0.045)"/>
-            <!-- Subtle Lower Side Ventilation Louvers -->
-            <path d="M152 162 L176 153.8 M152 168 L176 159.8 M152 174 L176 165.8" stroke="rgba(14,20,24,0.42)" stroke-width="1.35" stroke-linecap="round"/>
-
-            <!-- Front Anodized Aluminum Chassis Bezel -->
-            <path d="M38 39 L142 47 L142 197 L40.8 189.2 Q38 189 38 186.2 Z" fill="url(#pr-front-metal)"/>
-            <!-- Machined Chamfer Specular Catchlights -->
-            <line x1="38.5" y1="39.3" x2="141.6" y2="47.2" stroke="rgba(255,255,255,0.34)" stroke-width="0.9"/>
-            <line x1="141.5" y1="47.5" x2="141.5" y2="196.4" stroke="rgba(255,255,255,0.22)" stroke-width="0.9"/>
-            <line x1="142.2" y1="47" x2="185.6" y2="32.2" stroke="rgba(255,255,255,0.14)" stroke-width="0.8"/>
-            <!-- Subtle Front Upper Brand Accent Line -->
-            <path d="M111 52.2 L131 53.7" stroke="rgba(255,255,255,0.3)" stroke-width="1.9" stroke-linecap="round"/>
-
-            <!-- Smoked Front Glass Door Frame -->
-            <path d="M48 56.8 L132 63.2 Q134 63.4 134 65.4 L134 182.4 Q134 184.4 132 184.2 L48 177.8 Q46 177.6 46 175.6 L46 58.6 Q46 56.6 48 56.8 Z" fill="url(#pr-chamber-wall)" stroke="#2e383d" stroke-width="1.2"/>
-
-            <!-- Chamber Precision Interior (Clipped to Glass Door) -->
-            <g clip-path="url(#pr-door-clip)">
-              <!-- Live Overhead Chamber Light Illumination -->
-              <rect v-if="chamberLit" x="45" y="55" width="90" height="132" fill="url(#pr-chamber-glow)"/>
-              <!-- Interior Depth Walls (Exact Parallel 3D Projection) -->
-              <path d="M64 64 L134 69.4 M64 64 L64 169 L134 174.4 M46 177.6 L64 169" fill="none" stroke="rgba(255,255,255,0.065)" stroke-width="0.9"/>
-              <!-- Twin Z-Axis Chrome Leadscrews -->
-              <line x1="69" y1="65" x2="69" y2="169" stroke="rgba(210,224,230,0.12)" stroke-width="1.45"/>
-              <line x1="120" y1="69" x2="120" y2="173" stroke="rgba(210,224,230,0.1)" stroke-width="1.35"/>
-
-              <!-- Overhead LED Strip -->
-              <path d="M55 60.5 L125 65.9 L125 68.1 L55 62.7 Z" :fill="chamberLit ? '#fff5d8' : '#39464c'"/>
-
-              <!-- Upper Carbon XY Gantry Rails -->
-              <path d="M46 76.5 L134 83.3" stroke="#445158" stroke-width="2.6"/>
-              <path d="M46 82.8 L134 89.6" stroke="#354046" stroke-width="2"/>
-
-              <!-- Precision Dual-Extruder Toolhead -->
-              <path d="M82 71.2 L106 73.1 Q108 73.3 108 75.3 L108 98.2 Q108 100.2 106 100 L82 98.1 Q80 97.9 80 95.9 L80 73 Q80 71 82 71.2 Z" :fill="chamberLit ? '#54636a' : '#3e4a50'" stroke="rgba(255,255,255,0.18)" stroke-width="0.85"/>
-              <!-- Cooling Duct Ring -->
-              <circle cx="94" cy="85.8" r="6" fill="#232c31" stroke="#6d7e85" stroke-width="1.1"/>
-              <circle cx="94" cy="85.8" r="2.1" :fill="info.printing ? '#49c6b4' : '#8598a0'"/>
-              <!-- Dual Nozzle Tips -->
-              <path d="M89.5 98.8 L91.5 99 L90.8 102.3 L90.1 102.2 Z M96.5 99.4 L98.5 99.6 L97.8 102.9 L97.1 102.8 Z" fill="#9fb0b7"/>
-              <!-- Subtle Thermal Glow Under Hot Nozzle -->
-              <ellipse v-if="anyNozzleHot" cx="94" cy="103.5" rx="13" ry="4.8" fill="url(#pr-nozzle-heat)"/>
-
-              <!-- Textured PEI Build Plate / Heatbed (True Parallel 3D Slab) -->
-              <path d="M65 145.5 L131 150.6 L117 158.6 L51 153.5 Z" :fill="chamberLit ? '#4c5960' : '#333f45'" stroke="rgba(255,255,255,0.12)" stroke-width="0.8"/>
-              <path d="M51 153.5 L117 158.6 L117 162.8 L51 157.7 Z" fill="#222b2f"/>
-              <path d="M117 158.6 L131 150.6 L131 154.8 L117 162.8 Z" fill="#1a2125"/>
-              <!-- Heated Bed Edge Accent -->
-              <path v-if="info.bed?.hot" d="M53 153.7 L116 158.5" stroke="#f2a93b" stroke-width="1.9" stroke-linecap="round" opacity="0.9"/>
-
-              <!-- Crisp Specular Front Glass Reflection -->
-              <path d="M77 58.9 L134 63.3 L103 182.1 L46 177.6 Z" fill="url(#pr-glass-sheen)"/>
-              <path d="M46 124 L134 74 L134 89 L46 139 Z" fill="rgba(255,255,255,0.035)"/>
-            </g>
-
-            <!-- Flush Vertical Brushed Aluminum Door Handle + Soft Shadow -->
-            <rect x="124.2" y="107" width="3.5" height="32" rx="1.75" fill="rgba(8,14,18,0.42)"/>
-            <rect x="125.6" y="106" width="3.5" height="32" rx="1.75" fill="url(#pr-handle-metal)" stroke="rgba(16,24,28,0.28)" stroke-width="0.5"/>
-
-            <!-- Sleek Flush Angled Touchscreen (Perspective-Matched to Top Bezel) -->
-            <path d="M47 22.8 L79.5 25.3 Q82 25.5 81.6 28 L79.5 40.2 Q79.2 42.4 76.8 42.2 L46.2 39.8 Q43.8 39.6 44.2 37.2 L45.3 25 Q45.5 22.7 47 22.8 Z" fill="#232b2f" stroke="#76848a" stroke-width="0.9"/>
-            <line x1="47.2" y1="23.4" x2="79.2" y2="25.9" stroke="rgba(255,255,255,0.26)" stroke-width="0.7"/>
-            <path d="M47.8 25.2 L78.4 27.6 L76.7 39.5 L46.5 37.2 Z" fill="#131b1e"/>
-            <!-- Mini Display Status Ring & Telemetry Bars -->
-            <circle cx="55.2" cy="31.9" r="3.9" fill="none" :stroke="info.printing ? '#3ac2ae' : '#4a6066'" stroke-width="1.35"/>
-            <circle cx="55.2" cy="31.9" r="1.2" :fill="info.printing ? '#80e2d2' : '#738b91'"/>
-            <line x1="62.2" y1="29.4" x2="73.2" y2="30.2" stroke="#5f757b" stroke-width="1.35" stroke-linecap="round"/>
-            <line x1="62" y1="33.1" x2="71.2" y2="33.8" stroke="#475a60" stroke-width="1.25" stroke-linecap="round"/>
-            <line x1="61.7" y1="36.5" x2="68.5" y2="37" stroke="#3c4d52" stroke-width="1.2" stroke-linecap="round"/>
-          </svg>
-        </component>
-
-        <!-- Four Bambu-Style Single-Line Frosted Glass Pills Floating Over Chassis Corners -->
-        <div
-          v-if="primaryLeftNozzle"
-          class="pr-float-pill tl"
-          :aria-label="thermalAria(primaryLeftNozzle.label, primaryLeftNozzle.current, primaryLeftNozzle.unit, primaryLeftNozzle.target)"
-        >
-          <span class="pr-fp-tag">
-            <em v-if="primaryLeftNozzle.side === 'left'" class="pr-fp-lr">L</em>
-            <svg class="pr-fp-ico" viewBox="0 0 18 18" aria-hidden="true">
-              <path d="M5.2 2.6 H12.8 V6.6 L10.3 9.6 H7.7 L5.2 6.6 Z" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linejoin="round"/>
-              <path d="M6.2 12.2 Q5.4 13.8 6.2 15.2 M9 12.2 Q8.2 13.8 9 15.2 M11.8 12.2 Q11 13.8 11.8 15.2" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/>
-            </svg>
-          </span>
-          <span class="pr-fp-val">
-            <b>{{primaryLeftNozzle.current}}</b>
-            <em>/{{displayTarget(primaryLeftNozzle.target)}}{{primaryLeftNozzle.unit}}</em>
-          </span>
-        </div>
-
-        <div
-          v-if="rightNozzle"
-          class="pr-float-pill tr"
-          :aria-label="thermalAria(rightNozzle.label, rightNozzle.current, rightNozzle.unit, rightNozzle.target)"
-        >
-          <span class="pr-fp-tag">
-            <em class="pr-fp-lr">R</em>
-            <svg class="pr-fp-ico" viewBox="0 0 18 18" aria-hidden="true">
-              <path d="M5.2 2.6 H12.8 V6.6 L10.3 9.6 H7.7 L5.2 6.6 Z" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linejoin="round"/>
-              <path d="M6.2 12.2 Q5.4 13.8 6.2 15.2 M9 12.2 Q8.2 13.8 9 15.2 M11.8 12.2 Q11 13.8 11.8 15.2" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/>
-            </svg>
-          </span>
-          <span class="pr-fp-val">
-            <b>{{rightNozzle.current}}</b>
-            <em>/{{displayTarget(rightNozzle.target)}}{{rightNozzle.unit}}</em>
-          </span>
-        </div>
-
-        <div
-          v-if="info.chamber"
-          class="pr-float-pill bl"
-          :aria-label="thermalAria('腔温', info.chamber.current, info.chamber.unit, info.chamber.target)"
-        >
-          <span class="pr-fp-tag">
-            <svg class="pr-fp-ico" viewBox="0 0 18 18" aria-hidden="true">
-              <rect x="2.5" y="2.5" width="13" height="13" rx="2.8" fill="none" stroke="currentColor" stroke-width="1.4"/>
-              <path d="M6.4 6.2 Q5.6 9 6.4 11.8 M9 6.2 Q8.2 9 9 11.8 M11.6 6.2 Q10.8 9 11.6 11.8" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>
-            </svg>
-          </span>
-          <span class="pr-fp-val">
-            <b>{{info.chamber.current}}</b>
-            <em>/{{displayTarget(info.chamber.target)}}{{info.chamber.unit}}</em>
-          </span>
-        </div>
-
-        <div
-          v-if="info.bed"
-          class="pr-float-pill br"
-          :aria-label="thermalAria('热床', info.bed.current, info.bed.unit, info.bed.target)"
-        >
-          <span class="pr-fp-tag">
-            <svg class="pr-fp-ico" viewBox="0 0 18 18" aria-hidden="true">
-              <path d="M5.6 4.8 Q4.7 7.4 5.6 10 M9 4.8 Q8.1 7.4 9 10 M12.4 4.8 Q11.5 7.4 12.4 10" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>
-              <line x1="2.6" y1="13.8" x2="15.4" y2="13.8" stroke="currentColor" stroke-width="1.65" stroke-linecap="round"/>
-            </svg>
-          </span>
-          <span class="pr-fp-val">
-            <b>{{info.bed.current}}</b>
-            <em>/{{displayTarget(info.bed.target)}}{{info.bed.unit}}</em>
-          </span>
-        </div>
-      </div>
-
-      <!-- Compact Centered Micro-Capsule Dock (Linked Plug Power + Light + Live Camera) -->
-      <div v-if="linkedPlug || lamp || cameraItem" class="pr-quick-dock">
-        <button
-          v-if="linkedPlug && plugLinks"
-          type="button"
-          class="pr-pill-btn power"
-          :class="{on: linkedPlug.on}"
-          :disabled="!online || !!busy || !linkedPlug.canToggle"
-          :aria-pressed="linkedPlug.on"
-          :aria-label="linkedPlug.on ? '关闭打印机电源' : '开启打印机电源'"
-          @click="plugLinks.toggleLinkedPlug(card.id)"
-        >
-          <Power :size="14" :stroke-width="1.85" aria-hidden="true"/>
-          <span>{{linkedPlug.on ? (linkedPlug.powerText ? `电源 · ${linkedPlug.powerText}` : '电源') : linkedPlug.off ? '已断电' : '电源'}}</span>
-        </button>
-
-        <button
-          v-if="lamp"
-          type="button"
-          class="pr-pill-btn lamp"
-          :class="{on: lamp.value === 'on'}"
-          role="switch"
-          aria-label="腔灯照明"
-          :aria-checked="lamp.value === 'on'"
-          :disabled="pending || !online || poweredOff || !['on', 'off'].includes(lamp.value)"
-          @click="switchLamp"
-        >
-          <Lightbulb :size="14" :stroke-width="1.8" aria-hidden="true"/>
-          <span>照明</span>
-        </button>
-
-        <button
-          v-if="cameraItem"
-          type="button"
-          class="pr-pill-btn cam"
-          :class="{active: cameraOpen}"
-          :aria-pressed="cameraOpen"
-          :disabled="(!online || poweredOff) && !cameraOpen"
-          @click="toggleCamera"
-        >
-          <Camera :size="14" :stroke-width="1.8" aria-hidden="true"/>
-          <span>{{cameraOpen ? '收起' : '画面'}}</span>
-        </button>
-      </div>
-    </section>
-
-    <!-- Inline Expanded Live Camera Preview (anchored directly under 画面 pill) -->
-    <section v-if="cameraOpen && visible" class="pr-card pr-media-card">
-      <div class="pr-media-head">
-        <span>实时画面</span>
-        <button type="button" class="pr-media-close" aria-label="收起实时画面" @click="cameraOpen = false">
-          <X :size="14"/>
-        </button>
-      </div>
-      <div class="pr-media-stage">
-        <PrinterCamera v-if="cameraPath" :key="cameraPath" :entity-id="cameraItem!.id"/>
-        <span v-else>摄像头暂不可用</span>
-      </div>
-    </section>
-
-    <!-- 2. Quiet Job Status Card (Floating 3D Model + Current/Last Print Status) -->
+    <!-- 2. Quiet Job Status Card + Per-Job Cost Summary Bar -->
     <section class="pr-card pr-job-card">
       <div class="pr-job-main">
         <span class="pr-thumb" :class="{empty: !(coverSource && !coverFailed)}" aria-hidden="true">
@@ -833,313 +523,33 @@ async function submitCostSettings() {
     </section>
 
     <!-- 4. Filament & Spools (AMS 3D Spools + External Spools) -->
-    <template v-if="amsGroups.length || singleSpools.length">
-      <div class="pr-sec-head">
-        <span>耗材</span>
-      </div>
+    <PrinterSpools :ams-groups="amsGroups" :single-spools="singleSpools"/>
 
-      <!-- 4a. AMS Units -->
-      <section v-for="(acc, accIdx) in amsGroups" :key="acc.name" class="pr-card pr-ams-card">
-        <div class="pr-ams-head">
-          <div class="pr-ams-title">
-            <span class="pr-ams-name">{{acc.name}}</span>
-            <span v-if="acc.connectedNozzle" class="pr-link-tag">
-              {{acc.connectedNozzle === 'left' ? '左喷嘴' : '右喷嘴'}}
-            </span>
-            <span v-if="acc.drying" class="pr-dry-tag">
-              <Flame :size="11"/>干燥中
-            </span>
-          </div>
-          <div v-if="acc.humText || acc.tempText || acc.envText" class="pr-env-pill">
-            <template v-if="acc.humText || acc.tempText">
-              <span v-if="acc.humText" class="pr-env-bit">
-                <Droplets :size="12" class="pr-hum-ico"/>{{acc.humText}}
-              </span>
-              <i v-if="acc.humText && acc.tempText" class="pr-env-sep"/>
-              <span v-if="acc.tempText" class="pr-env-bit">
-                <Thermometer :size="12" class="pr-tmp-ico"/>{{acc.tempText}}
-              </span>
-            </template>
-            <span v-else class="pr-env-bit">{{acc.envText}}</span>
-          </div>
-        </div>
+    <!-- 5. Unified Collapsible All Entities -->
+    <AllEntitiesDrawer :items="card.items" :card-name="card.name" :card-room="card.room"/>
 
-        <div
-          v-if="acc.slots.length"
-          class="pr-spools-row"
-          :style="{'--slot-cols': Math.min(Math.max(acc.slots.length, 2), 4)}"
-        >
-          <div
-            v-for="(slot, slotIdx) in acc.slots"
-            :key="slot.id"
-            class="pr-spool-item"
-            :class="{active: slot.active, empty: slot.empty}"
-          >
-            <div class="pr-spool-head">
-              <span class="pr-spool-mat">{{slot.empty ? '空' : slot.material}}</span>
-              <span class="pr-spool-color">{{spoolColorName(slot) || (slot.empty ? '—' : '')}}</span>
-            </div>
-
-            <svg class="pr-spool-svg" viewBox="0 0 72 78" aria-hidden="true">
-              <ellipse cx="36" cy="69" rx="21" ry="3.8" class="sp-shadow"/>
-              <rect
-                v-if="slot.active"
-                x="24"
-                y="58"
-                width="4"
-                height="16"
-                rx="2"
-                :fill="spoolFill(slot)"
-              />
-              <ellipse cx="19" cy="36" rx="8.4" ry="25.5" class="sp-flange-back"/>
-              <path
-                d="M19 13 L48 13 A7.4 23 0 0 1 48 59 L19 59 A7.4 23 0 0 1 19 13 Z"
-                :fill="spoolFill(slot)"
-                class="sp-drum"
-              />
-              <path
-                d="M19 13 L48 13 A7.4 23 0 0 1 48 59 L19 59 A7.4 23 0 0 1 19 13 Z"
-                fill="url(#pr-spool-cyl-shade)"
-              />
-              <path
-                d="M19 13 L48 13 A7.4 23 0 0 1 48 59 L19 59 A7.4 23 0 0 1 19 13 Z"
-                fill="url(#pr-spool-flange-shadow)"
-              />
-              <ellipse cx="48.6" cy="36" rx="8.5" ry="25.5" class="sp-flange-edge"/>
-              <ellipse cx="50.4" cy="36" rx="8.4" ry="25.5" class="sp-flange-front"/>
-              <ellipse cx="50.4" cy="36" rx="4.6" ry="14" class="sp-hub-ring"/>
-              <ellipse cx="50.4" cy="36" rx="2.5" ry="7.6" class="sp-core-hole"/>
-              <text
-                x="26"
-                y="40.2"
-                text-anchor="middle"
-                class="sp-code"
-                :fill="spoolInk(slot)"
-              >{{spoolCode(accIdx, slot, slotIdx)}}</text>
-              <circle
-                v-if="slot.active"
-                cx="26"
-                cy="50.2"
-                r="2.5"
-                class="sp-active-dot"
-              />
-            </svg>
-
-            <div class="pr-spool-foot">
-              <small class="pr-spool-pct" :class="{live: slot.active, low: isLowSpool(slot)}">
-                <template v-if="slot.active">在用</template>
-                <template v-else-if="!slot.empty && slot.remain != null">{{slot.remain}}%</template>
-                <template v-else>{{slot.empty ? '空槽' : '已载入'}}</template>
-              </small>
-              <div class="pr-spool-bar" :class="{empty: slot.empty || slot.remain == null}">
-                <i
-                  v-if="!slot.empty && slot.remain != null"
-                  :class="{light: isLightFilament(slot.color)}"
-                  :style="{width: Math.max(16, Math.min(100, slot.remain)) + '%', background: slot.color || 'var(--teal-600)'}"
-                />
-              </div>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <!-- 4b. External Spools Card -->
-      <section v-if="singleSpools.length" class="pr-card pr-ext-card">
-        <div class="pr-card-head">
-          <span>外置料盘</span>
-        </div>
-        <div class="pr-ext-grid" :class="{single: singleSpools.length === 1}">
-          <div
-            v-for="acc in singleSpools"
-            :key="acc.name"
-            class="pr-ext-item"
-            :class="{loaded: isSpoolLoaded(acc.slots[0]), active: acc.slots[0]?.active}"
-          >
-            <svg class="pr-spool-svg ext" viewBox="0 0 72 78" aria-hidden="true">
-              <ellipse cx="36" cy="69" rx="21" ry="3.8" class="sp-shadow"/>
-              <rect
-                v-if="isSpoolLoaded(acc.slots[0])"
-                x="24"
-                y="58"
-                width="4"
-                height="16"
-                rx="2"
-                :fill="spoolFill(acc.slots[0])"
-              />
-              <ellipse cx="19" cy="36" rx="8.4" ry="25.5" class="sp-flange-back"/>
-              <path
-                d="M19 13 L48 13 A7.4 23 0 0 1 48 59 L19 59 A7.4 23 0 0 1 19 13 Z"
-                :fill="spoolFill(acc.slots[0])"
-                class="sp-drum"
-              />
-              <path
-                d="M19 13 L48 13 A7.4 23 0 0 1 48 59 L19 59 A7.4 23 0 0 1 19 13 Z"
-                fill="url(#pr-spool-cyl-shade)"
-              />
-              <path
-                d="M19 13 L48 13 A7.4 23 0 0 1 48 59 L19 59 A7.4 23 0 0 1 19 13 Z"
-                fill="url(#pr-spool-flange-shadow)"
-              />
-              <ellipse cx="48.6" cy="36" rx="8.5" ry="25.5" class="sp-flange-edge"/>
-              <ellipse cx="50.4" cy="36" rx="8.4" ry="25.5" class="sp-flange-front"/>
-              <ellipse cx="50.4" cy="36" rx="4.6" ry="14" class="sp-hub-ring"/>
-              <ellipse cx="50.4" cy="36" rx="2.5" ry="7.6" class="sp-core-hole"/>
-              <text
-                x="26"
-                y="40.2"
-                text-anchor="middle"
-                class="sp-code ext"
-                :fill="spoolInk(acc.slots[0])"
-              >Ext</text>
-            </svg>
-
-            <div class="pr-ext-copy">
-              <div class="pr-ext-top">
-                <span class="pr-ext-side">{{shortExtName(acc.name)}}</span>
-                <em v-if="acc.slots[0]?.active" class="pr-ext-badge live">在用</em>
-                <em v-else-if="isSpoolLoaded(acc.slots[0])" class="pr-ext-badge">已进料</em>
-              </div>
-              <div class="pr-ext-val">
-                <span class="pr-ext-mat" :class="{muted: !isSpoolLoaded(acc.slots[0])}">
-                  {{acc.slots[0]?.material || '空'}}
-                </span>
-                <span v-if="spoolColorName(acc.slots[0])" class="pr-ext-color">
-                  · {{spoolColorName(acc.slots[0])}}
-                </span>
-              </div>
-            </div>
-          </div>
-        </div>
-      </section>
-    </template>
-
-    <AllEntitiesDrawer
-      :items="card.items"
-      :card-name="card.name"
-      :card-room="card.room"
+    <!-- 6. Reusable Per-Job Cost Settings & History Sheet -->
+    <CapJobCostSheet
+      :open="costSheetOpen"
+      title="打印消耗与单价"
+      :online="online"
+      :ready="!!costSnap"
+      :loading="costLoading"
+      :unavailable="costUnavailable"
+      unavailable-text="中枢组件尚未更新，部署新版「栖光 · 蒙电日用量」后即可记录每次打印的耗材克数、电度数与费用。"
+      :saving="costSaving"
+      :meter-row="{label: '计量插座', value: plugMeterLabel}"
+      :electricity="costElectricityState"
+      unit-price-title="耗材单价（元 / kg）"
+      :unit-prices="costUnitFields"
+      history-title="最近打印消耗"
+      :history="costHistoryItems"
+      @close="costSheetOpen = false"
+      @save="submitCostSettings"
+      @update:electricity-mode="elecMode = $event"
+      @update:electricity-input="elecInput = $event"
+      @update:unit-price="onUpdateUnitPrice"
     />
-
-    <!-- Per-job Cost Settings & History Sheet -->
-    <Teleport to="body">
-      <div v-if="costSheetOpen" class="pc-mask device-sheet-mask" @click.self="costSheetOpen = false">
-        <section
-          v-sheet-dismiss="() => { costSheetOpen = false }"
-          class="pc-sheet"
-          role="dialog"
-          aria-modal="true"
-          aria-label="打印消耗与单价设置"
-        >
-          <div class="sheet-sticky-top">
-            <div class="sheet-grabber" aria-hidden="true"></div>
-            <div class="pc-head">
-              <b>打印消耗与单价</b>
-              <button
-                v-if="costSnap && !costUnavailable"
-                type="button"
-                class="pc-save-btn"
-                :disabled="costSaving || !online"
-                @click="submitCostSettings"
-              >{{costSaving ? '保存中…' : '保存'}}</button>
-            </div>
-          </div>
-
-          <p v-if="!online" class="pc-empty">中枢未连接</p>
-          <p v-else-if="costLoading && !costSnap" class="pc-empty">正在读取配置…</p>
-          <p v-else-if="costUnavailable && !costSnap" class="pc-empty">
-            中枢组件尚未更新，部署新版「栖光 · 蒙电日用量」后即可记录每次打印的耗材克数、电度数与费用。
-          </p>
-          <template v-else-if="costSnap">
-            <!-- Metering & Electricity Unit Price -->
-            <div class="pc-card">
-              <div class="pc-row">
-                <span class="pc-row-label">计量插座</span>
-                <span class="pc-row-val">{{plugMeterLabel}}</span>
-              </div>
-              <div class="pc-row stack">
-                <div class="pc-row-head">
-                  <span class="pc-row-label">电价来源</span>
-                  <div class="pc-seg" role="radiogroup" aria-label="电价来源">
-                    <button
-                      type="button"
-                      role="radio"
-                      :class="{on: elecMode === 'auto'}"
-                      :aria-checked="elecMode === 'auto'"
-                      @click="elecMode = 'auto'"
-                    >自动电表</button>
-                    <button
-                      type="button"
-                      role="radio"
-                      :class="{on: elecMode === 'custom'}"
-                      :aria-checked="elecMode === 'custom'"
-                      @click="elecMode = 'custom'"
-                    >自定义</button>
-                  </div>
-                </div>
-                <div v-if="elecMode === 'auto'" class="pc-hint">
-                  当前自动读取：{{costSnap.resolved_electricity_price}} 元/度（{{costSnap.electricity_source === 'meter' ? '蒙电居民档位' : '默认参考价'}}）
-                </div>
-                <label v-else class="pc-num-field">
-                  <span>单价</span>
-                  <input
-                    v-model="elecInput"
-                    type="number"
-                    inputmode="decimal"
-                    step="0.01"
-                    min="0"
-                    max="20"
-                    placeholder="0.415"
-                  />
-                  <em>元/度</em>
-                </label>
-              </div>
-            </div>
-
-            <!-- Filament Unit Prices (RMB / kg) -->
-            <h4 class="pc-sec-title">耗材单价（元 / kg）</h4>
-            <div class="pc-card pc-mat-grid">
-              <label v-for="f in FILAMENT_PRICE_FIELDS" :key="f.key" class="pc-mat-cell">
-                <span>{{f.label}}</span>
-                <div class="pc-mat-input">
-                  <input
-                    v-model="filamentInputs[f.key]"
-                    type="number"
-                    inputmode="decimal"
-                    step="1"
-                    min="0"
-                    max="5000"
-                    :placeholder="f.placeholder"
-                  />
-                  <em>元</em>
-                </div>
-              </label>
-            </div>
-
-            <!-- Recent Print Consumption History -->
-            <template v-if="costHistory.length">
-              <h4 class="pc-sec-title">最近打印消耗</h4>
-              <div class="pc-card pc-history">
-                <div v-for="(job, idx) in costHistory" :key="job.finished_at + idx" class="pc-job">
-                  <div class="pc-job-top">
-                    <span class="pc-job-title">{{job.task_name || '未命名任务'}}</span>
-                    <strong v-if="job.total_cost !== null" class="pc-job-total">{{fmtYuan(job.total_cost)}}</strong>
-                  </div>
-                  <div class="pc-job-meta">
-                    <span v-if="fmtFinishedAt(job.finished_at)">{{fmtFinishedAt(job.finished_at)}}</span>
-                    <span v-if="fmtJobDuration(job.duration_sec)">{{fmtJobDuration(job.duration_sec)}}</span>
-                    <span v-if="job.weight_g !== null && job.weight_g > 0">
-                      耗材 {{fmtGrams(job.weight_g)}}{{job.filament_cost !== null ? ` (${fmtYuan(job.filament_cost)})` : ''}}
-                    </span>
-                    <span v-if="job.energy_kwh !== null">
-                      耗电 {{fmtKwh(job.energy_kwh)}}{{job.energy_cost !== null ? ` (${fmtYuan(job.energy_cost)})` : ''}}
-                    </span>
-                  </div>
-                </div>
-              </div>
-            </template>
-          </template>
-        </section>
-      </div>
-    </Teleport>
   </DeviceSheetShell>
 </template>
 
@@ -1184,40 +594,13 @@ async function submitCostSettings() {
   color: var(--pr-ok-ink);
 }
 
-.pr-svg-defs {
-  position: absolute;
-  width: 0;
-  height: 0;
-  pointer-events: none;
-}
-
 .pr-card {
   flex: none;
   border-radius: 20px;
-  background: #ffffff;
+  background: var(--surface);
   box-shadow: var(--card-ring), var(--shadow-xs);
 }
 
-.pr-sec-head {
-  flex: none;
-  padding: 2px 4px 0;
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--ink-muted);
-  letter-spacing: 0.02em;
-}
-
-.pr-card-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--pr-ink-body);
-}
-
-/* 2. Quiet Job Status Card */
 .pr-job-card {
   padding: 11px 14px;
   display: flex;
@@ -1348,25 +731,6 @@ async function submitCostSettings() {
   color: var(--pr-ink-soft);
 }
 
-.pr-job-name {
-  font-size: 13.5px;
-  font-weight: 500;
-  line-height: 1.45;
-  letter-spacing: -0.005em;
-  color: var(--pr-ink-file);
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-  overflow-wrap: anywhere;
-}
-
-.pr-job-name.single {
-  display: block;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
 .pr-job-prog {
   display: flex;
   align-items: center;
@@ -1422,667 +786,6 @@ async function submitCostSettings() {
   color: var(--ink-muted);
 }
 
-/* Inline Expanded Live Camera Preview */
-.pr-media-card {
-  padding: 12px 14px 14px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  animation: pr-reveal 180ms var(--ease-out);
-}
-
-@keyframes pr-reveal {
-  from { opacity: 0; transform: translateY(-4px); }
-  to { opacity: 1; transform: translateY(0); }
-}
-
-.pr-media-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.pr-media-head span {
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--pr-ink-title);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.pr-media-close {
-  width: 26px;
-  height: 26px;
-  border-radius: 50%;
-  display: grid;
-  place-items: center;
-  background: var(--surface-soft);
-  color: var(--ink-secondary);
-  flex: none;
-}
-
-.pr-media-stage {
-  display: grid;
-  place-items: center;
-  min-height: 76px;
-  border-radius: 14px;
-  background: var(--surface-soft);
-  overflow: hidden;
-  color: var(--ink-muted);
-  font-size: 12.5px;
-}
-
-/* 1. Open Borderless Hardware Hero Stage (3D Printer + Symmetric Corner Thermal Telemetry) */
-.pr-stage {
-  flex: none;
-  padding: 6px 4px 4px;
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-  background: transparent;
-}
-
-.pr-stage.lit {
-  background: radial-gradient(ellipse 52% 58% at 50% 42%, rgba(248, 224, 174, 0.3) 0%, transparent 72%);
-}
-
-.pr-stage.off .pr-chassis-svg {
-  opacity: 0.72;
-}
-
-.pr-hero-visual {
-  position: relative;
-  width: 100%;
-  max-width: 344px;
-  margin: 0 auto;
-  min-height: 192px;
-  display: grid;
-  place-items: center;
-}
-
-.pr-chassis-wrap {
-  display: grid;
-  place-items: center;
-  border-radius: 16px;
-}
-
-.pr-chassis-wrap.interactive:active:not(:disabled) {
-  transform: scale(0.975);
-}
-
-.pr-chassis-wrap.interactive:disabled {
-  opacity: 1;
-}
-
-.pr-quick-dock {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: center;
-  gap: 10px;
-}
-
-.pr-pill-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 5px;
-  height: 31px;
-  padding: 0 13px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.9);
-  box-shadow: var(--card-ring), 0 1px 2px rgba(18, 42, 46, 0.03);
-  color: var(--pr-ink-body);
-  font-size: 12px;
-  font-weight: 500;
-  line-height: 1;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
-.pr-pill-btn.power.on {
-  background: rgba(255, 255, 255, 0.92);
-  color: var(--pr-ok-ink);
-  box-shadow: var(--card-ring), 0 1px 2px rgba(18, 42, 46, 0.03);
-}
-
-.pr-pill-btn.lamp.on {
-  background: var(--amber-100);
-  color: var(--pr-warn-ink);
-  box-shadow: inset 0 0 0 1px rgba(223, 142, 34, 0.22);
-}
-
-.pr-pill-btn.cam.active {
-  background: var(--ok-bg);
-  color: var(--pr-ok-ink);
-  box-shadow: inset 0 0 0 1px rgba(43, 122, 114, 0.22);
-}
-
-.pr-chassis-svg {
-  width: 164px;
-  height: 190px;
-  display: block;
-  overflow: visible;
-}
-
-/* Bambu-style Single-Line Frosted Glass Temperature Pills */
-.pr-float-pill {
-  position: absolute;
-  z-index: 2;
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  height: 32px;
-  padding: 0 12px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.8);
-  backdrop-filter: blur(12px) saturate(1.15);
-  -webkit-backdrop-filter: blur(12px) saturate(1.15);
-  box-shadow:
-    inset 0 0 0 1px rgba(255, 255, 255, 0.92),
-    0 2px 8px rgba(18, 42, 46, 0.06);
-  pointer-events: none;
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-}
-
-.pr-float-pill.tl {
-  top: 22px;
-  left: 2px;
-}
-
-.pr-float-pill.tr {
-  top: 22px;
-  right: 2px;
-}
-
-.pr-float-pill.bl {
-  bottom: 24px;
-  left: 2px;
-}
-
-.pr-float-pill.br {
-  bottom: 24px;
-  right: 2px;
-}
-
-.pr-fp-tag {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  color: var(--pr-ink-body);
-  flex: none;
-}
-
-.pr-fp-lr {
-  font-style: normal;
-  font-size: 11.5px;
-  font-weight: 500;
-  line-height: 1;
-  color: var(--pr-ink-body);
-}
-
-.pr-fp-ico {
-  width: 14px;
-  height: 14px;
-  color: var(--pr-ink-body);
-  flex: none;
-}
-
-.pr-fp-val {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 1px;
-  line-height: 1;
-}
-
-.pr-fp-val b {
-  font-size: 14px;
-  font-weight: 600;
-  letter-spacing: -0.02em;
-  color: var(--pr-ink-title);
-}
-
-.pr-fp-val em {
-  font-style: normal;
-  font-size: 11px;
-  font-weight: 400;
-  color: var(--pr-ink-muted);
-}
-
-/* 3. Printing Speed Card */
-.pr-speed-card {
-  padding: 12px 14px 14px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.pr-speed-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.pr-speed-title {
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--pr-ink-body);
-}
-
-.pr-speed-cur {
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--pr-ok-ink);
-}
-
-.pr-speed-seg {
-  display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: minmax(0, 1fr);
-  gap: 4px;
-  padding: 4px;
-  border-radius: 13px;
-  background: var(--surface-soft);
-}
-
-.pr-speed-seg button {
-  min-height: 34px;
-  border-radius: 10px;
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--pr-ink-body);
-}
-
-.pr-speed-seg button.active {
-  background: linear-gradient(135deg, var(--teal-700), var(--teal-600));
-  color: #ffffff;
-  box-shadow: var(--shadow-teal);
-}
-
-/* 4a. AMS 3D Spools Card */
-.pr-ams-card {
-  padding: 14px 14px 15px;
-  display: flex;
-  flex-direction: column;
-  gap: 13px;
-}
-
-.pr-ams-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.pr-ams-title {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-
-.pr-ams-name {
-  font-size: 14px;
-  font-weight: 500;
-  color: var(--pr-ink-title);
-}
-
-.pr-link-tag {
-  padding: 2px 7px;
-  border-radius: 999px;
-  background: var(--teal-50);
-  color: var(--pr-ok-ink);
-  font-size: 11px;
-  font-weight: 500;
-}
-
-.pr-dry-tag {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  padding: 2px 7px;
-  border-radius: 999px;
-  background: var(--warn-bg);
-  color: var(--pr-warn-ink);
-  font-size: 11px;
-  font-weight: 500;
-}
-
-.pr-env-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 10px;
-  border-radius: 999px;
-  background: var(--surface-soft);
-  font-size: 11.5px;
-  font-weight: 500;
-  color: var(--pr-ink-body);
-  font-variant-numeric: tabular-nums;
-}
-
-.pr-env-bit {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-}
-
-.pr-hum-ico {
-  color: #5b94c2;
-}
-
-.pr-tmp-ico {
-  color: #bc8644;
-}
-
-.pr-env-sep {
-  width: 1px;
-  height: 10px;
-  background: var(--border-default);
-}
-
-.pr-spools-row {
-  display: grid;
-  grid-template-columns: repeat(var(--slot-cols, 4), minmax(0, 1fr));
-  gap: 6px;
-}
-
-.pr-spool-item {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 4px;
-  padding: 6px 2px 5px;
-  border-radius: 14px;
-  min-width: 0;
-}
-
-.pr-spool-item.active {
-  background: var(--teal-50);
-  box-shadow: inset 0 0 0 1px rgba(25, 94, 90, 0.12);
-}
-
-.pr-spool-item.empty {
-  opacity: 0.56;
-}
-
-.pr-spool-head {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 1px;
-  max-width: 100%;
-}
-
-.pr-spool-mat {
-  font-size: 11.5px;
-  font-weight: 500;
-  line-height: 1.2;
-  letter-spacing: 0.015em;
-  color: var(--pr-ink-body);
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.pr-spool-color {
-  font-size: 10.5px;
-  font-weight: 400;
-  line-height: 1.3;
-  min-height: 14px;
-  color: var(--pr-ink-muted);
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.pr-spool-item.empty .pr-spool-mat {
-  color: var(--pr-ink-muted);
-}
-
-.pr-spool-item.empty .pr-spool-color {
-  color: var(--pr-ink-soft);
-}
-
-.pr-spool-svg {
-  width: min(60px, 100%);
-  height: auto;
-  aspect-ratio: 72 / 78;
-  display: block;
-  flex: none;
-}
-
-.pr-spool-svg.ext {
-  width: 50px;
-}
-
-.sp-shadow {
-  fill: rgba(18, 42, 46, 0.11);
-}
-
-.sp-flange-back {
-  fill: #8d9ba0;
-}
-
-.sp-flange-edge {
-  fill: #9aa7ac;
-}
-
-.sp-flange-front {
-  fill: #dce4e7;
-  stroke: rgba(18, 42, 46, 0.09);
-  stroke-width: 0.65;
-}
-
-.sp-hub-ring {
-  fill: #c1ccd0;
-  stroke: rgba(255, 255, 255, 0.5);
-  stroke-width: 0.6;
-}
-
-.sp-core-hole {
-  fill: #5a686e;
-}
-
-.sp-drum {
-  stroke: rgba(18, 42, 46, 0.12);
-  stroke-width: 0.75;
-}
-
-.sp-code {
-  font-size: 10.8px;
-  font-weight: 500;
-  letter-spacing: -0.01em;
-}
-
-.sp-code.ext {
-  font-size: 10px;
-}
-
-.sp-active-dot {
-  fill: var(--teal-500);
-  stroke: #ffffff;
-  stroke-width: 1.25;
-}
-
-.pr-spool-foot {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 4px;
-  width: 100%;
-}
-
-.pr-spool-pct {
-  font-size: 11.5px;
-  font-weight: 400;
-  line-height: 1.1;
-  color: var(--pr-ink-muted);
-  font-variant-numeric: tabular-nums;
-}
-
-.pr-spool-pct.live {
-  color: var(--pr-ok-ink);
-  font-weight: 500;
-}
-
-.pr-spool-pct.low {
-  color: var(--pr-warn-ink);
-  font-weight: 500;
-}
-
-.pr-spool-item.empty .pr-spool-pct {
-  color: var(--pr-ink-soft);
-  font-weight: 400;
-}
-
-.pr-spool-bar {
-  width: 38px;
-  height: 3.5px;
-  border-radius: 999px;
-  background: rgba(18, 42, 46, 0.085);
-  overflow: hidden;
-}
-
-.pr-spool-bar.empty {
-  background: rgba(18, 42, 46, 0.05);
-}
-
-.pr-spool-bar i {
-  display: block;
-  height: 100%;
-  border-radius: 999px;
-  opacity: 0.82;
-}
-
-.pr-spool-bar i.light {
-  box-shadow: inset 0 0 0 0.75px rgba(18, 42, 46, 0.22);
-}
-
-/* 4b. External Spools Card */
-.pr-ext-card {
-  padding: 13px 14px 14px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.pr-ext-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  position: relative;
-}
-
-.pr-ext-grid.single {
-  grid-template-columns: minmax(0, 1fr);
-}
-
-.pr-ext-grid:not(.single)::before {
-  content: '';
-  position: absolute;
-  top: 6px;
-  bottom: 6px;
-  left: 50%;
-  width: 1px;
-  background: var(--border-subtle);
-}
-
-.pr-ext-item {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  padding: 4px 8px;
-  min-width: 0;
-}
-
-.pr-ext-item:not(.loaded) .pr-spool-svg {
-  opacity: 0.56;
-}
-
-.pr-ext-item:first-child {
-  padding-left: 2px;
-}
-
-.pr-ext-item:last-child:not(:first-child) {
-  padding-left: 14px;
-}
-
-.pr-ext-copy {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 3px;
-}
-
-.pr-ext-top {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  max-width: 100%;
-}
-
-.pr-ext-side {
-  font-size: 11.5px;
-  font-weight: 400;
-  color: var(--pr-ink-muted);
-  white-space: nowrap;
-}
-
-.pr-ext-val {
-  display: flex;
-  align-items: baseline;
-  gap: 3px;
-  max-width: 100%;
-  min-width: 0;
-}
-
-.pr-ext-mat {
-  font-size: 13.5px;
-  font-weight: 500;
-  color: var(--pr-ink-title);
-  white-space: nowrap;
-}
-
-.pr-ext-mat.muted {
-  color: var(--pr-ink-muted);
-  font-weight: 400;
-}
-
-.pr-ext-color {
-  font-size: 12px;
-  font-weight: 400;
-  color: var(--pr-ink-muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.pr-ext-badge {
-  font-style: normal;
-  padding: 1px 6px;
-  border-radius: 999px;
-  font-size: 10px;
-  font-weight: 500;
-  background: var(--surface-soft);
-  color: var(--pr-ink-body);
-  white-space: nowrap;
-}
-
-.pr-ext-badge.live {
-  background: var(--ok-bg);
-  color: var(--pr-ok-ink);
-}
-
-/* Quiet Cost Summary Bar inside Job Card */
 .pr-cost-bar {
   display: flex;
   align-items: center;
@@ -2131,356 +834,53 @@ async function submitCostSettings() {
   flex: none;
 }
 
-/* Cost Settings & History Bottom Sheet */
-.pc-mask {
-  position: fixed;
-  inset: 0;
-  z-index: 44;
-  display: flex;
-  align-items: flex-end;
-  justify-content: center;
-  background: rgba(0, 0, 0, 0.34);
-  animation: pc-fade 150ms ease;
-}
-
-.pc-sheet {
-  width: min(100%, 540px);
-  max-height: 82dvh;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  background: #f3f6f6;
-  border-radius: 24px 24px 0 0;
-  padding: 0 14px calc(22px + env(safe-area-inset-bottom));
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  animation: pc-rise 200ms var(--ease-out);
-}
-
-.pc-sheet .sheet-sticky-top {
-  position: sticky;
-  top: 0;
-  z-index: 2;
-  margin: 0 -14px;
-  padding: 10px 14px 8px;
-  background: rgba(243, 246, 246, 0.92);
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
+.pr-speed-card {
+  padding: 12px 14px 14px;
   display: flex;
   flex-direction: column;
   gap: 10px;
 }
 
-.pc-sheet .sheet-grabber {
-  width: 36px;
-  height: 4px;
-  border-radius: 4px;
-  background: rgba(18, 42, 46, 0.14);
-  margin: 0 auto;
-}
-
-.pc-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 0 2px;
-}
-
-.pc-head b {
-  font-size: 16px;
-  font-weight: 700;
-  color: var(--ink-primary);
-}
-
-.pc-save-btn {
-  height: 30px;
-  padding: 0 14px;
-  border-radius: 999px;
-  background: var(--teal-600);
-  color: #ffffff;
-  font-size: 12.5px;
-  font-weight: 600;
-}
-
-.pc-save-btn:disabled {
-  opacity: 0.48;
-}
-
-.pc-empty {
-  margin: 0;
-  padding: 20px 14px;
-  border-radius: 18px;
-  background: #ffffff;
-  box-shadow: var(--card-ring), var(--shadow-xs);
-  font-size: 13px;
-  line-height: 1.5;
-  color: var(--ink-muted);
-  text-align: center;
-}
-
-.pc-sec-title {
-  margin: 4px 4px -2px;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--ink-muted);
-}
-
-.pc-card {
-  flex: none;
-  border-radius: 18px;
-  background: #ffffff;
-  box-shadow: var(--card-ring), var(--shadow-xs);
-  overflow: hidden;
-}
-
-.pc-row {
-  position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 12px 14px;
-}
-
-.pc-row + .pc-row::before {
-  content: '';
-  position: absolute;
-  top: 0;
-  left: 14px;
-  right: 14px;
-  height: 1px;
-  background: var(--border-subtle);
-}
-
-.pc-row.stack {
-  flex-direction: column;
-  align-items: stretch;
-  gap: 9px;
-}
-
-.pc-row-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-}
-
-.pc-row-label {
-  font-size: 13.5px;
-  font-weight: 500;
-  color: var(--ink-primary);
-}
-
-.pc-row-val {
-  font-size: 12.5px;
-  color: var(--ink-secondary);
-  text-align: right;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.pc-seg {
-  display: inline-grid;
-  grid-template-columns: repeat(2, auto);
-  gap: 2px;
-  padding: 3px;
-  border-radius: 11px;
-  background: rgba(18, 42, 46, 0.06);
-}
-
-.pc-seg button {
-  height: 26px;
-  padding: 0 10px;
-  border-radius: 8px;
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--ink-secondary);
-}
-
-.pc-seg button.on {
-  background: #ffffff;
-  color: var(--ok-text);
-  font-weight: 600;
-  box-shadow: 0 1px 3px rgba(18, 42, 46, 0.08);
-}
-
-.pc-hint {
-  font-size: 12px;
-  color: var(--ink-muted);
-  font-variant-numeric: tabular-nums;
-}
-
-.pc-num-field {
+.pr-speed-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 8px 12px;
-  border-radius: 12px;
-  background: #f5f7f8;
+}
+
+.pr-speed-title {
   font-size: 13px;
-  color: var(--ink-secondary);
+  font-weight: 500;
+  color: var(--pr-ink-body);
 }
 
-.pc-num-field input {
-  flex: 1;
-  min-width: 0;
-  border: none;
-  background: transparent;
-  text-align: right;
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--ink-primary);
-  font-variant-numeric: tabular-nums;
-  outline: none;
-}
-
-.pc-num-field em {
-  font-style: normal;
+.pr-speed-cur {
   font-size: 12px;
-  color: var(--ink-muted);
+  font-weight: 500;
+  color: var(--pr-ok-ink);
 }
 
-.pc-mat-grid {
+.pr-speed-seg {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
-  padding: 12px;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 4px;
+  padding: 4px;
+  border-radius: 13px;
+  background: var(--surface-soft);
 }
 
-.pc-mat-cell {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  padding: 9px 11px;
-  border-radius: 12px;
-  background: #f5f7f8;
+.pr-speed-seg button {
+  min-height: 34px;
+  border-radius: 10px;
   font-size: 13px;
   font-weight: 500;
-  color: var(--ink-primary);
+  color: var(--pr-ink-body);
 }
 
-.pc-mat-input {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 3px;
-}
-
-.pc-mat-input input {
-  width: 54px;
-  border: none;
-  background: transparent;
-  text-align: right;
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--ink-primary);
-  font-variant-numeric: tabular-nums;
-  outline: none;
-}
-
-.pc-mat-input em {
-  font-style: normal;
-  font-size: 11.5px;
-  color: var(--ink-muted);
-}
-
-.pc-history {
-  display: flex;
-  flex-direction: column;
-}
-
-.pc-job {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 11px 14px;
-}
-
-.pc-job + .pc-job::before {
-  content: '';
-  position: absolute;
-  top: 0;
-  left: 14px;
-  right: 14px;
-  height: 1px;
-  background: var(--border-subtle);
-}
-
-.pc-job-top {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 10px;
-}
-
-.pc-job-title {
-  flex: 1;
-  min-width: 0;
-  font-size: 13.5px;
-  font-weight: 500;
-  color: var(--ink-primary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.pc-job-total {
-  flex: none;
-  font-size: 13.5px;
-  font-weight: 600;
-  color: var(--ok-text);
-  font-variant-numeric: tabular-nums;
-}
-
-.pc-job-meta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 10px;
-  font-size: 11.5px;
-  color: var(--ink-muted);
-  font-variant-numeric: tabular-nums;
-}
-
-@keyframes pc-fade {
-  from { opacity: 0; }
-  to { opacity: 1; }
-}
-
-@keyframes pc-rise {
-  from { transform: translateY(24px); opacity: 0.7; }
-  to { transform: translateY(0); opacity: 1; }
-}
-
-@media (max-width: 374px) {
-  .pr-stage {
-    padding: 4px 0 2px;
-  }
-
-  .pr-hero-visual {
-    min-height: 176px;
-  }
-
-  .pr-chassis-svg {
-    width: 150px;
-    height: 174px;
-  }
-
-  .pr-float-pill {
-    height: 29px;
-    padding: 0 9px;
-    gap: 5px;
-  }
-
-  .pr-fp-val b {
-    font-size: 13px;
-  }
-
-  .pr-fp-val em {
-    font-size: 10.5px;
-  }
+.pr-speed-seg button.active {
+  background: linear-gradient(135deg, var(--teal-700), var(--teal-600));
+  color: #ffffff;
+  box-shadow: var(--shadow-teal);
 }
 </style>

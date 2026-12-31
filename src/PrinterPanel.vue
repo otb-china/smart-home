@@ -3,7 +3,7 @@ import {computed, ref, watch, onUnmounted} from 'vue'
 import {status, type cards, signPath, haCallHaService, notice, printCacheFor, resolvePrintCover, haSendWsMessage} from './home'
 import type {DeviceGlyphKind} from './deviceGlyph'
 import {extractPrinterInfo, type PrinterSpoolSlot} from './capabilities'
-import {AlertTriangle, Box, Camera, ChevronDown, Droplets, Flame, Layers, Lightbulb, Thermometer, X} from 'lucide-vue-next'
+import {AlertTriangle, Box, Camera, ChevronDown, Droplets, Flame, Lightbulb, Thermometer, X} from 'lucide-vue-next'
 import {printerMediaPath, cachedPrintCovers, type PrintCover} from './printer'
 import PrinterCamera from './PrinterCamera.vue'
 import DeviceSheetShell from './cap/DeviceSheetShell.vue'
@@ -260,6 +260,18 @@ function shortExtName(name: string): string {
 const clampedProgress = computed(() =>
   info.value.progress === null ? null : Math.max(0, Math.min(100, Math.round(info.value.progress)))
 )
+
+const isActiveJob = computed(() =>
+  info.value.tone === 'running' || info.value.tone === 'paused'
+)
+
+const doneLayerLabel = computed(() => {
+  const s = info.value.layerShort
+  if (!s) return ''
+  const m = s.match(/^(\d+)\/(\d+)$/)
+  if (m && m[1] === m[2]) return `共 ${m[2]} 层`
+  return `${s} 层`
+})
 </script>
 
 <template>
@@ -290,66 +302,70 @@ const clampedProgress = computed(() =>
       </defs>
     </svg>
 
-    <!-- 1. Job Hero Card (Model Cover Thumbnail + Progress + Status Pill) -->
-    <section class="pr-card pr-job-card">
-      <div class="pr-job-main">
-        <button
-          v-if="coverItem"
-          type="button"
-          class="pr-thumb"
-          :class="{open: selected === 'cover'}"
-          :disabled="!online && selected !== 'cover'"
-          :aria-pressed="selected === 'cover'"
-          aria-label="查看模型预览与历史封面"
-          @click="toggleMedia('cover')"
-        >
+    <!-- 1. Job Summary Card (Floating 3D Model + Calm Status / Active Progress) -->
+    <section class="pr-card pr-job-card" :class="{open: selected === 'cover'}">
+      <component
+        :is="coverItem ? 'button' : 'div'"
+        :type="coverItem ? 'button' : undefined"
+        class="pr-job-main"
+        :class="{interactive: !!coverItem}"
+        :disabled="coverItem ? (!online && selected !== 'cover') : undefined"
+        :aria-expanded="coverItem ? selected === 'cover' : undefined"
+        :aria-label="coverItem ? '查看模型预览与历史封面' : undefined"
+        @click="coverItem ? toggleMedia('cover') : undefined"
+      >
+        <span class="pr-thumb" :class="{empty: !(coverSource && !coverFailed)}" aria-hidden="true">
           <img
             v-if="coverSource && !coverFailed"
             :src="coverSource"
-            alt="当前打印模型"
+            alt=""
             referrerpolicy="no-referrer"
             @error="coverFailed = true"
           />
-          <Box v-else :size="24" :stroke-width="1.6" class="pr-thumb-ph"/>
-          <span class="pr-thumb-tag" aria-hidden="true">
-            <Layers :size="10" :stroke-width="2.2"/>
-          </span>
-        </button>
-        <div v-else class="pr-thumb static" aria-hidden="true">
-          <Box :size="24" :stroke-width="1.6" class="pr-thumb-ph"/>
-        </div>
+          <Box v-else :size="22" :stroke-width="1.65" class="pr-thumb-ph"/>
+        </span>
 
         <div class="pr-job-body">
-          <b class="pr-job-name">{{info.subtitle || info.stateText}}</b>
+          <div class="pr-job-top">
+            <span class="pr-job-status" :class="info.tone">
+              <i class="pr-status-dot" :class="{pulse: info.tone === 'running'}" aria-hidden="true"/>
+              <span>{{info.stateText}}</span>
+            </span>
+            <span v-if="isActiveJob && info.remainText" class="pr-job-sub">· {{info.remainText}}</span>
+            <span v-else-if="!isActiveJob && doneLayerLabel" class="pr-job-sub">· {{doneLayerLabel}}</span>
 
-          <div v-if="clampedProgress !== null" class="pr-job-stat">
-            <strong class="pr-job-pct">{{clampedProgress}}<em>%</em></strong>
-            <span class="pr-state-pill" :class="info.tone">
-              <i v-if="info.tone === 'running'" class="pr-live-pulse" aria-hidden="true"/>
-              {{info.stateText}}
+            <span class="pr-job-right">
+              <strong v-if="isActiveJob && clampedProgress !== null" class="pr-job-pct">{{clampedProgress}}<em>%</em></strong>
+              <ChevronDown
+                v-if="coverItem"
+                :size="15"
+                :stroke-width="2.1"
+                class="pr-job-chev"
+                :class="{open: selected === 'cover'}"
+                aria-hidden="true"
+              />
             </span>
           </div>
-          <div v-else class="pr-job-stat idle">
-            <span class="pr-state-pill" :class="info.tone">{{info.stateText}}</span>
-          </div>
+
+          <b v-if="info.subtitle" class="pr-job-name" :class="{single: isActiveJob}">{{info.subtitle}}</b>
 
           <div
-            v-if="clampedProgress !== null"
-            class="pr-job-track"
-            role="progressbar"
-            :aria-valuenow="clampedProgress"
-            aria-valuemin="0"
-            aria-valuemax="100"
+            v-if="isActiveJob && clampedProgress !== null"
+            class="pr-job-prog"
           >
-            <div class="pr-job-fill" :class="info.tone" :style="{width: clampedProgress + '%'}"/>
-          </div>
-
-          <div v-if="info.layerShort || info.remainText" class="pr-job-meta">
-            <span v-if="info.layerShort" class="pr-job-layer">层 {{info.layerShort}}</span>
-            <span v-if="info.remainText" class="pr-job-remain">{{info.remainText}}</span>
+            <div
+              class="pr-job-track"
+              role="progressbar"
+              :aria-valuenow="clampedProgress"
+              aria-valuemin="0"
+              aria-valuemax="100"
+            >
+              <div class="pr-job-fill" :class="info.tone" :style="{width: clampedProgress + '%'}"/>
+            </div>
+            <span v-if="info.layerShort" class="pr-job-layer">{{info.layerShort}} 层</span>
           </div>
         </div>
-      </div>
+      </component>
 
       <div v-if="info.alertText" class="pr-job-alert">
         <AlertTriangle :size="14"/>
@@ -955,69 +971,64 @@ const clampedProgress = computed(() =>
   color: var(--ink-primary);
 }
 
-/* 1. Job Hero Card */
+/* 1. Job Summary Card */
 .pr-job-card {
-  padding: 13px 14px;
+  padding: 12px 14px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
+  transition: transform var(--t-fast) var(--ease-out), box-shadow var(--t-fast) ease;
+}
+
+.pr-job-card:has(.pr-job-main.interactive:active:not(:disabled)) {
+  transform: scale(0.985);
+}
+
+.pr-job-card.open {
+  box-shadow: inset 0 0 0 1.5px var(--teal-600), var(--shadow-xs);
 }
 
 .pr-job-main {
+  width: 100%;
   display: flex;
   align-items: center;
-  gap: 13px;
+  gap: 12px;
+  text-align: left;
+  min-width: 0;
+}
+
+.pr-job-main:active:not(:disabled) {
+  transform: none;
 }
 
 .pr-thumb {
-  position: relative;
-  width: 76px;
-  height: 76px;
-  border-radius: 15px;
-  background: radial-gradient(circle at 50% 36%, #ffffff 0%, #eff3f3 100%);
+  width: 60px;
+  height: 60px;
+  border-radius: 14px;
   display: grid;
   place-items: center;
-  overflow: hidden;
   flex: none;
-  padding: 5px;
-  box-shadow: inset 0 0 0 1px rgba(18, 42, 46, 0.065);
+  padding: 1px;
 }
 
-.pr-thumb.open {
-  box-shadow: inset 0 0 0 2px var(--teal-600);
+.pr-thumb.empty {
+  width: 48px;
+  height: 48px;
+  background: var(--surface-soft);
 }
 
 .pr-thumb img {
   width: 100%;
   height: 100%;
   object-fit: contain;
+  border-radius: 10px;
   display: block;
+  filter: drop-shadow(0 4px 10px rgba(18, 42, 46, 0.13));
 }
 
 .pr-thumb-ph {
   color: var(--ink-muted);
-  opacity: 0.65;
-}
-
-.pr-thumb-tag {
-  position: absolute;
-  right: 4px;
-  bottom: 4px;
-  width: 19px;
-  height: 19px;
-  border-radius: 6px;
-  display: grid;
-  place-items: center;
-  background: rgba(255, 255, 255, 0.88);
-  backdrop-filter: blur(6px);
-  -webkit-backdrop-filter: blur(6px);
-  color: var(--ink-secondary);
-  box-shadow: 0 1px 4px rgba(18, 42, 46, 0.14);
-}
-
-.pr-thumb.open .pr-thumb-tag {
-  background: var(--teal-600);
-  color: #ffffff;
+  opacity: 0.72;
 }
 
 .pr-job-body {
@@ -1025,93 +1036,133 @@ const clampedProgress = computed(() =>
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 5px;
 }
 
-.pr-job-name {
-  font-size: 14.5px;
+.pr-job-top {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.pr-job-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
   font-weight: 650;
-  line-height: 1.3;
-  letter-spacing: -0.01em;
-  color: var(--ink-primary);
+  line-height: 1.2;
+  color: var(--ink-secondary);
+  flex: none;
+}
+
+.pr-job-status.running,
+.pr-job-status.done {
+  color: var(--ok-text);
+}
+
+.pr-job-status.paused {
+  color: var(--warn-text);
+}
+
+.pr-job-status.warn {
+  color: var(--danger-text);
+}
+
+.pr-status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  flex: none;
+}
+
+.pr-status-dot.pulse {
+  animation: pr-pulse 1.8s ease-in-out infinite;
+}
+
+@keyframes pr-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.42; transform: scale(0.8); }
+}
+
+.pr-job-sub {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.pr-job-stat {
-  display: flex;
+.pr-job-right {
+  margin-left: auto;
+  display: inline-flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.pr-job-stat.idle {
-  margin-top: 2px;
+  gap: 5px;
+  flex: none;
 }
 
 .pr-job-pct {
-  font-size: 24px;
+  font-size: 15.5px;
   font-weight: 700;
   line-height: 1;
-  letter-spacing: -0.03em;
+  letter-spacing: -0.02em;
   font-variant-numeric: tabular-nums;
   color: var(--ink-primary);
 }
 
 .pr-job-pct em {
   font-style: normal;
-  font-size: 12.5px;
+  font-size: 11px;
   font-weight: 600;
-  margin-left: 1.5px;
+  margin-left: 1px;
   color: var(--ink-muted);
 }
 
-.pr-state-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 3px 9px;
-  border-radius: 999px;
-  font-size: 11.5px;
-  font-weight: 650;
-  line-height: 1.2;
-  background: var(--surface-soft);
-  color: var(--ink-secondary);
+.pr-job-chev {
+  color: var(--ink-muted);
   flex: none;
+  transition: transform 200ms var(--ease-out), color 180ms ease;
 }
 
-.pr-state-pill.running,
-.pr-state-pill.done {
-  background: var(--ok-bg);
-  color: var(--ok-text);
+.pr-job-chev.open {
+  transform: rotate(180deg);
+  color: var(--teal-700);
 }
 
-.pr-state-pill.paused {
-  background: var(--warn-bg);
-  color: var(--warn-text);
+.pr-job-name {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.4;
+  letter-spacing: -0.01em;
+  color: var(--ink-primary);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
 }
 
-.pr-state-pill.warn {
-  background: var(--danger-bg);
-  color: var(--danger-text);
+.pr-job-name.single {
+  display: block;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
-.pr-live-pulse {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--ok-text);
-  animation: pr-pulse 1.8s ease-in-out infinite;
-}
-
-@keyframes pr-pulse {
-  0%, 100% { opacity: 1; transform: scale(1); }
-  50% { opacity: 0.45; transform: scale(0.82); }
+.pr-job-prog {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 1px;
 }
 
 .pr-job-track {
-  height: 5px;
+  flex: 1;
+  min-width: 0;
+  height: 4.5px;
   border-radius: 999px;
   background: rgba(25, 94, 90, 0.09);
   overflow: hidden;
@@ -1129,19 +1180,13 @@ const clampedProgress = computed(() =>
   background: linear-gradient(90deg, var(--amber-600), var(--amber-400));
 }
 
-.pr-job-meta {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  font-size: 11.5px;
+.pr-job-layer {
+  font-size: 11px;
+  font-weight: 500;
   color: var(--ink-muted);
   font-variant-numeric: tabular-nums;
-}
-
-.pr-job-remain {
-  color: var(--ink-secondary);
-  font-weight: 500;
+  white-space: nowrap;
+  flex: none;
 }
 
 .pr-job-alert {

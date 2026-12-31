@@ -3,7 +3,7 @@ import {computed, ref, watch, onUnmounted} from 'vue'
 import {status, type cards, signPath, haCallHaService, notice} from './home'
 import type {DeviceGlyphKind} from './deviceGlyph'
 import {extractPrinterInfo, type PrinterSpoolSlot} from './capabilities'
-import {AlertTriangle, Box, Camera, ChevronDown, Droplets, Flame, Lightbulb, Thermometer, X} from 'lucide-vue-next'
+import {AlertTriangle, Box, Camera, Droplets, Flame, Lightbulb, Thermometer, X} from 'lucide-vue-next'
 import {printerMediaPath, formatPrintTitle, filamentColorLabel} from './printer'
 import PrinterCamera from './PrinterCamera.vue'
 import DeviceSheetShell from './cap/DeviceSheetShell.vue'
@@ -61,8 +61,8 @@ const hasChassisHero = computed(() =>
 const chamberLit = computed(() => lamp.value?.value === 'on')
 const anyNozzleHot = computed(() => info.value.nozzles.some(n => n.hot))
 
-const hasControlsSection = computed(() =>
-  !!(lamp.value || cameraItem.value || speedChoices.value.length)
+const hasHeroStage = computed(() =>
+  !!(hasChassisHero.value || lamp.value || cameraItem.value)
 )
 
 function hasActiveTarget(target?: string): boolean {
@@ -253,9 +253,9 @@ const doneLayerLabel = computed(() => {
       </defs>
     </svg>
 
-    <!-- 1. Open Borderless Hardware Hero Stage: 3D Printer Chassis + Symmetric Corner Thermal Telemetry -->
-    <section v-if="hasChassisHero" class="pr-stage" :class="{lit: chamberLit}" aria-label="设备温度总览">
-      <div class="pr-stage-grid">
+    <!-- 1. Open Borderless Hardware Hero Stage: 3D Printer + Corner Temps + Compact Dock -->
+    <section v-if="hasHeroStage" class="pr-stage" :class="{lit: chamberLit}" aria-label="设备状态与快捷控制">
+      <div v-if="hasChassisHero" class="pr-stage-grid">
         <!-- Left Telemetry Column: Left/Single Nozzle (Top) & Chamber (Bottom) -->
         <div class="pr-therm-col left">
           <div
@@ -305,8 +305,16 @@ const doneLayerLabel = computed(() => {
           </div>
         </div>
 
-        <!-- Center 3D Precision Printer Illustration (True 3/4 Isometric Perspective) -->
-        <div class="pr-chassis-wrap">
+        <!-- Center 3D Precision Printer Illustration (Tap chassis directly to toggle chamber light) -->
+        <component
+          :is="lamp ? 'button' : 'div'"
+          :type="lamp ? 'button' : undefined"
+          class="pr-chassis-wrap"
+          :class="{interactive: !!lamp}"
+          :disabled="lamp ? (pending || !online || !['on', 'off'].includes(lamp.value)) : undefined"
+          :aria-label="lamp ? (lamp.value === 'on' ? '点击关闭腔灯' : '点击开启腔灯') : undefined"
+          @click="lamp ? switchLamp() : undefined"
+        >
           <svg class="pr-chassis-svg" viewBox="28 16 170 198" aria-hidden="true">
             <defs>
               <radialGradient id="pr-floor-shadow" cx="50%" cy="50%" r="50%">
@@ -452,7 +460,7 @@ const doneLayerLabel = computed(() => {
             <line x1="62" y1="33.1" x2="71.2" y2="33.8" stroke="#475a60" stroke-width="1.25" stroke-linecap="round"/>
             <line x1="61.7" y1="36.5" x2="68.5" y2="37" stroke="#3c4d52" stroke-width="1.2" stroke-linecap="round"/>
           </svg>
-        </div>
+        </component>
 
         <!-- Right Telemetry Column: Right Nozzle (Top) & Heatbed (Bottom) -->
         <div class="pr-therm-col right">
@@ -502,6 +510,51 @@ const doneLayerLabel = computed(() => {
             </span>
           </div>
         </div>
+      </div>
+
+      <!-- Compact Centered Micro-Capsule Dock (Light + Live Camera) -->
+      <div v-if="lamp || cameraItem" class="pr-quick-dock">
+        <button
+          v-if="lamp"
+          type="button"
+          class="pr-pill-btn lamp"
+          :class="{on: lamp.value === 'on'}"
+          role="switch"
+          aria-label="腔灯照明"
+          :aria-checked="lamp.value === 'on'"
+          :disabled="pending || !online || !['on', 'off'].includes(lamp.value)"
+          @click="switchLamp"
+        >
+          <Lightbulb :size="14" :stroke-width="1.8" aria-hidden="true"/>
+          <span>照明</span>
+        </button>
+
+        <button
+          v-if="cameraItem"
+          type="button"
+          class="pr-pill-btn cam"
+          :class="{active: cameraOpen}"
+          :aria-pressed="cameraOpen"
+          :disabled="!online && !cameraOpen"
+          @click="toggleCamera"
+        >
+          <Camera :size="14" :stroke-width="1.8" aria-hidden="true"/>
+          <span>{{cameraOpen ? '收起' : '画面'}}</span>
+        </button>
+      </div>
+    </section>
+
+    <!-- Inline Expanded Live Camera Preview (anchored directly under 画面 pill) -->
+    <section v-if="cameraOpen && visible" class="pr-card pr-media-card">
+      <div class="pr-media-head">
+        <span>实时画面</span>
+        <button type="button" class="pr-media-close" aria-label="收起实时画面" @click="cameraOpen = false">
+          <X :size="14"/>
+        </button>
+      </div>
+      <div class="pr-media-stage">
+        <PrinterCamera v-if="cameraPath" :key="cameraPath" :entity-id="cameraItem!.id"/>
+        <span v-else>摄像头暂不可用</span>
       </div>
     </section>
 
@@ -558,83 +611,25 @@ const doneLayerLabel = computed(() => {
       <p v-else-if="info.hintText" class="pr-job-hint">{{info.hintText}}</p>
     </section>
 
-    <!-- 3. Tactile Quick Controls (Chamber Light + Live Camera + Printing Speed) -->
-    <template v-if="hasControlsSection">
-      <div v-if="lamp || cameraItem" class="pr-tile-grid" :class="{single: !(lamp && cameraItem)}">
-        <button
-          v-if="lamp"
-          type="button"
-          class="pr-card pr-ctrl-tile pr-lamp-tile"
-          :class="{on: lamp.value === 'on'}"
-          role="switch"
-          aria-label="腔灯照明"
-          :aria-checked="lamp.value === 'on'"
-          :disabled="pending || !online || !['on', 'off'].includes(lamp.value)"
-          @click="switchLamp"
-        >
-          <span class="pr-ctrl-ico lamp" :class="{on: lamp.value === 'on'}" aria-hidden="true">
-            <Lightbulb :size="17" :stroke-width="1.75"/>
-          </span>
-          <span class="pr-ctrl-copy">
-            <span class="pr-ctrl-title">照明</span>
-            <small :class="{on: lamp.value === 'on'}">{{lamp.value === 'on' ? '已开启' : lamp.value === 'off' ? '已关闭' : '待确认'}}</small>
-          </span>
-          <span class="pr-switch" :data-on="lamp.value === 'on' ? 'true' : 'false'" aria-hidden="true"/>
-        </button>
-
-        <button
-          v-if="cameraItem"
-          type="button"
-          class="pr-card pr-ctrl-tile pr-cam-tile"
-          :class="{active: cameraOpen}"
-          :aria-pressed="cameraOpen"
-          :disabled="!online && !cameraOpen"
-          @click="toggleCamera"
-        >
-          <span class="pr-ctrl-ico cam" :class="{active: cameraOpen}" aria-hidden="true">
-            <Camera :size="17" :stroke-width="1.75"/>
-          </span>
-          <span class="pr-ctrl-copy">
-            <span class="pr-ctrl-title">实时画面</span>
-            <small :class="{active: cameraOpen}">{{cameraOpen ? '点击收起' : '查看舱内'}}</small>
-          </span>
-          <ChevronDown :size="15" :stroke-width="1.8" class="pr-ctrl-chev" :class="{open: cameraOpen}" aria-hidden="true"/>
-        </button>
+    <!-- 3. Printing Speed Control (only when exposed by printer) -->
+    <section v-if="speedChoices.length" class="pr-card pr-speed-card">
+      <div class="pr-speed-head">
+        <span class="pr-speed-title">打印速度</span>
+        <small class="pr-speed-cur">{{speedPending ? '切换中…' : activeSpeedLabel}}</small>
       </div>
-
-      <!-- Inline Expanded Live Camera Preview -->
-      <section v-if="cameraOpen && visible" class="pr-card pr-media-card">
-        <div class="pr-media-head">
-          <span>实时画面</span>
-          <button type="button" class="pr-media-close" aria-label="收起实时画面" @click="cameraOpen = false">
-            <X :size="14"/>
-          </button>
-        </div>
-        <div class="pr-media-stage">
-          <PrinterCamera v-if="cameraPath" :key="cameraPath" :entity-id="cameraItem!.id"/>
-          <span v-else>摄像头暂不可用</span>
-        </div>
-      </section>
-
-      <section v-if="speedChoices.length" class="pr-card pr-speed-card">
-        <div class="pr-speed-head">
-          <span class="pr-speed-title">打印速度</span>
-          <small class="pr-speed-cur">{{speedPending ? '切换中…' : activeSpeedLabel}}</small>
-        </div>
-        <div class="pr-speed-seg" role="radiogroup" aria-label="打印速度">
-          <button
-            v-for="opt in speedChoices"
-            :key="opt.value"
-            type="button"
-            role="radio"
-            :aria-checked="opt.active"
-            :class="{active: opt.active}"
-            :disabled="speedPending || !online"
-            @click="setSpeed(opt.value)"
-          >{{opt.label}}</button>
-        </div>
-      </section>
-    </template>
+      <div class="pr-speed-seg" role="radiogroup" aria-label="打印速度">
+        <button
+          v-for="opt in speedChoices"
+          :key="opt.value"
+          type="button"
+          role="radio"
+          :aria-checked="opt.active"
+          :class="{active: opt.active}"
+          :disabled="speedPending || !online"
+          @click="setSpeed(opt.value)"
+        >{{opt.label}}</button>
+      </div>
+    </section>
 
     <!-- 4. Filament & Spools (AMS 3D Spools + External Spools) -->
     <template v-if="amsGroups.length || singleSpools.length">
@@ -1141,12 +1136,15 @@ const doneLayerLabel = computed(() => {
 /* 1. Open Borderless Hardware Hero Stage (3D Printer + Symmetric Corner Thermal Telemetry) */
 .pr-stage {
   flex: none;
-  padding: 2px 4px 4px;
+  padding: 2px 4px 2px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
   background: transparent;
 }
 
 .pr-stage.lit {
-  background: radial-gradient(ellipse 52% 64% at 50% 46%, rgba(248, 224, 174, 0.3) 0%, transparent 72%);
+  background: radial-gradient(ellipse 52% 58% at 50% 42%, rgba(248, 224, 174, 0.3) 0%, transparent 72%);
 }
 
 .pr-stage-grid {
@@ -1159,6 +1157,51 @@ const doneLayerLabel = computed(() => {
 .pr-chassis-wrap {
   display: grid;
   place-items: center;
+  border-radius: 16px;
+}
+
+.pr-chassis-wrap.interactive:active:not(:disabled) {
+  transform: scale(0.975);
+}
+
+.pr-chassis-wrap.interactive:disabled {
+  opacity: 1;
+}
+
+.pr-quick-dock {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+}
+
+.pr-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 31px;
+  padding: 0 13px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.88);
+  box-shadow: var(--card-ring), 0 1px 3px rgba(18, 42, 46, 0.04);
+  color: var(--pr-ink-body);
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.pr-pill-btn.lamp.on {
+  background: var(--amber-100);
+  color: var(--pr-warn-ink);
+  box-shadow: inset 0 0 0 1px rgba(223, 142, 34, 0.24), 0 2px 6px rgba(182, 128, 56, 0.1);
+}
+
+.pr-pill-btn.cam.active {
+  background: var(--ok-bg);
+  color: var(--pr-ok-ink);
+  box-shadow: inset 0 0 0 1px rgba(43, 122, 114, 0.22);
 }
 
 .pr-chassis-svg {
@@ -1287,136 +1330,7 @@ const doneLayerLabel = computed(() => {
   white-space: nowrap;
 }
 
-/* 3. Tactile Quick Control Tiles */
-.pr-tile-grid {
-  flex: none;
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
-}
-
-.pr-tile-grid.single {
-  grid-template-columns: minmax(0, 1fr);
-}
-
-.pr-ctrl-tile {
-  padding: 12px 12px;
-  min-height: 60px;
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  text-align: left;
-  min-width: 0;
-}
-
-.pr-cam-tile.active {
-  box-shadow: inset 0 0 0 1.5px var(--teal-600), var(--shadow-xs);
-}
-
-.pr-ctrl-ico {
-  width: 34px;
-  height: 34px;
-  border-radius: 11px;
-  display: grid;
-  place-items: center;
-  background: var(--surface-soft);
-  color: var(--pr-ink-body);
-  flex: none;
-  transition: background-color 180ms ease, color 180ms ease;
-}
-
-.pr-ctrl-ico.lamp.on {
-  background: var(--amber-100);
-  color: var(--pr-warn-ink);
-}
-
-.pr-ctrl-ico.cam.active {
-  background: var(--ok-bg);
-  color: var(--pr-ok-ink);
-}
-
-.pr-ctrl-copy {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 1.5px;
-}
-
-.pr-ctrl-title {
-  font-size: 13.5px;
-  font-weight: 500;
-  line-height: 1.25;
-  color: var(--pr-ink-title);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.pr-ctrl-copy small {
-  font-size: 11.5px;
-  font-weight: 400;
-  line-height: 1.25;
-  color: var(--pr-ink-muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.pr-ctrl-copy small.on {
-  color: var(--pr-warn-ink);
-  font-weight: 500;
-}
-
-.pr-ctrl-copy small.active {
-  color: var(--pr-ok-ink);
-  font-weight: 500;
-}
-
-.pr-ctrl-chev {
-  color: var(--pr-ink-soft);
-  flex: none;
-  transition: transform 200ms var(--ease-out), color 180ms ease;
-}
-
-.pr-ctrl-chev.open {
-  transform: rotate(180deg);
-  color: var(--pr-ok-ink);
-}
-
-/* Unified 栖光 Pill Switch */
-.pr-switch {
-  position: relative;
-  width: 36px;
-  height: 20px;
-  border-radius: 999px;
-  background: #e1e7e9;
-  flex: none;
-  transition: background-color 180ms ease;
-}
-
-.pr-switch::after {
-  content: '';
-  position: absolute;
-  top: 2.5px;
-  left: 2.5px;
-  width: 15px;
-  height: 15px;
-  border-radius: 50%;
-  background: #ffffff;
-  box-shadow: 0 1px 3px rgba(18, 42, 46, 0.18);
-  transition: transform 180ms var(--ease-out);
-}
-
-.pr-switch[data-on="true"] {
-  background: var(--teal-700);
-}
-
-.pr-switch[data-on="true"]::after {
-  transform: translateX(16px);
-}
-
-/* Printing Speed Card */
+/* 3. Printing Speed Card */
 .pr-speed-card {
   padding: 12px 14px 14px;
   display: flex;
@@ -1861,18 +1775,7 @@ const doneLayerLabel = computed(() => {
   }
 
   .pr-therm-val {
-    font-size: 19px;
-  }
-
-  .pr-ctrl-tile {
-    padding: 11px 11px;
-    gap: 8px;
-  }
-
-  .pr-ctrl-ico {
-    width: 32px;
-    height: 32px;
-    border-radius: 10px;
+    font-size: 18.5px;
   }
 }
 </style>

@@ -832,15 +832,15 @@ html[data-theme="dark"] .cap-job-chip {
   color: var(--ink-secondary);
 }
 html[data-theme="dark"] body .sheet-box.cap-sheet.printer-sheet {
-  --pr-ink-title: #dce8e7;
-  --pr-ink-file: #c7d7d6;
-  --pr-ink-body: #a4b8b9;
-  --pr-ink-muted: #7c9296;
-  --pr-ink-soft: #6b8185;
+  --pr-ink-title: #d6e4e3;
+  --pr-ink-file: #c2d2d1;
+  --pr-ink-body: #a0b4b6;
+  --pr-ink-muted: #7a9094;
+  --pr-ink-soft: #687e82;
   --pr-ok-ink: #72cfc0;
-  --pr-warn-ink: #dfa962;
+  --pr-warn-ink: #dba864;
   --pr-spool-empty: #3a4c51;
-  --pr-spool-empty-ink: #b2c5c8;
+  --pr-spool-empty-ink: #aebfc2;
 }
 html[data-theme="dark"] .pr-thumb img {
   filter: drop-shadow(0 5px 12px rgba(0, 0, 0, 0.42));

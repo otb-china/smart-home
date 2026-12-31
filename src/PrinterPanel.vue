@@ -4,7 +4,7 @@ import {status, type cards, signPath, haCallHaService, notice} from './home'
 import type {DeviceGlyphKind} from './deviceGlyph'
 import {extractPrinterInfo, type PrinterSpoolSlot} from './capabilities'
 import {AlertTriangle, Box, Camera, ChevronDown, Droplets, Flame, Lightbulb, Thermometer, X} from 'lucide-vue-next'
-import {printerMediaPath, formatPrintTitle} from './printer'
+import {printerMediaPath, formatPrintTitle, filamentColorLabel} from './printer'
 import PrinterCamera from './PrinterCamera.vue'
 import DeviceSheetShell from './cap/DeviceSheetShell.vue'
 import AllEntitiesDrawer from './cap/AllEntitiesDrawer.vue'
@@ -174,15 +174,20 @@ function spoolFill(slot?: PrinterSpoolSlot): string {
   return slot.color
 }
 
+function spoolColorName(slot?: PrinterSpoolSlot): string {
+  if (!isSpoolLoaded(slot)) return ''
+  return filamentColorLabel(slot?.colorName, slot?.color, slot?.transparent)
+}
+
 function spoolInk(slot?: PrinterSpoolSlot): string {
   if (!slot || slot.empty || !slot.color) return 'var(--pr-spool-empty-ink)'
   const clean = slot.color.replace('#', '')
-  if (clean.length !== 6) return 'rgba(255, 255, 255, 0.92)'
+  if (clean.length !== 6) return 'rgba(255, 255, 255, 0.88)'
   const r = Number.parseInt(clean.slice(0, 2), 16)
   const g = Number.parseInt(clean.slice(2, 4), 16)
   const b = Number.parseInt(clean.slice(4, 6), 16)
   const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255
-  return lum > 0.6 ? '#2c3d40' : 'rgba(255, 255, 255, 0.92)'
+  return lum > 0.6 ? 'rgba(46, 62, 66, 0.84)' : 'rgba(255, 255, 255, 0.88)'
 }
 
 function isLightFilament(hex?: string): boolean {
@@ -232,11 +237,11 @@ const doneLayerLabel = computed(() => {
     <svg class="pr-svg-defs" width="0" height="0" aria-hidden="true">
       <defs>
         <linearGradient id="pr-spool-cyl-shade" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stop-color="#ffffff" stop-opacity="0.16"/>
-          <stop offset="20%" stop-color="#ffffff" stop-opacity="0.32"/>
-          <stop offset="42%" stop-color="#ffffff" stop-opacity="0.04"/>
-          <stop offset="76%" stop-color="#000000" stop-opacity="0.08"/>
-          <stop offset="100%" stop-color="#000000" stop-opacity="0.28"/>
+          <stop offset="0%" stop-color="#f7fafa" stop-opacity="0.22"/>
+          <stop offset="22%" stop-color="#ffffff" stop-opacity="0.34"/>
+          <stop offset="46%" stop-color="#f4f8f8" stop-opacity="0.1"/>
+          <stop offset="78%" stop-color="#1a2629" stop-opacity="0.08"/>
+          <stop offset="100%" stop-color="#141e21" stop-opacity="0.24"/>
         </linearGradient>
         <linearGradient id="pr-spool-flange-shadow" x1="0" y1="0" x2="1" y2="0">
           <stop offset="0%" stop-color="#000000" stop-opacity="0.1"/>
@@ -305,35 +310,35 @@ const doneLayerLabel = computed(() => {
           <svg class="pr-chassis-svg" viewBox="0 0 224 220" aria-hidden="true">
             <defs>
               <radialGradient id="pr-floor-shadow" cx="50%" cy="50%" r="50%">
-                <stop offset="0%" stop-color="#12272a" stop-opacity="0.22"/>
-                <stop offset="56%" stop-color="#12272a" stop-opacity="0.09"/>
-                <stop offset="100%" stop-color="#12272a" stop-opacity="0"/>
+                <stop offset="0%" stop-color="#1a2e32" stop-opacity="0.18"/>
+                <stop offset="56%" stop-color="#1a2e32" stop-opacity="0.07"/>
+                <stop offset="100%" stop-color="#1a2e32" stop-opacity="0"/>
               </radialGradient>
               <linearGradient id="pr-roof-metal" x1="0" y1="0" x2="1" y2="0.6">
-                <stop offset="0%" stop-color="#9aa7ad"/>
-                <stop offset="52%" stop-color="#7f8c92"/>
-                <stop offset="100%" stop-color="#69757b"/>
+                <stop offset="0%" stop-color="#a8b4ba"/>
+                <stop offset="52%" stop-color="#8d9aa0"/>
+                <stop offset="100%" stop-color="#768389"/>
               </linearGradient>
               <linearGradient id="pr-roof-glass" x1="0" y1="0" x2="1" y2="1">
-                <stop offset="0%" stop-color="#3c474d"/>
-                <stop offset="55%" stop-color="#2a3338"/>
-                <stop offset="100%" stop-color="#20282c"/>
+                <stop offset="0%" stop-color="#455158"/>
+                <stop offset="55%" stop-color="#333e44"/>
+                <stop offset="100%" stop-color="#273035"/>
               </linearGradient>
               <linearGradient id="pr-front-metal" x1="0" y1="0" x2="1" y2="0.35">
-                <stop offset="0%" stop-color="#768389"/>
-                <stop offset="48%" stop-color="#5d696f"/>
-                <stop offset="92%" stop-color="#6a777d"/>
-                <stop offset="100%" stop-color="#4e595f"/>
+                <stop offset="0%" stop-color="#849197"/>
+                <stop offset="48%" stop-color="#6b777d"/>
+                <stop offset="92%" stop-color="#78858b"/>
+                <stop offset="100%" stop-color="#5d686e"/>
               </linearGradient>
               <linearGradient id="pr-side-metal" x1="0" y1="0" x2="1" y2="0.2">
-                <stop offset="0%" stop-color="#4e585e"/>
-                <stop offset="55%" stop-color="#3f484d"/>
-                <stop offset="100%" stop-color="#333b40"/>
+                <stop offset="0%" stop-color="#5b666c"/>
+                <stop offset="55%" stop-color="#4b555b"/>
+                <stop offset="100%" stop-color="#3f484e"/>
               </linearGradient>
               <linearGradient id="pr-chamber-wall" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stop-color="#283338"/>
-                <stop offset="54%" stop-color="#1d262a"/>
-                <stop offset="100%" stop-color="#151c1f"/>
+                <stop offset="0%" stop-color="#303c42"/>
+                <stop offset="54%" stop-color="#252f34"/>
+                <stop offset="100%" stop-color="#1c2428"/>
               </linearGradient>
               <radialGradient id="pr-chamber-glow" cx="50%" cy="6%" r="78%">
                 <stop offset="0%" stop-color="#fff4d6" stop-opacity="0.62"/>
@@ -674,7 +679,10 @@ const doneLayerLabel = computed(() => {
             class="pr-spool-item"
             :class="{active: slot.active, empty: slot.empty}"
           >
-            <span class="pr-spool-mat">{{slot.empty ? '空' : slot.material}}</span>
+            <div class="pr-spool-head">
+              <span class="pr-spool-mat">{{slot.empty ? '空' : slot.material}}</span>
+              <span class="pr-spool-color">{{spoolColorName(slot) || (slot.empty ? '—' : '')}}</span>
+            </div>
 
             <svg class="pr-spool-svg" viewBox="0 0 72 78" aria-hidden="true">
               <ellipse cx="36" cy="69" rx="21" ry="3.8" class="sp-shadow"/>
@@ -790,12 +798,19 @@ const doneLayerLabel = computed(() => {
             </svg>
 
             <div class="pr-ext-copy">
-              <span class="pr-ext-side">{{shortExtName(acc.name)}}</span>
-              <span class="pr-ext-mat" :class="{muted: !isSpoolLoaded(acc.slots[0])}">
-                {{acc.slots[0]?.material || '空'}}
-              </span>
-              <em v-if="acc.slots[0]?.active" class="pr-ext-badge live">在用</em>
-              <em v-else-if="isSpoolLoaded(acc.slots[0])" class="pr-ext-badge">已进料</em>
+              <div class="pr-ext-top">
+                <span class="pr-ext-side">{{shortExtName(acc.name)}}</span>
+                <em v-if="acc.slots[0]?.active" class="pr-ext-badge live">在用</em>
+                <em v-else-if="isSpoolLoaded(acc.slots[0])" class="pr-ext-badge">已进料</em>
+              </div>
+              <div class="pr-ext-val">
+                <span class="pr-ext-mat" :class="{muted: !isSpoolLoaded(acc.slots[0])}">
+                  {{acc.slots[0]?.material || '空'}}
+                </span>
+                <span v-if="spoolColorName(acc.slots[0])" class="pr-ext-color">
+                  · {{spoolColorName(acc.slots[0])}}
+                </span>
+              </div>
             </div>
           </div>
         </div>
@@ -812,20 +827,25 @@ const doneLayerLabel = computed(() => {
 
 <style scoped>
 :deep(.cap-sheet.printer-sheet) {
-  --pr-ink-title: #324448;
-  --pr-ink-file: #3d5054;
-  --pr-ink-body: #56686c;
-  --pr-ink-muted: #829296;
-  --pr-ink-soft: #9aa8ac;
-  --pr-ok-ink: #2b7a72;
-  --pr-warn-ink: #b27830;
+  --pr-ink-title: #384a4e;
+  --pr-ink-file: #44565a;
+  --pr-ink-body: #5b6d71;
+  --pr-ink-muted: #86969a;
+  --pr-ink-soft: #9eabaf;
+  --pr-ok-ink: #327c74;
+  --pr-warn-ink: #b68038;
   --pr-spool-empty: #cfd8db;
-  --pr-spool-empty-ink: #5f7175;
+  --pr-spool-empty-ink: #647579;
   background: var(--bg-base);
 }
 
 :deep(.cap-sheet.printer-sheet .sheet-sticky-top) {
   background: var(--bg-base);
+}
+
+:deep(.cap-sheet.printer-sheet .cap-meta h3) {
+  color: var(--pr-ink-title);
+  font-weight: 600;
 }
 
 .pr-svg-defs {
@@ -863,7 +883,7 @@ const doneLayerLabel = computed(() => {
 
 /* 2. Quiet Job Status Card */
 .pr-job-card {
-  padding: 12px 14px;
+  padding: 11px 14px;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -878,8 +898,8 @@ const doneLayerLabel = computed(() => {
 }
 
 .pr-thumb {
-  width: 56px;
-  height: 56px;
+  width: 54px;
+  height: 54px;
   border-radius: 13px;
   display: grid;
   place-items: center;
@@ -899,7 +919,7 @@ const doneLayerLabel = computed(() => {
   object-fit: contain;
   border-radius: 10px;
   display: block;
-  filter: drop-shadow(0 4px 10px rgba(18, 42, 46, 0.13));
+  filter: drop-shadow(0 3px 8px rgba(18, 42, 46, 0.1));
 }
 
 .pr-thumb-ph {
@@ -1225,10 +1245,10 @@ const doneLayerLabel = computed(() => {
 }
 
 .pr-therm-val {
-  font-size: 20px;
-  font-weight: 600;
+  font-size: 19.5px;
+  font-weight: 500;
   line-height: 1.08;
-  letter-spacing: -0.025em;
+  letter-spacing: -0.02em;
   color: var(--pr-ink-title);
 }
 
@@ -1366,7 +1386,7 @@ const doneLayerLabel = computed(() => {
   width: 36px;
   height: 20px;
   border-radius: 999px;
-  background: #dce3e5;
+  background: #e1e7e9;
   flex: none;
   transition: background-color 180ms ease;
 }
@@ -1468,7 +1488,7 @@ const doneLayerLabel = computed(() => {
 
 .pr-ams-name {
   font-size: 14px;
-  font-weight: 600;
+  font-weight: 500;
   color: var(--pr-ink-title);
 }
 
@@ -1513,11 +1533,11 @@ const doneLayerLabel = computed(() => {
 }
 
 .pr-hum-ico {
-  color: #4b8ec7;
+  color: #5b94c2;
 }
 
 .pr-tmp-ico {
-  color: var(--pr-warn-ink);
+  color: #bc8644;
 }
 
 .pr-env-sep {
@@ -1537,23 +1557,32 @@ const doneLayerLabel = computed(() => {
   flex-direction: column;
   align-items: center;
   gap: 4px;
-  padding: 7px 2px 6px;
+  padding: 6px 2px 5px;
   border-radius: 14px;
   min-width: 0;
 }
 
 .pr-spool-item.active {
   background: var(--teal-50);
-  box-shadow: inset 0 0 0 1px rgba(25, 94, 90, 0.14);
+  box-shadow: inset 0 0 0 1px rgba(25, 94, 90, 0.12);
 }
 
 .pr-spool-item.empty {
   opacity: 0.56;
 }
 
+.pr-spool-head {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  max-width: 100%;
+}
+
 .pr-spool-mat {
   font-size: 11.5px;
   font-weight: 500;
+  line-height: 1.2;
   letter-spacing: 0.015em;
   color: var(--pr-ink-body);
   max-width: 100%;
@@ -1562,8 +1591,24 @@ const doneLayerLabel = computed(() => {
   white-space: nowrap;
 }
 
+.pr-spool-color {
+  font-size: 10.5px;
+  font-weight: 400;
+  line-height: 1.3;
+  min-height: 14px;
+  color: var(--pr-ink-muted);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .pr-spool-item.empty .pr-spool-mat {
   color: var(--pr-ink-muted);
+}
+
+.pr-spool-item.empty .pr-spool-color {
+  color: var(--pr-ink-soft);
 }
 
 .pr-spool-svg {
@@ -1612,8 +1657,8 @@ const doneLayerLabel = computed(() => {
 }
 
 .sp-code {
-  font-size: 11px;
-  font-weight: 600;
+  font-size: 10.8px;
+  font-weight: 500;
   letter-spacing: -0.01em;
 }
 
@@ -1674,6 +1719,7 @@ const doneLayerLabel = computed(() => {
   display: block;
   height: 100%;
   border-radius: 999px;
+  opacity: 0.82;
 }
 
 .pr-spool-bar i.light {
@@ -1734,21 +1780,35 @@ const doneLayerLabel = computed(() => {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 2px;
+  gap: 3px;
+}
+
+.pr-ext-top {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
 }
 
 .pr-ext-side {
   font-size: 11.5px;
   font-weight: 400;
   color: var(--pr-ink-muted);
+  white-space: nowrap;
+}
+
+.pr-ext-val {
+  display: flex;
+  align-items: baseline;
+  gap: 3px;
+  max-width: 100%;
+  min-width: 0;
 }
 
 .pr-ext-mat {
-  font-size: 14px;
+  font-size: 13.5px;
   font-weight: 500;
   color: var(--pr-ink-title);
-  overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
@@ -1757,15 +1817,24 @@ const doneLayerLabel = computed(() => {
   font-weight: 400;
 }
 
+.pr-ext-color {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--pr-ink-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .pr-ext-badge {
   font-style: normal;
-  margin-top: 2px;
-  padding: 1.5px 7px;
+  padding: 1px 6px;
   border-radius: 999px;
   font-size: 10px;
   font-weight: 500;
   background: var(--surface-soft);
   color: var(--pr-ink-body);
+  white-space: nowrap;
 }
 
 .pr-ext-badge.live {

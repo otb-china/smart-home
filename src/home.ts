@@ -1393,11 +1393,14 @@ function parseSpoolMeta(stateVal: string, attrs?: Record<string, unknown>) {
   const empty = attrs.empty === true || /^(empty|none|空)$/i.test(stateVal.trim())
   const typeStr = typeof attrs.type === 'string' && attrs.type.trim() ? attrs.type.trim() : ''
   const nameStr = typeof attrs.name === 'string' && attrs.name.trim() ? attrs.name.trim() : ''
+  const colorNameStr = typeof attrs.color_name === 'string' && attrs.color_name.trim() ? attrs.color_name.trim() : ''
   const material = empty ? '' : (typeStr || (!/^(unknown|unavailable|empty|none)$/i.test(stateVal.trim()) ? stateVal.trim() : ''))
   return {
     material,
     name: empty ? '' : nameStr,
     color: empty ? undefined : color,
+    colorName: empty ? undefined : (colorNameStr || undefined),
+    transparent: !empty && isTransparent ? true : undefined,
     remain: empty ? null : remain,
     inExtruder: typeof attrs.in_extruder === 'boolean' ? attrs.in_extruder : undefined,
     active: attrs.active === true,

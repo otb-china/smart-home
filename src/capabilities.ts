@@ -14,6 +14,8 @@ export interface CapSpoolMeta {
   material: string
   name?: string
   color?: string
+  colorName?: string
+  transparent?: boolean
   remain?: number | null
   active?: boolean
   inExtruder?: boolean
@@ -654,6 +656,8 @@ export interface PrinterSpoolSlot {
   label: string
   material: string
   color?: string
+  colorName?: string
+  transparent?: boolean
   remain?: number | null
   active: boolean
   empty: boolean
@@ -1024,6 +1028,8 @@ export function extractPrinterInfo(card: CapDeviceCard, online: boolean): Printe
         label: slotLabel,
         material: spoolStatus || material,
         color: spoolStatus ? undefined : meta?.color,
+        colorName: spoolStatus ? undefined : meta?.colorName,
+        transparent: spoolStatus ? undefined : meta?.transparent,
         remain: spoolStatus ? null : meta?.remain ?? null,
         active: !spoolStatus && !empty && (!!meta?.active || (!numStr && activeBin?.value === 'on')),
         empty,

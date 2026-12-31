@@ -40,6 +40,247 @@ export function formatPrintTitle(raw:string) {
   return base
 }
 
+// Official Bambu Lab filament color names mapped to concise Chinese labels.
+const BAMBU_COLOR_ZH: Record<string, string> = {
+  'absolute black': '极黑',
+  'alpine green sparkle': '星光绿',
+  'apple green': '苹果绿',
+  apricot: '杏色',
+  'arctic whisper': '极光蓝白',
+  'ash gray': '灰白',
+  'ash grey': '灰白',
+  'aurora purple': '极光紫',
+  'avocado green': '牛油果绿',
+  azure: '蔚蓝',
+  'baby blue': '淡蓝',
+  'bambu green': '拓竹绿',
+  beige: '米白',
+  black: '黑色',
+  'black walnut': '黑胡桃',
+  blaze: '流火红',
+  blue: '蓝色',
+  'blue gray': '蓝灰',
+  'blue grey': '蓝灰',
+  'blue hawaii': '夏威夷蓝',
+  'blueberry bubblegum': '蓝莓蓝',
+  'bone white': '骨白',
+  'brick red': '砖红',
+  'bright green': '亮绿',
+  bronze: '青铜',
+  brown: '棕色',
+  'burgundy red': '酒红',
+  'candy green': '糖果绿',
+  'candy red': '糖果红',
+  caramel: '焦糖棕',
+  champagne: '香槟金',
+  charcoal: '炭黑',
+  'cherry pink': '樱桃粉',
+  'classic birch': '桦木色',
+  'classic gold sparkle': '星光金',
+  'clay brown': '陶土棕',
+  clear: '透明',
+  'clear black': '透黑',
+  'cobalt blue': '钴蓝',
+  'cobalt blue metallic': '钴蓝',
+  'cocoa brown': '可可棕',
+  copper: '古铜',
+  'copper brown metallic': '古铜',
+  'cotton candy cloud': '棉花糖粉',
+  cream: '奶油白',
+  'crimson red sparkle': '星光红',
+  'crystal blue': '晶蓝',
+  cyan: '青色',
+  'dark beige': '深米色',
+  'dark blue': '深蓝',
+  'dark brown': '深棕',
+  'dark chocolate': '巧克力棕',
+  'dark gray': '深灰',
+  'dark grey': '深灰',
+  'dark green': '深绿',
+  'dark ivory': '深象牙',
+  'dark red': '深红',
+  'dawn radiance': '晨曦渐变',
+  'desert tan': '沙漠棕',
+  'dusk glare': '暮光渐变',
+  'forest green': '森林绿',
+  frozen: '冰霜白',
+  'gilded rose': '鎏金玫瑰',
+  'glow blue': '夜光蓝',
+  'glow green': '夜光绿',
+  'glow orange': '夜光橙',
+  'glow pink': '夜光粉',
+  'glow yellow': '夜光黄',
+  gold: '金色',
+  'grape jelly': '葡萄紫',
+  'grass green': '草绿',
+  gray: '灰色',
+  grey: '灰色',
+  green: '绿色',
+  'hot pink': '玫红',
+  'ice blue': '冰蓝',
+  'indigo blue': '靛蓝',
+  'indigo purple': '靛紫',
+  'iridium gold metallic': '铱金',
+  'iris purple': '鸢尾紫',
+  'iron gray metallic': '铁灰',
+  'ivory white': '象牙白',
+  'jade white': '玉石白',
+  'jeans blue': '牛仔蓝',
+  key: '黑色',
+  'lake blue': '湖蓝',
+  'latte brown': '拿铁棕',
+  'lava gray': '熔岩灰',
+  lavender: '薰衣草紫',
+  'lavender blue': '薰衣草蓝',
+  'lemon yellow': '柠檬黄',
+  'light blue': '浅蓝',
+  'light cyan': '浅青',
+  'light gray': '浅灰',
+  'light grey': '浅灰',
+  'light jade': '浅玉绿',
+  'lilac purple': '丁香紫',
+  lime: '青柠绿',
+  'lime green': '青柠绿',
+  magenta: '品红',
+  'malachite green': '孔雀绿',
+  'mandarin orange': '橘橙',
+  'marine blue': '海蓝',
+  'maroon red': '栗红',
+  'matcha green': '抹茶绿',
+  'mellow yellow': '暖黄',
+  'midnight blaze': '暗夜流火',
+  'milky pink': '奶粉',
+  mint: '薄荷绿',
+  'mint lime': '青柠薄荷',
+  'mistletoe green': '槲寄生绿',
+  'misty blue': '雾蓝',
+  'mystic magenta': '幻彩品红',
+  'nardo gray': '水泥灰',
+  nature: '本色',
+  'navy blue': '藏蓝',
+  nebulae: '星云渐变',
+  'neon city': '霓虹渐变',
+  'neon green': '荧光绿',
+  'neon orange': '荧光橙',
+  'ocean to meadow': '海草渐变',
+  'ochre yellow': '赭黄',
+  olive: '橄榄绿',
+  'onyx black sparkle': '星光黑',
+  orange: '橙色',
+  'oxide green metallic': '氧化绿',
+  'peanut brown': '花生棕',
+  'phantom blue': '幻影蓝',
+  'pine green': '松针绿',
+  pink: '粉色',
+  'pink citrus': '粉柚渐变',
+  plum: '梅子紫',
+  'pumpkin orange': '南瓜橙',
+  'pure white': '纯白',
+  purple: '紫色',
+  quicksilver: '液态银',
+  red: '红色',
+  'red granite': '红花岗岩',
+  'reflex blue': '亮蓝',
+  'rose beige': '玫瑰米',
+  'rose beige/flesh': '玫瑰米',
+  'rose gold': '玫瑰金',
+  rosewood: '花梨木',
+  'royal blue': '宝蓝',
+  'royal purple sparkle': '星光紫',
+  'sakura pink': '樱花粉',
+  'scarlet red': '猩红',
+  silver: '银色',
+  'sky blue': '天蓝',
+  'slate gray sparkle': '星光灰',
+  'solar breeze': '暖阳渐变',
+  'south beach': '海滩渐变',
+  'sunflower yellow': '向日葵黄',
+  'tangerine yellow': '橘黄',
+  teal: '青蓝',
+  terracotta: '赤陶红',
+  'titan gray': '钛灰',
+  'translucent brown': '半透棕',
+  'translucent gray': '半透灰',
+  'translucent light blue': '半透浅蓝',
+  'translucent olive': '半透橄榄',
+  'translucent orange': '半透橙',
+  'translucent pink': '半透粉',
+  'translucent purple': '半透紫',
+  'translucent teal': '半透青',
+  transparent: '透明',
+  turquoise: '松石绿',
+  'uv color changing - white to coral': '光变珊瑚',
+  'velvet eclipse': '丝绒黑红',
+  'velvet eclipse (black-red)': '丝绒黑红',
+  'vermilion red': '朱红',
+  violet: '紫罗兰',
+  'violet purple': '紫罗兰',
+  white: '白色',
+  'white marble': '大理石白',
+  'white oak': '白橡木',
+  yellow: '黄色'
+}
+
+function approxHexColorName(hex: string): string {
+  const clean = hex.replace(/^#/, '')
+  if (!/^[0-9a-f]{6}$/i.test(clean)) return ''
+  const r = Number.parseInt(clean.slice(0, 2), 16) / 255
+  const g = Number.parseInt(clean.slice(2, 4), 16) / 255
+  const b = Number.parseInt(clean.slice(4, 6), 16) / 255
+  const max = Math.max(r, g, b)
+  const min = Math.min(r, g, b)
+  const l = (max + min) / 2
+  const d = max - min
+  const s = d === 0 ? 0 : d / (1 - Math.abs(2 * l - 1))
+  let h = 0
+  if (d !== 0) {
+    if (max === r) h = ((g - b) / d + (g < b ? 6 : 0)) * 60
+    else if (max === g) h = ((b - r) / d + 2) * 60
+    else h = ((r - g) / d + 4) * 60
+  }
+  if (s < 0.08) {
+    if (l >= 0.9) return '白色'
+    if (l >= 0.72) return '浅灰'
+    if (l >= 0.42) return '灰色'
+    if (l >= 0.2) return '深灰'
+    return '黑色'
+  }
+  if (s < 0.28) {
+    if (h >= 18 && h <= 56 && l >= 0.62) return '米白'
+    if (h >= 15 && h <= 50 && l >= 0.32) return '浅棕'
+    if (h >= 190 && h <= 245 && l >= 0.24 && l <= 0.68) return '蓝灰'
+    if (l >= 0.85) return '米白'
+    if (l >= 0.7) return '浅灰'
+    if (l >= 0.38) return '灰色'
+    if (l >= 0.18) return '深灰'
+    return '黑色'
+  }
+  if (h < 14 || h >= 345) return l >= 0.72 ? '粉色' : l <= 0.3 ? '酒红' : '红色'
+  if (h < 38) return l <= 0.46 ? '棕色' : l >= 0.74 ? '杏色' : '橙色'
+  if (h < 68) return l <= 0.45 ? '橄榄绿' : l >= 0.8 ? '米黄' : '黄色'
+  if (h < 95) return '青柠绿'
+  if (h < 162) return l <= 0.3 ? '深绿' : l >= 0.72 ? '薄荷绿' : '绿色'
+  if (h < 194) return l >= 0.68 ? '浅青' : '青蓝'
+  if (h < 220) return l >= 0.68 ? '天蓝' : l <= 0.32 ? '深蓝' : '湖蓝'
+  if (h < 252) return l <= 0.3 ? '藏蓝' : '蓝色'
+  if (h < 292) return l >= 0.7 ? '浅紫' : '紫色'
+  return l >= 0.65 ? '粉色' : '玫红'
+}
+
+export function filamentColorLabel(colorName?: string, hex?: string, transparent?: boolean): string {
+  if (colorName) {
+    const key = colorName.trim().toLowerCase().replace(/\s+/g, ' ')
+    const direct = BAMBU_COLOR_ZH[key]
+    if (direct) return direct
+    const noMatte = key.replace(/^matte\s+/, '')
+    if (BAMBU_COLOR_ZH[noMatte]) return BAMBU_COLOR_ZH[noMatte]
+    if (/[\u4e00-\u9fa5]/.test(colorName)) return colorName.trim()
+  }
+  if (transparent) return '透明'
+  if (hex) return approxHexColorName(hex)
+  return ''
+}
+
 // HA stores the PNG beside its model, sometimes in a nested cache directory.
 export async function cachedPrintCovers(root:string, browse:(id:string)=>Promise<MediaNode[]>,
   active:()=>boolean, current:string) {

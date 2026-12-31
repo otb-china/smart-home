@@ -48,7 +48,8 @@ export function blockedQuery(f: Features, text: string) {
 
 export function permitsPayload(f: Features, payload: unknown, denied: ReadonlySet<string>): boolean {
   if (typeof payload === 'string') {
-    if (!f.phonePush && /(?:^|\.)qiguang_push$|^qiguang_energy\/(settings|proactive)$/.test(payload)) return false
+    if (!f.phonePush && /(?:^|\.)(?:qiguang_push|notify_printer_report)$|^qiguang_energy\/(settings|proactive)$/.test(payload)) return false
+    if (!f.bambu && (payload === 'qiguang_energy/printer_cost' || /(?:^|\.)notify_printer_report$/.test(payload))) return false
     if (payload === 'qiguang_energy/voice_ticket') return f.cloudAI
     if (!f.electricity && payload.startsWith('qiguang_energy/')) return false
     // 已保存的条件可能在 HA 模板中引用重命名后的实体。

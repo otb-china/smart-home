@@ -3,6 +3,7 @@ import {features} from './features'
 import {provide,ref,computed,watch,nextTick,onMounted,onBeforeUnmount} from 'vue'
 import {accountName,preferenceWarning,savedPlugLinks,savePlugLink} from './preferences'
 import {normalizePlugLinks,extractPlugPowerReadout,plugOffConfirmReason,isEligiblePlugTarget,PLUG_LINKS_KEY,type PlugLinksApi} from './plugLinks'
+import {syncPrinterPlugDeviceId} from './printerCost'
 import HomeToolsSheet from './HomeToolsSheet.vue'
 import {homeIssues, homeOfflineDevices, lockState} from './homeTools'
 import {alertThresholds} from './alertThresholds'
@@ -1222,10 +1223,17 @@ provide<PlugLinksApi>(PLUG_LINKS_KEY, {
   targetCandidates: () => baseViewCards.value.filter(isEligiblePlugTarget),
   boundPlugForTarget: (targetId: string) => targetToPlugId.value.get(targetId),
   assignPlug: (plugId: string, targetId: string) => {
+    const prevTargetId = activePlugLinks.value[plugId]
     const ok = savePlugLink(plugId, targetId)
     if (!ok) return
+    const target = targetId ? baseCardById.value.get(targetId) : undefined
+    const prevTarget = prevTargetId ? baseCardById.value.get(prevTargetId) : undefined
+    if (target?.isPrinter) {
+      void syncPrinterPlugDeviceId(plugId)
+    } else if (prevTarget?.isPrinter) {
+      void syncPrinterPlugDeviceId('')
+    }
     if (targetId) {
-      const target = baseCardById.value.get(targetId)
       notice.value = target ? `已关联至「${target.name}」` : '已关联设备'
     } else {
       notice.value = '已解除关联，恢复独立展示'

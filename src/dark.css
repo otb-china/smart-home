@@ -52,11 +52,11 @@ html[data-theme="dark"] body :is(
 
 /* 2. 分组底部弹窗底层画布（深一层，让内部白卡有清晰层次） */
 html[data-theme="dark"] body :is(
-  .sp-sheet,.dr-sheet,.pm-sheet,.tr-sheet,.w-sheet,.energy-sheet,.smart-sheet,.upg-sheet,.acc-sheet,.cl-sheet,.printer-sheet
+  .sp-sheet,.dr-sheet,.pm-sheet,.pc-sheet,.tr-sheet,.w-sheet,.energy-sheet,.smart-sheet,.upg-sheet,.acc-sheet,.cl-sheet,.printer-sheet
 ) { background-color: var(--bg-base) !important; }
 
 html[data-theme="dark"] body :is(
-  .sp-sheet,.dr-sheet,.pm-sheet,.tr-sheet,.w-sheet,.energy-sheet,.smart-sheet,.upg-sheet,.acc-sheet,.cl-sheet,.printer-sheet
+  .sp-sheet,.dr-sheet,.pm-sheet,.pc-sheet,.tr-sheet,.w-sheet,.energy-sheet,.smart-sheet,.upg-sheet,.acc-sheet,.cl-sheet,.printer-sheet
 ) .sheet-sticky-top {
   background-color: rgba(16, 23, 25, 0.92) !important;
 }
@@ -102,7 +102,7 @@ html[data-theme="dark"] body :is(.sheet-box,.sheet,.env-sheet) {
 }
 
 html[data-theme="dark"] body :is(
-  .sheet-box,.sheet,.env-sheet,.sp-sheet,.dr-sheet,.pm-sheet,.tr-sheet,.w-sheet,.energy-sheet,.smart-sheet,.upg-sheet,.acc-sheet,.cl-sheet,.printer-sheet
+  .sheet-box,.sheet,.env-sheet,.sp-sheet,.dr-sheet,.pm-sheet,.pc-sheet,.tr-sheet,.w-sheet,.energy-sheet,.smart-sheet,.upg-sheet,.acc-sheet,.cl-sheet,.printer-sheet
 ) {
   box-shadow: inset 0 1px 0 rgba(208, 236, 235, 0.18), 0 -14px 38px rgba(0, 0, 0, 0.56) !important;
 }
@@ -937,6 +937,30 @@ html[data-theme="dark"] .pr-speed-seg button.active {
   background: #15665f;
   color: #f0faf8;
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
+}
+html[data-theme="dark"] .notify-report-toggle {
+  background: var(--surface-soft);
+}
+html[data-theme="dark"] .notify-report-toggle.on {
+  background: var(--ok-bg);
+}
+html[data-theme="dark"] .notify-report-toggle .nrt-knob {
+  background: rgba(255, 255, 255, 0.16);
+}
+html[data-theme="dark"] .pc-card,
+html[data-theme="dark"] .pc-empty {
+  background: var(--surface-card);
+}
+html[data-theme="dark"] .pc-num-field,
+html[data-theme="dark"] .pc-mat-cell {
+  background: var(--surface-soft);
+}
+html[data-theme="dark"] .pc-seg {
+  background: rgba(255, 255, 255, 0.08);
+}
+html[data-theme="dark"] .pc-seg button.on {
+  background: var(--surface-elevated);
+  color: var(--ok-text);
 }
 
 /* 13. 开发者模式独立页深色适配 */

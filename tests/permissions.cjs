@@ -43,7 +43,8 @@ assert.deepEqual(entities.map(e=>e.entity_id),['sensor.gas_alarm'])
 assert.equal(denied.size,5)
 assert(!permitsPayload(base,{entity_id:'camera.renamed'},denied))
 assert(!permitsPayload(base,{condition:"{{ states('sensor.meter_renamed') }}"},denied))
-for(const p of [{actions:[{action:'rest_command.qiguang_push'}]}, {type:'qiguang_energy/summary'},
+for(const p of [{actions:[{action:'rest_command.qiguang_push'}]}, {actions:[{action:'qiguang_energy.notify_printer_report'}]},
+  {type:'qiguang_energy/summary'}, {type:'qiguang_energy/printer_cost'},
   {triggers:[{entity_id:['sensor.meter_renamed']}]}, {type:'execute_script',sequence:[{else:[{action:'rest_command.qiguang_push'}]}]}]){
   assert(!permitsPayload(base,p,denied))
 }

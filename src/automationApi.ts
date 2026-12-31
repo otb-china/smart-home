@@ -56,7 +56,7 @@ export type SmartAction =
   | {type: 'switch', entityIds: string[], label: string, state: 'on' | 'off'}
   | {type: 'vacuum', entityId: string, label: string, command: 'start' | 'return' | 'pause' | 'stop'}
   | {type: 'appliance', domain: string, entityId: string, label: string, service: string, data?: Record<string, unknown>, summary: string}
-  | {type: 'notify', title: string, body: string, targetUrl?: string, route?:ReminderRoute}
+  | {type: 'notify', title: string, body: string, targetUrl?: string, route?:ReminderRoute, printerReport?: {entityId: string}}
   | {type: 'delay', seconds: number}
 
 export interface SmartScriptDraft {
@@ -317,6 +317,26 @@ function toHaActions(actions: SmartAction[], automation = false, protect = false
       if (!features.phonePush) throw new Error('当前版本未开放手机推送')
       const title = act.title.trim().slice(0, 40) || '栖光提醒'
       const body = act.body.trim().slice(0, 180) || title
+      if (act.printerReport?.entityId) {
+        assertSafeEntityIds([act.printerReport.entityId])
+        if (!/^sensor\.[a-z0-9_]+$/.test(act.printerReport.entityId)) throw new Error('打印机状态实体无效')
+        const data: Record<string, unknown> = {
+          printer_entity_id: act.printerReport.entityId,
+          title,
+          body
+        }
+        if (act.targetUrl?.trim()) data.target_url = act.targetUrl.trim()
+        if (act.route) {
+          reminderStep(act.route, body)
+          data.route = act.route
+        }
+        out.push({
+          alias: `打印消耗提醒 · ${title}`,
+          action: 'qiguang_energy.notify_printer_report',
+          data
+        })
+        continue
+      }
       const data: Record<string, unknown> = {title, body}
       if (act.targetUrl?.trim()) data.target_url = act.targetUrl.trim()
       out.push({
@@ -385,6 +405,40 @@ function parseHaActions(
     const [domain, service] = actionName.split('.') as [string, string]
     const target = (item.target ?? {}) as Record<string, unknown>
     const data = (item.data ?? item.service_data ?? {}) as Record<string, unknown>
+
+    if (actionName === 'qiguang_energy.notify_printer_report') {
+      const title = typeof data.title === 'string' && data.title.trim() ? data.title.trim() : '拓竹打印机 · 打印完成'
+      const body = typeof data.body === 'string' && data.body.trim() ? data.body.trim() : title
+      const targetUrl = typeof data.target_url === 'string' && data.target_url.trim() ? data.target_url.trim() : undefined
+      const printerEntityId = typeof data.printer_entity_id === 'string' && /^sensor\.[a-z0-9_]+$/.test(data.printer_entity_id.trim())
+        ? data.printer_entity_id.trim()
+        : ''
+      if (!printerEntityId) {
+        unsupported = true
+        notes.push('打印消耗提醒缺少打印机实体')
+        continue
+      }
+      let route: ReminderRoute | undefined
+      if (data.route && typeof data.route === 'object') {
+        try {
+          reminderStep(data.route as ReminderRoute, body)
+          route = data.route as ReminderRoute
+        } catch {
+          unsupported = true
+          notes.push('打印消耗提醒的音箱配置已在 HA 中修改')
+          continue
+        }
+      }
+      actions.push({
+        type: 'notify',
+        title,
+        body,
+        printerReport: {entityId: printerEntityId},
+        ...(route ? {route} : {}),
+        ...(targetUrl ? {targetUrl} : {})
+      })
+      continue
+    }
 
     if (actionName === 'rest_command.qiguang_push') {
       const title = typeof data.title === 'string' && data.title.trim() ? data.title.trim() : '栖光提醒'
@@ -1006,7 +1060,8 @@ export function describeAction(a: SmartAction): string {
       : `等待 ${a.seconds} 秒`
   }
   if (a.type === 'notify') {
-    return `${routeLabel(a.route)} · ${a.title}：${a.body}`
+    const extra = a.printerReport ? '（含耗材与耗电统计）' : ''
+    return `${routeLabel(a.route)} · ${a.title}：${a.body}${extra}`
   }
   if (a.type === 'light') {
     const verb = a.state === 'on' ? '打开' : '关闭'

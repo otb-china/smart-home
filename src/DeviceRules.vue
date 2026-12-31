@@ -24,6 +24,7 @@ function readRuleEntities(r: HaAutomation): Promise<CachedRule> {
       for (const a of allActions(d)) {
         if ('entityId' in a) entities.add(a.entityId)
         else if ('entityIds' in a) for (const id of a.entityIds) entities.add(id)
+        else if (a.type === 'notify' && a.printerReport?.entityId) entities.add(a.printerReport.entityId)
       }
       return {entities, unsupported}
     })

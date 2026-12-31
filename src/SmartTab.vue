@@ -1060,13 +1060,38 @@ function cloneReminder(s: ReminderSettings): ReminderSettings {
 const notifySettings = ref<ReminderSettings>(cloneReminder(reminderSettings.value))
 const actNotifyTitle = ref('栖光提醒')
 const actNotifyBody = ref('')
+const actNotifyPrinterReport = ref(false)
 const actDelaySec = ref(60)
 
-const notifyQuickTemplates = [
-  {label: '门口有人', title: '玄关提醒', body: '玄关检测到有人活动'},
-  {label: '小科启动扫地', title: '扫地机提醒', body: '小科已开始清扫'},
-  ...(features.electricity ? [{label: '电费余额低', title: '电费提醒', body: '家庭电费余额偏低，请及时充值'}] : [])
-]
+const printerJobTarget = computed<{entityId: string; name: string} | null>(() => {
+  const fromTrigger = editTriggers.value.find(
+    (t): t is Extract<SmartTrigger, {type: 'device_state'}> =>
+      t.type === 'device_state' && safeCards.value.some(c => c.items.some(i => i.id === t.entityId && i.printerPart === 'job'))
+  )
+  if (fromTrigger) {
+    const card = safeCards.value.find(c => c.items.some(i => i.id === fromTrigger.entityId))
+    return {entityId: fromTrigger.entityId, name: card?.name || '拓竹打印机'}
+  }
+  for (const c of safeCards.value) {
+    const job = c.items.find(i => i.printerPart === 'job')
+    if (job) return {entityId: job.id, name: c.name}
+  }
+  return null
+})
+
+const notifyQuickTemplates = computed(() => [
+  ...(features.bambu && features.electricity && printerJobTarget.value
+    ? [{
+      label: '打印完成含消耗',
+      title: `${printerJobTarget.value.name} · 打印完成`,
+      body: `${printerJobTarget.value.name}已完成打印`,
+      printerReport: true
+    }]
+    : []),
+  {label: '门口有人', title: '玄关提醒', body: '玄关检测到有人活动', printerReport: false},
+  {label: '小科启动扫地', title: '扫地机提醒', body: '小科已开始清扫', printerReport: false},
+  ...(features.electricity ? [{label: '电费余额低', title: '电费提醒', body: '家庭电费余额偏低，请及时充值', printerReport: false}] : [])
+])
 
 const isEditingExisting = computed(() =>
   editorKind.value === 'script' ? !!editSlug.value : !!editConfigId.value
@@ -1822,6 +1847,7 @@ function initActionDefaults() {
 
 function openActionAdder() {
   notifySettings.value = cloneReminder(reminderSettings.value)
+  actNotifyPrinterReport.value = false
   roomIds.value=[]
   if(actVacuumCmd.value==='area')actVacuumCmd.value='start'
   editingActionIdx.value = null
@@ -1830,6 +1856,11 @@ function openActionAdder() {
   editingTriggerIdx.value = null
   initActionDefaults()
   const t = editTriggers.value[0]
+  if (editorKind.value === 'automation' && t?.type === 'device_state' &&
+      safeCards.value.some(c => c.items.some(i => i.id === t.entityId && i.printerPart === 'job')) &&
+      features.bambu && features.electricity && t.state === 'finish') {
+    actNotifyPrinterReport.value = true
+  }
   if (editorKind.value === 'automation' && t?.type === 'presence' && !activeActions.value.length) {
     const room = presenceSensorOptions.value.find(s => s.id === t.entityId)?.room
     const light = lightTargetGroups.value.find(g => g.group === room && room !== '全屋')?.options[0]
@@ -1897,6 +1928,7 @@ function openEditAction(idx: number) {
     notifySettings.value = a.route ? cloneReminder(a.route) : {...cloneReminder(reminderSettings.value), mode: 'phone'}
     actNotifyTitle.value = a.title
     actNotifyBody.value = a.body
+    actNotifyPrinterReport.value = !!a.printerReport
   } else {
     actTab.value = 'delay'
     actDelaySec.value = a.seconds
@@ -1962,8 +1994,19 @@ function commitAction() {
     const title = actNotifyTitle.value.trim() || '栖光提醒'
     const body = actNotifyBody.value.trim() || title
     const old = editingActionIdx.value === null ? undefined : activeActions.value[editingActionIdx.value]
-    next = {type: 'notify', title, body, route:makeRoute(notifySettings.value), targetUrl:old?.type==='notify'?old.targetUrl:undefined}
+    const reportEntityId = actNotifyPrinterReport.value
+      ? (old?.type === 'notify' && old.printerReport?.entityId ? old.printerReport.entityId : printerJobTarget.value?.entityId)
+      : undefined
+    next = {
+      type: 'notify',
+      title,
+      body,
+      route: makeRoute(notifySettings.value),
+      targetUrl: old?.type === 'notify' ? old.targetUrl : undefined,
+      ...(reportEntityId ? {printerReport: {entityId: reportEntityId}} : {})
+    }
     actNotifyBody.value = ''
+    actNotifyPrinterReport.value = false
   } else {
     next = {type: 'delay', seconds: Math.max(1, Number(actDelaySec.value) || 60)}
   }
@@ -2957,13 +3000,28 @@ async function removeInEditor() {
                   class="ed-field-input"
                   placeholder="提醒内容（如：玄关检测到有人活动）"
                 />
+                <button
+                  v-if="features.bambu && features.electricity && printerJobTarget"
+                  type="button"
+                  role="switch"
+                  class="notify-report-toggle"
+                  :class="{on: actNotifyPrinterReport}"
+                  :aria-checked="actNotifyPrinterReport"
+                  @click="actNotifyPrinterReport = !actNotifyPrinterReport"
+                >
+                  <span class="nrt-copy">
+                    <b>附带耗材与耗电统计</b>
+                    <small>推送本次耗材克数、耗电度数与估算金额</small>
+                  </span>
+                  <span class="nrt-knob" aria-hidden="true"></span>
+                </button>
                 <div class="notify-presets">
                   <button
                     v-for="tpl in notifyQuickTemplates"
                     :key="tpl.label"
                     type="button"
                     class="notify-tpl-chip"
-                    @click="actNotifyTitle = tpl.title; actNotifyBody = tpl.body"
+                    @click="actNotifyTitle = tpl.title; actNotifyBody = tpl.body; actNotifyPrinterReport = tpl.printerReport"
                   >{{tpl.label}}</button>
                 </div>
               </div>
@@ -3436,6 +3494,72 @@ async function removeInEditor() {
   color: var(--teal-700);
   font-size: 12px;
   font-weight: 500;
+}
+
+.notify-report-toggle {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 13px;
+  background: #f5f7f7;
+  text-align: left;
+  transition: background-color 150ms ease;
+}
+
+.notify-report-toggle.on {
+  background: #eaf5f2;
+}
+
+.notify-report-toggle .nrt-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.notify-report-toggle .nrt-copy b {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-primary);
+}
+
+.notify-report-toggle .nrt-copy small {
+  font-size: 11.5px;
+  color: var(--ink-muted);
+}
+
+.notify-report-toggle .nrt-knob {
+  position: relative;
+  flex: none;
+  width: 38px;
+  height: 22px;
+  border-radius: 999px;
+  background: rgba(18, 42, 46, 0.16);
+  transition: background-color 160ms ease;
+}
+
+.notify-report-toggle .nrt-knob::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.16);
+  transition: transform 160ms var(--ease-out);
+}
+
+.notify-report-toggle.on .nrt-knob {
+  background: var(--teal-600);
+}
+
+.notify-report-toggle.on .nrt-knob::after {
+  transform: translateX(16px);
 }
 
 .ai-voice-bar {

@@ -133,7 +133,80 @@ assert.equal(printerAutoOpts[0].entityId, 'light.x2d_chamber_light')
 assert.equal(printerAutoOpts[0].domain, 'light')
 assert.deepEqual(printerAutoOpts[0].actions.map(a => a.service), ['turn_on', 'turn_off'])
 
+const printerCostMod = load(read('printerCost'), {
+  './features': {features: {bambu: true, electricity: true}},
+  './home': {haSendWsMessage: async () => null}
+})
+assert.equal(
+  printerCostMod.formatJobCostBrief({
+    finished_at: '2026-12-31T16:00:00+08:00',
+    printer_entity_id: 'sensor.x2d_print_status',
+    printer_name: '拓竹打印机',
+    task_name: '画线板',
+    duration_sec: 5040,
+    weight_g: 32.5,
+    filament_cost: 2.28,
+    materials: [],
+    energy_kwh: 0.24,
+    energy_cost: 0.1,
+    energy_source: 'meter',
+    electricity_price: 0.415,
+    total_cost: 2.38
+  }),
+  '耗材 32.5g (¥2.28) · 耗电 0.24度 (¥0.10) · 共 ¥2.38'
+)
+assert.equal(printerCostMod.fmtJobDuration(5040), '1小时24分')
+
+// Verify automationApi round-trip for qiguang_energy.notify_printer_report
+let savedAutoPayload = null
+const autoApi = load(read('automationApi'), {
+  './features': {features: {phonePush: true, bambu: true, electricity: true}},
+  './fryerRules': {describeFryer: () => '', fryerGuard: {}, fryerTrigger: () => ({}), readFryerTrigger: () => null},
+  './reminders': {reminderStep: () => ({}), readRoute: () => undefined, routeLabel: () => '手机提醒'},
+  './ruleLimits': {limitBlocks: () => ({conditions: [], actions: []}), readLimits: (c, a) => ({conditions: c, actions: a, options: {}})},
+  './applianceRules': {areaIds: () => [], areaAction: () => ({})},
+  './automationOptions': {
+    allCheck: () => ({}), pauseCheck: () => ({}),
+    readOptions: (_t, _p, c) => ({rest: c, options: {}}),
+    readSlots: () => null, isEvent: () => false, slotCheck: () => ({}), validateSlots: () => {}
+  },
+  './automationLighting': {recoveryPlan: () => null, guardedLight: () => ({}), readGuardedLight: () => null, sameConfig: () => false},
+  './home': {
+    automationState: () => undefined,
+    cards: {value: []},
+    haAutomations: {value: []},
+    haCallHaService: async () => {},
+    haRequestConfig: async (_url, opts) => {
+      if (opts?.method === 'POST') {
+        savedAutoPayload = JSON.parse(opts.body)
+        return {}
+      }
+      return savedAutoPayload
+    },
+    haSendWsMessage: async () => ({config: savedAutoPayload}),
+    notice: {value: ''}
+  }
+})
+async function reportRoundTrip() {
+  const id = await autoApi.saveHaAutomation({
+    configId: 'qg_printer_cost_test',
+    name: '拓竹打印机打印完成与消耗提醒',
+    triggers: [{type: 'device_state', entityId: 'sensor.x2d_print_status', label: '拓竹打印机', from: 'running', state: 'finish', forMinutes: 0}],
+    window: autoApi.defaultConditionWindow(),
+    actions: [{type: 'notify', title: '拓竹打印机 · 打印完成', body: '拓竹打印机已完成打印', printerReport: {entityId: 'sensor.x2d_print_status'}}]
+  })
+  assert.equal(id, 'qg_printer_cost_test')
+  assert.equal(savedAutoPayload.actions[0].action, 'qiguang_energy.notify_printer_report')
+  assert.equal(savedAutoPayload.actions[0].data.printer_entity_id, 'sensor.x2d_print_status')
+  const loaded = await autoApi.loadHaAutomation('automation.test', id, 'fallback', x => x)
+  assert.equal(loaded.unsupported, false)
+  assert.equal(loaded.draft.actions.length, 1)
+  assert.deepEqual(loaded.draft.actions[0].printerReport, {entityId: 'sensor.x2d_print_status'})
+  assert.match(autoApi.describeAction(loaded.draft.actions[0]), /含耗材与耗电统计/)
+}
+
 async function galleryTest(){
+  await reportRoundTrip()
   const printer=load(read('printer'))
   const root=printer.printerCacheRoot('X2D_TEST')
   assert.equal(printer.printerCacheRoot('../another'),'')

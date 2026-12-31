@@ -1,11 +1,26 @@
 <script setup lang="ts">
 import {computed, inject, ref, watch, onUnmounted} from 'vue'
 import {busy, status, type cards, signPath, haCallHaService, notice} from './home'
+import {features} from './features'
 import type {DeviceGlyphKind} from './deviceGlyph'
 import {extractPrinterInfo, type PrinterSpoolSlot} from './capabilities'
-import {AlertTriangle, Box, Camera, Droplets, Flame, Lightbulb, PlugZap, Power, Thermometer, X} from 'lucide-vue-next'
+import {AlertTriangle, Box, Camera, ChevronRight, Droplets, Flame, Lightbulb, PlugZap, Power, Thermometer, X} from 'lucide-vue-next'
 import {printerMediaPath, formatPrintTitle, filamentColorLabel} from './printer'
 import {PLUG_LINKS_KEY, type PlugLinksApi} from './plugLinks'
+import {
+  FILAMENT_PRICE_FIELDS,
+  fetchPrinterCost,
+  savePrinterCostConfig,
+  formatJobCostBrief,
+  fmtJobDuration,
+  fmtGrams,
+  fmtKwh,
+  fmtYuan,
+  type PrinterCostSnapshot,
+  type PrinterJobRecord
+} from './printerCost'
+import {vSheetDismiss} from './sheetDismiss'
+import {useBackLayer} from './backStack'
 import PrinterCamera from './PrinterCamera.vue'
 import DeviceSheetShell from './cap/DeviceSheetShell.vue'
 import AllEntitiesDrawer from './cap/AllEntitiesDrawer.vue'
@@ -231,6 +246,161 @@ const doneLayerLabel = computed(() => {
   if (m && m[1] === m[2]) return `共 ${m[2]} 层`
   return `${s} 层`
 })
+
+// ── Per-job Filament & Electricity Cost Tracking (HA qiguang_energy 1.3+) ──
+const jobStatusEntityId = computed(() => props.card.items.find(i => i.printerPart === 'job')?.id ?? '')
+const costSupported = computed(() => features.bambu && features.electricity && !!jobStatusEntityId.value)
+const costSnap = ref<PrinterCostSnapshot | null>(null)
+const costUnavailable = ref(false)
+const costLoading = ref(false)
+const costSaving = ref(false)
+const costSheetOpen = ref(false)
+const elecMode = ref<'auto' | 'custom'>('auto')
+const elecInput = ref('')
+const filamentInputs = ref<Record<string, string>>({})
+
+useBackLayer(costSheetOpen, () => { costSheetOpen.value = false })
+
+function fillCostForm(snap: PrinterCostSnapshot) {
+  if (snap.config.electricity_price !== null) {
+    elecMode.value = 'custom'
+    elecInput.value = String(snap.config.electricity_price)
+  } else {
+    elecMode.value = 'auto'
+    elecInput.value = String(snap.resolved_electricity_price)
+  }
+  const map: Record<string, string> = {}
+  for (const f of FILAMENT_PRICE_FIELDS) {
+    const val = snap.config.filament_prices[f.key]
+    map[f.key] = val !== undefined ? String(val) : f.placeholder
+  }
+  filamentInputs.value = map
+}
+
+async function loadPrinterCost() {
+  if (!costSupported.value || !online.value) return
+  costLoading.value = true
+  try {
+    let snap = await fetchPrinterCost()
+    if (!snap) return
+    costUnavailable.value = false
+    const linkedId = linkedPlug.value?.plugId ?? ''
+    if (linkedId && snap.config.plug_device_id !== linkedId) {
+      try {
+        const updated = await savePrinterCostConfig({plug_device_id: linkedId})
+        if (updated) snap = updated
+      } catch {
+        // 非管理员或瞬时失败时仍展示只读快照
+      }
+    }
+    costSnap.value = snap
+    fillCostForm(snap)
+  } catch (err) {
+    const code = (err as {code?: string})?.code
+    costUnavailable.value = code === 'unknown_command' || code === 'not_found' || !costSnap.value
+  } finally {
+    costLoading.value = false
+  }
+}
+
+watch([online, () => props.card.id, () => linkedPlug.value?.plugId ?? ''], () => {
+  if (online.value && costSupported.value) void loadPrinterCost()
+}, {immediate: true})
+
+const activeCostJob = computed<PrinterJobRecord | null>(() => {
+  const eid = jobStatusEntityId.value
+  if (!eid || !costSnap.value) return null
+  return costSnap.value.active[eid] ?? null
+})
+
+const latestCostJob = computed<PrinterJobRecord | null>(() => {
+  const snap = costSnap.value
+  if (!snap?.jobs.length) return null
+  const eid = jobStatusEntityId.value
+  return snap.jobs.find(j => !eid || j.printer_entity_id === eid) ?? snap.jobs[0] ?? null
+})
+
+const jobCardCostLine = computed(() => {
+  if (isActiveJob.value && activeCostJob.value) {
+    const brief = formatJobCostBrief(activeCostJob.value)
+    return brief ? `本次已用 · ${brief}` : ''
+  }
+  const latest = latestCostJob.value
+  if (!latest) return ''
+  const brief = formatJobCostBrief(latest)
+  return brief ? `上次 · ${brief}` : ''
+})
+
+const plugMeterLabel = computed(() => {
+  if (!linkedPlug.value) return '未关联插座'
+  const ps = costSnap.value?.plug_sensors
+  if (!ps) return linkedPlug.value.plugName
+  if (ps.has_energy) return `${linkedPlug.value.plugName}（电量计）`
+  if (ps.has_power) return `${linkedPlug.value.plugName}（功率估算）`
+  return `${linkedPlug.value.plugName}（无计量实体）`
+})
+
+const costHistory = computed(() => {
+  const snap = costSnap.value
+  if (!snap?.jobs.length) return []
+  const eid = jobStatusEntityId.value
+  return snap.jobs.filter(j => !eid || j.printer_entity_id === eid).slice(0, 8)
+})
+
+function fmtFinishedAt(iso: string): string {
+  const ts = Date.parse(iso)
+  if (!Number.isFinite(ts)) return ''
+  const d = new Date(ts)
+  const now = new Date()
+  const hhmm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+  if (d.toDateString() === now.toDateString()) return `今天 ${hhmm}`
+  return `${d.getMonth() + 1}/${d.getDate()} ${hhmm}`
+}
+
+function openCostSheet() {
+  costSheetOpen.value = true
+  if (online.value && costSupported.value) void loadPrinterCost()
+}
+
+async function submitCostSettings() {
+  if (costSaving.value || !online.value) return
+  let electricity_price: number | null = null
+  if (elecMode.value === 'custom') {
+    const parsed = Number.parseFloat(elecInput.value)
+    if (!Number.isFinite(parsed) || parsed < 0 || parsed > 20) {
+      notice.value = '请填写 0–20 元/度以内的电价'
+      return
+    }
+    electricity_price = Math.round(parsed * 10000) / 10000
+  }
+  const filament_prices: Record<string, number> = {}
+  for (const f of FILAMENT_PRICE_FIELDS) {
+    const parsed = Number.parseFloat(filamentInputs.value[f.key] ?? '')
+    if (!Number.isFinite(parsed) || parsed < 0 || parsed > 5000) {
+      notice.value = `请填写有效的 ${f.label} 单价（元/kg）`
+      return
+    }
+    filament_prices[f.key] = Math.round(parsed * 100) / 100
+  }
+  costSaving.value = true
+  try {
+    const updated = await savePrinterCostConfig({
+      plug_device_id: linkedPlug.value?.plugId ?? costSnap.value?.config.plug_device_id ?? '',
+      electricity_price,
+      filament_prices
+    })
+    if (updated) {
+      costSnap.value = updated
+      fillCostForm(updated)
+      notice.value = '耗材与电价设置已保存'
+    }
+  } catch (err) {
+    const code = (err as {code?: string})?.code
+    notice.value = code === 'unauthorized' ? '仅家庭管理员可修改单价' : '保存失败，请确认中枢已更新至 1.3.0'
+  } finally {
+    costSaving.value = false
+  }
+}
 </script>
 
 <template>
@@ -643,6 +813,18 @@ const doneLayerLabel = computed(() => {
         <span>{{info.alertText}}</span>
       </div>
       <p v-else-if="jobHintText" class="pr-job-hint">{{jobHintText}}</p>
+
+      <button
+        v-if="costSupported"
+        type="button"
+        class="pr-cost-bar"
+        @click="openCostSheet"
+      >
+        <span class="pr-cost-line" :class="{muted: !jobCardCostLine}">
+          {{jobCardCostLine || '耗材与耗电统计 · 单价设置'}}
+        </span>
+        <ChevronRight :size="14" :stroke-width="2" class="pr-cost-chev" aria-hidden="true"/>
+      </button>
     </section>
 
     <!-- 3. Printing Speed Control (only when exposed by printer) -->
@@ -851,6 +1033,128 @@ const doneLayerLabel = computed(() => {
       :card-name="card.name"
       :card-room="card.room"
     />
+
+    <!-- Per-job Cost Settings & History Sheet -->
+    <Teleport to="body">
+      <div v-if="costSheetOpen" class="pc-mask device-sheet-mask" @click.self="costSheetOpen = false">
+        <section
+          v-sheet-dismiss="() => { costSheetOpen = false }"
+          class="pc-sheet"
+          role="dialog"
+          aria-modal="true"
+          aria-label="打印消耗与单价设置"
+        >
+          <div class="sheet-sticky-top">
+            <div class="sheet-grabber" aria-hidden="true"></div>
+            <div class="pc-head">
+              <b>打印消耗与单价</b>
+              <button
+                v-if="costSnap && !costUnavailable"
+                type="button"
+                class="pc-save-btn"
+                :disabled="costSaving || !online"
+                @click="submitCostSettings"
+              >{{costSaving ? '保存中…' : '保存'}}</button>
+            </div>
+          </div>
+
+          <p v-if="!online" class="pc-empty">中枢未连接</p>
+          <p v-else-if="costLoading && !costSnap" class="pc-empty">正在读取配置…</p>
+          <p v-else-if="costUnavailable && !costSnap" class="pc-empty">
+            中枢组件尚未更新，部署新版「栖光 · 蒙电日用量」后即可记录每次打印的耗材克数、电度数与费用。
+          </p>
+          <template v-else-if="costSnap">
+            <!-- Metering & Electricity Unit Price -->
+            <div class="pc-card">
+              <div class="pc-row">
+                <span class="pc-row-label">计量插座</span>
+                <span class="pc-row-val">{{plugMeterLabel}}</span>
+              </div>
+              <div class="pc-row stack">
+                <div class="pc-row-head">
+                  <span class="pc-row-label">电价来源</span>
+                  <div class="pc-seg" role="radiogroup" aria-label="电价来源">
+                    <button
+                      type="button"
+                      role="radio"
+                      :class="{on: elecMode === 'auto'}"
+                      :aria-checked="elecMode === 'auto'"
+                      @click="elecMode = 'auto'"
+                    >自动电表</button>
+                    <button
+                      type="button"
+                      role="radio"
+                      :class="{on: elecMode === 'custom'}"
+                      :aria-checked="elecMode === 'custom'"
+                      @click="elecMode = 'custom'"
+                    >自定义</button>
+                  </div>
+                </div>
+                <div v-if="elecMode === 'auto'" class="pc-hint">
+                  当前自动读取：{{costSnap.resolved_electricity_price}} 元/度（{{costSnap.electricity_source === 'meter' ? '蒙电居民档位' : '默认参考价'}}）
+                </div>
+                <label v-else class="pc-num-field">
+                  <span>单价</span>
+                  <input
+                    v-model="elecInput"
+                    type="number"
+                    inputmode="decimal"
+                    step="0.01"
+                    min="0"
+                    max="20"
+                    placeholder="0.415"
+                  />
+                  <em>元/度</em>
+                </label>
+              </div>
+            </div>
+
+            <!-- Filament Unit Prices (RMB / kg) -->
+            <h4 class="pc-sec-title">耗材单价（元 / kg）</h4>
+            <div class="pc-card pc-mat-grid">
+              <label v-for="f in FILAMENT_PRICE_FIELDS" :key="f.key" class="pc-mat-cell">
+                <span>{{f.label}}</span>
+                <div class="pc-mat-input">
+                  <input
+                    v-model="filamentInputs[f.key]"
+                    type="number"
+                    inputmode="decimal"
+                    step="1"
+                    min="0"
+                    max="5000"
+                    :placeholder="f.placeholder"
+                  />
+                  <em>元</em>
+                </div>
+              </label>
+            </div>
+
+            <!-- Recent Print Consumption History -->
+            <template v-if="costHistory.length">
+              <h4 class="pc-sec-title">最近打印消耗</h4>
+              <div class="pc-card pc-history">
+                <div v-for="(job, idx) in costHistory" :key="job.finished_at + idx" class="pc-job">
+                  <div class="pc-job-top">
+                    <span class="pc-job-title">{{job.task_name || '未命名任务'}}</span>
+                    <strong v-if="job.total_cost !== null" class="pc-job-total">{{fmtYuan(job.total_cost)}}</strong>
+                  </div>
+                  <div class="pc-job-meta">
+                    <span v-if="fmtFinishedAt(job.finished_at)">{{fmtFinishedAt(job.finished_at)}}</span>
+                    <span v-if="fmtJobDuration(job.duration_sec)">{{fmtJobDuration(job.duration_sec)}}</span>
+                    <span v-if="job.weight_g !== null && job.weight_g > 0">
+                      耗材 {{fmtGrams(job.weight_g)}}{{job.filament_cost !== null ? ` (${fmtYuan(job.filament_cost)})` : ''}}
+                    </span>
+                    <span v-if="job.energy_kwh !== null">
+                      耗电 {{fmtKwh(job.energy_kwh)}}{{job.energy_cost !== null ? ` (${fmtYuan(job.energy_cost)})` : ''}}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            </template>
+          </template>
+        </section>
+      </div>
+    </Teleport>
   </DeviceSheetShell>
 </template>
 
@@ -1822,6 +2126,371 @@ const doneLayerLabel = computed(() => {
 .pr-ext-badge.live {
   background: var(--ok-bg);
   color: var(--pr-ok-ink);
+}
+
+/* Quiet Cost Summary Bar inside Job Card */
+.pr-cost-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  margin-top: 2px;
+  padding: 9px 2px 0;
+  border-top: 1px solid var(--border-subtle);
+  text-align: left;
+  color: var(--pr-ink-body);
+}
+
+.pr-cost-bar:active {
+  transform: none;
+  opacity: 0.72;
+}
+
+.pr-cost-line {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--pr-ink-body);
+  font-variant-numeric: tabular-nums;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pr-cost-line.muted {
+  color: var(--pr-ink-muted);
+  font-weight: 400;
+}
+
+.pr-cost-chev {
+  color: var(--pr-ink-soft);
+  flex: none;
+}
+
+/* Cost Settings & History Bottom Sheet */
+.pc-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 44;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.34);
+  animation: pc-fade 150ms ease;
+}
+
+.pc-sheet {
+  width: min(100%, 540px);
+  max-height: 82dvh;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  background: #f3f6f6;
+  border-radius: 24px 24px 0 0;
+  padding: 0 14px calc(22px + env(safe-area-inset-bottom));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  animation: pc-rise 200ms var(--ease-out);
+}
+
+.pc-sheet .sheet-sticky-top {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  margin: 0 -14px;
+  padding: 10px 14px 8px;
+  background: rgba(243, 246, 246, 0.92);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.pc-sheet .sheet-grabber {
+  width: 36px;
+  height: 4px;
+  border-radius: 4px;
+  background: rgba(18, 42, 46, 0.14);
+  margin: 0 auto;
+}
+
+.pc-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 0 2px;
+}
+
+.pc-head b {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--ink-primary);
+}
+
+.pc-save-btn {
+  height: 30px;
+  padding: 0 14px;
+  border-radius: 999px;
+  background: var(--teal-600);
+  color: #ffffff;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.pc-save-btn:disabled {
+  opacity: 0.48;
+}
+
+.pc-empty {
+  margin: 0;
+  padding: 20px 14px;
+  border-radius: 18px;
+  background: #ffffff;
+  box-shadow: var(--card-ring), var(--shadow-xs);
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--ink-muted);
+  text-align: center;
+}
+
+.pc-sec-title {
+  margin: 4px 4px -2px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-muted);
+}
+
+.pc-card {
+  flex: none;
+  border-radius: 18px;
+  background: #ffffff;
+  box-shadow: var(--card-ring), var(--shadow-xs);
+  overflow: hidden;
+}
+
+.pc-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 14px;
+}
+
+.pc-row + .pc-row::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 14px;
+  right: 14px;
+  height: 1px;
+  background: var(--border-subtle);
+}
+
+.pc-row.stack {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 9px;
+}
+
+.pc-row-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.pc-row-label {
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--ink-primary);
+}
+
+.pc-row-val {
+  font-size: 12.5px;
+  color: var(--ink-secondary);
+  text-align: right;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pc-seg {
+  display: inline-grid;
+  grid-template-columns: repeat(2, auto);
+  gap: 2px;
+  padding: 3px;
+  border-radius: 11px;
+  background: rgba(18, 42, 46, 0.06);
+}
+
+.pc-seg button {
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink-secondary);
+}
+
+.pc-seg button.on {
+  background: #ffffff;
+  color: var(--ok-text);
+  font-weight: 600;
+  box-shadow: 0 1px 3px rgba(18, 42, 46, 0.08);
+}
+
+.pc-hint {
+  font-size: 12px;
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.pc-num-field {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: #f5f7f8;
+  font-size: 13px;
+  color: var(--ink-secondary);
+}
+
+.pc-num-field input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  text-align: right;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink-primary);
+  font-variant-numeric: tabular-nums;
+  outline: none;
+}
+
+.pc-num-field em {
+  font-style: normal;
+  font-size: 12px;
+  color: var(--ink-muted);
+}
+
+.pc-mat-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  padding: 12px;
+}
+
+.pc-mat-cell {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 9px 11px;
+  border-radius: 12px;
+  background: #f5f7f8;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ink-primary);
+}
+
+.pc-mat-input {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 3px;
+}
+
+.pc-mat-input input {
+  width: 54px;
+  border: none;
+  background: transparent;
+  text-align: right;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink-primary);
+  font-variant-numeric: tabular-nums;
+  outline: none;
+}
+
+.pc-mat-input em {
+  font-style: normal;
+  font-size: 11.5px;
+  color: var(--ink-muted);
+}
+
+.pc-history {
+  display: flex;
+  flex-direction: column;
+}
+
+.pc-job {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 11px 14px;
+}
+
+.pc-job + .pc-job::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 14px;
+  right: 14px;
+  height: 1px;
+  background: var(--border-subtle);
+}
+
+.pc-job-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.pc-job-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--ink-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pc-job-total {
+  flex: none;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ok-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.pc-job-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  font-size: 11.5px;
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+@keyframes pc-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes pc-rise {
+  from { transform: translateY(24px); opacity: 0.7; }
+  to { transform: translateY(0); opacity: 1; }
 }
 
 @media (max-width: 374px) {

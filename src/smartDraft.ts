@@ -876,17 +876,29 @@ export async function parseSmartVoiceDraft(
   }
 
   if(printerReminder.test(query)){
-    if(!/完成|结束|打完|打印完|打印好/.test(query) || /提前|剩余|失败|异常|暂停|取消/.test(query))
+    const normalized = query
+      .replace(/打印[文玩晚丸]/g, '打印完')
+      .replace(/耗电[筒同通铜]计/g, '耗电统计')
+      .replace(/耗材[筒同通铜]计/g, '耗材统计')
+    if(!/完成|结束|打完|打印完|打印好/.test(normalized) || /提前|剩余|失败|异常|暂停|取消/.test(normalized))
       return {error:'目前支持打印完成提醒。'}
     const printers=toSafeCards(viewCards).flatMap(card=>card.items.filter(i=>i.printerPart==='job').map(item=>({card,item})))
-    const named=printers.filter(({card})=>query.includes(card.name) || (shortRoom(card.room) && query.includes(shortRoom(card.room))))
+    const named=printers.filter(({card})=>normalized.includes(card.name) || (shortRoom(card.room) && normalized.includes(shortRoom(card.room))))
     const matches=named.length?named:printers
     if(!matches.length)return {error:'暂未找到打印状态实体。'}
     if(matches.length!==1)return {error:'请指定打印机所在房间。'}
     const {card,item}=matches[0]!
-    const name=card.name+'打印完成提醒'
+    const wantsCost = /耗电|用电|电量|电费|耗材|材料|克数|多少克|几克|多少度|几度|消耗|成本|费用|多少钱|统计/.test(normalized)
+    const name = wantsCost ? card.name + '打印完成与消耗提醒' : card.name + '打印完成提醒'
     const trigger:SmartTrigger={type:'device_state',label:card.name,entityId:item.id,from:'running',state:'finish',forMinutes:0}
-    const action:SmartAction={type:'notify',title:name,body:card.name+'已完成打印'}
+    const route = /手机|推送/.test(normalized) ? undefined : makeRoute(reminderSettings.value)
+    const action:SmartAction={
+      type:'notify',
+      title: wantsCost ? card.name + ' · 打印完成' : name,
+      body: card.name + '已完成打印',
+      ...(route ? {route} : {}),
+      ...(wantsCost && features.bambu && features.electricity ? {printerReport:{entityId:item.id}} : {})
+    }
     return {viaAi:false,draft:{kind:'automation',viaAi:false,useDefaultMode:true,notes:[],
       draft:{name,triggers:[trigger],actions:[action],window:defaultConditionWindow()},
       summary:describeTrigger(trigger)+' → '+describeAction(action)}}

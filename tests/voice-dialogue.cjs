@@ -155,12 +155,20 @@ async function test(){
   states['sensor.a'].state='unavailable'
   assert.equal(gas.readUtilityAccounts(registry,states)[0].balance,undefined)
   Object.assign(mocks,{utilityBalanceSensors:{value:[{id:meter.balanceId,label:'燃气余额'}]},
-    cleanSpeechTranscript:s=>s,routeLabel:()=> '手机',electricityAccounts:{value:[{entityIds:['sensor.power_balance']}]}})
+    cleanSpeechTranscript:s=>s,routeLabel:()=> '手机',makeRoute:()=>undefined,
+    reminderSettings:{value:{mode:'phone',speaker:'',start:'22:00',end:'07:00'}},
+    electricityAccounts:{value:[{entityIds:['sensor.power_balance']}]}})
   Object.assign(mocks,loadSource('automationApi'),loadSource('smartDraft'))
   const printer={name:'拓竹打印机',room:'客厅',items:[{printerPart:'job',id:'sensor.printer_status'}]}
   const done=await mocks.parseSmartVoiceDraft('打印完成后手机提醒我',[printer],rooms)
   assert.deepEqual(done.draft.draft.triggers,[{type:'device_state',entityId:'sensor.printer_status',label:printer.name,from:'running',state:'finish',forMinutes:0}])
   assert.equal(done.draft.draft.actions[0].type,'notify')
+  assert.equal(done.draft.draft.actions[0].printerReport,undefined)
+  const costTypo=await mocks.parseSmartVoiceDraft('打印机打印文提醒我并加上耗电筒计',[printer],rooms)
+  assert.equal(costTypo.draft.draft.actions[0].type,'notify')
+  assert.deepEqual(costTypo.draft.draft.actions[0].printerReport,{entityId:'sensor.printer_status'})
+  const costFull=await mocks.parseSmartVoiceDraft('打印机打印完提醒我并加上耗材和耗电统计',[printer],rooms)
+  assert.deepEqual(costFull.draft.draft.actions[0].printerReport,{entityId:'sensor.printer_status'})
   assert.ok((await mocks.parseSmartVoiceDraft('打印失败提醒我',[printer],rooms)).error)
   const reply=await voice.runVoiceCommand('燃气余额低于二十元提醒我',cards,rooms)
   const rule=reply.smartDraft.draft

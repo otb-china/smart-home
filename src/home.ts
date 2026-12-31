@@ -3219,6 +3219,12 @@ export function exportDevDeviceSnapshot() {
   }
 }
 
+export async function cameraStreamUrl(entityId:string) {
+  if(!/^camera\.[a-z0-9_]+$/.test(entityId))return ''
+  const {url}=await haSendWsMessage<{url:string}>({type:'camera/stream',entity_id:entityId,format:'hls'})
+  return /^\/api\/hls\//.test(url) ? hassUrl+url : ''
+}
+
 export function printCacheFor(deviceId:string) {
   const device=deviceById.value.get(deviceId)
   return printerCacheRoot(device?.identifiers?.find(([domain])=>domain==='bambu_lab')?.[1])

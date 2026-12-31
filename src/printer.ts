@@ -9,7 +9,7 @@ export function printerRole(platform:string, id:string, key:string, name:string,
 }
 
 export function printerMediaPath(kind:'camera'|'cover', id:string) {
-  if (kind === 'camera' && /^camera\.[a-z0-9_]+$/.test(id)) return '/api/camera_proxy_stream/' + id
+  if (kind === 'camera' && /^camera\.[a-z0-9_]+$/.test(id)) return '/api/camera_proxy/' + id
   if (kind === 'cover' && /^image\.[a-z0-9_]+$/.test(id)) return '/api/image_proxy/' + id
   return ''
 }

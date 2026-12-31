@@ -40,7 +40,7 @@ assert.equal(printerRole('other','light.enclosure','','','printer_chamber'),unde
 assert.equal(printerRole('bambu_lab','image.job','cover_image',''),'cover')
 assert.equal(printerRole('bambu_lab','image.pick','pick_image',''),undefined)
 assert.equal(printerRole('bambu_lab','sensor.job','','打印状态'),'job')
-assert.equal(printerMediaPath('camera','camera.x2d'),'/api/camera_proxy_stream/camera.x2d')
+assert.equal(printerMediaPath('camera','camera.x2d'),'/api/camera_proxy/camera.x2d')
 assert.equal(printerMediaPath('cover','image.x2d'),'/api/image_proxy/image.x2d')
 assert.equal(printerMediaPath('camera','camera.foo/../other'),'')
 

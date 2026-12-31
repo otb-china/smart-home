@@ -5,6 +5,7 @@ import type {DeviceGlyphKind} from './deviceGlyph'
 import {extractPrinterInfo} from './capabilities'
 import {Lightbulb, Camera, Box} from 'lucide-vue-next'
 import {printerMediaPath, cachedPrintCovers, type PrintCover} from './printer'
+import PrinterCamera from './PrinterCamera.vue'
 import DeviceSheetShell from './cap/DeviceSheetShell.vue'
 import CapJobProgress from './cap/CapJobProgress.vue'
 import AllEntitiesDrawer from './cap/AllEntitiesDrawer.vue'
@@ -55,7 +56,7 @@ watch([path,()=>selected.value==='cover'?media.value.find(m=>m.kind==='cover')?.
   cleanup(()=>{current=false})
   source.value=''
   failed.value=false
-  if(!url)return
+  if(!url || selected.value!=='cover')return
   const signed=await signPath(url,60)
   if(!current)return
   if(signed)source.value=signed
@@ -141,8 +142,9 @@ watch([history,limit],async ([list,count],_,cleanup)=>{
       </button>
     </div>
     <div v-if="selected && visible" class="pr-preview">
-      <img v-if="preview && (picked || !failed)" :key="preview" :src="preview" referrerpolicy="no-referrer"
-        :alt="selected==='camera'?'打印机画面':'打印模型'" @error="picked ? urls[picked.id]='' : failed=true"/>
+      <PrinterCamera v-if="selected==='camera' && path" :key="path" :entity-id="media.find(m=>m.kind==='camera')!.id"/>
+      <img v-else-if="preview && (picked || !failed)" :key="preview" :src="preview" referrerpolicy="no-referrer"
+        alt="打印模型" @error="picked ? urls[picked.id]='' : failed=true"/>
       <span v-else>{{previewHint}}</span>
     </div>
 

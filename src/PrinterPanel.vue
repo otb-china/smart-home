@@ -3,7 +3,7 @@ import {computed, ref, watch, onUnmounted} from 'vue'
 import {status, type cards, signPath, haCallHaService, notice, printCacheFor, resolvePrintCover, haSendWsMessage} from './home'
 import type {DeviceGlyphKind} from './deviceGlyph'
 import {extractPrinterInfo, type PrinterSpoolSlot} from './capabilities'
-import {AlertTriangle, Box, Camera, Droplets, Flame, Layers, Thermometer, X} from 'lucide-vue-next'
+import {AlertTriangle, Box, Camera, ChevronDown, Droplets, Flame, Layers, Lightbulb, Thermometer, X} from 'lucide-vue-next'
 import {printerMediaPath, cachedPrintCovers, type PrintCover} from './printer'
 import PrinterCamera from './PrinterCamera.vue'
 import DeviceSheetShell from './cap/DeviceSheetShell.vue'
@@ -54,6 +54,7 @@ const activeSpeedLabel = computed(() => {
 const leftNozzle = computed(() => info.value.nozzles.find(n => n.side === 'left'))
 const rightNozzle = computed(() => info.value.nozzles.find(n => n.side === 'right'))
 const singleNozzle = computed(() => info.value.nozzles.find(n => n.side === 'single'))
+const primaryLeftNozzle = computed(() => leftNozzle.value ?? singleNozzle.value)
 const hasChassisHero = computed(() =>
   !!(info.value.nozzles.length || info.value.bed || info.value.chamber)
 )
@@ -63,6 +64,18 @@ const anyNozzleHot = computed(() => info.value.nozzles.some(n => n.hot))
 const hasControlsSection = computed(() =>
   !!(lamp.value || cameraItem.value || speedChoices.value.length)
 )
+
+function hasActiveTarget(target?: string): boolean {
+  if (target === undefined) return false
+  const n = Number.parseFloat(target)
+  return Number.isFinite(n) && n > 0
+}
+
+function thermalAria(label: string, current: string, unit: string, target?: string): string {
+  return hasActiveTarget(target)
+    ? `${label}当前 ${current}${unit}，目标 ${target}${unit}`
+    : `${label} ${current}${unit}`
+}
 
 const pending = ref(false)
 async function switchLamp() {
@@ -121,7 +134,7 @@ const coverPath = computed(() =>
     : ''
 )
 
-// Auto-sign live cover thumbnail so the top job card mirrors Bambu Handy's model plate preview
+// Auto-sign live cover thumbnail so the top job card shows the active model plate preview
 const coverSource = ref('')
 const coverFailed = ref(false)
 watch(() => props.card.id, () => { selected.value = undefined })
@@ -208,6 +221,10 @@ function isSpoolLoaded(slot?: PrinterSpoolSlot): boolean {
   return !['空', '未进料', '待确认'].includes(slot.material)
 }
 
+function isLowSpool(slot: PrinterSpoolSlot): boolean {
+  return !slot.empty && slot.remain != null && slot.remain <= 15
+}
+
 function spoolFill(slot?: PrinterSpoolSlot): string {
   if (!slot || slot.empty || !slot.color) return 'var(--pr-spool-empty)'
   return slot.color
@@ -221,7 +238,7 @@ function spoolInk(slot?: PrinterSpoolSlot): string {
   const g = Number.parseInt(clean.slice(2, 4), 16)
   const b = Number.parseInt(clean.slice(4, 6), 16)
   const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255
-  return lum > 0.62 ? '#182628' : '#ffffff'
+  return lum > 0.6 ? '#182628' : '#ffffff'
 }
 
 function isLightFilament(hex?: string): boolean {
@@ -231,7 +248,7 @@ function isLightFilament(hex?: string): boolean {
   const r = Number.parseInt(clean.slice(0, 2), 16)
   const g = Number.parseInt(clean.slice(2, 4), 16)
   const b = Number.parseInt(clean.slice(4, 6), 16)
-  return (0.299 * r + 0.587 * g + 0.114 * b) / 255 > 0.8
+  return (0.299 * r + 0.587 * g + 0.114 * b) / 255 > 0.78
 }
 
 function shortExtName(name: string): string {
@@ -253,19 +270,27 @@ const clampedProgress = computed(() =>
     sheet-class="printer-sheet"
     @close="emit('close')"
   >
-    <!-- Shared vector shading definitions for 3D spools -->
+    <!-- Shared vector shading definitions for 3D filament spools -->
     <svg class="pr-svg-defs" width="0" height="0" aria-hidden="true">
       <defs>
         <linearGradient id="pr-spool-cyl-shade" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stop-color="#ffffff" stop-opacity="0.24"/>
-          <stop offset="32%" stop-color="#ffffff" stop-opacity="0.04"/>
-          <stop offset="72%" stop-color="#000000" stop-opacity="0.06"/>
+          <stop offset="0%" stop-color="#ffffff" stop-opacity="0.16"/>
+          <stop offset="20%" stop-color="#ffffff" stop-opacity="0.32"/>
+          <stop offset="42%" stop-color="#ffffff" stop-opacity="0.04"/>
+          <stop offset="76%" stop-color="#000000" stop-opacity="0.08"/>
+          <stop offset="100%" stop-color="#000000" stop-opacity="0.28"/>
+        </linearGradient>
+        <linearGradient id="pr-spool-flange-shadow" x1="0" y1="0" x2="1" y2="0">
+          <stop offset="0%" stop-color="#000000" stop-opacity="0.1"/>
+          <stop offset="16%" stop-color="#000000" stop-opacity="0"/>
+          <stop offset="50%" stop-color="#000000" stop-opacity="0"/>
+          <stop offset="66%" stop-color="#000000" stop-opacity="0.24"/>
           <stop offset="100%" stop-color="#000000" stop-opacity="0.24"/>
         </linearGradient>
       </defs>
     </svg>
 
-    <!-- 1. Job Hero Card (Model Cover Thumbnail + Progress + Layers) -->
+    <!-- 1. Job Hero Card (Model Cover Thumbnail + Progress + Status Pill) -->
     <section class="pr-card pr-job-card">
       <div class="pr-job-main">
         <button
@@ -285,23 +310,24 @@ const clampedProgress = computed(() =>
             referrerpolicy="no-referrer"
             @error="coverFailed = true"
           />
-          <Box v-else :size="26" :stroke-width="1.6" class="pr-thumb-ph"/>
+          <Box v-else :size="24" :stroke-width="1.6" class="pr-thumb-ph"/>
           <span class="pr-thumb-tag" aria-hidden="true">
             <Layers :size="10" :stroke-width="2.2"/>
           </span>
         </button>
         <div v-else class="pr-thumb static" aria-hidden="true">
-          <Box :size="26" :stroke-width="1.6" class="pr-thumb-ph"/>
+          <Box :size="24" :stroke-width="1.6" class="pr-thumb-ph"/>
         </div>
 
         <div class="pr-job-body">
-          <div class="pr-job-title-row">
-            <b class="pr-job-name">{{info.subtitle || info.stateText}}</b>
-          </div>
+          <b class="pr-job-name">{{info.subtitle || info.stateText}}</b>
 
           <div v-if="clampedProgress !== null" class="pr-job-stat">
             <strong class="pr-job-pct">{{clampedProgress}}<em>%</em></strong>
-            <span class="pr-job-state" :class="info.tone">{{info.stateText}}</span>
+            <span class="pr-state-pill" :class="info.tone">
+              <i v-if="info.tone === 'running'" class="pr-live-pulse" aria-hidden="true"/>
+              {{info.stateText}}
+            </span>
           </div>
           <div v-else class="pr-job-stat idle">
             <span class="pr-state-pill" :class="info.tone">{{info.stateText}}</span>
@@ -319,9 +345,8 @@ const clampedProgress = computed(() =>
           </div>
 
           <div v-if="info.layerShort || info.remainText" class="pr-job-meta">
-            <span v-if="info.layerShort">层 {{info.layerShort}}</span>
-            <span v-if="info.layerShort && info.remainText" class="pr-dot">·</span>
-            <span v-if="info.remainText">{{info.remainText}}</span>
+            <span v-if="info.layerShort" class="pr-job-layer">层 {{info.layerShort}}</span>
+            <span v-if="info.remainText" class="pr-job-remain">{{info.remainText}}</span>
           </div>
         </div>
       </div>
@@ -377,232 +402,299 @@ const clampedProgress = computed(() =>
       </template>
     </section>
 
-    <!-- 2. Printer 3D Chassis Hero with 4 Corner Floating Temperature Pills -->
-    <section v-if="hasChassisHero" class="pr-chassis-stage" :class="{lit: chamberLit}" aria-label="设备温度总览">
-      <svg class="pr-chassis-svg" viewBox="0 0 260 226" aria-hidden="true">
-        <defs>
-          <radialGradient id="pr-floor-shadow" cx="50%" cy="50%" r="50%">
-            <stop offset="0%" stop-color="#0e1b1d" stop-opacity="0.24"/>
-            <stop offset="68%" stop-color="#0e1b1d" stop-opacity="0.08"/>
-            <stop offset="100%" stop-color="#0e1b1d" stop-opacity="0"/>
-          </radialGradient>
-          <linearGradient id="pr-roof-grad" x1="0" y1="0" x2="1" y2="0.4">
-            <stop offset="0%" stop-color="#646d71"/>
-            <stop offset="65%" stop-color="#51595d"/>
-            <stop offset="100%" stop-color="#41484c"/>
-          </linearGradient>
-          <linearGradient id="pr-front-grad" x1="0" y1="0" x2="1" y2="0.8">
-            <stop offset="0%" stop-color="#596165"/>
-            <stop offset="55%" stop-color="#4a5256"/>
-            <stop offset="94%" stop-color="#565f63"/>
-            <stop offset="100%" stop-color="#3f464a"/>
-          </linearGradient>
-          <linearGradient id="pr-side-grad" x1="0" y1="0" x2="1" y2="0.15">
-            <stop offset="0%" stop-color="#474e52"/>
-            <stop offset="48%" stop-color="#383e42"/>
-            <stop offset="100%" stop-color="#2d3236"/>
-          </linearGradient>
-          <linearGradient id="pr-chamber-bg" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stop-color="#192023"/>
-            <stop offset="55%" stop-color="#111618"/>
-            <stop offset="100%" stop-color="#0c1012"/>
-          </linearGradient>
-          <radialGradient id="pr-chamber-glow" cx="50%" cy="6%" r="74%">
-            <stop offset="0%" stop-color="#fff0cc" stop-opacity="0.52"/>
-            <stop offset="38%" stop-color="#f7dca4" stop-opacity="0.22"/>
-            <stop offset="100%" stop-color="#f7dca4" stop-opacity="0"/>
-          </radialGradient>
-          <linearGradient id="pr-glass-sheen" x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0%" stop-color="#ffffff" stop-opacity="0.18"/>
-            <stop offset="45%" stop-color="#ffffff" stop-opacity="0.06"/>
-            <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
-          </linearGradient>
-          <linearGradient id="pr-handle-grad" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stop-color="#adb7bb"/>
-            <stop offset="100%" stop-color="#747e83"/>
-          </linearGradient>
-          <clipPath id="pr-door-clip">
-            <path d="M62 56 L156 53 Q158 53 158 56 L158 195 Q158 198 155 198 L63 194 Q61 194 61 191 L61 59 Q61 56 62 56 Z"/>
-          </clipPath>
-        </defs>
+    <!-- 2. Unified Hardware Studio Card: 3D Printer Chassis + Symmetric Corner Thermal Telemetry -->
+    <section v-if="hasChassisHero" class="pr-card pr-stage-card" :class="{lit: chamberLit}" aria-label="设备温度总览">
+      <div class="pr-stage-grid">
+        <!-- Left Telemetry Column: Left/Single Nozzle (Top) & Chamber (Bottom) -->
+        <div class="pr-therm-col left">
+          <div
+            v-if="primaryLeftNozzle"
+            class="pr-therm"
+            :class="{hot: primaryLeftNozzle.hot, live: primaryLeftNozzle.active}"
+            :aria-label="thermalAria(primaryLeftNozzle.label, primaryLeftNozzle.current, primaryLeftNozzle.unit, primaryLeftNozzle.target)"
+          >
+            <span class="pr-therm-label">
+              <svg class="pr-therm-ico" viewBox="0 0 18 18" aria-hidden="true">
+                <path d="M5.2 2.6 H12.8 V6.6 L10.3 9.6 H7.7 L5.2 6.6 Z" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linejoin="round"/>
+                <path d="M6.2 12.2 Q5.4 13.8 6.2 15.2 M9 12.2 Q8.2 13.8 9 15.2 M11.8 12.2 Q11 13.8 11.8 15.2" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/>
+              </svg>
+              <span>{{primaryLeftNozzle.label}}</span>
+              <i v-if="primaryLeftNozzle.active" class="pr-therm-dot" aria-hidden="true"/>
+            </span>
+            <div class="pr-therm-val-row">
+              <b class="pr-therm-val">{{primaryLeftNozzle.current}}</b>
+              <em class="pr-therm-unit">{{primaryLeftNozzle.unit}}</em>
+            </div>
+            <span v-if="hasActiveTarget(primaryLeftNozzle.target)" class="pr-therm-tgt">
+              目标 {{primaryLeftNozzle.target}}°
+            </span>
+          </div>
+          <span v-else class="pr-therm-spacer" aria-hidden="true"/>
 
-        <!-- Soft Floor Contact Shadow -->
-        <ellipse cx="134" cy="209" rx="86" ry="11" fill="url(#pr-floor-shadow)"/>
+          <div
+            v-if="info.chamber"
+            class="pr-therm"
+            :class="{hot: info.chamber.hot}"
+            :aria-label="thermalAria('腔温', info.chamber.current, info.chamber.unit, info.chamber.target)"
+          >
+            <span class="pr-therm-label">
+              <svg class="pr-therm-ico" viewBox="0 0 18 18" aria-hidden="true">
+                <rect x="2.5" y="2.5" width="13" height="13" rx="2.8" fill="none" stroke="currentColor" stroke-width="1.4"/>
+                <path d="M6.4 6.2 Q5.6 9 6.4 11.8 M9 6.2 Q8.2 9 9 11.8 M11.6 6.2 Q10.8 9 11.6 11.8" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>
+              </svg>
+              <span>腔温</span>
+            </span>
+            <div class="pr-therm-val-row">
+              <b class="pr-therm-val">{{info.chamber.current}}</b>
+              <em class="pr-therm-unit">{{info.chamber.unit}}</em>
+            </div>
+            <span v-if="hasActiveTarget(info.chamber.target)" class="pr-therm-tgt">
+              目标 {{info.chamber.target}}°
+            </span>
+          </div>
+        </div>
 
-        <!-- Recessed Rubber Feet -->
-        <path d="M58 202 L76 203 L74 208 L60 207 Z" fill="#181c1e"/>
-        <path d="M148 206 L166 207 L164 212 L150 211 Z" fill="#181c1e"/>
-        <path d="M196 198 L210 194 L208 200 L197 202 Z" fill="#141719"/>
+        <!-- Center 3D Precision Printer Illustration (True 3/4 Isometric Perspective) -->
+        <div class="pr-chassis-wrap">
+          <svg class="pr-chassis-svg" viewBox="0 0 224 220" aria-hidden="true">
+            <defs>
+              <radialGradient id="pr-floor-shadow" cx="50%" cy="50%" r="50%">
+                <stop offset="0%" stop-color="#12272a" stop-opacity="0.22"/>
+                <stop offset="56%" stop-color="#12272a" stop-opacity="0.09"/>
+                <stop offset="100%" stop-color="#12272a" stop-opacity="0"/>
+              </radialGradient>
+              <linearGradient id="pr-roof-metal" x1="0" y1="0" x2="1" y2="0.6">
+                <stop offset="0%" stop-color="#9aa7ad"/>
+                <stop offset="52%" stop-color="#7f8c92"/>
+                <stop offset="100%" stop-color="#69757b"/>
+              </linearGradient>
+              <linearGradient id="pr-roof-glass" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%" stop-color="#3c474d"/>
+                <stop offset="55%" stop-color="#2a3338"/>
+                <stop offset="100%" stop-color="#20282c"/>
+              </linearGradient>
+              <linearGradient id="pr-front-metal" x1="0" y1="0" x2="1" y2="0.35">
+                <stop offset="0%" stop-color="#768389"/>
+                <stop offset="48%" stop-color="#5d696f"/>
+                <stop offset="92%" stop-color="#6a777d"/>
+                <stop offset="100%" stop-color="#4e595f"/>
+              </linearGradient>
+              <linearGradient id="pr-side-metal" x1="0" y1="0" x2="1" y2="0.2">
+                <stop offset="0%" stop-color="#4e585e"/>
+                <stop offset="55%" stop-color="#3f484d"/>
+                <stop offset="100%" stop-color="#333b40"/>
+              </linearGradient>
+              <linearGradient id="pr-chamber-wall" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="#283338"/>
+                <stop offset="54%" stop-color="#1d262a"/>
+                <stop offset="100%" stop-color="#151c1f"/>
+              </linearGradient>
+              <radialGradient id="pr-chamber-glow" cx="50%" cy="6%" r="78%">
+                <stop offset="0%" stop-color="#fff4d6" stop-opacity="0.62"/>
+                <stop offset="42%" stop-color="#f8dfa4" stop-opacity="0.24"/>
+                <stop offset="100%" stop-color="#f8dfa4" stop-opacity="0"/>
+              </radialGradient>
+              <radialGradient id="pr-nozzle-heat" cx="50%" cy="50%" r="50%">
+                <stop offset="0%" stop-color="#f6ae3c" stop-opacity="0.72"/>
+                <stop offset="100%" stop-color="#f6ae3c" stop-opacity="0"/>
+              </radialGradient>
+              <linearGradient id="pr-glass-sheen" x1="0" y1="0" x2="0.9" y2="1">
+                <stop offset="0%" stop-color="#ffffff" stop-opacity="0.2"/>
+                <stop offset="42%" stop-color="#ffffff" stop-opacity="0.06"/>
+                <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
+              </linearGradient>
+              <linearGradient id="pr-handle-metal" x1="0" y1="0" x2="1" y2="0">
+                <stop offset="0%" stop-color="#d2dce0"/>
+                <stop offset="60%" stop-color="#a5b2b8"/>
+                <stop offset="100%" stop-color="#7f8c92"/>
+              </linearGradient>
+              <clipPath id="pr-door-clip">
+                <path d="M48 56.8 L132 63.2 Q134 63.4 134 65.4 L134 182.4 Q134 184.4 132 184.2 L48 177.8 Q46 177.6 46 175.6 L46 58.6 Q46 56.6 48 56.8 Z"/>
+              </clipPath>
+            </defs>
 
-        <!-- Top Roof Surface -->
-        <path d="M55 38 L167 34 L211 42 L106 46 Z" fill="url(#pr-roof-grad)"/>
+            <!-- Soft Studio Plinth Contact Shadow -->
+            <ellipse cx="114" cy="196" rx="75" ry="13" fill="url(#pr-floor-shadow)"/>
 
-        <!-- Right 3D Side Wall -->
-        <path d="M167 34 L208 41 Q213 42 213 48 L213 193 Q213 198 208 200 L167 208 Z" fill="url(#pr-side-grad)"/>
+            <!-- Precision Rubber Feet -->
+            <path d="M43 189 L57 190.1 L55.5 195.4 L44.5 194.5 Z" fill="#232a2e"/>
+            <path d="M126 195.5 L140 196.6 L138.5 202 L127.5 201.1 Z" fill="#232a2e"/>
+            <path d="M170 186.8 L183 182.4 L181.5 188 L171.2 191.5 Z" fill="#1b2124"/>
 
-        <!-- Upper-Right Smoked Side Window -->
-        <path d="M175 53 L205 58 Q208 59 208 63 L208 91 Q208 95 204 95 L175 93 Q172 93 172 89 L172 56 Q172 53 175 53 Z" fill="#14181a" stroke="rgba(255,255,255,0.06)" stroke-width="0.8"/>
-        <path d="M174 67 L207 70" stroke="rgba(255,255,255,0.07)" stroke-width="1.4"/>
-        <path d="M174 75 L207 77" stroke="rgba(255,255,255,0.05)" stroke-width="1"/>
+            <!-- Top Brushed Aluminum Roof Frame -->
+            <path d="M82 24 L186 32 L142 47 L38 39 Z" fill="url(#pr-roof-metal)"/>
+            <!-- Recessed Tinted Top Glass Lid -->
+            <path d="M84 27 L171 33.7 L140 44.2 L53 37.5 Z" fill="url(#pr-roof-glass)" stroke="rgba(255,255,255,0.16)" stroke-width="0.7"/>
+            <path d="M84 27 L124 30.1 L93 40.6 L53 37.5 Z" fill="rgba(255,255,255,0.06)"/>
 
-        <!-- Front Chassis Bezel -->
-        <path d="M58 38 L162 34 Q168 34 168 40 L168 203 Q168 208 162 208 L58 203 Q52 203 52 197 L52 44 Q52 38 58 38 Z" fill="url(#pr-front-grad)"/>
-        <!-- Subtle Front-Right Chamfer Highlight -->
-        <line x1="167.2" y1="36" x2="167.2" y2="206" stroke="rgba(255,255,255,0.12)" stroke-width="1"/>
-        <!-- Top Bezel Subtle Model Etching -->
-        <rect x="135" y="42" width="16" height="2.4" rx="1.2" fill="rgba(255,255,255,0.18)"/>
+            <!-- Right 3D Brushed Side Panel -->
+            <path d="M142 47 L186 32 L186 179 Q186 182 183 183 L142 197 Z" fill="url(#pr-side-metal)"/>
+            <!-- Signature Smoked Side Observation Window -->
+            <path d="M150 61.5 Q150 59.5 152 58.8 L176 50.7 Q178 50 178 52 L178 97 Q178 99 176 99.7 L152 107.8 Q150 108.5 150 106.5 Z" fill="#1a2226" stroke="rgba(255,255,255,0.1)" stroke-width="0.75"/>
+            <path d="M152 72 L176 63.8 L176 74 L152 82.2 Z" fill="rgba(255,255,255,0.045)"/>
+            <!-- Subtle Lower Side Ventilation Louvers -->
+            <path d="M152 162 L176 153.8 M152 168 L176 159.8 M152 174 L176 165.8" stroke="rgba(14,20,24,0.42)" stroke-width="1.35" stroke-linecap="round"/>
 
-        <!-- Smoked Front Glass Chamber -->
-        <path d="M62 56 L156 53 Q158 53 158 56 L158 195 Q158 198 155 198 L63 194 Q61 194 61 191 L61 59 Q61 56 62 56 Z" fill="url(#pr-chamber-bg)" stroke="#23292c" stroke-width="1.4"/>
+            <!-- Front Anodized Aluminum Chassis Bezel -->
+            <path d="M38 39 L142 47 L142 197 L40.8 189.2 Q38 189 38 186.2 Z" fill="url(#pr-front-metal)"/>
+            <!-- Machined Chamfer Specular Catchlights -->
+            <line x1="38.5" y1="39.3" x2="141.6" y2="47.2" stroke="rgba(255,255,255,0.34)" stroke-width="0.9"/>
+            <line x1="141.5" y1="47.5" x2="141.5" y2="196.4" stroke="rgba(255,255,255,0.22)" stroke-width="0.9"/>
+            <line x1="142.2" y1="47" x2="185.6" y2="32.2" stroke="rgba(255,255,255,0.14)" stroke-width="0.8"/>
+            <!-- Subtle Front Upper Brand Accent Line -->
+            <path d="M111 52.2 L131 53.7" stroke="rgba(255,255,255,0.3)" stroke-width="1.9" stroke-linecap="round"/>
 
-        <!-- Chamber Interior (Clipped to Glass Opening) -->
-        <g clip-path="url(#pr-door-clip)">
-          <!-- Live Interior Lamp Illumination -->
-          <rect v-if="chamberLit" x="60" y="52" width="100" height="148" fill="url(#pr-chamber-glow)"/>
-          <!-- Subtle Interior Back Wall Depth -->
-          <path d="M74 64 L148 62 L148 186 L74 184 Z" fill="none" stroke="rgba(255,255,255,0.05)" stroke-width="1"/>
-          <line x1="74" y1="64" x2="61" y2="56" stroke="rgba(255,255,255,0.05)" stroke-width="1"/>
-          <line x1="148" y1="62" x2="158" y2="54" stroke="rgba(255,255,255,0.05)" stroke-width="1"/>
-          <!-- Z-Axis Vertical Rail -->
-          <line x1="111" y1="64" x2="111" y2="184" stroke="rgba(255,255,255,0.06)" stroke-width="1.6"/>
-          <!-- Upper XY Gantry Rails -->
-          <rect x="61" y="73" width="97" height="3.2" fill="#2d363a"/>
-          <rect x="61" y="80" width="97" height="2.4" fill="#242c30"/>
-          <!-- Interior Dual-Extruder Carriage -->
-          <rect x="112" y="61" width="26" height="30" rx="5" fill="#323c40" stroke="rgba(255,255,255,0.12)" stroke-width="0.9"/>
-          <circle cx="125" cy="77" r="6.5" fill="#1e2629" stroke="#4f5e63" stroke-width="1.1"/>
-          <circle cx="125" cy="77" r="2.2" fill="#6f8086"/>
-          <!-- Subtle Nozzle Heat Glow Inside Chamber -->
-          <ellipse v-if="anyNozzleHot" cx="125" cy="92" rx="8" ry="3.5" fill="#eda845" opacity="0.55"/>
-          <!-- Interior Build Plate / Heatbed -->
-          <path d="M68 156 L149 154 L156 162 L63 163 Z" :fill="chamberLit ? '#3a4448' : '#262e31'"/>
-          <path d="M63 163 L156 162 L156 168 L63 169 Z" fill="#1a2023"/>
-          <line v-if="info.bed?.hot" x1="68" y1="156" x2="149" y2="154" stroke="#eda845" stroke-width="1.8" opacity="0.8"/>
-          <!-- Top Chamber LED Strip -->
-          <rect x="68" y="57.5" width="84" height="2.2" rx="1.1" :fill="chamberLit ? '#fff2cf' : '#2b3337'"/>
-          <!-- Diagonal Specular Glass Reflection -->
-          <path d="M98 53 L158 52 L119 198 L61 194 Z" fill="url(#pr-glass-sheen)"/>
-          <path d="M61 134 L158 64 L158 84 L61 154 Z" fill="rgba(255,255,255,0.035)"/>
-        </g>
+            <!-- Smoked Front Glass Door Frame -->
+            <path d="M48 56.8 L132 63.2 Q134 63.4 134 65.4 L134 182.4 Q134 184.4 132 184.2 L48 177.8 Q46 177.6 46 175.6 L46 58.6 Q46 56.6 48 56.8 Z" fill="url(#pr-chamber-wall)" stroke="#2e383d" stroke-width="1.2"/>
 
-        <!-- Metallic Front Door Handle -->
-        <rect x="150" y="118" width="15" height="6.5" rx="3.2" fill="url(#pr-handle-grad)" stroke="rgba(18,26,28,0.28)" stroke-width="0.6"/>
+            <!-- Chamber Precision Interior (Clipped to Glass Door) -->
+            <g clip-path="url(#pr-door-clip)">
+              <!-- Live Overhead Chamber Light Illumination -->
+              <rect v-if="chamberLit" x="45" y="55" width="90" height="132" fill="url(#pr-chamber-glow)"/>
+              <!-- Interior Depth Walls (Exact Parallel 3D Projection) -->
+              <path d="M64 64 L134 69.4 M64 64 L64 169 L134 174.4 M46 177.6 L64 169" fill="none" stroke="rgba(255,255,255,0.065)" stroke-width="0.9"/>
+              <!-- Twin Z-Axis Chrome Leadscrews -->
+              <line x1="69" y1="65" x2="69" y2="169" stroke="rgba(210,224,230,0.12)" stroke-width="1.45"/>
+              <line x1="120" y1="69" x2="120" y2="173" stroke="rgba(210,224,230,0.1)" stroke-width="1.35"/>
 
-        <!-- Top-Left Angled Touchscreen -->
-        <path d="M74 37 L84 36 L82 44 L73 44 Z" fill="#23282b"/>
-        <path d="M63 19 L97 16 Q100 16 99 20 L95 43 Q94 46 91 46 L59 47 Q56 47 57 44 L60 22 Q61 19 63 19 Z" fill="#1c2124" stroke="#4f585c" stroke-width="1"/>
-        <path d="M64 22 L95 19.5 L92 42 L61 43.5 Z" fill="#0f1517"/>
-        <!-- Mini Screen UI Dial -->
-        <circle cx="71.5" cy="31.5" r="5" fill="none" :stroke="info.printing ? '#36a897' : '#3a4b50'" stroke-width="1.4"/>
-        <circle cx="71.5" cy="31.5" r="1.4" :fill="info.printing ? '#78d6c6' : '#5e7378'"/>
-        <line x1="80" y1="27" x2="89" y2="26.5" stroke="#4e6166" stroke-width="1.3" stroke-linecap="round"/>
-        <line x1="80" y1="31.5" x2="88" y2="31" stroke="#3c4d52" stroke-width="1.3" stroke-linecap="round"/>
-        <line x1="80" y1="36" x2="86" y2="35.6" stroke="#3c4d52" stroke-width="1.3" stroke-linecap="round"/>
-      </svg>
+              <!-- Overhead LED Strip -->
+              <path d="M55 60.5 L125 65.9 L125 68.1 L55 62.7 Z" :fill="chamberLit ? '#fff5d8' : '#39464c'"/>
 
-      <!-- Top-Left Pill: Left Nozzle (or Single Nozzle) -->
-      <div
-        v-if="leftNozzle || singleNozzle"
-        class="pr-float-pill tl"
-        :class="{hot: (leftNozzle || singleNozzle)!.hot, live: (leftNozzle || singleNozzle)!.active}"
-        :title="(leftNozzle || singleNozzle)!.label"
-        :aria-label="`${(leftNozzle || singleNozzle)!.label}温度 ${(leftNozzle || singleNozzle)!.current}${(leftNozzle || singleNozzle)!.unit}`"
-      >
-        <span v-if="leftNozzle" class="pr-pill-side">L</span>
-        <svg class="pr-pill-ico" viewBox="0 0 18 18" aria-hidden="true">
-          <path d="M5 2.5 H13 V6.5 L10.5 9.5 H7.5 L5 6.5 Z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>
-          <path d="M6 12 Q5.2 13.7 6 15.3 M9 12 Q8.2 13.7 9 15.3 M12 12 Q11.2 13.7 12 15.3" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/>
-        </svg>
-        <b class="pr-pill-val">{{(leftNozzle || singleNozzle)!.current}}</b>
-        <small class="pr-pill-tgt">{{(leftNozzle || singleNozzle)!.target !== undefined ? `/${(leftNozzle || singleNozzle)!.target}${(leftNozzle || singleNozzle)!.unit}` : (leftNozzle || singleNozzle)!.unit}}</small>
-      </div>
+              <!-- Upper Carbon XY Gantry Rails -->
+              <path d="M46 76.5 L134 83.3" stroke="#445158" stroke-width="2.6"/>
+              <path d="M46 82.8 L134 89.6" stroke="#354046" stroke-width="2"/>
 
-      <!-- Top-Right Pill: Right Nozzle -->
-      <div
-        v-if="rightNozzle"
-        class="pr-float-pill tr"
-        :class="{hot: rightNozzle.hot, live: rightNozzle.active}"
-        :title="rightNozzle.label"
-        :aria-label="`${rightNozzle.label}温度 ${rightNozzle.current}${rightNozzle.unit}`"
-      >
-        <span class="pr-pill-side">R</span>
-        <svg class="pr-pill-ico" viewBox="0 0 18 18" aria-hidden="true">
-          <path d="M5 2.5 H13 V6.5 L10.5 9.5 H7.5 L5 6.5 Z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>
-          <path d="M6 12 Q5.2 13.7 6 15.3 M9 12 Q8.2 13.7 9 15.3 M12 12 Q11.2 13.7 12 15.3" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/>
-        </svg>
-        <b class="pr-pill-val">{{rightNozzle.current}}</b>
-        <small class="pr-pill-tgt">{{rightNozzle.target !== undefined ? `/${rightNozzle.target}${rightNozzle.unit}` : rightNozzle.unit}}</small>
-      </div>
+              <!-- Precision Dual-Extruder Toolhead -->
+              <path d="M82 71.2 L106 73.1 Q108 73.3 108 75.3 L108 98.2 Q108 100.2 106 100 L82 98.1 Q80 97.9 80 95.9 L80 73 Q80 71 82 71.2 Z" :fill="chamberLit ? '#54636a' : '#3e4a50'" stroke="rgba(255,255,255,0.18)" stroke-width="0.85"/>
+              <!-- Cooling Duct Ring -->
+              <circle cx="94" cy="85.8" r="6" fill="#232c31" stroke="#6d7e85" stroke-width="1.1"/>
+              <circle cx="94" cy="85.8" r="2.1" :fill="info.printing ? '#49c6b4' : '#8598a0'"/>
+              <!-- Dual Nozzle Tips -->
+              <path d="M89.5 98.8 L91.5 99 L90.8 102.3 L90.1 102.2 Z M96.5 99.4 L98.5 99.6 L97.8 102.9 L97.1 102.8 Z" fill="#9fb0b7"/>
+              <!-- Subtle Thermal Glow Under Hot Nozzle -->
+              <ellipse v-if="anyNozzleHot" cx="94" cy="103.5" rx="13" ry="4.8" fill="url(#pr-nozzle-heat)"/>
 
-      <!-- Bottom-Left Pill: Chamber Temperature -->
-      <div
-        v-if="info.chamber"
-        class="pr-float-pill bl"
-        :class="{hot: info.chamber.hot}"
-        :title="info.chamber.label"
-        :aria-label="`${info.chamber.label}温度 ${info.chamber.current}${info.chamber.unit}`"
-      >
-        <svg class="pr-pill-ico" viewBox="0 0 18 18" aria-hidden="true">
-          <rect x="2.4" y="2.4" width="13.2" height="13.2" rx="2.6" fill="none" stroke="currentColor" stroke-width="1.4"/>
-          <path d="M6.2 6.2 Q5.4 9 6.2 11.8 M9 6.2 Q8.2 9 9 11.8 M11.8 6.2 Q11 9 11.8 11.8" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>
-        </svg>
-        <b class="pr-pill-val">{{info.chamber.current}}</b>
-        <small class="pr-pill-tgt">{{info.chamber.target !== undefined ? `/${info.chamber.target}${info.chamber.unit}` : info.chamber.unit}}</small>
-      </div>
+              <!-- Textured PEI Build Plate / Heatbed (True Parallel 3D Slab) -->
+              <path d="M65 145.5 L131 150.6 L117 158.6 L51 153.5 Z" :fill="chamberLit ? '#4c5960' : '#333f45'" stroke="rgba(255,255,255,0.12)" stroke-width="0.8"/>
+              <path d="M51 153.5 L117 158.6 L117 162.8 L51 157.7 Z" fill="#222b2f"/>
+              <path d="M117 158.6 L131 150.6 L131 154.8 L117 162.8 Z" fill="#1a2125"/>
+              <!-- Heated Bed Edge Accent -->
+              <path v-if="info.bed?.hot" d="M53 153.7 L116 158.5" stroke="#f2a93b" stroke-width="1.9" stroke-linecap="round" opacity="0.9"/>
 
-      <!-- Bottom-Right Pill: Heatbed Temperature -->
-      <div
-        v-if="info.bed"
-        class="pr-float-pill br"
-        :class="{hot: info.bed.hot}"
-        :title="info.bed.label"
-        :aria-label="`${info.bed.label}温度 ${info.bed.current}${info.bed.unit}`"
-      >
-        <svg class="pr-pill-ico" viewBox="0 0 18 18" aria-hidden="true">
-          <path d="M5.5 4.8 Q4.6 7.5 5.5 10.2 M9 4.8 Q8.1 7.5 9 10.2 M12.5 4.8 Q11.6 7.5 12.5 10.2" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>
-          <line x1="2.5" y1="13.8" x2="15.5" y2="13.8" stroke="currentColor" stroke-width="1.65" stroke-linecap="round"/>
-        </svg>
-        <b class="pr-pill-val">{{info.bed.current}}</b>
-        <small class="pr-pill-tgt">{{info.bed.target !== undefined ? `/${info.bed.target}${info.bed.unit}` : info.bed.unit}}</small>
+              <!-- Crisp Specular Front Glass Reflection -->
+              <path d="M77 58.9 L134 63.3 L103 182.1 L46 177.6 Z" fill="url(#pr-glass-sheen)"/>
+              <path d="M46 124 L134 74 L134 89 L46 139 Z" fill="rgba(255,255,255,0.035)"/>
+            </g>
+
+            <!-- Flush Vertical Brushed Aluminum Door Handle + Soft Shadow -->
+            <rect x="124.2" y="107" width="3.5" height="32" rx="1.75" fill="rgba(8,14,18,0.42)"/>
+            <rect x="125.6" y="106" width="3.5" height="32" rx="1.75" fill="url(#pr-handle-metal)" stroke="rgba(16,24,28,0.28)" stroke-width="0.5"/>
+
+            <!-- Sleek Flush Angled Touchscreen (Perspective-Matched to Top Bezel) -->
+            <path d="M47 22.8 L79.5 25.3 Q82 25.5 81.6 28 L79.5 40.2 Q79.2 42.4 76.8 42.2 L46.2 39.8 Q43.8 39.6 44.2 37.2 L45.3 25 Q45.5 22.7 47 22.8 Z" fill="#232b2f" stroke="#76848a" stroke-width="0.9"/>
+            <line x1="47.2" y1="23.4" x2="79.2" y2="25.9" stroke="rgba(255,255,255,0.26)" stroke-width="0.7"/>
+            <path d="M47.8 25.2 L78.4 27.6 L76.7 39.5 L46.5 37.2 Z" fill="#131b1e"/>
+            <!-- Mini Display Status Ring & Telemetry Bars -->
+            <circle cx="55.2" cy="31.9" r="3.9" fill="none" :stroke="info.printing ? '#3ac2ae' : '#4a6066'" stroke-width="1.35"/>
+            <circle cx="55.2" cy="31.9" r="1.2" :fill="info.printing ? '#80e2d2' : '#738b91'"/>
+            <line x1="62.2" y1="29.4" x2="73.2" y2="30.2" stroke="#5f757b" stroke-width="1.35" stroke-linecap="round"/>
+            <line x1="62" y1="33.1" x2="71.2" y2="33.8" stroke="#475a60" stroke-width="1.25" stroke-linecap="round"/>
+            <line x1="61.7" y1="36.5" x2="68.5" y2="37" stroke="#3c4d52" stroke-width="1.2" stroke-linecap="round"/>
+          </svg>
+        </div>
+
+        <!-- Right Telemetry Column: Right Nozzle (Top) & Heatbed (Bottom) -->
+        <div class="pr-therm-col right">
+          <div
+            v-if="rightNozzle"
+            class="pr-therm right"
+            :class="{hot: rightNozzle.hot, live: rightNozzle.active}"
+            :aria-label="thermalAria(rightNozzle.label, rightNozzle.current, rightNozzle.unit, rightNozzle.target)"
+          >
+            <span class="pr-therm-label">
+              <i v-if="rightNozzle.active" class="pr-therm-dot" aria-hidden="true"/>
+              <span>{{rightNozzle.label}}</span>
+              <svg class="pr-therm-ico" viewBox="0 0 18 18" aria-hidden="true">
+                <path d="M5.2 2.6 H12.8 V6.6 L10.3 9.6 H7.7 L5.2 6.6 Z" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linejoin="round"/>
+                <path d="M6.2 12.2 Q5.4 13.8 6.2 15.2 M9 12.2 Q8.2 13.8 9 15.2 M11.8 12.2 Q11 13.8 11.8 15.2" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/>
+              </svg>
+            </span>
+            <div class="pr-therm-val-row">
+              <b class="pr-therm-val">{{rightNozzle.current}}</b>
+              <em class="pr-therm-unit">{{rightNozzle.unit}}</em>
+            </div>
+            <span v-if="hasActiveTarget(rightNozzle.target)" class="pr-therm-tgt">
+              目标 {{rightNozzle.target}}°
+            </span>
+          </div>
+          <span v-else class="pr-therm-spacer" aria-hidden="true"/>
+
+          <div
+            v-if="info.bed"
+            class="pr-therm right"
+            :class="{hot: info.bed.hot}"
+            :aria-label="thermalAria('热床', info.bed.current, info.bed.unit, info.bed.target)"
+          >
+            <span class="pr-therm-label">
+              <span>热床</span>
+              <svg class="pr-therm-ico" viewBox="0 0 18 18" aria-hidden="true">
+                <path d="M5.6 4.8 Q4.7 7.4 5.6 10 M9 4.8 Q8.1 7.4 9 10 M12.4 4.8 Q11.5 7.4 12.4 10" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>
+                <line x1="2.6" y1="13.8" x2="15.4" y2="13.8" stroke="currentColor" stroke-width="1.65" stroke-linecap="round"/>
+              </svg>
+            </span>
+            <div class="pr-therm-val-row">
+              <b class="pr-therm-val">{{info.bed.current}}</b>
+              <em class="pr-therm-unit">{{info.bed.unit}}</em>
+            </div>
+            <span v-if="hasActiveTarget(info.bed.target)" class="pr-therm-tgt">
+              目标 {{info.bed.target}}°
+            </span>
+          </div>
+        </div>
       </div>
     </section>
 
-    <!-- 3. Device Controls (Chamber Light + Live Camera + Printing Speed) -->
+    <!-- 3. Tactile Quick Controls (Chamber Light + Live Camera + Printing Speed) -->
     <template v-if="hasControlsSection">
-      <!-- Quick Interactive Row (Chamber Lamp + Live Camera) -->
       <div v-if="lamp || cameraItem" class="pr-tile-grid" :class="{single: !(lamp && cameraItem)}">
-        <div v-if="lamp" class="pr-card pr-tile pr-tile-lamp">
-          <span class="pr-tile-label">照明</span>
-          <div class="pr-tile-row">
-            <b class="pr-tile-val" :class="{on: lamp.value === 'on'}">{{lamp.value === 'on' ? '已开启' : lamp.value === 'off' ? '已关闭' : '待确认'}}</b>
-            <button
-              type="button"
-              class="pr-switch"
-              role="switch"
-              aria-label="腔灯"
-              :aria-checked="lamp.value === 'on'"
-              :disabled="pending || !online || !['on', 'off'].includes(lamp.value)"
-              @click="switchLamp"
-            />
-          </div>
-        </div>
+        <button
+          v-if="lamp"
+          type="button"
+          class="pr-card pr-ctrl-tile pr-lamp-tile"
+          :class="{on: lamp.value === 'on'}"
+          role="switch"
+          aria-label="腔灯照明"
+          :aria-checked="lamp.value === 'on'"
+          :disabled="pending || !online || !['on', 'off'].includes(lamp.value)"
+          @click="switchLamp"
+        >
+          <span class="pr-ctrl-ico lamp" :class="{on: lamp.value === 'on'}" aria-hidden="true">
+            <Lightbulb :size="17" :stroke-width="2"/>
+          </span>
+          <span class="pr-ctrl-copy">
+            <b>照明</b>
+            <small :class="{on: lamp.value === 'on'}">{{lamp.value === 'on' ? '已开启' : lamp.value === 'off' ? '已关闭' : '待确认'}}</small>
+          </span>
+          <span class="pr-switch" :data-on="lamp.value === 'on' ? 'true' : 'false'" aria-hidden="true"/>
+        </button>
 
         <button
           v-if="cameraItem"
           type="button"
-          class="pr-card pr-tile pr-tile-btn"
+          class="pr-card pr-ctrl-tile pr-cam-tile"
           :class="{active: selected === 'camera'}"
           :aria-pressed="selected === 'camera'"
           :disabled="!online && selected !== 'camera'"
           @click="toggleMedia('camera')"
         >
-          <span class="pr-tile-label">实时画面</span>
-          <div class="pr-tile-row">
-            <b class="pr-tile-val">{{selected === 'camera' ? '收起' : '查看'}}</b>
-            <span class="pr-tile-ico" :class="{active: selected === 'camera'}" aria-hidden="true">
-              <Camera :size="16" :stroke-width="2"/>
-            </span>
-          </div>
+          <span class="pr-ctrl-ico cam" :class="{active: selected === 'camera'}" aria-hidden="true">
+            <Camera :size="17" :stroke-width="2"/>
+          </span>
+          <span class="pr-ctrl-copy">
+            <b>实时画面</b>
+            <small :class="{active: selected === 'camera'}">{{selected === 'camera' ? '点击收起' : '查看舱内'}}</small>
+          </span>
+          <ChevronDown :size="15" :stroke-width="2.1" class="pr-ctrl-chev" :class="{open: selected === 'camera'}" aria-hidden="true"/>
         </button>
       </div>
 
@@ -622,7 +714,7 @@ const clampedProgress = computed(() =>
 
       <section v-if="speedChoices.length" class="pr-card pr-speed-card">
         <div class="pr-speed-head">
-          <span class="pr-tile-label">打印速度</span>
+          <span class="pr-speed-title">打印速度</span>
           <small class="pr-speed-cur">{{speedPending ? '切换中…' : activeSpeedLabel}}</small>
         </div>
         <div class="pr-speed-seg" role="radiogroup" aria-label="打印速度">
@@ -640,13 +732,13 @@ const clampedProgress = computed(() =>
       </section>
     </template>
 
-    <!-- 3. Filament & Spools (AMS 3D Spools + External Spools) -->
+    <!-- 4. Filament & Spools (AMS 3D Spools + External Spools) -->
     <template v-if="amsGroups.length || singleSpools.length">
       <div class="pr-sec-head">
         <span>耗材</span>
       </div>
 
-      <!-- 3a. AMS Units -->
+      <!-- 4a. AMS Units -->
       <section v-for="(acc, accIdx) in amsGroups" :key="acc.name" class="pr-card pr-ams-card">
         <div class="pr-ams-head">
           <div class="pr-ams-title">
@@ -684,62 +776,71 @@ const clampedProgress = computed(() =>
             :class="{active: slot.active, empty: slot.empty}"
           >
             <span class="pr-spool-mat">{{slot.empty ? '空' : slot.material}}</span>
-            <div class="pr-spool-bar" :class="{empty: slot.empty || slot.remain == null}">
-              <i
-                v-if="!slot.empty && slot.remain != null"
-                :class="{light: isLightFilament(slot.color)}"
-                :style="{width: Math.max(8, Math.min(100, slot.remain)) + '%', background: slot.color || 'var(--teal-600)'}"
-              />
-            </div>
 
-            <svg class="pr-spool-svg" viewBox="0 0 66 76" aria-hidden="true">
+            <svg class="pr-spool-svg" viewBox="0 0 72 78" aria-hidden="true">
+              <ellipse cx="36" cy="69" rx="21" ry="3.8" class="sp-shadow"/>
               <rect
                 v-if="slot.active"
-                x="19.8"
-                y="57"
-                width="4.4"
+                x="24"
+                y="58"
+                width="4"
                 height="16"
-                rx="2.2"
+                rx="2"
                 :fill="spoolFill(slot)"
               />
-              <ellipse cx="18" cy="36" rx="11" ry="27" class="sp-flange-back"/>
+              <ellipse cx="19" cy="36" rx="8.4" ry="25.5" class="sp-flange-back"/>
               <path
-                d="M18 12 L43 12 A9 24 0 0 1 43 60 L18 60 A9 24 0 0 1 18 12 Z"
+                d="M19 13 L48 13 A7.4 23 0 0 1 48 59 L19 59 A7.4 23 0 0 1 19 13 Z"
                 :fill="spoolFill(slot)"
                 class="sp-drum"
               />
               <path
-                d="M18 12 L43 12 A9 24 0 0 1 43 60 L18 60 A9 24 0 0 1 18 12 Z"
+                d="M19 13 L48 13 A7.4 23 0 0 1 48 59 L19 59 A7.4 23 0 0 1 19 13 Z"
                 fill="url(#pr-spool-cyl-shade)"
               />
-              <ellipse cx="46" cy="36" rx="11.5" ry="27" class="sp-flange-front"/>
-              <ellipse cx="46" cy="36" rx="3.4" ry="8.5" class="sp-core-hole"/>
+              <path
+                d="M19 13 L48 13 A7.4 23 0 0 1 48 59 L19 59 A7.4 23 0 0 1 19 13 Z"
+                fill="url(#pr-spool-flange-shadow)"
+              />
+              <ellipse cx="48.6" cy="36" rx="8.5" ry="25.5" class="sp-flange-edge"/>
+              <ellipse cx="50.4" cy="36" rx="8.4" ry="25.5" class="sp-flange-front"/>
+              <ellipse cx="50.4" cy="36" rx="4.6" ry="14" class="sp-hub-ring"/>
+              <ellipse cx="50.4" cy="36" rx="2.5" ry="7.6" class="sp-core-hole"/>
               <text
-                x="22"
-                y="40.5"
+                x="26"
+                y="40.2"
                 text-anchor="middle"
                 class="sp-code"
                 :fill="spoolInk(slot)"
               >{{spoolCode(accIdx, slot, slotIdx)}}</text>
               <circle
                 v-if="slot.active"
-                cx="22"
-                cy="51"
-                r="2.6"
+                cx="26"
+                cy="50.2"
+                r="2.5"
                 class="sp-active-dot"
               />
             </svg>
 
-            <small class="pr-spool-pct" :class="{live: slot.active}">
-              <template v-if="slot.active">在用</template>
-              <template v-else-if="!slot.empty && slot.remain != null">{{slot.remain}}%</template>
-              <template v-else>{{slot.empty ? '空槽' : '已载入'}}</template>
-            </small>
+            <div class="pr-spool-foot">
+              <small class="pr-spool-pct" :class="{live: slot.active, low: isLowSpool(slot)}">
+                <template v-if="slot.active">在用</template>
+                <template v-else-if="!slot.empty && slot.remain != null">{{slot.remain}}%</template>
+                <template v-else>{{slot.empty ? '空槽' : '已载入'}}</template>
+              </small>
+              <div class="pr-spool-bar" :class="{empty: slot.empty || slot.remain == null}">
+                <i
+                  v-if="!slot.empty && slot.remain != null"
+                  :class="{light: isLightFilament(slot.color)}"
+                  :style="{width: Math.max(16, Math.min(100, slot.remain)) + '%', background: slot.color || 'var(--teal-600)'}"
+                />
+              </div>
+            </div>
           </div>
         </div>
       </section>
 
-      <!-- 3b. External Spools (Split Clean White Card with 3D Spools) -->
+      <!-- 4b. External Spools Card -->
       <section v-if="singleSpools.length" class="pr-card pr-ext-card">
         <div class="pr-card-head">
           <span>外置料盘</span>
@@ -751,31 +852,38 @@ const clampedProgress = computed(() =>
             class="pr-ext-item"
             :class="{loaded: isSpoolLoaded(acc.slots[0]), active: acc.slots[0]?.active}"
           >
-            <svg class="pr-spool-svg ext" viewBox="0 0 66 76" aria-hidden="true">
+            <svg class="pr-spool-svg ext" viewBox="0 0 72 78" aria-hidden="true">
+              <ellipse cx="36" cy="69" rx="21" ry="3.8" class="sp-shadow"/>
               <rect
                 v-if="isSpoolLoaded(acc.slots[0])"
-                x="19.8"
-                y="57"
-                width="4.4"
+                x="24"
+                y="58"
+                width="4"
                 height="16"
-                rx="2.2"
+                rx="2"
                 :fill="spoolFill(acc.slots[0])"
               />
-              <ellipse cx="18" cy="36" rx="11" ry="27" class="sp-flange-back"/>
+              <ellipse cx="19" cy="36" rx="8.4" ry="25.5" class="sp-flange-back"/>
               <path
-                d="M18 12 L43 12 A9 24 0 0 1 43 60 L18 60 A9 24 0 0 1 18 12 Z"
+                d="M19 13 L48 13 A7.4 23 0 0 1 48 59 L19 59 A7.4 23 0 0 1 19 13 Z"
                 :fill="spoolFill(acc.slots[0])"
                 class="sp-drum"
               />
               <path
-                d="M18 12 L43 12 A9 24 0 0 1 43 60 L18 60 A9 24 0 0 1 18 12 Z"
+                d="M19 13 L48 13 A7.4 23 0 0 1 48 59 L19 59 A7.4 23 0 0 1 19 13 Z"
                 fill="url(#pr-spool-cyl-shade)"
               />
-              <ellipse cx="46" cy="36" rx="11.5" ry="27" class="sp-flange-front"/>
-              <ellipse cx="46" cy="36" rx="3.4" ry="8.5" class="sp-core-hole"/>
+              <path
+                d="M19 13 L48 13 A7.4 23 0 0 1 48 59 L19 59 A7.4 23 0 0 1 19 13 Z"
+                fill="url(#pr-spool-flange-shadow)"
+              />
+              <ellipse cx="48.6" cy="36" rx="8.5" ry="25.5" class="sp-flange-edge"/>
+              <ellipse cx="50.4" cy="36" rx="8.4" ry="25.5" class="sp-flange-front"/>
+              <ellipse cx="50.4" cy="36" rx="4.6" ry="14" class="sp-hub-ring"/>
+              <ellipse cx="50.4" cy="36" rx="2.5" ry="7.6" class="sp-core-hole"/>
               <text
-                x="22"
-                y="40.5"
+                x="26"
+                y="40.2"
                 text-anchor="middle"
                 class="sp-code ext"
                 :fill="spoolInk(acc.slots[0])"
@@ -820,8 +928,8 @@ const clampedProgress = computed(() =>
 }
 
 .pr-card {
-  --pr-spool-empty: #cfd7da;
-  --pr-spool-empty-ink: #5a6c70;
+  --pr-spool-empty: #cfd8db;
+  --pr-spool-empty-ink: #586a6e;
   flex: none;
   border-radius: 20px;
   background: #ffffff;
@@ -830,11 +938,11 @@ const clampedProgress = computed(() =>
 
 .pr-sec-head {
   flex: none;
-  padding: 4px 4px 0;
-  font-size: 12.5px;
+  padding: 2px 4px 0;
+  font-size: 12px;
   font-weight: 600;
   color: var(--ink-muted);
-  letter-spacing: 0.01em;
+  letter-spacing: 0.02em;
 }
 
 .pr-card-head {
@@ -843,13 +951,13 @@ const clampedProgress = computed(() =>
   justify-content: space-between;
   gap: 8px;
   font-size: 13px;
-  font-weight: 600;
-  color: var(--ink-secondary);
+  font-weight: 650;
+  color: var(--ink-primary);
 }
 
 /* 1. Job Hero Card */
 .pr-job-card {
-  padding: 14px;
+  padding: 13px 14px;
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -858,21 +966,21 @@ const clampedProgress = computed(() =>
 .pr-job-main {
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 13px;
 }
 
 .pr-thumb {
   position: relative;
-  width: 82px;
-  height: 82px;
+  width: 76px;
+  height: 76px;
   border-radius: 15px;
-  background: var(--surface-soft);
+  background: radial-gradient(circle at 50% 36%, #ffffff 0%, #eff3f3 100%);
   display: grid;
   place-items: center;
   overflow: hidden;
   flex: none;
-  padding: 4px;
-  box-shadow: inset 0 0 0 1px var(--border-subtle);
+  padding: 5px;
+  box-shadow: inset 0 0 0 1px rgba(18, 42, 46, 0.065);
 }
 
 .pr-thumb.open {
@@ -893,14 +1001,16 @@ const clampedProgress = computed(() =>
 
 .pr-thumb-tag {
   position: absolute;
-  right: 5px;
-  bottom: 5px;
-  width: 20px;
-  height: 20px;
-  border-radius: 7px;
+  right: 4px;
+  bottom: 4px;
+  width: 19px;
+  height: 19px;
+  border-radius: 6px;
   display: grid;
   place-items: center;
   background: rgba(255, 255, 255, 0.88);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
   color: var(--ink-secondary);
   box-shadow: 0 1px 4px rgba(18, 42, 46, 0.14);
 }
@@ -918,16 +1028,11 @@ const clampedProgress = computed(() =>
   gap: 6px;
 }
 
-.pr-job-title-row {
-  display: flex;
-  align-items: center;
-  min-width: 0;
-}
-
 .pr-job-name {
   font-size: 14.5px;
   font-weight: 650;
   line-height: 1.3;
+  letter-spacing: -0.01em;
   color: var(--ink-primary);
   white-space: nowrap;
   overflow: hidden;
@@ -936,7 +1041,7 @@ const clampedProgress = computed(() =>
 
 .pr-job-stat {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   gap: 8px;
 }
@@ -946,50 +1051,34 @@ const clampedProgress = computed(() =>
 }
 
 .pr-job-pct {
-  font-size: 22px;
+  font-size: 24px;
   font-weight: 700;
-  line-height: 1.05;
-  letter-spacing: -0.02em;
+  line-height: 1;
+  letter-spacing: -0.03em;
   font-variant-numeric: tabular-nums;
   color: var(--ink-primary);
 }
 
 .pr-job-pct em {
   font-style: normal;
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 600;
-  margin-left: 1px;
-  color: var(--ink-secondary);
-}
-
-.pr-job-state {
-  font-size: 13px;
-  font-weight: 650;
-  color: var(--teal-700);
-}
-
-.pr-job-state.paused {
-  color: var(--amber-600);
-}
-
-.pr-job-state.warn {
-  color: var(--danger-text);
-}
-
-.pr-job-state.idle,
-.pr-job-state.unknown {
-  color: var(--ink-secondary);
+  margin-left: 1.5px;
+  color: var(--ink-muted);
 }
 
 .pr-state-pill {
   display: inline-flex;
   align-items: center;
-  padding: 3px 10px;
+  gap: 5px;
+  padding: 3px 9px;
   border-radius: 999px;
-  font-size: 12px;
-  font-weight: 600;
+  font-size: 11.5px;
+  font-weight: 650;
+  line-height: 1.2;
   background: var(--surface-soft);
   color: var(--ink-secondary);
+  flex: none;
 }
 
 .pr-state-pill.running,
@@ -1008,10 +1097,23 @@ const clampedProgress = computed(() =>
   color: var(--danger-text);
 }
 
-.pr-job-track {
+.pr-live-pulse {
+  width: 6px;
   height: 6px;
+  border-radius: 50%;
+  background: var(--ok-text);
+  animation: pr-pulse 1.8s ease-in-out infinite;
+}
+
+@keyframes pr-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.45; transform: scale(0.82); }
+}
+
+.pr-job-track {
+  height: 5px;
   border-radius: 999px;
-  background: rgba(25, 94, 90, 0.1);
+  background: rgba(25, 94, 90, 0.09);
   overflow: hidden;
 }
 
@@ -1030,14 +1132,16 @@ const clampedProgress = computed(() =>
 .pr-job-meta {
   display: flex;
   align-items: center;
-  gap: 5px;
-  font-size: 12px;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
   color: var(--ink-muted);
   font-variant-numeric: tabular-nums;
 }
 
-.pr-dot {
-  opacity: 0.6;
+.pr-job-remain {
+  color: var(--ink-secondary);
+  font-weight: 500;
 }
 
 .pr-job-alert {
@@ -1064,6 +1168,12 @@ const clampedProgress = computed(() =>
   display: flex;
   flex-direction: column;
   gap: 10px;
+  animation: pr-reveal 180ms var(--ease-out);
+}
+
+@keyframes pr-reveal {
+  from { opacity: 0; transform: translateY(-4px); }
+  to { opacity: 1; transform: translateY(0); }
 }
 
 .pr-media-head {
@@ -1121,8 +1231,8 @@ const clampedProgress = computed(() =>
 }
 
 .pr-strip button {
-  flex: 0 0 58px;
-  height: 58px;
+  flex: 0 0 56px;
+  height: 56px;
   overflow: hidden;
   padding: 4px;
   border-radius: 13px;
@@ -1159,112 +1269,155 @@ const clampedProgress = computed(() =>
   text-align: center;
 }
 
-/* 2. Printer 3D Chassis Hero & 4 Frosted Floating Temperature Pills */
-.pr-chassis-stage {
-  position: relative;
-  flex: none;
-  width: 100%;
-  max-width: 356px;
-  height: 196px;
-  margin: 2px auto 0;
+/* 2. Unified Hardware Studio Card (3D Printer + Symmetric Corner Thermal Telemetry) */
+.pr-stage-card {
+  padding: 13px 16px 12px;
+  background:
+    radial-gradient(ellipse 66% 74% at 50% 48%, rgba(231, 242, 240, 0.56) 0%, rgba(255, 255, 255, 0) 74%),
+    #ffffff;
+  overflow: hidden;
+}
+
+.pr-stage-card.lit {
+  background:
+    radial-gradient(ellipse 64% 72% at 50% 44%, rgba(252, 240, 214, 0.55) 0%, rgba(255, 255, 255, 0) 74%),
+    #ffffff;
+}
+
+.pr-stage-grid {
+  display: grid;
+  grid-template-columns: minmax(74px, 1fr) auto minmax(74px, 1fr);
+  align-items: stretch;
+  gap: 6px;
+}
+
+.pr-chassis-wrap {
   display: grid;
   place-items: center;
 }
 
 .pr-chassis-svg {
-  width: 214px;
-  height: 186px;
+  width: 162px;
+  height: 160px;
   display: block;
   overflow: visible;
 }
 
-.pr-float-pill {
-  position: absolute;
+.pr-therm-col {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 10px 0 8px;
+  gap: 14px;
+  min-width: 0;
+}
+
+.pr-therm-col.left {
+  align-items: flex-start;
+  text-align: left;
+}
+
+.pr-therm-col.right {
+  align-items: flex-end;
+  text-align: right;
+}
+
+.pr-therm-spacer {
+  flex: 1;
+}
+
+.pr-therm {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.pr-therm.right {
+  align-items: flex-end;
+}
+
+.pr-therm-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11.5px;
+  font-weight: 550;
+  line-height: 1.2;
+  color: var(--ink-muted);
+  white-space: nowrap;
+}
+
+.pr-therm-ico {
+  width: 13px;
+  height: 13px;
+  color: var(--ink-muted);
+  flex: none;
+}
+
+.pr-therm.hot .pr-therm-ico,
+.pr-therm.hot .pr-therm-label {
+  color: var(--amber-600);
+}
+
+.pr-therm.live .pr-therm-label {
+  color: var(--teal-700);
+}
+
+.pr-therm-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--ok-text);
+  flex: none;
+}
+
+.pr-therm-val-row {
   display: inline-flex;
   align-items: baseline;
-  gap: 3px;
-  height: 36px;
-  padding: 0 11px;
+  gap: 1px;
+  font-variant-numeric: tabular-nums;
+}
+
+.pr-therm-val {
+  font-size: 21px;
+  font-weight: 700;
+  line-height: 1.05;
+  letter-spacing: -0.03em;
+  color: var(--ink-primary);
+}
+
+.pr-therm.hot .pr-therm-val {
+  color: var(--amber-600);
+}
+
+.pr-therm-unit {
+  font-style: normal;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ink-muted);
+}
+
+.pr-therm.hot .pr-therm-unit {
+  color: var(--amber-500);
+}
+
+.pr-therm-tgt {
+  display: inline-flex;
+  align-items: center;
+  margin-top: 1px;
+  padding: 1.5px 6px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.86);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  border: 1px solid rgba(255, 255, 255, 0.92);
-  box-shadow: 0 4px 14px rgba(18, 42, 46, 0.08), 0 1px 2px rgba(18, 42, 46, 0.04);
+  background: var(--warn-bg);
+  color: var(--warn-text);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.25;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 
-.pr-float-pill.tl {
-  top: 26px;
-  left: 0;
-}
-
-.pr-float-pill.tr {
-  top: 26px;
-  right: 0;
-}
-
-.pr-float-pill.bl {
-  bottom: 22px;
-  left: 0;
-}
-
-.pr-float-pill.br {
-  bottom: 22px;
-  right: 0;
-}
-
-.pr-float-pill.live {
-  border-color: rgba(25, 94, 90, 0.35);
-}
-
-.pr-float-pill.hot {
-  border-color: rgba(223, 142, 34, 0.36);
-}
-
-.pr-pill-side {
-  align-self: center;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--ink-secondary);
-  margin-right: 1px;
-}
-
-.pr-pill-ico {
-  align-self: center;
-  width: 15px;
-  height: 15px;
-  color: var(--ink-secondary);
-  flex: none;
-  margin-right: 3px;
-}
-
-.pr-float-pill.hot .pr-pill-ico {
-  color: var(--amber-600);
-}
-
-.pr-pill-val {
-  align-self: center;
-  font-size: 17px;
-  font-weight: 700;
-  line-height: 1;
-  letter-spacing: -0.02em;
-  color: var(--ink-primary);
-}
-
-.pr-float-pill.hot .pr-pill-val {
-  color: var(--amber-600);
-}
-
-.pr-pill-tgt {
-  align-self: center;
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--ink-muted);
-}
-
-/* 2b & 2c. 2-Column Tiles */
+/* 3. Tactile Quick Control Tiles */
 .pr-tile-grid {
   flex: none;
   display: grid;
@@ -1276,73 +1429,126 @@ const clampedProgress = computed(() =>
   grid-template-columns: minmax(0, 1fr);
 }
 
-.pr-tile {
-  padding: 12px 14px;
-  border-radius: 18px;
+.pr-ctrl-tile {
+  padding: 12px 12px;
+  min-height: 60px;
   display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  gap: 8px;
-  min-height: 74px;
+  align-items: center;
+  gap: 9px;
   text-align: left;
+  min-width: 0;
 }
 
-.pr-tile-btn.active {
+.pr-cam-tile.active {
   box-shadow: inset 0 0 0 1.5px var(--teal-600), var(--shadow-xs);
 }
 
-.pr-tile-label {
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--ink-muted);
-}
-
-.pr-tile-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.pr-tile-val {
-  font-size: 16px;
-  font-weight: 650;
-  line-height: 1.2;
-  color: var(--ink-primary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.pr-tile-val.on {
-  color: var(--teal-700);
-}
-
-.pr-tile-val.muted {
-  color: var(--ink-secondary);
-  font-weight: 600;
-}
-
-.pr-tile-ico {
-  width: 30px;
-  height: 30px;
-  border-radius: 10px;
+.pr-ctrl-ico {
+  width: 34px;
+  height: 34px;
+  border-radius: 11px;
   display: grid;
   place-items: center;
   background: var(--surface-soft);
   color: var(--ink-secondary);
   flex: none;
+  transition: background-color 180ms ease, color 180ms ease;
 }
 
-.pr-tile-ico.active {
+.pr-ctrl-ico.lamp.on {
+  background: var(--amber-100);
+  color: var(--amber-600);
+}
+
+.pr-ctrl-ico.cam.active {
   background: var(--ok-bg);
   color: var(--teal-700);
 }
 
-/* 2d. Printing Speed Card */
+.pr-ctrl-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.pr-ctrl-copy b {
+  font-size: 13.5px;
+  font-weight: 650;
+  line-height: 1.25;
+  color: var(--ink-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pr-ctrl-copy small {
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1.25;
+  color: var(--ink-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pr-ctrl-copy small.on {
+  color: var(--amber-600);
+  font-weight: 600;
+}
+
+.pr-ctrl-copy small.active {
+  color: var(--teal-700);
+  font-weight: 600;
+}
+
+.pr-ctrl-chev {
+  color: var(--ink-muted);
+  flex: none;
+  transition: transform 200ms var(--ease-out), color 180ms ease;
+}
+
+.pr-ctrl-chev.open {
+  transform: rotate(180deg);
+  color: var(--teal-700);
+}
+
+/* Unified 栖光 Pill Switch */
+.pr-switch {
+  position: relative;
+  width: 36px;
+  height: 20px;
+  border-radius: 999px;
+  background: #dce3e5;
+  flex: none;
+  transition: background-color 180ms ease;
+}
+
+.pr-switch::after {
+  content: '';
+  position: absolute;
+  top: 2.5px;
+  left: 2.5px;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 1px 3px rgba(18, 42, 46, 0.18);
+  transition: transform 180ms var(--ease-out);
+}
+
+.pr-switch[data-on="true"] {
+  background: var(--teal-700);
+}
+
+.pr-switch[data-on="true"]::after {
+  transform: translateX(16px);
+}
+
+/* Printing Speed Card */
 .pr-speed-card {
   padding: 12px 14px 14px;
-  border-radius: 18px;
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -1353,6 +1559,12 @@ const clampedProgress = computed(() =>
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+}
+
+.pr-speed-title {
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--ink-primary);
 }
 
 .pr-speed-cur {
@@ -1372,7 +1584,7 @@ const clampedProgress = computed(() =>
 }
 
 .pr-speed-seg button {
-  min-height: 36px;
+  min-height: 34px;
   border-radius: 10px;
   font-size: 13px;
   font-weight: 600;
@@ -1385,54 +1597,12 @@ const clampedProgress = computed(() =>
   box-shadow: var(--shadow-teal);
 }
 
-/* Unified 栖光 Pill Switch */
-.pr-switch {
-  position: relative;
-  width: 42px;
-  height: 24px;
-  border-radius: 999px;
-  background: #dfe5e6;
-  flex: none;
-  transition: background-color 180ms ease;
-}
-
-.pr-switch:active {
-  transform: none;
-}
-
-.pr-switch::before {
-  content: '';
-  position: absolute;
-  inset: -8px -4px;
-}
-
-.pr-switch::after {
-  content: '';
-  position: absolute;
-  top: 3px;
-  left: 3px;
-  width: 18px;
-  height: 18px;
-  border-radius: 50%;
-  background: #ffffff;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.16);
-  transition: transform 180ms var(--ease-out);
-}
-
-.pr-switch[aria-checked="true"] {
-  background: var(--teal-700);
-}
-
-.pr-switch[aria-checked="true"]::after {
-  transform: translateX(18px);
-}
-
-/* 3a. AMS 3D Spools Card */
+/* 4a. AMS 3D Spools Card */
 .pr-ams-card {
   padding: 14px 14px 15px;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 13px;
 }
 
 .pr-ams-head {
@@ -1459,8 +1629,8 @@ const clampedProgress = computed(() =>
 .pr-link-tag {
   padding: 2px 7px;
   border-radius: 999px;
-  background: var(--surface-soft);
-  color: var(--ink-secondary);
+  background: var(--teal-50);
+  color: var(--teal-700);
   font-size: 11px;
   font-weight: 600;
 }
@@ -1520,81 +1690,79 @@ const clampedProgress = computed(() =>
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 5px;
-  padding: 6px 2px 4px;
+  gap: 4px;
+  padding: 7px 2px 6px;
   border-radius: 14px;
   min-width: 0;
 }
 
 .pr-spool-item.active {
-  background: var(--ok-bg);
+  background: var(--teal-50);
+  box-shadow: inset 0 0 0 1px rgba(25, 94, 90, 0.14);
 }
 
 .pr-spool-item.empty {
-  opacity: 0.62;
+  opacity: 0.56;
 }
 
 .pr-spool-mat {
   font-size: 11.5px;
   font-weight: 650;
-  color: var(--ink-secondary);
+  letter-spacing: 0.01em;
+  color: var(--ink-primary);
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.pr-spool-bar {
-  width: 34px;
-  height: 4px;
-  border-radius: 999px;
-  background: rgba(18, 42, 46, 0.09);
-  overflow: hidden;
-}
-
-.pr-spool-bar.empty {
-  background: rgba(18, 42, 46, 0.06);
-}
-
-.pr-spool-bar i {
-  display: block;
-  height: 100%;
-  border-radius: 999px;
-}
-
-.pr-spool-bar i.light {
-  box-shadow: inset 0 0 0 0.75px rgba(18, 42, 46, 0.2);
+.pr-spool-item.empty .pr-spool-mat {
+  color: var(--ink-muted);
 }
 
 .pr-spool-svg {
-  width: min(56px, 100%);
+  width: min(60px, 100%);
   height: auto;
-  aspect-ratio: 66 / 76;
+  aspect-ratio: 72 / 78;
   display: block;
   flex: none;
 }
 
 .pr-spool-svg.ext {
-  width: 48px;
+  width: 50px;
+}
+
+.sp-shadow {
+  fill: rgba(18, 42, 46, 0.11);
 }
 
 .sp-flange-back {
-  fill: #8c999e;
+  fill: #8d9ba0;
+}
+
+.sp-flange-edge {
+  fill: #9aa7ac;
 }
 
 .sp-flange-front {
-  fill: #c8d1d4;
-  stroke: rgba(18, 42, 46, 0.08);
-  stroke-width: 0.7;
+  fill: #dce4e7;
+  stroke: rgba(18, 42, 46, 0.09);
+  stroke-width: 0.65;
+}
+
+.sp-hub-ring {
+  fill: #c1ccd0;
+  stroke: rgba(255, 255, 255, 0.5);
+  stroke-width: 0.6;
 }
 
 .sp-core-hole {
-  fill: #5b696e;
+  fill: #5a686e;
 }
 
 .sp-drum {
   stroke: rgba(18, 42, 46, 0.12);
-  stroke-width: 0.8;
+  stroke-width: 0.75;
 }
 
 .sp-code {
@@ -1610,13 +1778,22 @@ const clampedProgress = computed(() =>
 .sp-active-dot {
   fill: var(--teal-500);
   stroke: #ffffff;
-  stroke-width: 1.2;
+  stroke-width: 1.25;
+}
+
+.pr-spool-foot {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
 }
 
 .pr-spool-pct {
-  font-size: 11px;
-  font-weight: 500;
-  color: var(--ink-muted);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.1;
+  color: var(--ink-secondary);
   font-variant-numeric: tabular-nums;
 }
 
@@ -1625,7 +1802,39 @@ const clampedProgress = computed(() =>
   font-weight: 650;
 }
 
-/* 3b. External Spools Card */
+.pr-spool-pct.low {
+  color: var(--amber-600);
+  font-weight: 650;
+}
+
+.pr-spool-item.empty .pr-spool-pct {
+  color: var(--ink-muted);
+  font-weight: 500;
+}
+
+.pr-spool-bar {
+  width: 38px;
+  height: 3.5px;
+  border-radius: 999px;
+  background: rgba(18, 42, 46, 0.085);
+  overflow: hidden;
+}
+
+.pr-spool-bar.empty {
+  background: rgba(18, 42, 46, 0.05);
+}
+
+.pr-spool-bar i {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+}
+
+.pr-spool-bar i.light {
+  box-shadow: inset 0 0 0 0.75px rgba(18, 42, 46, 0.22);
+}
+
+/* 4b. External Spools Card */
 .pr-ext-card {
   padding: 13px 14px 14px;
   display: flex;
@@ -1656,9 +1865,13 @@ const clampedProgress = computed(() =>
 .pr-ext-item {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 9px;
   padding: 4px 8px;
   min-width: 0;
+}
+
+.pr-ext-item:not(.loaded) .pr-spool-svg {
+  opacity: 0.56;
 }
 
 .pr-ext-item:first-child {
@@ -1683,22 +1896,6 @@ const clampedProgress = computed(() =>
   color: var(--ink-muted);
 }
 
-.pr-ext-badge {
-  font-style: normal;
-  margin-top: 2px;
-  padding: 1px 6px;
-  border-radius: 999px;
-  font-size: 10px;
-  font-weight: 600;
-  background: var(--surface-soft);
-  color: var(--ink-secondary);
-}
-
-.pr-ext-badge.live {
-  background: var(--ok-bg);
-  color: var(--teal-700);
-}
-
 .pr-ext-mat {
   font-size: 14.5px;
   font-weight: 650;
@@ -1711,5 +1908,47 @@ const clampedProgress = computed(() =>
 .pr-ext-mat.muted {
   color: var(--ink-muted);
   font-weight: 500;
+}
+
+.pr-ext-badge {
+  font-style: normal;
+  margin-top: 2px;
+  padding: 1.5px 7px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+  background: var(--surface-soft);
+  color: var(--ink-secondary);
+}
+
+.pr-ext-badge.live {
+  background: var(--ok-bg);
+  color: var(--teal-700);
+}
+
+@media (max-width: 374px) {
+  .pr-stage-card {
+    padding: 12px 12px 11px;
+  }
+
+  .pr-chassis-svg {
+    width: 142px;
+    height: 140px;
+  }
+
+  .pr-therm-val {
+    font-size: 19px;
+  }
+
+  .pr-ctrl-tile {
+    padding: 11px 11px;
+    gap: 8px;
+  }
+
+  .pr-ctrl-ico {
+    width: 32px;
+    height: 32px;
+    border-radius: 10px;
+  }
 }
 </style>

@@ -385,7 +385,7 @@ function resolveTrigger(
       if (balId) pool.push({id: balId, label: `${acc.shortName}电费余额`, unit: '元'})
     }
     for (const c of safeCards) {
-      if (c.isLamp || c.isPlug || c.isVacuum || c.rockers.length) continue
+      if (c.isLamp || c.isPlug || c.isVacuum || c.isPrinter || c.rockers.length) continue
       const rName = shortRoom(rooms.get(c.roomKey) || c.room)
       for (const item of c.items) {
         if (!item.id.startsWith('sensor.')) continue

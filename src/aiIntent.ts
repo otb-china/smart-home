@@ -95,7 +95,7 @@ export function buildAiCatalog(viewCards: readonly VoiceCard[], rooms: Map<strin
       else presenceRoomSet.add(room)
     }
 
-    if (!card.isLamp && !card.isPlug && !card.isVacuum && !card.rockers.length) {
+    if (!card.isLamp && !card.isPlug && !card.isVacuum && !card.isPrinter && !card.rockers.length) {
       for (const item of card.items) {
         if (!item.id.startsWith('sensor.')) continue
         if ((item.deviceClass === 'humidity' || /湿度/.test(item.name)) && !/目标|设定/.test(item.name)) {

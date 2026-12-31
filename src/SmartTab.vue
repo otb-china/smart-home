@@ -689,6 +689,21 @@ const numericSensorOptions = computed<NumericSensorOption[]>(() => {
   }
   out.push(...utilityBalanceSensors.value)
   for (const c of safeCards.value) {
+    if (c.isPrinter) {
+      for (const item of c.items) {
+        if (!item.id.startsWith('sensor.') || item.deviceClass !== 'temperature') continue
+        if (/目标|target/i.test(item.id + ' ' + item.name)) continue
+        const part = /left_nozzle|左喷嘴/i.test(item.id + ' ' + item.name) ? '左喷嘴温度'
+          : /right_nozzle|右喷嘴/i.test(item.id + ' ' + item.name) ? '右喷嘴温度'
+            : /nozzle|喷嘴|热端/i.test(item.id + ' ' + item.name) ? '喷嘴温度'
+              : /bed_temp|热床/i.test(item.id + ' ' + item.name) ? '热床温度'
+                : /chamber_temp|腔体|机箱/i.test(item.id + ' ' + item.name) ? '腔体温度'
+                  : ''
+        if (!part) continue
+        out.push({id: item.id, label: `${c.name} · ${part}`, unit: '°C', defaultDir: 'below', defaultVal: 45})
+      }
+      continue
+    }
     if (c.isLamp || c.isPlug || c.isVacuum || c.rockers.length) continue
     for (const item of c.items) {
       if (!item.id.startsWith('sensor.')) continue

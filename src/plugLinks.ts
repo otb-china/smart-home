@@ -9,6 +9,7 @@ export interface PlugLinkTargetLike extends CapDeviceCard {
   isPrinter?: boolean
   isBathHeater?: boolean
   isWirelessSwitch?: boolean
+  applianceType?: string | null
   presence?: string
   rockers?: readonly unknown[]
 }
@@ -103,33 +104,55 @@ export interface PlugOffConfirmInfo {
   message: string
 }
 
+const ACTIVE_APPLIANCE_STATE_RE = /(洗涤中|漂洗|脱水|烘干中|运行中|工作中|烹饪中|煮饭中|煮粥中|烧水中|加热中|预热中|制热|暖风|running|washing|drying|cooking|heating|boiling|preheat)/i
+const IDLE_APPLIANCE_STATE_RE = /(待机|空闲|关闭|关机|已停|完成|结束|保温|standby|idle|off|finish|completed|done|keep_warm)/i
+
 /**
- * 针对挂接在智能插座上的高风险状态（如 3D 打印机打印中或喷嘴仍高温），返回断电前二次确认提示；
- * 其余安全状态返回 null，允许直接一键通断。
+ * 针对挂接在智能插座上的高风险运行状态（如 3D 打印机打印中/高温喷嘴、洗烘运行中、烹饪/烧水/加热中），
+ * 返回断电前二次确认提示；其余安全状态返回 null，允许直接一键通断。
  */
 export function plugOffConfirmReason(
   targetCard: PlugLinkTargetLike,
   online: boolean
 ): PlugOffConfirmInfo | null {
-  if (!online || !targetCard.isPrinter) return null
-  const info = extractPrinterInfo(targetCard, online)
-  if (info.printing) {
-    return {
-      title: '确认关闭打印机电源？',
-      message: `${targetCard.name}当前处于「${info.stateText}」状态，直接断电将中断打印任务。`
+  if (!online) return null
+  if (targetCard.isPrinter) {
+    const info = extractPrinterInfo(targetCard, online)
+    if (info.printing) {
+      return {
+        title: '确认关闭打印机电源？',
+        message: `${targetCard.name}当前处于「${info.stateText}」状态，直接断电将中断打印任务。`
+      }
     }
+    const hotNozzles = info.nozzles.filter(n => n.hot)
+    if (hotNozzles.length) {
+      const temps = hotNozzles
+        .map(n => Number.parseFloat(n.current))
+        .filter(n => Number.isFinite(n))
+      const maxTemp = temps.length ? Math.round(Math.max(...temps)) : null
+      return {
+        title: '喷嘴高温，确认断电？',
+        message: maxTemp !== null
+          ? `当前喷嘴温度仍为 ${maxTemp}°C（高于 50°C），此时断电会停转热端散热风扇，容易引发堵头。`
+          : '当前喷嘴仍处于高温状态，直接断电会停转热端散热风扇，容易引发堵头。'
+      }
+    }
+    return null
   }
-  const hotNozzles = info.nozzles.filter(n => n.hot)
-  if (hotNozzles.length) {
-    const temps = hotNozzles
-      .map(n => Number.parseFloat(n.current))
-      .filter(n => Number.isFinite(n))
-    const maxTemp = temps.length ? Math.round(Math.max(...temps)) : null
-    return {
-      title: '喷嘴高温，确认断电？',
-      message: maxTemp !== null
-        ? `当前喷嘴温度仍为 ${maxTemp}°C（高于 50°C），此时断电会停转热端散热风扇，容易引发堵头。`
-        : '当前喷嘴仍处于高温状态，直接断电会停转热端散热风扇，容易引发堵头。'
+
+  const kind = targetCard.applianceType
+  if (kind && ['washer', 'dryer', 'cooker', 'kettle', 'water_heater'].includes(kind)) {
+    const busyItem = targetCard.items.find(i => {
+      if (!isValidEntity(i)) return false
+      if (!/(状态|阶段|节点|status|phase|mode|work_status|running)/i.test(i.id + ' ' + i.name)) return false
+      const text = `${i.value} ${i.display}`
+      return ACTIVE_APPLIANCE_STATE_RE.test(text) && !IDLE_APPLIANCE_STATE_RE.test(text)
+    })
+    if (busyItem) {
+      return {
+        title: `确认关闭${targetCard.name}电源？`,
+        message: `${targetCard.name}当前处于「${busyItem.display}」状态，直接断电会强制中断运行。`
+      }
     }
   }
   return null

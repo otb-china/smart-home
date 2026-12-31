@@ -133,6 +133,27 @@ const coolIdlePrinter = mkCard({
 assert.equal(plugLinks.plugOffConfirmReason(coolIdlePrinter, true), null)
 assert.equal(plugLinks.plugOffConfirmReason(fryer, true), null)
 
+const runningWasher = mkCard({
+  id: 'washer_1',
+  name: '洗衣机',
+  applianceType: 'washer',
+  items: [
+    {id: 'sensor.washer_phase', name: '程序运行节点', value: '洗涤中', display: '洗涤中', deviceClass: '', unit: '', toggle: false, choices: []}
+  ]
+})
+const warnWasher = plugLinks.plugOffConfirmReason(runningWasher, true)
+assert.ok(warnWasher && warnWasher.title.includes('洗衣机') && warnWasher.message.includes('洗涤中'))
+
+const idleWasher = mkCard({
+  id: 'washer_1',
+  name: '洗衣机',
+  applianceType: 'washer',
+  items: [
+    {id: 'sensor.washer_phase', name: '程序运行节点', value: '待机状态', display: '待机状态', deviceClass: '', unit: '', toggle: false, choices: []}
+  ]
+})
+assert.equal(plugLinks.plugOffConfirmReason(idleWasher, true), null)
+
 // 4. homeOfflineDevices skips devices whose linked plug is confirmed off
 const offlinePrinter = mkCard({
   id: 'printer_1',

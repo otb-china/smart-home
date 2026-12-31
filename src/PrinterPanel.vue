@@ -472,10 +472,8 @@ async function submitCostSettings() {
             <div class="pr-therm-val-row">
               <span class="pr-therm-val">{{primaryLeftNozzle.current}}</span>
               <em class="pr-therm-unit">{{primaryLeftNozzle.unit}}</em>
+              <em v-if="hasActiveTarget(primaryLeftNozzle.target)" class="pr-therm-tgt-inline">/{{primaryLeftNozzle.target}}</em>
             </div>
-            <span class="pr-therm-sub" :class="{hidden: !hasActiveTarget(primaryLeftNozzle.target)}">
-              {{hasActiveTarget(primaryLeftNozzle.target) ? `/${primaryLeftNozzle.target}°` : '·'}}
-            </span>
           </div>
           <span v-else class="pr-therm-spacer" aria-hidden="true"/>
 
@@ -495,10 +493,8 @@ async function submitCostSettings() {
             <div class="pr-therm-val-row">
               <span class="pr-therm-val">{{info.chamber.current}}</span>
               <em class="pr-therm-unit">{{info.chamber.unit}}</em>
+              <em v-if="hasActiveTarget(info.chamber.target)" class="pr-therm-tgt-inline">/{{info.chamber.target}}</em>
             </div>
-            <span class="pr-therm-sub" :class="{hidden: !hasActiveTarget(info.chamber.target)}">
-              {{hasActiveTarget(info.chamber.target) ? `/${info.chamber.target}°` : '·'}}
-            </span>
           </div>
         </div>
 
@@ -678,10 +674,8 @@ async function submitCostSettings() {
             <div class="pr-therm-val-row">
               <span class="pr-therm-val">{{rightNozzle.current}}</span>
               <em class="pr-therm-unit">{{rightNozzle.unit}}</em>
+              <em v-if="hasActiveTarget(rightNozzle.target)" class="pr-therm-tgt-inline">/{{rightNozzle.target}}</em>
             </div>
-            <span class="pr-therm-sub" :class="{hidden: !hasActiveTarget(rightNozzle.target)}">
-              {{hasActiveTarget(rightNozzle.target) ? `/${rightNozzle.target}°` : '·'}}
-            </span>
           </div>
           <span v-else class="pr-therm-spacer" aria-hidden="true"/>
 
@@ -701,10 +695,8 @@ async function submitCostSettings() {
             <div class="pr-therm-val-row">
               <span class="pr-therm-val">{{info.bed.current}}</span>
               <em class="pr-therm-unit">{{info.bed.unit}}</em>
+              <em v-if="hasActiveTarget(info.bed.target)" class="pr-therm-tgt-inline">/{{info.bed.target}}</em>
             </div>
-            <span class="pr-therm-sub" :class="{hidden: !hasActiveTarget(info.bed.target)}">
-              {{hasActiveTarget(info.bed.target) ? `/${info.bed.target}°` : '·'}}
-            </span>
           </div>
         </div>
       </div>
@@ -1498,10 +1490,10 @@ async function submitCostSettings() {
 /* 1. Open Borderless Hardware Hero Stage (3D Printer + Symmetric Corner Thermal Telemetry) */
 .pr-stage {
   flex: none;
-  padding: 2px 4px 2px;
+  padding: 6px 4px 4px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 16px;
   background: transparent;
 }
 
@@ -1517,7 +1509,7 @@ async function submitCostSettings() {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: stretch;
-  gap: 14px;
+  gap: 18px;
 }
 
 .pr-chassis-wrap {
@@ -1539,7 +1531,7 @@ async function submitCostSettings() {
   flex-wrap: wrap;
   align-items: center;
   justify-content: center;
-  gap: 8px;
+  gap: 10px;
 }
 
 .pr-pill-btn {
@@ -1548,12 +1540,12 @@ async function submitCostSettings() {
   justify-content: center;
   gap: 5px;
   height: 31px;
-  padding: 0 12px;
+  padding: 0 13px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.88);
-  box-shadow: var(--card-ring), 0 1px 3px rgba(18, 42, 46, 0.04);
+  background: rgba(255, 255, 255, 0.9);
+  box-shadow: var(--card-ring), 0 1px 2px rgba(18, 42, 46, 0.03);
   color: var(--pr-ink-body);
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 500;
   line-height: 1;
   font-variant-numeric: tabular-nums;
@@ -1561,15 +1553,15 @@ async function submitCostSettings() {
 }
 
 .pr-pill-btn.power.on {
-  background: var(--ok-bg);
+  background: rgba(255, 255, 255, 0.92);
   color: var(--pr-ok-ink);
-  box-shadow: inset 0 0 0 1px rgba(43, 122, 114, 0.22);
+  box-shadow: var(--card-ring), 0 1px 2px rgba(18, 42, 46, 0.03);
 }
 
 .pr-pill-btn.lamp.on {
   background: var(--amber-100);
   color: var(--pr-warn-ink);
-  box-shadow: inset 0 0 0 1px rgba(223, 142, 34, 0.24), 0 2px 6px rgba(182, 128, 56, 0.1);
+  box-shadow: inset 0 0 0 1px rgba(223, 142, 34, 0.22);
 }
 
 .pr-pill-btn.cam.active {
@@ -1579,8 +1571,8 @@ async function submitCostSettings() {
 }
 
 .pr-chassis-svg {
-  width: 142px;
-  height: 165px;
+  width: 136px;
+  height: 158px;
   display: block;
   overflow: visible;
 }
@@ -1589,8 +1581,8 @@ async function submitCostSettings() {
   display: grid;
   grid-template-rows: 1fr 1fr;
   align-content: stretch;
-  padding: 16px 0 12px;
-  gap: 8px;
+  padding: 18px 0 14px;
+  gap: 18px;
   min-width: 0;
 }
 
@@ -1662,7 +1654,7 @@ async function submitCostSettings() {
 }
 
 .pr-therm-val {
-  font-size: 19.5px;
+  font-size: 18.5px;
   font-weight: 500;
   line-height: 1.1;
   letter-spacing: -0.02em;
@@ -1675,7 +1667,7 @@ async function submitCostSettings() {
 
 .pr-therm-unit {
   font-style: normal;
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 400;
   color: var(--pr-ink-soft);
 }
@@ -1685,17 +1677,12 @@ async function submitCostSettings() {
   opacity: 0.72;
 }
 
-.pr-therm-sub {
+.pr-therm-tgt-inline {
+  font-style: normal;
   font-size: 10.5px;
   font-weight: 400;
-  line-height: 1.25;
   color: var(--pr-ink-soft);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
-.pr-therm-sub.hidden {
-  visibility: hidden;
+  margin-left: 1px;
 }
 
 /* 3. Printing Speed Card */

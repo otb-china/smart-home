@@ -17,6 +17,14 @@ export interface ReleaseNote {
 
 const RAW_RELEASES: readonly ReleaseNote[] = [
   {
+    version: '1.0.28',
+    date: '2026-12-31',
+    items: [
+      {tag: '优化', text: '拓竹打印机弹窗升级为机身立体视图与四角温控总览，统一照明、实时画面与立体料盘排版。', requires: ['bambu']},
+      {tag: '新增', text: '拓竹打印机支持在详情中切换打印速度档位，并精简无关风扇与只读速度项。', requires: ['bambu']}
+    ]
+  },
+  {
     version: '1.0.27',
     date: '2026-12-31',
     items: [

@@ -4,7 +4,7 @@ import {status, type cards, signPath, haCallHaService, notice, printCacheFor, re
 import type {DeviceGlyphKind} from './deviceGlyph'
 import {extractPrinterInfo, type PrinterSpoolSlot} from './capabilities'
 import {AlertTriangle, Box, Camera, ChevronDown, Droplets, Flame, Lightbulb, Thermometer, X} from 'lucide-vue-next'
-import {printerMediaPath, cachedPrintCovers, type PrintCover} from './printer'
+import {printerMediaPath, cachedPrintCovers, formatPrintTitle, type PrintCover} from './printer'
 import PrinterCamera from './PrinterCamera.vue'
 import DeviceSheetShell from './cap/DeviceSheetShell.vue'
 import AllEntitiesDrawer from './cap/AllEntitiesDrawer.vue'
@@ -265,6 +265,8 @@ const isActiveJob = computed(() =>
   info.value.tone === 'running' || info.value.tone === 'paused'
 )
 
+const displayJobName = computed(() => formatPrintTitle(info.value.subtitle))
+
 const doneLayerLabel = computed(() => {
   const s = info.value.layerShort
   if (!s) return ''
@@ -347,7 +349,7 @@ const doneLayerLabel = computed(() => {
             </span>
           </div>
 
-          <span v-if="info.subtitle" class="pr-job-name" :class="{single: isActiveJob}">{{info.subtitle}}</span>
+          <span v-if="displayJobName" class="pr-job-name" :class="{single: isActiveJob}">{{displayJobName}}</span>
 
           <div
             v-if="isActiveJob && clampedProgress !== null"
@@ -377,7 +379,7 @@ const doneLayerLabel = computed(() => {
     <!-- Inline Expanded Model Cover + History Gallery -->
     <section v-if="selected === 'cover' && visible" class="pr-card pr-media-card">
       <div class="pr-media-head">
-        <span>{{picked?.name || '当前模型'}}</span>
+        <span>{{picked ? formatPrintTitle(picked.name) : '当前模型'}}</span>
         <button type="button" class="pr-media-close" aria-label="收起模型预览" @click="selected = undefined">
           <X :size="14"/>
         </button>
@@ -400,7 +402,7 @@ const doneLayerLabel = computed(() => {
             v-for="item in history.slice(0, limit)"
             :key="item.id"
             type="button"
-            :aria-label="item.name"
+            :aria-label="formatPrintTitle(item.name)"
             :aria-pressed="picked?.id === item.id"
             @click="picked = item"
           >
@@ -411,7 +413,7 @@ const doneLayerLabel = computed(() => {
               referrerpolicy="no-referrer"
               @error="urls[item.id] = ''"
             />
-            <span v-else>{{item.name}}</span>
+            <span v-else>{{formatPrintTitle(item.name)}}</span>
           </button>
         </div>
         <small v-else-if="historyHint" class="pr-hint">{{historyHint}}</small>

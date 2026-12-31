@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "check": "vue-tsc --noEmit -p tsconfig.app.json",
+    "test": "node tests/security.mjs",
     "build": "vite build",
     "release": "node scripts/release.mjs",
     "release:dry": "node scripts/release.mjs --dry-run"

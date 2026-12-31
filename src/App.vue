@@ -20,30 +20,10 @@ import DeviceGlyph from './DeviceGlyph.vue'
 import {resolveDeviceGlyph} from './deviceGlyph'
 import OverviewCard from './OverviewCard.vue'
 import Switches, {type WirelessSwitch} from './Switches.vue'
-import WallSwitch from './WallSwitch.vue'
-import VacuumPanel from './VacuumPanel.vue'
-import LockPanel from './LockPanel.vue'
-import PresencePanel from './PresencePanel.vue'
-import GatewayPanel from './GatewayPanel.vue'
-import PlugPanel from './PlugPanel.vue'
-import ThermometerPanel from './ThermometerPanel.vue'
-import WirelessSwitchPanel from './WirelessSwitchPanel.vue'
-import GasGuardPanel from './GasGuardPanel.vue'
-import BathHeaterPanel from './BathHeaterPanel.vue'
-import CookerPanel from './CookerPanel.vue'
-import FryerPanel from './FryerPanel.vue'
-import KettlePanel from './KettlePanel.vue'
-import WaterHeaterPanel from './WaterHeaterPanel.vue'
-import FridgePanel from './FridgePanel.vue'
-import HoodPanel from './HoodPanel.vue'
-import DryerPanel from './DryerPanel.vue'
-import WasherPanel from './WasherPanel.vue'
-import SpeakerPanel from './SpeakerPanel.vue'
-import AppliancePanel from './AppliancePanel.vue'
-import PrinterPanel from './PrinterPanel.vue'
-import CapLightControl from './cap/CapLightControl.vue'
-import CapExtrasSection from './cap/CapExtrasSection.vue'
-import AllEntitiesDrawer from './cap/AllEntitiesDrawer.vue'
+import DeviceDetailHost from './DeviceDetailHost.vue'
+import LoginStage from './LoginStage.vue'
+import AccountSheet from './AccountSheet.vue'
+import ChangelogSheet from './ChangelogSheet.vue'
 import {extractPrinterInfo} from './capabilities'
 import {resolveCountdownHighlight, resolveFallbackHighlights} from './cardHighlights'
 import {timerFinished, dismissTimer, snoozeTimer, timerSpeechText} from './voiceTimer'
@@ -55,7 +35,6 @@ import EnergyCard from './EnergyCard.vue'
 import DeveloperView from './DeveloperView.vue'
 import {developerMode, setDeveloperMode} from './devMode'
 import {useRuleHealth} from './ruleHealth'
-import DeviceRules from './DeviceRules.vue'
 import type {HaAutomation} from './home'
 import SmartTab from './SmartTab.vue'
 import type {PendingSmartDraft} from './smartDraft'
@@ -64,20 +43,19 @@ import {useBackLayer} from './backStack'
 import {useCardLayout,ISSUES_CARD_ID,OFFLINE_CARD_ID,PLUGS_CARD_ID,PRESENCE_CARD_ID,SWITCHES_CARD_ID,LIGHTING_CARD_ID,ENV_CARD_ID,WEATHER_CARD_ID,ENERGY_CARD_ID,type Size} from './cardLayout'
 import logo from './assets/qiguang.png?inline'
 import {
-  Moon, Monitor, Bell, PlugZap, Radar, Radio, LayoutGrid, AudioLines, Volume2, LogOut, ChevronRight, Power, ChevronDown,
+  Moon, Monitor, Bell, PlugZap, Radar, Radio, LayoutGrid, AudioLines, Volume2, ChevronRight, Power, ChevronDown,
   Bot, Layers, LampDesk, Refrigerator,
   WashingMachine, Wind, Flame, Fan, AlertTriangle, Info, ExternalLink,
   RefreshCw, X, Check, CheckSquare,
   Sun, Thermometer, SlidersHorizontal, EyeOff, Lock, Tv, Router, Droplets, Sparkles, Home,
   CookingPot, Coffee, AirVent, Blinds, Speaker, Wrench
 } from 'lucide-vue-next'
-import {securePage,hubAddress} from './hub'
 import {visibleReleases} from './changelog'
 import {
   TTS_VOICES, getSavedTtsEnabled, setSavedTtsEnabled, getSavedTtsVoice, setSavedTtsVoice,
   hasCloudTtsEndpoint, primeAudioPlayback, speakText, stopSpeaking, type TtsVoiceId
 } from './nativeSpeech'
-import {home,cards,outdoorWeather,electricityAccounts,utilityAccounts,haScenes,haScripts,haAutomations,activateScene,login,reconnectNow,switchAccount as switchHaAccount,switchingAccount,platforms,extras,showPlatform,logout,remember,hasSession,storageWarning,status,registryLoaded,statesLoaded,statesVisible,syncOnReturn,syncError,recoveryWarning,subscriptionWarning,syncing,manualSync,setPlugPower,toggle,lampDisplayName,notice,busy,exportDevDeviceSnapshot,type LightItem} from './home'
+import {home,cards,outdoorWeather,electricityAccounts,utilityAccounts,haScenes,haScripts,haAutomations,activateScene,login,reconnectNow,switchAccount as switchHaAccount,switchingAccount,platforms,extras,showPlatform,logout,hasSession,storageWarning,status,registryLoaded,statesLoaded,statesVisible,syncOnReturn,syncError,recoveryWarning,subscriptionWarning,syncing,manualSync,setPlugPower,lampDisplayName,notice,busy,exportDevDeviceSnapshot,type LightItem} from './home'
 
 const runningSceneId=ref('')
 let scenePulseTimer:number|undefined
@@ -113,8 +91,6 @@ async function syncDevSnapshot(){
   }
 }
 
-const address=ref(home)
-const addressError=ref('')
 const developerUnlocked=ref(isDev)
 const managingDeveloper=ref(false)
 const changelogOpen=ref(false)
@@ -180,16 +156,6 @@ const brandCounts=computed(()=>{
 })
 const totalDevices=computed(()=>brandCounts.value.reduce((sum,p)=>sum+p.count,0))
 const extraPlatforms=computed(()=>platforms.value.filter(p=>!p.builtin))
-function submitAddress(){
-  if (!hubAddress(address.value)) {
-    addressError.value=securePage && /^http:/i.test(address.value.trim())
-      ? '当前网页使用 HTTPS，无法连接 HTTP 中枢。请使用支持 HTTPS 和 WSS 的中枢地址。'
-      : '请填写完整的中枢根地址，包含协议和所需端口，不含账号、路径或参数。'
-    return
-  }
-  addressError.value=''
-  void login(address.value)
-}
 const room=ref('')
 const roomsSentinel=ref<HTMLElement>()
 const roomsBar=ref<HTMLElement>()
@@ -1845,92 +1811,7 @@ onBeforeUnmount(()=>window.clearTimeout(noticeTimer))
   </Teleport>
 
   <!-- Login / Hub setup -->
-  <section v-if="!hasSession" class="login-stage" aria-label="连接家庭中枢">
-    <div class="login-main">
-      <div class="login-brand">
-        <div class="login-emblem" aria-hidden="true">
-          <img :src="logo" alt="" width="40" height="40">
-        </div>
-        <div class="login-title">
-          <h1>栖光</h1>
-          <span class="login-pinyin" aria-hidden="true">Qīguāng</span>
-        </div>
-        <p class="login-sub">连接家庭中枢，一处掌控家中设备</p>
-      </div>
-
-      <div v-if="switchingAccount" class="login-card login-switching" role="status">
-        <RefreshCw :size="18" class="spinning"/>
-        <span>正在切换账号…</span>
-      </div>
-
-      <div v-else-if="home" class="login-card">
-        <div class="login-hub">
-          <span class="login-hub-ico" aria-hidden="true"><Home :size="17" :stroke-width="2"/></span>
-          <div class="login-hub-copy">
-            <b>家庭中枢</b>
-            <small>{{home}}</small>
-          </div>
-        </div>
-
-        <label class="login-remember">
-          <span class="login-remember-copy">
-            <b>记住此设备</b>
-            <small>仅限个人设备</small>
-          </span>
-          <input
-            v-model="remember"
-            class="switch-input"
-            type="checkbox"
-            role="switch"
-            :disabled="status!=='未连接'"
-          >
-        </label>
-
-        <button class="login-cta" :disabled="status!=='未连接'" @click="login()">
-          <RefreshCw v-if="status!=='未连接'" :size="16" class="spinning"/>
-          <span>{{status==='未连接' ? '连接 Home Assistant' : status + '…'}}</span>
-        </button>
-      </div>
-
-      <form v-else class="login-card" @submit.prevent="submitAddress">
-        <label class="login-field-label" for="hub">Home Assistant 中枢地址</label>
-        <input
-          id="hub"
-          class="login-input"
-          v-model="address"
-          inputmode="url"
-          autocapitalize="none"
-          autocomplete="off"
-          spellcheck="false"
-          :placeholder="securePage?'https://ha.example.com':'http://homeassistant.local:8123'"
-          @input="addressError=''"
-        >
-        <p class="login-tip">只填写自己信任的 HA 地址。{{securePage?'需使用支持 HTTPS 与 WSS 的地址，并允许本站跨域访问。':'请先确认手机能直接打开该地址。'}}</p>
-        <p v-if="addressError" role="alert" class="login-error">{{addressError}}</p>
-
-        <label class="login-remember">
-          <span class="login-remember-copy">
-            <b>记住此设备</b>
-            <small>仅限个人设备</small>
-          </span>
-          <input
-            v-model="remember"
-            class="switch-input"
-            type="checkbox"
-            role="switch"
-            :disabled="status!=='未连接'"
-          >
-        </label>
-
-        <button class="login-cta" :disabled="status!=='未连接'">
-          <RefreshCw v-if="status!=='未连接'" :size="16" class="spinning"/>
-          <span>{{status==='未连接' ? '前往授权' : status + '…'}}</span>
-        </button>
-      </form>
-    </div>
-
-    <footer class="login-foot">v{{appVersion}}</footer>
-  </section>
+  <LoginStage v-if="!hasSession" :app-version="appVersion"/>
 
   <!-- Authenticated workspace -->
   <template v-else>
@@ -2558,123 +2439,27 @@ onBeforeUnmount(()=>window.clearTimeout(noticeTimer))
       </nav>
     </div>
 
-    <Teleport to="body">
-      <div v-if="accountSheetOpen" class="acc-mask device-sheet-mask" @click.self="accountSheetOpen=false">
-        <section
-          v-sheet-dismiss="() => { accountSheetOpen = false }"
-          class="acc-sheet"
-          role="dialog"
-          aria-modal="true"
-          aria-label="账号与中枢"
-        >
-          <div class="sheet-sticky-top">
-            <div class="sheet-grabber" aria-hidden="true"></div>
-          </div>
+    <AccountSheet
+      :open="accountSheetOpen"
+      :account-name="accountName"
+      :home="home"
+      :brand-counts="brandCounts"
+      :total-devices="totalDevices"
+      :room-count="Math.max(0, rooms.size - 1)"
+      :status="status"
+      :switching-account="switchingAccount"
+      @close="accountSheetOpen=false"
+      @switch-account="switchAccount"
+      @logout="doLogout"
+    />
 
-          <div class="acc-info-card">
-            <span class="acc-avatar" aria-hidden="true">
-              <Home :size="19" :stroke-width="2"/>
-            </span>
-            <div class="acc-info-copy">
-              <div class="acc-info-top">
-                <b>{{accountName || 'Home Assistant'}}</b>
-                <a
-                  v-if="home"
-                  class="acc-ha-pill"
-                  :href="home+'/config/integrations'"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  @click="accountSheetOpen=false"
-                >
-                  <span>管理 HA</span>
-                  <ExternalLink :size="11"/>
-                </a>
-              </div>
-              <small v-if="home">{{home}}</small>
-            </div>
-          </div>
-
-          <div v-if="brandCounts.length" class="acc-brands-card">
-            <div class="acc-brands-head">
-              <b>已接入品牌</b>
-              <small>{{totalDevices}} 设备<template v-if="rooms.size > 1"> · {{rooms.size - 1}} 房间</template> · {{brandCounts.length}} 品牌</small>
-            </div>
-            <div class="acc-brand-chips">
-              <span v-for="p in brandCounts" :key="p.id" class="acc-brand-chip">
-                <span>{{p.name}}</span>
-                <b>{{p.count}}</b>
-              </span>
-            </div>
-          </div>
-
-          <div class="acc-actions-card">
-            <button
-              type="button"
-              class="acc-row"
-              :disabled="status==='退出中' || switchingAccount"
-              @click="switchAccount"
-            >
-              <span class="setting-icon tone-teal"><RefreshCw :size="16" :stroke-width="2" :class="{spinning:switchingAccount}"/></span>
-              <span class="acc-row-copy">
-                <b>切换账号</b>
-                <small>授权新账号后再切换，取消不退出</small>
-              </span>
-              <ChevronRight :size="16" class="chevron"/>
-            </button>
-
-            <button
-              type="button"
-              class="acc-row danger"
-              :disabled="status==='连接中' || status==='退出中'"
-              @click="doLogout"
-            >
-              <span class="setting-icon tone-danger"><LogOut :size="16" :stroke-width="2"/></span>
-              <span class="acc-row-copy">
-                <b>退出登录</b>
-                <small>清除当前设备的授权会话</small>
-              </span>
-              <ChevronRight :size="16" class="chevron"/>
-            </button>
-          </div>
-        </section>
-      </div>
-    </Teleport>
-
-    <Teleport to="body">
-      <div v-if="changelogOpen" class="cl-mask device-sheet-mask" @click.self="changelogOpen=false">
-        <section
-          v-sheet-dismiss="() => { changelogOpen = false }"
-          class="cl-sheet"
-          role="dialog"
-          aria-modal="true"
-          aria-label="更新日志"
-        >
-          <div class="sheet-sticky-top">
-            <div class="sheet-grabber" aria-hidden="true"></div>
-            <div class="sheet-head">
-              <b>更新日志</b>
-              <button type="button" class="cl-ver-pill" aria-label="当前版本" @click="tapVersion">当前 v{{appVersion}}</button>
-            </div>
-          </div>
-
-          <article v-for="(rel, idx) in releases" :key="rel.version" class="cl-card">
-            <header class="cl-head">
-              <div class="cl-head-left">
-                <b>v{{rel.version}}</b>
-                <span v-if="idx === 0" class="cl-latest">最新</span>
-              </div>
-              <small>{{rel.date}}</small>
-            </header>
-            <ul class="cl-list">
-              <li v-for="(item, i) in rel.items" :key="i" class="cl-item">
-                <span class="cl-tag" :class="item.tag === '新增' ? 'new' : item.tag === '修复' ? 'fix' : 'opt'">{{item.tag}}</span>
-                <span class="cl-text">{{item.text}}</span>
-              </li>
-            </ul>
-          </article>
-        </section>
-      </div>
-    </Teleport>
+    <ChangelogSheet
+      :open="changelogOpen"
+      :app-version="appVersion"
+      :releases="releases"
+      @close="changelogOpen=false"
+      @tap-version="tapVersion"
+    />
 
     <VoiceAssistant
       v-if="inVoice && !inLights"
@@ -2825,77 +2610,16 @@ onBeforeUnmount(()=>window.clearTimeout(noticeTimer))
       </section>
     </div>
 
-    <!-- Device Detail Drawer -->
-    <WallSwitch v-if="detailCard?.rockers.length && !inLights && !detailLamp" :card="detailCard"
-      @back="closeDetail"/>
-    <VacuumPanel v-else-if="detailCard?.isVacuum && !inLights" :card="detailCard" @close="closeDetail"/>
-    <LockPanel v-else-if="detailCard?.isLock && !inLights" :card="detailCard" @close="closeDetail"/>
-    <PresencePanel v-else-if="detailCard?.presence && !inLights" :card="detailCard" @close="closeDetail"/>
-    <GatewayPanel v-else-if="detailCard?.isGateway && !inLights" :card="detailCard" @close="closeDetail"/>
-    <PlugPanel v-else-if="detailCard?.isPlug && !inLights" :card="detailCard" @close="closeDetail"/>
-    <ThermometerPanel v-else-if="detailCard?.isThermometer && !inLights" :card="detailCard" @close="closeDetail"/>
-    <WirelessSwitchPanel v-else-if="detailCard?.isWirelessSwitch && !inLights" :card="detailCard" @close="closeDetail"/>
-    <GasGuardPanel v-else-if="detailCard?.isGasGuard && !inLights" :card="detailCard" @close="closeDetail"/>
-    <BathHeaterPanel v-else-if="detailCard?.isBathHeater && !inLights && !detailLamp" :card="detailCard" @close="closeDetail"/>
-    <CookerPanel v-else-if="detailCard?.applianceType==='cooker' && !inLights" :card="detailCard" @close="closeDetail"/>
-    <FryerPanel v-else-if="detailCard?.fryerEntityId && !inLights" :card="detailCard" @close="closeDetail"/>
-    <KettlePanel v-else-if="detailCard?.applianceType==='kettle' && !inLights" :card="detailCard" @close="closeDetail"/>
-    <WaterHeaterPanel v-else-if="detailCard?.applianceType==='water_heater' && !inLights" :card="detailCard" @close="closeDetail"/>
-    <FridgePanel v-else-if="detailCard?.applianceType==='fridge' && !inLights" :card="detailCard" @close="closeDetail"/>
-    <HoodPanel v-else-if="detailCard?.applianceType==='hood' && !inLights" :card="detailCard" @close="closeDetail"/>
-    <DryerPanel v-else-if="detailCard?.applianceType==='dryer' && !inLights" :card="detailCard" @close="closeDetail"/>
-    <WasherPanel v-else-if="detailCard?.applianceType==='washer' && !inLights" :card="detailCard" @close="closeDetail"/>
-    <SpeakerPanel v-else-if="detailCard?.applianceType==='media' && detailCard.glyph==='speaker' && !inLights" :card="detailCard" @close="closeDetail"/>
-    <AppliancePanel v-else-if="detailCard?.isAppliance && !inLights" :card="detailCard" @close="closeDetail"/>
-    <PrinterPanel v-else-if="detailCard?.isPrinter && !inLights" :card="detailCard" @close="closeDetail"/>
-    <div v-else-if="detailCard && !inLights" class="sheet-mask device-sheet-mask" @click.self="backFromDetail">
-      <div v-sheet-dismiss="backFromDetail" class="sheet-box detail-sheet" role="dialog" aria-modal="true" :aria-label="detailCard.name">
-        <div class="sheet-sticky-top">
-          <div class="sheet-grabber" aria-hidden="true"></div>
-          <div class="detail-head">
-            <span class="detail-icon" :class="{active:detailCard.active && !!detailLamp, glyph:!detailLamp}">
-              <DeviceGlyph v-if="!detailLamp" :kind="detailCard.glyph" :active="detailCard.active"/>
-              <component v-else :is="detailCard.icon" :size="20" :stroke-width="1.9"/>
-            </span>
-            <div class="detail-meta">
-              <h3>{{detailLamp ? lampDisplayName(detailCard, detailLamp) : detailCard.name}}</h3>
-              <small>{{detailCard.room}} · {{detailCard.brand}} · {{detailCard.items.length + (detailCard.fryer?.rows.length ?? 0)}} 项</small>
-            </div>
-            <DeviceRules :card="detailCard"/>
-          </div>
-        </div>
-
-        <!-- Lamp quick controls when opened from a LightCard -->
-        <div v-if="detailLamp" class="lamp-detail-wrap">
-          <CapLightControl
-            :item="detailLamp"
-            :disabled="!online || !detailLamp.toggle || detailLamp.powerBusy"
-            @power="toggle(detailLamp.id)"
-          />
-        </div>
-
-        <AllEntitiesDrawer
-          v-if="detailLamp"
-          :items="detailCard.items"
-          :card-name="detailCard.name"
-          :card-room="detailCard.room"
-        />
-
-        <template v-else>
-          <CapExtrasSection
-            :card="detailCard"
-            :online="online"
-            :locked="!online || !!busy"
-            :collapsible="false"
-          />
-          <AllEntitiesDrawer
-            :items="detailCard.items"
-            :card-name="detailCard.name"
-            :card-room="detailCard.room"
-          />
-        </template>
-      </div>
-    </div>
+    <DeviceDetailHost
+      :card="inLights ? undefined : detailCard"
+      :lamp="detailLamp"
+      :online="online"
+      :locked="!online || !!busy"
+      :plug-confirm="plugConfirm"
+      @close="closeDetail"
+      @confirm-plug-off="confirmPlugOff"
+      @cancel-plug-off="plugConfirm = null"
+    />
 
     <SmartTab
       v-if="deviceRule"
@@ -2907,21 +2631,6 @@ onBeforeUnmount(()=>window.clearTimeout(noticeTimer))
       :editor-only="true"
       @editor-closed="deviceRule = undefined"
     />
-
-    <!-- Safety Confirmation Dialog before cutting power to active/hot linked device -->
-    <div v-if="plugConfirm" class="plug-confirm-mask" @click.self="plugConfirm = null">
-      <div class="plug-confirm-card" role="alertdialog" aria-modal="true" :aria-label="plugConfirm.title">
-        <div class="plug-confirm-head">
-          <span class="plug-confirm-ico" aria-hidden="true"><AlertTriangle :size="18" :stroke-width="2"/></span>
-          <b>{{plugConfirm.title}}</b>
-        </div>
-        <p class="plug-confirm-msg">{{plugConfirm.message}}</p>
-        <div class="plug-confirm-actions">
-          <button type="button" class="btn-secondary" @click="plugConfirm = null">取消</button>
-          <button type="button" class="btn-danger-ghost" @click="confirmPlugOff">仍要断电</button>
-        </div>
-      </div>
-    </div>
   </template>
 </main>
 </template>
@@ -2958,66 +2667,6 @@ onBeforeUnmount(()=>window.clearTimeout(noticeTimer))
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
   touch-action: none;
-}
-
-.plug-confirm-mask {
-  position: fixed;
-  inset: 0;
-  z-index: 52;
-  display: grid;
-  place-items: center;
-  padding: 24px;
-  background: rgba(14, 28, 30, 0.42);
-  backdrop-filter: blur(4px);
-  -webkit-backdrop-filter: blur(4px);
-}
-
-.plug-confirm-card {
-  width: min(340px, 100%);
-  padding: 18px 18px 16px;
-  border-radius: 22px;
-  background: #ffffff;
-  box-shadow: var(--card-ring), var(--shadow-lg);
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.plug-confirm-head {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-}
-
-.plug-confirm-ico {
-  width: 34px;
-  height: 34px;
-  border-radius: 11px;
-  display: grid;
-  place-items: center;
-  background: var(--warn-bg);
-  color: var(--warn-text);
-  flex: none;
-}
-
-.plug-confirm-head b {
-  font-size: 16px;
-  font-weight: 600;
-  color: var(--ink-primary);
-}
-
-.plug-confirm-msg {
-  margin: 0;
-  font-size: 13.5px;
-  line-height: 1.55;
-  color: var(--ink-secondary);
-}
-
-.plug-confirm-actions {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
-  margin-top: 4px;
 }
 
 .page-loading-card {
@@ -3239,263 +2888,6 @@ onBeforeUnmount(()=>window.clearTimeout(noticeTimer))
   padding: 9px 15px;
   font-size: 13.5px;
   flex: none;
-}
-
-/* Login Stage (Centered Minimalist Welcome) */
-.login-stage {
-  flex: 1;
-  width: 100%;
-  max-width: 392px;
-  margin: 0 auto;
-  display: flex;
-  flex-direction: column;
-}
-
-.login-main {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  padding-bottom: 6vh;
-}
-
-.login-brand {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  text-align: center;
-  margin-bottom: 26px;
-}
-
-.login-brand::before {
-  content: '';
-  position: absolute;
-  top: -22px;
-  width: 172px;
-  height: 172px;
-  border-radius: 50%;
-  background: radial-gradient(circle, rgba(24, 108, 102, 0.14) 0%, rgba(223, 142, 34, 0.08) 48%, transparent 72%);
-  pointer-events: none;
-  z-index: 0;
-}
-
-.login-emblem {
-  position: relative;
-  z-index: 1;
-  display: grid;
-  place-items: center;
-  width: 68px;
-  height: 68px;
-  border-radius: 22px;
-  background: #ffffff;
-  box-shadow: var(--card-ring), 0 12px 28px rgba(17, 68, 66, 0.1);
-  margin-bottom: 16px;
-}
-
-.login-emblem img {
-  display: block;
-}
-
-.login-title {
-  position: relative;
-  z-index: 1;
-  display: inline-flex;
-  align-items: baseline;
-  gap: 7px;
-}
-
-.login-title h1 {
-  margin: 0;
-  font-size: 27px;
-  font-weight: 700;
-  letter-spacing: -0.025em;
-  line-height: 1.15;
-  color: var(--ink-primary);
-}
-
-.login-pinyin {
-  font-size: 13px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  color: var(--teal-800);
-  opacity: 0.82;
-}
-
-.login-sub {
-  position: relative;
-  z-index: 1;
-  margin: 8px 0 0;
-  font-size: 13.5px;
-  line-height: 1.5;
-  color: var(--ink-muted);
-}
-
-.login-card {
-  display: flex;
-  flex-direction: column;
-  border-radius: 24px;
-  padding: 18px;
-  background: #ffffff;
-  box-shadow: var(--card-ring), 0 10px 30px rgba(17, 68, 66, 0.07);
-}
-
-.login-switching {
-  flex-direction: row;
-  align-items: center;
-  justify-content: center;
-  gap: 10px;
-  padding: 26px 20px;
-  font-size: 14.5px;
-  font-weight: 600;
-  color: var(--ink-secondary);
-}
-
-.login-hub {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 2px 2px 14px;
-  border-bottom: 1px solid var(--border-subtle);
-}
-
-.login-hub-ico {
-  flex: none;
-  display: grid;
-  place-items: center;
-  width: 38px;
-  height: 38px;
-  border-radius: 12px;
-  background: var(--ok-bg);
-  color: var(--ok-text);
-}
-
-.login-hub-copy {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.login-hub-copy b {
-  font-size: 14.5px;
-  font-weight: 600;
-  color: var(--ink-primary);
-  line-height: 1.25;
-}
-
-.login-hub-copy small {
-  font-size: 12px;
-  color: var(--ink-muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.login-remember {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 14px 2px 18px;
-  cursor: pointer;
-}
-
-.login-remember-copy {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-
-.login-remember-copy b {
-  font-size: 14.5px;
-  font-weight: 600;
-  color: var(--ink-primary);
-  line-height: 1.25;
-}
-
-.login-remember-copy small {
-  font-size: 12px;
-  color: var(--ink-muted);
-}
-
-.login-field-label {
-  display: block;
-  margin-bottom: 8px;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--ink-secondary);
-}
-
-.login-input {
-  width: 100%;
-  border: 1px solid var(--border-default);
-  border-radius: 14px;
-  padding: 12px 14px;
-  font-size: 15px;
-  color: var(--ink-primary);
-  background: var(--surface-soft);
-  transition: border-color var(--t-fast) ease, box-shadow var(--t-fast) ease;
-}
-
-.login-input:focus {
-  outline: none;
-  border-color: var(--teal-600);
-  box-shadow: 0 0 0 3px rgba(24, 108, 102, 0.14);
-}
-
-.login-tip {
-  margin: 8px 0 4px;
-  font-size: 12px;
-  line-height: 1.5;
-  color: var(--ink-muted);
-}
-
-.login-error {
-  margin: 6px 0 4px;
-  padding: 9px 12px;
-  border-radius: 12px;
-  background: var(--danger-bg);
-  color: var(--danger-text);
-  font-size: 12.5px;
-  line-height: 1.45;
-}
-
-.login-cta {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  width: 100%;
-  height: 48px;
-  border-radius: var(--radius-pill);
-  background: linear-gradient(142deg, #185855 0%, #1e6e68 52%, #134546 100%);
-  color: #ffffff;
-  font-size: 15px;
-  font-weight: 600;
-  letter-spacing: 0.01em;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 8px 20px rgba(17, 68, 66, 0.22);
-  transition: transform 140ms var(--ease-out), opacity 140ms ease;
-}
-
-.login-cta:active:not(:disabled) {
-  transform: scale(0.985);
-}
-
-.login-cta:disabled {
-  opacity: 0.65;
-}
-
-.login-foot {
-  text-align: center;
-  font-size: 11.5px;
-  font-weight: 500;
-  letter-spacing: 0.03em;
-  color: var(--ink-muted);
-  opacity: 0.6;
-  font-variant-numeric: tabular-nums;
 }
 
 /* My Home Card — Qīguāng Signature Celadon Hero */
@@ -4009,394 +3401,6 @@ button.setting-row:active:not(:disabled) {
 
 .switch-input:checked::after {
   transform: translateX(18px);
-}
-
-/* Account & Hub Action Sheet */
-.acc-mask {
-  position: fixed;
-  inset: 0;
-  z-index: 25;
-  display: flex;
-  align-items: flex-end;
-  justify-content: center;
-  background: rgba(0, 0, 0, 0.34);
-  animation: acc-fade 160ms ease;
-}
-
-.acc-sheet {
-  width: min(100%, 600px);
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  background: #f3f6f6;
-  border-radius: 26px 26px 0 0;
-  padding: 0 16px calc(22px + env(safe-area-inset-bottom));
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  animation: acc-rise 220ms var(--ease-out);
-}
-
-.acc-sheet .sheet-sticky-top {
-  padding: 10px 16px 4px;
-  background: rgba(243, 246, 246, 0.92);
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
-}
-
-.acc-sheet .sheet-grabber {
-  margin: 0 auto;
-}
-
-.acc-info-card {
-  flex: none;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 13px 14px;
-  border-radius: 18px;
-  background: #ffffff;
-  box-shadow: var(--card-ring), var(--shadow-sm);
-}
-
-.acc-avatar {
-  display: grid;
-  place-items: center;
-  width: 40px;
-  height: 40px;
-  border-radius: 12px;
-  background: linear-gradient(142deg, #185855, #1e6e68);
-  color: #ffffff;
-  flex: none;
-}
-
-.acc-info-copy {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.acc-info-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.acc-info-copy b {
-  font-size: 15px;
-  font-weight: 600;
-  color: var(--ink-primary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.acc-ha-pill {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 3.5px;
-  height: 24px;
-  padding: 0 9px;
-  border-radius: 999px;
-  background: var(--ok-bg);
-  color: var(--ok-text);
-  font-size: 11px;
-  font-weight: 600;
-  white-space: nowrap;
-  text-decoration: none;
-}
-
-.acc-ha-pill:hover {
-  text-decoration: none;
-  opacity: 0.88;
-}
-
-.acc-info-copy small {
-  font-size: 12px;
-  color: var(--ink-muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.acc-actions-card {
-  flex: none;
-  border-radius: 18px;
-  background: #ffffff;
-  box-shadow: var(--card-ring), var(--shadow-sm);
-  overflow: hidden;
-}
-
-.acc-brands-card {
-  flex: none;
-  border-radius: 18px;
-  background: #ffffff;
-  box-shadow: var(--card-ring), var(--shadow-sm);
-  padding: 13px 14px 14px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.acc-brands-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.acc-brands-head b {
-  font-size: 13.5px;
-  font-weight: 600;
-  color: var(--ink-primary);
-}
-
-.acc-brands-head small {
-  font-size: 12px;
-  color: var(--ink-muted);
-  font-variant-numeric: tabular-nums;
-}
-
-.acc-brand-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 7px;
-}
-
-.acc-brand-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 11px;
-  border-radius: 999px;
-  background: #f3f6f6;
-  font-size: 12.5px;
-  color: var(--ink-secondary);
-}
-
-.acc-brand-chip b {
-  font-size: 12.5px;
-  font-weight: 650;
-  color: var(--teal-700);
-  font-variant-numeric: tabular-nums;
-}
-
-.acc-row {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  width: 100%;
-  padding: 13px 14px;
-  text-align: left;
-  text-decoration: none;
-  color: inherit;
-  transition: background-color 140ms ease;
-}
-
-.acc-row:hover {
-  text-decoration: none;
-}
-
-.acc-row + .acc-row::before {
-  content: '';
-  position: absolute;
-  top: 0;
-  left: 58px;
-  right: 14px;
-  height: 1px;
-  background: var(--border-subtle);
-}
-
-.acc-row:active:not(:disabled) {
-  transform: none;
-}
-
-.acc-row-copy {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.acc-row-copy b {
-  font-size: 14.5px;
-  font-weight: 600;
-  color: var(--ink-primary);
-}
-
-.acc-row.danger .acc-row-copy b {
-  color: var(--danger-text);
-}
-
-.acc-row-copy small {
-  font-size: 12px;
-  color: var(--ink-muted);
-}
-
-@keyframes acc-fade {
-  from { opacity: 0; }
-  to { opacity: 1; }
-}
-
-@keyframes acc-rise {
-  from { transform: translateY(28px); opacity: 0.7; }
-  to { transform: translateY(0); opacity: 1; }
-}
-
-/* Changelog Bottom Sheet */
-.cl-mask {
-  position: fixed;
-  inset: 0;
-  z-index: 26;
-  display: flex;
-  align-items: flex-end;
-  justify-content: center;
-  background: rgba(0, 0, 0, 0.34);
-  animation: acc-fade 160ms ease;
-}
-
-.cl-sheet {
-  width: min(100%, 600px);
-  max-height: 82dvh;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  background: #f3f6f6;
-  border-radius: 26px 26px 0 0;
-  padding: 0 14px calc(22px + env(safe-area-inset-bottom));
-  overflow-x: hidden;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  animation: acc-rise 220ms var(--ease-out);
-}
-
-.cl-sheet .sheet-sticky-top {
-  margin: 0 -14px;
-  padding: 10px 14px 10px;
-  background: rgba(243, 246, 246, 0.92);
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.cl-ver-pill {
-  height: 26px;
-  padding: 0 10px;
-  border-radius: 999px;
-  background: var(--ok-bg);
-  color: var(--ok-text);
-  font-size: 11.5px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-}
-
-.cl-card {
-  flex: none;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 14px 15px;
-  border-radius: 18px;
-  background: #ffffff;
-  box-shadow: var(--card-ring), var(--shadow-sm);
-}
-
-.cl-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.cl-head-left {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-}
-
-.cl-head-left b {
-  font-size: 15.5px;
-  font-weight: 700;
-  letter-spacing: -0.015em;
-  color: var(--ink-primary);
-  font-variant-numeric: tabular-nums;
-}
-
-.cl-latest {
-  display: inline-flex;
-  align-items: center;
-  height: 19px;
-  padding: 0 7px;
-  border-radius: 999px;
-  background: var(--ok-bg);
-  color: var(--ok-text);
-  font-size: 10.5px;
-  font-weight: 600;
-}
-
-.cl-head small {
-  font-size: 12px;
-  color: var(--ink-muted);
-  font-variant-numeric: tabular-nums;
-}
-
-.cl-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 9px;
-}
-
-.cl-item {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-}
-
-.cl-tag {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  height: 19px;
-  margin-top: 1.5px;
-  padding: 0 6.5px;
-  border-radius: 6px;
-  font-size: 10.5px;
-  font-weight: 600;
-  line-height: 1;
-}
-
-.cl-tag.new {
-  background: var(--ok-bg);
-  color: var(--ok-text);
-}
-
-.cl-tag.opt {
-  background: var(--local-bg);
-  color: var(--local-text);
-}
-
-.cl-tag.fix {
-  background: var(--warn-bg);
-  color: var(--warn-text);
-}
-
-.cl-text {
-  flex: 1;
-  min-width: 0;
-  font-size: 13px;
-  line-height: 1.5;
-  color: var(--ink-secondary);
 }
 
 .setting-meta.has-issues { color: var(--danger-text); }
@@ -5285,189 +4289,6 @@ button.setting-row:active:not(:disabled) {
   margin-top: 2px;
   font-size: 12.5px;
   color: var(--ink-muted);
-}
-
-/* Device Detail Drawer */
-.detail-head {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-
-.detail-icon {
-  display: grid;
-  place-items: center;
-  width: 40px;
-  height: 40px;
-  border-radius: 13px;
-  background: var(--surface-soft);
-  color: var(--ink-secondary);
-  flex: none;
-}
-
-.detail-icon.glyph {
-  background: transparent;
-  width: 42px;
-  height: 42px;
-}
-
-.detail-icon.active {
-  background: linear-gradient(135deg, var(--teal-700), var(--teal-500));
-  color: #ffffff;
-}
-
-.detail-meta {
-  flex: 1;
-  min-width: 0;
-}
-
-.detail-meta h3 {
-  margin: 0;
-  font-size: 16.5px;
-  font-weight: 700;
-  color: var(--ink-primary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.detail-meta small {
-  display: block;
-  margin-top: 2px;
-  font-size: 12.5px;
-  color: var(--ink-muted);
-}
-
-.lamp-detail-wrap {
-  margin-bottom: 12px;
-}
-
-.more-entities summary {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  padding: 4px 8px;
-  font-size: 11.5px;
-  font-weight: 500;
-  color: var(--ink-muted);
-  opacity: 0.78;
-  list-style: none;
-  cursor: pointer;
-}
-
-.more-entities summary::-webkit-details-marker {
-  display: none;
-}
-
-.more-entities summary svg {
-  transition: transform 200ms var(--ease-out);
-}
-
-.more-entities[open] summary {
-  justify-content: space-between;
-  padding: 2px 4px 6px;
-  opacity: 1;
-}
-
-.more-entities[open] summary svg {
-  transform: rotate(180deg);
-}
-
-.entity-list {
-  padding: 4px 12px;
-  border-radius: 16px;
-  background: var(--surface-soft);
-}
-
-.entity-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 11px 0;
-  font-size: 13.5px;
-}
-
-.entity-row + .entity-row {
-  border-top: 1px solid var(--border-subtle);
-}
-
-.entity-label {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  min-width: 0;
-  flex: 1;
-}
-
-.entity-name {
-  color: var(--ink-primary);
-  font-weight: 500;
-  overflow-wrap: anywhere;
-}
-
-.entity-sub {
-  font-size: 12px;
-  color: var(--ink-muted);
-}
-
-.entity-sub.on {
-  color: var(--teal-700);
-  font-weight: 600;
-}
-
-.entity-val {
-  max-width: 48%;
-  text-align: right;
-  font-size: 13.5px;
-  font-weight: 600;
-  color: var(--ink-secondary);
-  overflow-wrap: anywhere;
-  flex-shrink: 0;
-}
-
-.entity-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 7px 13px;
-  border-radius: var(--radius-pill);
-  background: var(--surface);
-  border: 1px solid var(--border-default);
-  color: var(--ink-primary);
-  font-size: 13px;
-  font-weight: 600;
-  flex-shrink: 0;
-  box-shadow: var(--shadow-xs);
-}
-
-.entity-toggle.on {
-  background: linear-gradient(135deg, var(--teal-700), var(--teal-600));
-  border-color: transparent;
-  color: #ffffff;
-  box-shadow: 0 3px 10px rgba(20, 110, 99, 0.24);
-}
-
-.entity-toggle.busy {
-  opacity: 0.7;
-}
-
-.entity-select {
-  max-width: 54%;
-  padding: 7px 26px 7px 11px;
-  border-radius: 11px;
-  border: 1px solid rgba(20, 110, 99, 0.24);
-  background:
-    var(--surface)
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%23146e63' stroke-width='2.3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E")
-    no-repeat right 8px center;
-  appearance: none;
-  -webkit-appearance: none;
-  color: var(--teal-800);
-  font-size: 13px;
-  font-weight: 600;
-  flex-shrink: 0;
 }
 
 @keyframes mask-fade {

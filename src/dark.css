@@ -832,6 +832,13 @@ html[data-theme="dark"] .cap-job-chip {
   color: var(--ink-secondary);
 }
 html[data-theme="dark"] .pr-card {
+  --pr-ink-title: #dce8e7;
+  --pr-ink-file: #c7d7d6;
+  --pr-ink-body: #a4b8b9;
+  --pr-ink-muted: #7c9296;
+  --pr-ink-soft: #6b8185;
+  --pr-ok-ink: #72cfc0;
+  --pr-warn-ink: #dfa962;
   --pr-spool-empty: #3a4c51;
   --pr-spool-empty-ink: #b2c5c8;
 }

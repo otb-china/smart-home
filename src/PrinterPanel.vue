@@ -233,12 +233,12 @@ function spoolFill(slot?: PrinterSpoolSlot): string {
 function spoolInk(slot?: PrinterSpoolSlot): string {
   if (!slot || slot.empty || !slot.color) return 'var(--pr-spool-empty-ink)'
   const clean = slot.color.replace('#', '')
-  if (clean.length !== 6) return '#ffffff'
+  if (clean.length !== 6) return 'rgba(255, 255, 255, 0.92)'
   const r = Number.parseInt(clean.slice(0, 2), 16)
   const g = Number.parseInt(clean.slice(2, 4), 16)
   const b = Number.parseInt(clean.slice(4, 6), 16)
   const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255
-  return lum > 0.6 ? '#182628' : '#ffffff'
+  return lum > 0.6 ? '#2c3d40' : 'rgba(255, 255, 255, 0.92)'
 }
 
 function isLightFilament(hex?: string): boolean {
@@ -339,7 +339,7 @@ const doneLayerLabel = computed(() => {
               <ChevronDown
                 v-if="coverItem"
                 :size="15"
-                :stroke-width="2.1"
+                :stroke-width="1.8"
                 class="pr-job-chev"
                 :class="{open: selected === 'cover'}"
                 aria-hidden="true"
@@ -347,7 +347,7 @@ const doneLayerLabel = computed(() => {
             </span>
           </div>
 
-          <b v-if="info.subtitle" class="pr-job-name" :class="{single: isActiveJob}">{{info.subtitle}}</b>
+          <span v-if="info.subtitle" class="pr-job-name" :class="{single: isActiveJob}">{{info.subtitle}}</span>
 
           <div
             v-if="isActiveJob && clampedProgress !== null"
@@ -377,7 +377,7 @@ const doneLayerLabel = computed(() => {
     <!-- Inline Expanded Model Cover + History Gallery -->
     <section v-if="selected === 'cover' && visible" class="pr-card pr-media-card">
       <div class="pr-media-head">
-        <b>{{picked?.name || '当前模型'}}</b>
+        <span>{{picked?.name || '当前模型'}}</span>
         <button type="button" class="pr-media-close" aria-label="收起模型预览" @click="selected = undefined">
           <X :size="14"/>
         </button>
@@ -438,7 +438,7 @@ const doneLayerLabel = computed(() => {
               <i v-if="primaryLeftNozzle.active" class="pr-therm-dot" aria-hidden="true"/>
             </span>
             <div class="pr-therm-val-row">
-              <b class="pr-therm-val">{{primaryLeftNozzle.current}}</b>
+              <span class="pr-therm-val">{{primaryLeftNozzle.current}}</span>
               <em class="pr-therm-unit">{{primaryLeftNozzle.unit}}</em>
             </div>
             <span v-if="hasActiveTarget(primaryLeftNozzle.target)" class="pr-therm-tgt">
@@ -461,7 +461,7 @@ const doneLayerLabel = computed(() => {
               <span>腔温</span>
             </span>
             <div class="pr-therm-val-row">
-              <b class="pr-therm-val">{{info.chamber.current}}</b>
+              <span class="pr-therm-val">{{info.chamber.current}}</span>
               <em class="pr-therm-unit">{{info.chamber.unit}}</em>
             </div>
             <span v-if="hasActiveTarget(info.chamber.target)" class="pr-therm-tgt">
@@ -636,7 +636,7 @@ const doneLayerLabel = computed(() => {
               </svg>
             </span>
             <div class="pr-therm-val-row">
-              <b class="pr-therm-val">{{rightNozzle.current}}</b>
+              <span class="pr-therm-val">{{rightNozzle.current}}</span>
               <em class="pr-therm-unit">{{rightNozzle.unit}}</em>
             </div>
             <span v-if="hasActiveTarget(rightNozzle.target)" class="pr-therm-tgt">
@@ -659,7 +659,7 @@ const doneLayerLabel = computed(() => {
               </svg>
             </span>
             <div class="pr-therm-val-row">
-              <b class="pr-therm-val">{{info.bed.current}}</b>
+              <span class="pr-therm-val">{{info.bed.current}}</span>
               <em class="pr-therm-unit">{{info.bed.unit}}</em>
             </div>
             <span v-if="hasActiveTarget(info.bed.target)" class="pr-therm-tgt">
@@ -685,10 +685,10 @@ const doneLayerLabel = computed(() => {
           @click="switchLamp"
         >
           <span class="pr-ctrl-ico lamp" :class="{on: lamp.value === 'on'}" aria-hidden="true">
-            <Lightbulb :size="17" :stroke-width="2"/>
+            <Lightbulb :size="17" :stroke-width="1.75"/>
           </span>
           <span class="pr-ctrl-copy">
-            <b>照明</b>
+            <span class="pr-ctrl-title">照明</span>
             <small :class="{on: lamp.value === 'on'}">{{lamp.value === 'on' ? '已开启' : lamp.value === 'off' ? '已关闭' : '待确认'}}</small>
           </span>
           <span class="pr-switch" :data-on="lamp.value === 'on' ? 'true' : 'false'" aria-hidden="true"/>
@@ -704,20 +704,20 @@ const doneLayerLabel = computed(() => {
           @click="toggleMedia('camera')"
         >
           <span class="pr-ctrl-ico cam" :class="{active: selected === 'camera'}" aria-hidden="true">
-            <Camera :size="17" :stroke-width="2"/>
+            <Camera :size="17" :stroke-width="1.75"/>
           </span>
           <span class="pr-ctrl-copy">
-            <b>实时画面</b>
+            <span class="pr-ctrl-title">实时画面</span>
             <small :class="{active: selected === 'camera'}">{{selected === 'camera' ? '点击收起' : '查看舱内'}}</small>
           </span>
-          <ChevronDown :size="15" :stroke-width="2.1" class="pr-ctrl-chev" :class="{open: selected === 'camera'}" aria-hidden="true"/>
+          <ChevronDown :size="15" :stroke-width="1.8" class="pr-ctrl-chev" :class="{open: selected === 'camera'}" aria-hidden="true"/>
         </button>
       </div>
 
       <!-- Inline Expanded Live Camera Preview -->
       <section v-if="selected === 'camera' && visible" class="pr-card pr-media-card">
         <div class="pr-media-head">
-          <b>实时画面</b>
+          <span>实时画面</span>
           <button type="button" class="pr-media-close" aria-label="收起实时画面" @click="selected = undefined">
             <X :size="14"/>
           </button>
@@ -758,7 +758,7 @@ const doneLayerLabel = computed(() => {
       <section v-for="(acc, accIdx) in amsGroups" :key="acc.name" class="pr-card pr-ams-card">
         <div class="pr-ams-head">
           <div class="pr-ams-title">
-            <b>{{acc.name}}</b>
+            <span class="pr-ams-name">{{acc.name}}</span>
             <span v-if="acc.connectedNozzle" class="pr-link-tag">
               {{acc.connectedNozzle === 'left' ? '左喷嘴' : '右喷嘴'}}
             </span>
@@ -908,9 +908,9 @@ const doneLayerLabel = computed(() => {
 
             <div class="pr-ext-copy">
               <span class="pr-ext-side">{{shortExtName(acc.name)}}</span>
-              <b class="pr-ext-mat" :class="{muted: !isSpoolLoaded(acc.slots[0])}">
+              <span class="pr-ext-mat" :class="{muted: !isSpoolLoaded(acc.slots[0])}">
                 {{acc.slots[0]?.material || '空'}}
-              </b>
+              </span>
               <em v-if="acc.slots[0]?.active" class="pr-ext-badge live">在用</em>
               <em v-else-if="isSpoolLoaded(acc.slots[0])" class="pr-ext-badge">已进料</em>
             </div>
@@ -944,8 +944,15 @@ const doneLayerLabel = computed(() => {
 }
 
 .pr-card {
+  --pr-ink-title: #324448;
+  --pr-ink-file: #3d5054;
+  --pr-ink-body: #56686c;
+  --pr-ink-muted: #829296;
+  --pr-ink-soft: #9aa8ac;
+  --pr-ok-ink: #2b7a72;
+  --pr-warn-ink: #b27830;
   --pr-spool-empty: #cfd8db;
-  --pr-spool-empty-ink: #586a6e;
+  --pr-spool-empty-ink: #5f7175;
   flex: none;
   border-radius: 20px;
   background: #ffffff;
@@ -956,7 +963,7 @@ const doneLayerLabel = computed(() => {
   flex: none;
   padding: 2px 4px 0;
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 500;
   color: var(--ink-muted);
   letter-spacing: 0.02em;
 }
@@ -967,8 +974,8 @@ const doneLayerLabel = computed(() => {
   justify-content: space-between;
   gap: 8px;
   font-size: 13px;
-  font-weight: 650;
-  color: var(--ink-primary);
+  font-weight: 500;
+  color: var(--pr-ink-body);
 }
 
 /* 1. Job Summary Card */
@@ -1051,19 +1058,19 @@ const doneLayerLabel = computed(() => {
   align-items: center;
   gap: 5px;
   font-size: 12px;
-  font-weight: 650;
+  font-weight: 500;
   line-height: 1.2;
-  color: var(--ink-secondary);
+  color: var(--pr-ink-body);
   flex: none;
 }
 
 .pr-job-status.running,
 .pr-job-status.done {
-  color: var(--ok-text);
+  color: var(--pr-ok-ink);
 }
 
 .pr-job-status.paused {
-  color: var(--warn-text);
+  color: var(--pr-warn-ink);
 }
 
 .pr-job-status.warn {
@@ -1071,8 +1078,8 @@ const doneLayerLabel = computed(() => {
 }
 
 .pr-status-dot {
-  width: 6px;
-  height: 6px;
+  width: 5.5px;
+  height: 5.5px;
   border-radius: 50%;
   background: currentColor;
   flex: none;
@@ -1089,8 +1096,8 @@ const doneLayerLabel = computed(() => {
 
 .pr-job-sub {
   font-size: 11.5px;
-  font-weight: 500;
-  color: var(--ink-muted);
+  font-weight: 400;
+  color: var(--pr-ink-muted);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   overflow: hidden;
@@ -1106,39 +1113,39 @@ const doneLayerLabel = computed(() => {
 }
 
 .pr-job-pct {
-  font-size: 15.5px;
-  font-weight: 700;
+  font-size: 15px;
+  font-weight: 600;
   line-height: 1;
   letter-spacing: -0.02em;
   font-variant-numeric: tabular-nums;
-  color: var(--ink-primary);
+  color: var(--pr-ink-title);
 }
 
 .pr-job-pct em {
   font-style: normal;
   font-size: 11px;
-  font-weight: 600;
+  font-weight: 400;
   margin-left: 1px;
-  color: var(--ink-muted);
+  color: var(--pr-ink-soft);
 }
 
 .pr-job-chev {
-  color: var(--ink-muted);
+  color: var(--pr-ink-soft);
   flex: none;
   transition: transform 200ms var(--ease-out), color 180ms ease;
 }
 
 .pr-job-chev.open {
   transform: rotate(180deg);
-  color: var(--teal-700);
+  color: var(--pr-ok-ink);
 }
 
 .pr-job-name {
-  font-size: 14px;
-  font-weight: 600;
-  line-height: 1.4;
-  letter-spacing: -0.01em;
-  color: var(--ink-primary);
+  font-size: 13.5px;
+  font-weight: 500;
+  line-height: 1.45;
+  letter-spacing: -0.005em;
+  color: var(--pr-ink-file);
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
@@ -1228,10 +1235,10 @@ const doneLayerLabel = computed(() => {
   gap: 8px;
 }
 
-.pr-media-head b {
+.pr-media-head span {
   font-size: 13px;
-  font-weight: 600;
-  color: var(--ink-primary);
+  font-weight: 500;
+  color: var(--pr-ink-title);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1387,64 +1394,65 @@ const doneLayerLabel = computed(() => {
   align-items: center;
   gap: 4px;
   font-size: 11.5px;
-  font-weight: 550;
+  font-weight: 400;
   line-height: 1.2;
-  color: var(--ink-muted);
+  color: var(--pr-ink-muted);
   white-space: nowrap;
 }
 
 .pr-therm-ico {
   width: 13px;
   height: 13px;
-  color: var(--ink-muted);
+  color: var(--pr-ink-soft);
   flex: none;
 }
 
 .pr-therm.hot .pr-therm-ico,
 .pr-therm.hot .pr-therm-label {
-  color: var(--amber-600);
+  color: var(--pr-warn-ink);
 }
 
 .pr-therm.live .pr-therm-label {
-  color: var(--teal-700);
+  color: var(--pr-ok-ink);
 }
 
 .pr-therm-dot {
   width: 5px;
   height: 5px;
   border-radius: 50%;
-  background: var(--ok-text);
+  background: var(--pr-ok-ink);
   flex: none;
 }
 
 .pr-therm-val-row {
   display: inline-flex;
   align-items: baseline;
-  gap: 1px;
+  gap: 1.5px;
   font-variant-numeric: tabular-nums;
 }
 
 .pr-therm-val {
-  font-size: 21px;
-  font-weight: 700;
-  line-height: 1.05;
-  letter-spacing: -0.03em;
-  color: var(--ink-primary);
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 1.08;
+  letter-spacing: -0.025em;
+  color: var(--pr-ink-title);
 }
 
 .pr-therm.hot .pr-therm-val {
-  color: var(--amber-600);
+  color: var(--pr-warn-ink);
 }
 
 .pr-therm-unit {
   font-style: normal;
   font-size: 11.5px;
-  font-weight: 600;
-  color: var(--ink-muted);
+  font-weight: 400;
+  color: var(--pr-ink-soft);
 }
 
 .pr-therm.hot .pr-therm-unit {
-  color: var(--amber-500);
+  color: var(--pr-warn-ink);
+  opacity: 0.78;
 }
 
 .pr-therm-tgt {
@@ -1454,9 +1462,9 @@ const doneLayerLabel = computed(() => {
   padding: 1.5px 6px;
   border-radius: 999px;
   background: var(--warn-bg);
-  color: var(--warn-text);
+  color: var(--pr-warn-ink);
   font-size: 10.5px;
-  font-weight: 600;
+  font-weight: 500;
   line-height: 1.25;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -1495,19 +1503,19 @@ const doneLayerLabel = computed(() => {
   display: grid;
   place-items: center;
   background: var(--surface-soft);
-  color: var(--ink-secondary);
+  color: var(--pr-ink-body);
   flex: none;
   transition: background-color 180ms ease, color 180ms ease;
 }
 
 .pr-ctrl-ico.lamp.on {
   background: var(--amber-100);
-  color: var(--amber-600);
+  color: var(--pr-warn-ink);
 }
 
 .pr-ctrl-ico.cam.active {
   background: var(--ok-bg);
-  color: var(--teal-700);
+  color: var(--pr-ok-ink);
 }
 
 .pr-ctrl-copy {
@@ -1515,14 +1523,14 @@ const doneLayerLabel = computed(() => {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 1.5px;
 }
 
-.pr-ctrl-copy b {
+.pr-ctrl-title {
   font-size: 13.5px;
-  font-weight: 650;
+  font-weight: 500;
   line-height: 1.25;
-  color: var(--ink-primary);
+  color: var(--pr-ink-title);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1530,33 +1538,33 @@ const doneLayerLabel = computed(() => {
 
 .pr-ctrl-copy small {
   font-size: 11.5px;
-  font-weight: 500;
+  font-weight: 400;
   line-height: 1.25;
-  color: var(--ink-muted);
+  color: var(--pr-ink-muted);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
 .pr-ctrl-copy small.on {
-  color: var(--amber-600);
-  font-weight: 600;
+  color: var(--pr-warn-ink);
+  font-weight: 500;
 }
 
 .pr-ctrl-copy small.active {
-  color: var(--teal-700);
-  font-weight: 600;
+  color: var(--pr-ok-ink);
+  font-weight: 500;
 }
 
 .pr-ctrl-chev {
-  color: var(--ink-muted);
+  color: var(--pr-ink-soft);
   flex: none;
   transition: transform 200ms var(--ease-out), color 180ms ease;
 }
 
 .pr-ctrl-chev.open {
   transform: rotate(180deg);
-  color: var(--teal-700);
+  color: var(--pr-ok-ink);
 }
 
 /* Unified 栖光 Pill Switch */
@@ -1608,14 +1616,14 @@ const doneLayerLabel = computed(() => {
 
 .pr-speed-title {
   font-size: 13px;
-  font-weight: 650;
-  color: var(--ink-primary);
+  font-weight: 500;
+  color: var(--pr-ink-body);
 }
 
 .pr-speed-cur {
   font-size: 12px;
-  font-weight: 600;
-  color: var(--teal-700);
+  font-weight: 500;
+  color: var(--pr-ok-ink);
 }
 
 .pr-speed-seg {
@@ -1632,8 +1640,8 @@ const doneLayerLabel = computed(() => {
   min-height: 34px;
   border-radius: 10px;
   font-size: 13px;
-  font-weight: 600;
-  color: var(--ink-secondary);
+  font-weight: 500;
+  color: var(--pr-ink-body);
 }
 
 .pr-speed-seg button.active {
@@ -1665,19 +1673,19 @@ const doneLayerLabel = computed(() => {
   min-width: 0;
 }
 
-.pr-ams-title b {
+.pr-ams-name {
   font-size: 14px;
-  font-weight: 650;
-  color: var(--ink-primary);
+  font-weight: 600;
+  color: var(--pr-ink-title);
 }
 
 .pr-link-tag {
   padding: 2px 7px;
   border-radius: 999px;
   background: var(--teal-50);
-  color: var(--teal-700);
+  color: var(--pr-ok-ink);
   font-size: 11px;
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .pr-dry-tag {
@@ -1687,9 +1695,9 @@ const doneLayerLabel = computed(() => {
   padding: 2px 7px;
   border-radius: 999px;
   background: var(--warn-bg);
-  color: var(--warn-text);
+  color: var(--pr-warn-ink);
   font-size: 11px;
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .pr-env-pill {
@@ -1700,8 +1708,8 @@ const doneLayerLabel = computed(() => {
   border-radius: 999px;
   background: var(--surface-soft);
   font-size: 11.5px;
-  font-weight: 600;
-  color: var(--ink-secondary);
+  font-weight: 500;
+  color: var(--pr-ink-body);
   font-variant-numeric: tabular-nums;
 }
 
@@ -1712,11 +1720,11 @@ const doneLayerLabel = computed(() => {
 }
 
 .pr-hum-ico {
-  color: #3a85c7;
+  color: #4b8ec7;
 }
 
 .pr-tmp-ico {
-  color: var(--amber-600);
+  color: var(--pr-warn-ink);
 }
 
 .pr-env-sep {
@@ -1752,9 +1760,9 @@ const doneLayerLabel = computed(() => {
 
 .pr-spool-mat {
   font-size: 11.5px;
-  font-weight: 650;
-  letter-spacing: 0.01em;
-  color: var(--ink-primary);
+  font-weight: 500;
+  letter-spacing: 0.015em;
+  color: var(--pr-ink-body);
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1762,7 +1770,7 @@ const doneLayerLabel = computed(() => {
 }
 
 .pr-spool-item.empty .pr-spool-mat {
-  color: var(--ink-muted);
+  color: var(--pr-ink-muted);
 }
 
 .pr-spool-svg {
@@ -1811,13 +1819,13 @@ const doneLayerLabel = computed(() => {
 }
 
 .sp-code {
-  font-size: 11.5px;
-  font-weight: 700;
-  letter-spacing: -0.02em;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
 }
 
 .sp-code.ext {
-  font-size: 10.5px;
+  font-size: 10px;
 }
 
 .sp-active-dot {
@@ -1836,25 +1844,25 @@ const doneLayerLabel = computed(() => {
 
 .pr-spool-pct {
   font-size: 11.5px;
-  font-weight: 600;
+  font-weight: 400;
   line-height: 1.1;
-  color: var(--ink-secondary);
+  color: var(--pr-ink-muted);
   font-variant-numeric: tabular-nums;
 }
 
 .pr-spool-pct.live {
-  color: var(--teal-700);
-  font-weight: 650;
+  color: var(--pr-ok-ink);
+  font-weight: 500;
 }
 
 .pr-spool-pct.low {
-  color: var(--amber-600);
-  font-weight: 650;
+  color: var(--pr-warn-ink);
+  font-weight: 500;
 }
 
 .pr-spool-item.empty .pr-spool-pct {
-  color: var(--ink-muted);
-  font-weight: 500;
+  color: var(--pr-ink-soft);
+  font-weight: 400;
 }
 
 .pr-spool-bar {
@@ -1938,21 +1946,22 @@ const doneLayerLabel = computed(() => {
 
 .pr-ext-side {
   font-size: 11.5px;
-  color: var(--ink-muted);
+  font-weight: 400;
+  color: var(--pr-ink-muted);
 }
 
 .pr-ext-mat {
-  font-size: 14.5px;
-  font-weight: 650;
-  color: var(--ink-primary);
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--pr-ink-title);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .pr-ext-mat.muted {
-  color: var(--ink-muted);
-  font-weight: 500;
+  color: var(--pr-ink-muted);
+  font-weight: 400;
 }
 
 .pr-ext-badge {
@@ -1961,14 +1970,14 @@ const doneLayerLabel = computed(() => {
   padding: 1.5px 7px;
   border-radius: 999px;
   font-size: 10px;
-  font-weight: 600;
+  font-weight: 500;
   background: var(--surface-soft);
-  color: var(--ink-secondary);
+  color: var(--pr-ink-body);
 }
 
 .pr-ext-badge.live {
   background: var(--ok-bg);
-  color: var(--teal-700);
+  color: var(--pr-ok-ink);
 }
 
 @media (max-width: 374px) {

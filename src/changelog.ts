@@ -17,6 +17,14 @@ export interface ReleaseNote {
 
 const RAW_RELEASES: readonly ReleaseNote[] = [
   {
+    version: '1.0.29',
+    date: '2026-12-31',
+    items: [
+      {tag: '优化', text: '拓竹打印机弹窗改为顶部无框立体机身主视觉与柔和青灰字色，任务卡下置并精简为只读状态条。', requires: ['bambu']},
+      {tag: '优化', text: '自动去除拓竹任务名中切片软件附加的重复后缀，并移除无实用操作的历史封面展开。', requires: ['bambu']}
+    ]
+  },
+  {
     version: '1.0.28',
     date: '2026-12-31',
     items: [

@@ -17,6 +17,13 @@ export interface ReleaseNote {
 
 const RAW_RELEASES: readonly ReleaseNote[] = [
   {
+    version: '1.0.32',
+    date: '2026-12-31',
+    items: [
+      {tag: '优化', text: '拓竹打印机顶部改用放大机身主视觉与四角单行磨砂悬浮温控胶囊，浅深模式统一极简仪器质感。', requires: ['bambu']}
+    ]
+  },
+  {
     version: '1.0.31',
     date: '2026-12-31',
     items: [

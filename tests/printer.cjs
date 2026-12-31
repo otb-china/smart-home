@@ -32,6 +32,49 @@ assert.equal(slots(sensor('left', true, {}, 'unavailable'))[0].material, '待确
 const tray = {...sensor('tray_1', false, {remain:83}), subDeviceModel:'AMS 2 Pro'}
 assert.equal(slots(tray)[0].material, 'PLA')
 assert.equal(slots(tray)[0].remain, 83)
+
+// Verify dual-nozzle telemetry, target temps, print_status priority over current_stage, speed & fans
+const x2dInfo = extractPrinterInfo({
+  items: [
+    {id:'sensor.x2d_current_stage', name:'当前阶段', value:'idle', display:'idle'},
+    {id:'sensor.x2d_print_status', name:'打印状态', value:'finish', display:'finish'},
+    {id:'sensor.x2d_print_progress', name:'打印进度', value:'100', display:'100%'},
+    {id:'sensor.x2d_current_layer', name:'当前层', value:'6', display:'6'},
+    {id:'sensor.x2d_total_layer_count', name:'总层数', value:'6', display:'6'},
+    {id:'sensor.x2d_left_nozzle_temperature', name:'左喷嘴温度', value:'36', display:'36°C', unit:'°C'},
+    {id:'sensor.x2d_left_nozzle_target_temperature', name:'左喷嘴目标温度', value:'0', display:'0°C', unit:'°C'},
+    {id:'sensor.x2d_right_nozzle_temperature', name:'右喷嘴温度', value:'38', display:'38°C', unit:'°C'},
+    {id:'sensor.x2d_right_nozzle_target_temperature', name:'右喷嘴目标温度', value:'0', display:'0°C', unit:'°C'},
+    {id:'sensor.x2d_bed_temperature', name:'热床温度', value:'31', display:'31°C', unit:'°C'},
+    {id:'sensor.x2d_bed_target_temperature', name:'热床目标温度', value:'0', display:'0°C', unit:'°C'},
+    {id:'sensor.x2d_chamber_temperature', name:'打印仓温度', value:'31', display:'31°C', unit:'°C'},
+    {id:'sensor.x2d_chamber_target_temperature', name:'室目标温度', value:'0', display:'0°C', unit:'°C'},
+    {id:'sensor.x2d_speed_profile', name:'速度配置文件', value:'standard', display:'standard'},
+    {id:'sensor.x2d_part_fan_speed', name:'零件风扇转速', value:'0', display:'0%'},
+    {id:'sensor.ams_temperature', name:'拓竹耗材箱 温度', value:'31.2', display:'31.2°C', deviceClass:'temperature', subDevice:'拓竹耗材箱'},
+    {id:'sensor.ams_drying_temperature', name:'拓竹耗材箱 干燥温度', value:'55', display:'55°C', deviceClass:'temperature', subDevice:'拓竹耗材箱'},
+    {id:'sensor.ams_humidity', name:'拓竹耗材箱 湿度', value:'29', display:'29%', deviceClass:'humidity', subDevice:'拓竹耗材箱'},
+    {id:'sensor.ams_connected_nozzle', name:'拓竹耗材箱 连接喷嘴', value:'left', display:'left', subDevice:'拓竹耗材箱'},
+    {...sensor('tray_1', false, {remain:83}), subDevice:'拓竹耗材箱', subDeviceModel:'AMS 2 Pro'}
+  ]
+}, true)
+assert.equal(x2dInfo.stateText, '已完成')
+assert.equal(x2dInfo.tone, 'done')
+assert.equal(x2dInfo.progress, 100)
+assert.equal(x2dInfo.layerShort, '6/6')
+assert.equal(x2dInfo.nozzles.length, 2)
+assert.equal(x2dInfo.nozzles[0].current, '36')
+assert.equal(x2dInfo.nozzles[0].target, '0')
+assert.equal(x2dInfo.nozzles[1].current, '38')
+assert.equal(x2dInfo.bed.current, '31')
+assert.equal(x2dInfo.bed.target, '0')
+assert.equal(x2dInfo.chamber.current, '31')
+assert.equal(x2dInfo.chamber.target, '0')
+assert.equal(x2dInfo.speedText, '标准')
+assert.equal(x2dInfo.fanText, '关闭')
+assert.equal(x2dInfo.accessories[0].tempText, '31.2°C')
+assert.equal(x2dInfo.accessories[0].humText, '29%')
+assert.equal(x2dInfo.accessories[0].connectedNozzle, 'left')
 console.log('Printer spool checks passed')
 const {printerRole,printerMediaPath}=load(read('printer'))
 assert.equal(printerRole('bambu_lab','light.enclosure','','','printer_chamber'),'lamp')

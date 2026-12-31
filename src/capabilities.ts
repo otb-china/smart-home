@@ -662,7 +662,31 @@ export interface PrinterSpoolSlot {
 export interface PrinterAccessoryGroup {
   name: string
   envText: string
+  tempText?: string
+  humText?: string
+  drying?: boolean
+  connectedNozzle?: 'left' | 'right' | ''
   slots: PrinterSpoolSlot[]
+}
+
+export interface PrinterNozzleInfo {
+  side: 'left' | 'right' | 'single'
+  label: string
+  current: string
+  unit: string
+  target?: string
+  hot: boolean
+  active: boolean
+  loaded: boolean
+  size?: string
+}
+
+export interface PrinterThermalInfo {
+  label: string
+  current: string
+  unit: string
+  target?: string
+  hot: boolean
 }
 
 export interface PrinterJobInfo {
@@ -673,9 +697,15 @@ export interface PrinterJobInfo {
   subtitle: string
   remainText: string
   layerText: string
+  layerShort: string
   alertText: string
   hintText: string
   metrics: {label: string; value: string; highlight?: boolean}[]
+  nozzles: PrinterNozzleInfo[]
+  bed: PrinterThermalInfo | null
+  chamber: PrinterThermalInfo | null
+  speedText: string
+  fanText: string
   accessories: PrinterAccessoryGroup[]
   highlights: string[]
 }
@@ -700,6 +730,22 @@ const PRINTER_STATE_MAP: Record<string, {text: string; tone: PrinterJobInfo['ton
   unknown: {text: '状态待确认', tone: 'unknown'}
 }
 
+const PRINTER_SPEED_MAP: Record<string, string> = {
+  silent: '静音',
+  standard: '标准',
+  sport: '运动',
+  ludicrous: '狂暴'
+}
+
+function parseThermalValue(item: CapEntityItem): {num: string; unit: string; numeric: number} {
+  const n = Number.parseFloat(item.value)
+  const unit = item.unit || '°C'
+  if (Number.isFinite(n)) {
+    return {num: String(Math.round(n)), unit, numeric: n}
+  }
+  return {num: item.display.replace(/°C|℃/g, '').trim(), unit, numeric: NaN}
+}
+
 /**
  * 3D 打印机（拓竹 / OctoPrint / Klipper 等）通用只读状态抽取器。
  * 严格只读，且遵循「连接超时/离线不直接认定为关机」原则。
@@ -714,9 +760,15 @@ export function extractPrinterInfo(card: CapDeviceCard, online: boolean): Printe
       subtitle: '',
       remainText: '',
       layerText: '',
+      layerShort: '',
       alertText: '',
       hintText: '当前未连接中枢，无法确认打印机状态',
       metrics: [],
+      nozzles: [],
+      bed: null,
+      chamber: null,
+      speedText: '',
+      fanText: '',
       accessories: [],
       highlights: []
     }
@@ -727,7 +779,8 @@ export function extractPrinterInfo(card: CapDeviceCard, online: boolean): Printe
     mainItems.find(i => i.id.startsWith('sensor.') && isValidEntity(i) && re.test(i.id + ' ' + i.name))
     ?? card.items.find(i => i.id.startsWith('sensor.') && isValidEntity(i) && re.test(i.id + ' ' + i.name))
 
-  const statusItem = validMain(/(print_status|current_stage|打印状态|当前阶段|工作状态|运行状态)/i)
+  const statusItem = validMain(/(print_status|打印状态)/i)
+    ?? validMain(/(current_stage|当前阶段|工作状态|运行状态)/i)
   const rawState = statusItem?.value.trim().toLowerCase() ?? ''
   const mapped = rawState ? PRINTER_STATE_MAP[rawState] : undefined
   const anyAvail = card.items.some(i => isValidEntity(i))
@@ -757,13 +810,15 @@ export function extractPrinterInfo(card: CapDeviceCard, online: boolean): Printe
     }
   }
 
-  const curLayer = validMain(/(current_layer|当前层数)/i)
+  const curLayer = validMain(/(current_layer|当前层数?)/i)
   const totLayer = validMain(/(total_layer|总层数)/i)
-  const layerText = curLayer && totLayer && (tone === 'running' || tone === 'paused' || tone === 'done')
-    ? `${Math.round(Number.parseFloat(curLayer.value) || 0)} / ${Math.round(Number.parseFloat(totLayer.value) || 0)} 层`
-    : ''
+  const showLayers = !!(curLayer && totLayer && (tone === 'running' || tone === 'paused' || tone === 'done'))
+  const curLayerNum = curLayer ? Math.round(Number.parseFloat(curLayer.value) || 0) : 0
+  const totLayerNum = totLayer ? Math.round(Number.parseFloat(totLayer.value) || 0) : 0
+  const layerText = showLayers && totLayerNum > 0 ? `${curLayerNum} / ${totLayerNum} 层` : ''
+  const layerShort = showLayers && totLayerNum > 0 ? `${curLayerNum}/${totLayerNum}` : ''
 
-  const fileItem = validMain(/(subtask_name|gcode_file|任务名称|文件名|当前任务)/i)
+  const fileItem = validMain(/(subtask_name|task_name|gcode_file|任务名称|文件名|当前任务)/i)
   const subtitle = fileItem && !/^(none|null|unknown|-)$/i.test(fileItem.value.trim()) ? fileItem.display : ''
 
   const errItem = card.items.find(i =>
@@ -776,22 +831,146 @@ export function extractPrinterInfo(card: CapDeviceCard, online: boolean): Printe
     ? '暂未收到打印机回传（连接超时或断网时无法确认是否已关机）'
     : ''
 
-  const metrics: {label: string; value: string; highlight?: boolean}[] = []
-  const leftNozzle = mainItems.find(i => i.id.startsWith('sensor.') && isValidEntity(i) && /(left_nozzle_temp|左喷嘴温度)/i.test(i.id + ' ' + i.name) && !/target|目标/.test(i.id + ' ' + i.name))
-  const rightNozzle = mainItems.find(i => i.id.startsWith('sensor.') && isValidEntity(i) && /(right_nozzle_temp|右喷嘴温度)/i.test(i.id + ' ' + i.name) && !/target|目标/.test(i.id + ' ' + i.name))
-  const singleNozzle = !leftNozzle && !rightNozzle
-    ? mainItems.find(i => i.id.startsWith('sensor.') && isValidEntity(i) && /(nozzle_temp|喷嘴温度|热端温度)/i.test(i.id + ' ' + i.name) && !/target|目标/.test(i.id + ' ' + i.name))
-    : undefined
-  const bed = mainItems.find(i => i.id.startsWith('sensor.') && isValidEntity(i) && /(bed_temp|热床温度)/i.test(i.id + ' ' + i.name) && !/target|目标/.test(i.id + ' ' + i.name))
-  const chamber = mainItems.find(i => i.id.startsWith('sensor.') && isValidEntity(i) && /(chamber_temp|腔体温度|箱体温度)/i.test(i.id + ' ' + i.name) && !/target|目标/.test(i.id + ' ' + i.name))
-  const speed = validMain(/(speed_profile|打印速度)/i)
+  const findMainSensor = (re: RegExp, exclude?: RegExp) =>
+    mainItems.find(i => i.id.startsWith('sensor.') && isValidEntity(i) && re.test(i.id + ' ' + i.name) && (!exclude || !exclude.test(i.id + ' ' + i.name)))
+  const findMainBin = (re: RegExp) =>
+    mainItems.find(i => i.id.startsWith('binary_sensor.') && isValidEntity(i) && re.test(i.id + ' ' + i.name))
 
-  if (leftNozzle) metrics.push({label: '左喷嘴', value: leftNozzle.display, highlight: Number.parseFloat(leftNozzle.value) >= 50})
-  if (rightNozzle) metrics.push({label: '右喷嘴', value: rightNozzle.display, highlight: Number.parseFloat(rightNozzle.value) >= 50})
-  if (singleNozzle) metrics.push({label: '喷嘴温度', value: singleNozzle.display, highlight: Number.parseFloat(singleNozzle.value) >= 50})
-  if (bed) metrics.push({label: '热床温度', value: bed.display, highlight: Number.parseFloat(bed.value) >= 40})
-  if (chamber) metrics.push({label: '腔体温度', value: chamber.display})
-  if (speed && printing) metrics.push({label: '速度档位', value: speed.display})
+  const metrics: {label: string; value: string; highlight?: boolean}[] = []
+  const leftNozzle = findMainSensor(/(left_nozzle_temp|左喷嘴温度)/i, /target|目标/i)
+  const leftNozzleTarget = findMainSensor(/(left_nozzle_target_temp|左喷嘴目标温度)/i)
+  const rightNozzle = findMainSensor(/(right_nozzle_temp|右喷嘴温度)/i, /target|目标/i)
+  const rightNozzleTarget = findMainSensor(/(right_nozzle_target_temp|右喷嘴目标温度)/i)
+  const singleNozzle = !leftNozzle && !rightNozzle
+    ? findMainSensor(/(nozzle_temp|喷嘴温度|热端温度)/i, /target|目标|left|right|左|右/i)
+    : undefined
+  const singleNozzleTarget = singleNozzle
+    ? findMainSensor(/(nozzle_target_temp|喷嘴目标温度|热端目标温度)/i, /left|right|左|右/i)
+    : undefined
+  const bed = findMainSensor(/(bed_temp|热床温度)/i, /target|目标/i)
+  const bedTarget = findMainSensor(/(bed_target_temp|热床目标温度)/i)
+  const chamber = findMainSensor(/(chamber_temp|腔体温度|箱体温度|打印仓温度)/i, /target|目标/i)
+  const chamberTarget = findMainSensor(/(chamber_target_temp|腔体目标温度|箱体目标温度|打印仓目标温度|室目标温度)/i)
+  const speed = validMain(/(speed_profile|打印速度|速度配置文件)/i)
+  const activeNozzleItem = findMainSensor(/(active_nozzle|主动喷嘴)/i)
+  const activeNozzleSide = activeNozzleItem?.value.trim().toLowerCase() ?? ''
+  const leftExtBin = findMainBin(/(left_extruder_filament|左挤出机丝|左挤出机耗材)/i)
+  const rightExtBin = findMainBin(/(right_extruder_filament|右挤出机丝|右挤出机耗材)/i)
+  const anyExtBin = findMainBin(/(extruder_filament|挤出机耗材状态)/i)
+  const leftSize = findMainSensor(/(left_nozzle_size|左喷嘴大小|左喷嘴直径)/i)
+  const rightSize = findMainSensor(/(right_nozzle_size|右喷嘴大小|右喷嘴直径)/i)
+  const singleSize = findMainSensor(/(nozzle_size|喷嘴直径|喷嘴大小)/i, /left|right|左|右/i)
+
+  const formatNozzleSize = (item?: CapEntityItem) => {
+    if (!item) return undefined
+    const n = Number.parseFloat(item.value)
+    return Number.isFinite(n) && n > 0 ? `${n}mm` : undefined
+  }
+
+  const nozzles: PrinterNozzleInfo[] = []
+  if (leftNozzle) {
+    const cur = parseThermalValue(leftNozzle)
+    const tgt = leftNozzleTarget ? parseThermalValue(leftNozzleTarget).num : undefined
+    nozzles.push({
+      side: 'left',
+      label: '左喷嘴',
+      current: cur.num,
+      unit: cur.unit,
+      target: tgt,
+      hot: cur.numeric >= 50 || (tgt !== undefined && Number.parseFloat(tgt) >= 50),
+      active: activeNozzleSide === 'left' && printing,
+      loaded: leftExtBin?.value === 'on',
+      size: formatNozzleSize(leftSize)
+    })
+    metrics.push({label: '左喷嘴', value: leftNozzle.display, highlight: cur.numeric >= 50})
+  }
+  if (rightNozzle) {
+    const cur = parseThermalValue(rightNozzle)
+    const tgt = rightNozzleTarget ? parseThermalValue(rightNozzleTarget).num : undefined
+    nozzles.push({
+      side: 'right',
+      label: '右喷嘴',
+      current: cur.num,
+      unit: cur.unit,
+      target: tgt,
+      hot: cur.numeric >= 50 || (tgt !== undefined && Number.parseFloat(tgt) >= 50),
+      active: activeNozzleSide === 'right' && printing,
+      loaded: rightExtBin?.value === 'on',
+      size: formatNozzleSize(rightSize)
+    })
+    metrics.push({label: '右喷嘴', value: rightNozzle.display, highlight: cur.numeric >= 50})
+  }
+  if (singleNozzle) {
+    const cur = parseThermalValue(singleNozzle)
+    const tgt = singleNozzleTarget ? parseThermalValue(singleNozzleTarget).num : undefined
+    nozzles.push({
+      side: 'single',
+      label: '喷嘴',
+      current: cur.num,
+      unit: cur.unit,
+      target: tgt,
+      hot: cur.numeric >= 50 || (tgt !== undefined && Number.parseFloat(tgt) >= 50),
+      active: printing,
+      loaded: anyExtBin?.value === 'on',
+      size: formatNozzleSize(singleSize)
+    })
+    metrics.push({label: '喷嘴温度', value: singleNozzle.display, highlight: cur.numeric >= 50})
+  }
+
+  let bedInfo: PrinterThermalInfo | null = null
+  if (bed) {
+    const cur = parseThermalValue(bed)
+    const tgt = bedTarget ? parseThermalValue(bedTarget).num : undefined
+    bedInfo = {
+      label: '热床',
+      current: cur.num,
+      unit: cur.unit,
+      target: tgt,
+      hot: cur.numeric >= 40 || (tgt !== undefined && Number.parseFloat(tgt) >= 40)
+    }
+    metrics.push({label: '热床温度', value: bed.display, highlight: cur.numeric >= 40})
+  }
+
+  let chamberInfo: PrinterThermalInfo | null = null
+  if (chamber) {
+    const cur = parseThermalValue(chamber)
+    const tgt = chamberTarget ? parseThermalValue(chamberTarget).num : undefined
+    chamberInfo = {
+      label: '机箱',
+      current: cur.num,
+      unit: cur.unit,
+      target: tgt,
+      hot: cur.numeric >= 45
+    }
+    metrics.push({label: '腔体温度', value: chamber.display})
+  }
+
+  const rawSpeed = speed?.value.trim().toLowerCase() ?? ''
+  const speedText = speed ? (PRINTER_SPEED_MAP[rawSpeed] ?? speed.display) : ''
+  if (speed && printing) metrics.push({label: '速度档位', value: speedText})
+
+  const fanDefs: {re: RegExp; label: string}[] = [
+    {re: /(part_fan|零件风扇|部件风扇|冷却风扇)/i, label: '部件'},
+    {re: /(left_aux_fan|左辅助风扇)/i, label: '左辅'},
+    {re: /(right_aux_fan|右辅助风扇)/i, label: '右辅'},
+    {re: /(aux_fan|辅助风扇)/i, label: '辅助'},
+    {re: /(exhaust_fan|chamber_fan|排风扇|机箱风扇|腔体风扇)/i, label: '排风'}
+  ]
+  const seenFanIds = new Set<string>()
+  const validFans: {label: string; pct: number}[] = []
+  for (const def of fanDefs) {
+    const item = mainItems.find(i => !seenFanIds.has(i.id) && i.id.startsWith('sensor.') && isValidEntity(i) && def.re.test(i.id + ' ' + i.name))
+    if (!item) continue
+    seenFanIds.add(item.id)
+    const pct = Number.parseFloat(item.value)
+    if (Number.isFinite(pct) && pct >= 0) validFans.push({label: def.label, pct: Math.round(pct)})
+  }
+  const runningFans = validFans.filter(f => f.pct > 0).sort((a, b) => b.pct - a.pct)
+  const fanText = !validFans.length
+    ? ''
+    : runningFans.length === 0
+      ? '关闭'
+      : runningFans.slice(0, 2).map(f => `${f.label} ${f.pct}%`).join(' · ')
 
   // Extract merged AMS & External Spool accessory groups
   const subGroups = new Map<string, CapEntityItem[]>()
@@ -804,10 +983,16 @@ export function extractPrinterInfo(card: CapDeviceCard, online: boolean): Printe
 
   const accessories: PrinterAccessoryGroup[] = []
   for (const [accName, accItems] of subGroups) {
-    const temp = accItems.find(i => i.id.startsWith('sensor.') && isValidEntity(i) && (i.deviceClass === 'temperature' || /温度/.test(i.name)))
-    const hum = accItems.find(i => i.id.startsWith('sensor.') && isValidEntity(i) && (i.deviceClass === 'humidity' || /湿度/.test(i.name)) && !/等级|index/i.test(i.id + ' ' + i.name))
-    const humIdx = !hum ? accItems.find(i => i.id.startsWith('sensor.') && isValidEntity(i) && /湿度等级|humidity_index/i.test(i.id + ' ' + i.name)) : undefined
-    const envParts = [temp?.display, hum?.display ?? (humIdx ? `湿度 ${humIdx.display}` : '')].filter(Boolean)
+    const temp = accItems.find(i => i.id.startsWith('sensor.') && isValidEntity(i) && (i.deviceClass === 'temperature' || /温度/.test(i.name)) && !/干燥|drying/i.test(i.id + ' ' + i.name))
+    const hum = accItems.find(i => i.id.startsWith('sensor.') && isValidEntity(i) && (i.deviceClass === 'humidity' || /湿度/.test(i.name)) && !/等级|指数|index/i.test(i.id + ' ' + i.name))
+    const humIdx = !hum ? accItems.find(i => i.id.startsWith('sensor.') && isValidEntity(i) && /湿度等级|湿度指数|humidity_index/i.test(i.id + ' ' + i.name)) : undefined
+    const tempText = temp?.display ?? ''
+    const humText = hum?.display ?? (humIdx ? `湿度 ${humIdx.display}` : '')
+    const envParts = [tempText, humText].filter(Boolean)
+    const dryingBin = accItems.find(i => i.id.startsWith('binary_sensor.') && isValidEntity(i) && /(drying|干燥)/i.test(i.id + ' ' + i.name) && !/blocked|受阻/i.test(i.id + ' ' + i.name))
+    const connNozzleItem = accItems.find(i => i.id.startsWith('sensor.') && isValidEntity(i) && /(connected_nozzle|连接喷嘴)/i.test(i.id + ' ' + i.name))
+    const connRaw = connNozzleItem?.value.trim().toLowerCase() ?? ''
+    const connectedNozzle: 'left' | 'right' | '' = connRaw === 'left' || connRaw === 'right' ? connRaw : ''
 
     const rawSlots: (PrinterSpoolSlot & {order: number; numbered: boolean})[] = []
     const activeBin = accItems.find(i =>
@@ -815,11 +1000,11 @@ export function extractPrinterInfo(card: CapDeviceCard, online: boolean): Printe
     )
     for (const item of accItems) {
       if (!item.id.startsWith('sensor.')) continue
-      if (/(温度|湿度|序列号|固件|版本|信号|功率|电流|电压|temp|humidity|serial|firmware|version|rssi|power)/i.test(item.id + ' ' + item.name)) continue
+      if (/(温度|湿度|序列号|固件|版本|信号|功率|电流|电压|temp|humidity|serial|firmware|version|rssi|power|connected_nozzle|连接喷嘴|干燥|drying)/i.test(item.id + ' ' + item.name)) continue
       if (/(active_tray|tray_now|当前耗材|当前托盘|当前料槽|ams_status|烘干状态)/i.test(item.id + ' ' + item.name)) continue
-      const isSpoolEntity = !!item.spool || /(tray[_\s]*\d|external.?spool|托盘|料槽|槽位|外置料盘|耗材\s*\d|号槽|耗材类型|filament)/i.test(item.id + ' ' + item.name)
+      const isSpoolEntity = !!item.spool || /(tray[_\s]*\d|external.?spool|托盘|料槽|料盘\s*\d|槽位|外置料盘|外挂料盘|耗材\s*\d|号槽|耗材类型|filament)/i.test(item.id + ' ' + item.name)
       if (!isSpoolEntity) continue
-      const trayNum = (item.id + ' ' + item.name).match(/(?:tray[_\s]*|托盘|料槽|槽位|耗材\s*)(\d+)|(\d+)\s*号槽/i)
+      const trayNum = (item.id + ' ' + item.name).match(/(?:tray[_\s]*|托盘|料槽|料盘\s*|槽位|耗材\s*)(\d+)|(\d+)\s*号槽/i)
       const numStr = trayNum?.[1] ?? trayNum?.[2]
       const slotLabel = numStr ? `${numStr} 槽` : accName
       const meta = item.spool
@@ -853,6 +1038,10 @@ export function extractPrinterInfo(card: CapDeviceCard, online: boolean): Printe
       accessories.push({
         name: accName,
         envText: envParts.join(' · '),
+        tempText: tempText || undefined,
+        humText: humText || undefined,
+        drying: dryingBin?.value === 'on',
+        connectedNozzle: connectedNozzle || undefined,
         slots
       })
     }
@@ -881,9 +1070,15 @@ export function extractPrinterInfo(card: CapDeviceCard, online: boolean): Printe
     subtitle,
     remainText,
     layerText,
+    layerShort,
     alertText,
     hintText,
     metrics,
+    nozzles,
+    bed: bedInfo,
+    chamber: chamberInfo,
+    speedText,
+    fanText,
     accessories,
     highlights: highlights.slice(0, 2)
   }

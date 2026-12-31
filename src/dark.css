@@ -44,7 +44,7 @@ html[data-theme="dark"] body :is(
   .list-card,.group-card,.panel-card,.single-card,.scene-card,.auto-card,.ai-composer-card,.ed-card,.ed-group-card,.ed-name-row,.sp-group-card,.dr-panel,.dr-create-btn,.review,
   .room-tab.selected,.scene-pill:not(.running),.connection,.switch-card,.wireless-card,.empty-state,
   .sheet-box,.sheet,.env-sheet,.acc-info-card,.acc-brands-card,.acc-actions-card,.cl-card,.login-card,.login-emblem,.sheet-card,.batch-card,.block-card,.upg-list,.upg-secondary,
-  .h-card,.w-card,.g-card,.ht-card,.d-card,.c-card,.k-card,.ws-card,.s-card,.p-card,.bh-card,.f-card,
+  .h-card,.w-card,.g-card,.ht-card,.d-card,.c-card,.k-card,.ws-card,.s-card,.p-card,.bh-card,.f-card,.pr-card,
   .pl-power-card,.hum-power-card,.pur-power-card,.hum-card,.map-card,.params-card,.stats-strip,
   .anchor-pill,.batch-btn:not(.on),.back-icon,.head-action,.upg-trigger,.edit-dock,.tabbar,.voice-option:not(.on),.row-icon,
   .alias-btn:not(.active),.alias-bar,.drag-ghost,.ed-foot-btn,.map-retry-btn,.water-block-fill,.key-icon,.batch-icon.off,.tier-tick,.meter-tabs,.all-merged-hint
@@ -52,11 +52,11 @@ html[data-theme="dark"] body :is(
 
 /* 2. 分组底部弹窗底层画布（深一层，让内部白卡有清晰层次） */
 html[data-theme="dark"] body :is(
-  .sp-sheet,.dr-sheet,.pm-sheet,.tr-sheet,.w-sheet,.energy-sheet,.smart-sheet,.upg-sheet,.acc-sheet,.cl-sheet
+  .sp-sheet,.dr-sheet,.pm-sheet,.tr-sheet,.w-sheet,.energy-sheet,.smart-sheet,.upg-sheet,.acc-sheet,.cl-sheet,.printer-sheet
 ) { background-color: var(--bg-base) !important; }
 
 html[data-theme="dark"] body :is(
-  .sp-sheet,.dr-sheet,.pm-sheet,.tr-sheet,.w-sheet,.energy-sheet,.smart-sheet,.upg-sheet,.acc-sheet,.cl-sheet
+  .sp-sheet,.dr-sheet,.pm-sheet,.tr-sheet,.w-sheet,.energy-sheet,.smart-sheet,.upg-sheet,.acc-sheet,.cl-sheet,.printer-sheet
 ) .sheet-sticky-top {
   background-color: rgba(16, 23, 25, 0.92) !important;
 }
@@ -102,7 +102,7 @@ html[data-theme="dark"] body :is(.sheet-box,.sheet,.env-sheet) {
 }
 
 html[data-theme="dark"] body :is(
-  .sheet-box,.sheet,.env-sheet,.sp-sheet,.dr-sheet,.pm-sheet,.tr-sheet,.w-sheet,.energy-sheet,.smart-sheet,.upg-sheet,.acc-sheet,.cl-sheet
+  .sheet-box,.sheet,.env-sheet,.sp-sheet,.dr-sheet,.pm-sheet,.tr-sheet,.w-sheet,.energy-sheet,.smart-sheet,.upg-sheet,.acc-sheet,.cl-sheet,.printer-sheet
 ) {
   box-shadow: inset 0 1px 0 rgba(208, 236, 235, 0.18), 0 -14px 38px rgba(0, 0, 0, 0.56) !important;
 }
@@ -550,10 +550,10 @@ html[data-theme="dark"] body .rem-page .quiet-custom-pill.active {
 }
 
 /* 9. 开关主次层次（大开关黛青 / 次级小开关柔和浅青） */
-html[data-theme="dark"] body :is(.e-switch:not([aria-checked="true"]),.acc-master-sw:not([aria-checked="true"]),.cap-switch:not([aria-checked="true"]),.pro-switch:not(.sub):not([aria-checked="true"]),.switch-input:not(:checked),.pur-switch:not(:checked),.g-switch:not(:checked),.switch-track:not(.on)) {
+html[data-theme="dark"] body :is(.e-switch:not([aria-checked="true"]),.acc-master-sw:not([aria-checked="true"]),.cap-switch:not([aria-checked="true"]),.pr-switch:not([aria-checked="true"]),.pro-switch:not(.sub):not([aria-checked="true"]),.switch-input:not(:checked),.pur-switch:not(:checked),.g-switch:not(:checked),.switch-track:not(.on)) {
   background-color: #425255;
 }
-html[data-theme="dark"] body :is(.e-switch[aria-checked="true"],.acc-master-sw[aria-checked="true"],.cap-switch[aria-checked="true"],.pro-switch:not(.sub)[aria-checked="true"],.pur-switch:checked,.g-switch:checked,.switch-track.on) {
+html[data-theme="dark"] body :is(.e-switch[aria-checked="true"],.acc-master-sw[aria-checked="true"],.cap-switch[aria-checked="true"],.pr-switch[aria-checked="true"],.pro-switch:not(.sub)[aria-checked="true"],.pur-switch:checked,.g-switch:checked,.switch-track.on) {
   background-color: #15665f;
 }
 html[data-theme="dark"] body .switch-input.sub:not(:checked) {
@@ -831,23 +831,67 @@ html[data-theme="dark"] .cap-job-chip {
   background: var(--surface-card);
   color: var(--ink-secondary);
 }
-html[data-theme="dark"] .pr-acc-card {
-  background: var(--surface-soft);
+html[data-theme="dark"] .pr-card {
+  --pr-spool-empty: #3a4c51;
+  --pr-spool-empty-ink: #b2c5c8;
 }
-html[data-theme="dark"] .pr-slot {
-  background: var(--surface-card);
+html[data-theme="dark"] .pr-thumb-tag {
+  background: rgba(18, 30, 33, 0.86);
+  color: var(--ink-secondary);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.36);
 }
-html[data-theme="dark"] .pr-swatch {
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.2);
+html[data-theme="dark"] .pr-job-track {
+  background: rgba(255, 255, 255, 0.1);
 }
-html[data-theme="dark"] .pr-swatch.empty {
-  background: repeating-linear-gradient(
-    -45deg,
-    rgba(255, 255, 255, 0.08),
-    rgba(255, 255, 255, 0.08) 3px,
-    rgba(255, 255, 255, 0.03) 3px,
-    rgba(255, 255, 255, 0.03) 6px
-  );
+html[data-theme="dark"] .pr-head-svg .hd-tube {
+  fill: #2a3c41;
+  stroke: #496168;
+}
+html[data-theme="dark"] .pr-head-svg .hd-collar {
+  fill: #4b6268;
+}
+html[data-theme="dark"] .pr-head-svg .hd-body {
+  fill: #2f4348;
+  stroke: rgba(199, 232, 231, 0.16);
+  stroke-width: 1;
+}
+html[data-theme="dark"] .pr-head-svg .hd-vent {
+  fill: #1b282b;
+  stroke: #668087;
+}
+html[data-theme="dark"] .pr-head-svg .hd-vent-hub {
+  fill: #8da5ab;
+}
+html[data-theme="dark"] .pr-head-svg .hd-bar {
+  fill: #5d767c;
+}
+html[data-theme="dark"] .pr-head-svg .hd-tip:not(.hot) {
+  fill: #8da5ab;
+}
+html[data-theme="dark"] .pr-spool-bar {
+  background: rgba(255, 255, 255, 0.11);
+}
+html[data-theme="dark"] .pr-spool-bar i.light {
+  box-shadow: inset 0 0 0 0.75px rgba(255, 255, 255, 0.28);
+}
+html[data-theme="dark"] .pr-spool-item.active {
+  background: rgba(51, 151, 139, 0.18);
+}
+html[data-theme="dark"] .pr-spool-svg .sp-flange-back {
+  fill: #55676d;
+}
+html[data-theme="dark"] .pr-spool-svg .sp-flange-front {
+  fill: #7f939a;
+  stroke: rgba(255, 255, 255, 0.14);
+}
+html[data-theme="dark"] .pr-spool-svg .sp-core-hole {
+  fill: #1f2e32;
+}
+html[data-theme="dark"] .pr-spool-svg .sp-drum {
+  stroke: rgba(255, 255, 255, 0.16);
+}
+html[data-theme="dark"] .pr-hum-ico {
+  color: #7cb8f0;
 }
 
 /* 13. 开发者模式独立页深色适配 */

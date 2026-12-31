@@ -84,6 +84,12 @@ const hasHeroStage = computed(() =>
   !!(showChassis.value || lamp.value || cameraItem.value || linkedPlug.value)
 )
 
+function displayTarget(target?: string): string {
+  if (target === undefined) return '0'
+  const n = Number.parseFloat(target)
+  return Number.isFinite(n) && n >= 0 ? String(Math.round(n)) : '0'
+}
+
 function hasActiveTarget(target?: string): boolean {
   if (target === undefined) return false
   const n = Number.parseFloat(target)
@@ -450,54 +456,9 @@ async function submitCostSettings() {
       </defs>
     </svg>
 
-    <!-- 1. Open Borderless Hardware Hero Stage: 3D Printer + Corner Temps + Compact Dock -->
+    <!-- 1. Open Borderless Hardware Hero Stage: Enlarged 3D Printer + Floating Frosted Temp Pills + Compact Dock -->
     <section v-if="hasHeroStage" class="pr-stage" :class="{lit: chamberLit && !poweredOff, off: poweredOff}" aria-label="设备状态与快捷控制">
-      <div v-if="showChassis" class="pr-stage-grid">
-        <!-- Left Telemetry Column: Left/Single Nozzle (Top) & Chamber (Bottom) -->
-        <div class="pr-therm-col left">
-          <div
-            v-if="primaryLeftNozzle"
-            class="pr-therm left"
-            :class="{heating: hasActiveTarget(primaryLeftNozzle.target), live: primaryLeftNozzle.active}"
-            :aria-label="thermalAria(primaryLeftNozzle.label, primaryLeftNozzle.current, primaryLeftNozzle.unit, primaryLeftNozzle.target)"
-          >
-            <span class="pr-therm-label">
-              <i v-if="primaryLeftNozzle.active" class="pr-therm-dot" aria-hidden="true"/>
-              <span>{{primaryLeftNozzle.label}}</span>
-              <svg class="pr-therm-ico" viewBox="0 0 18 18" aria-hidden="true">
-                <path d="M5.2 2.6 H12.8 V6.6 L10.3 9.6 H7.7 L5.2 6.6 Z" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linejoin="round"/>
-                <path d="M6.2 12.2 Q5.4 13.8 6.2 15.2 M9 12.2 Q8.2 13.8 9 15.2 M11.8 12.2 Q11 13.8 11.8 15.2" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/>
-              </svg>
-            </span>
-            <div class="pr-therm-val-row">
-              <span class="pr-therm-val">{{primaryLeftNozzle.current}}</span>
-              <em class="pr-therm-unit">{{primaryLeftNozzle.unit}}</em>
-              <em v-if="hasActiveTarget(primaryLeftNozzle.target)" class="pr-therm-tgt-inline">/{{primaryLeftNozzle.target}}</em>
-            </div>
-          </div>
-          <span v-else class="pr-therm-spacer" aria-hidden="true"/>
-
-          <div
-            v-if="info.chamber"
-            class="pr-therm left"
-            :class="{heating: hasActiveTarget(info.chamber.target)}"
-            :aria-label="thermalAria('腔温', info.chamber.current, info.chamber.unit, info.chamber.target)"
-          >
-            <span class="pr-therm-label">
-              <span>腔温</span>
-              <svg class="pr-therm-ico" viewBox="0 0 18 18" aria-hidden="true">
-                <rect x="2.5" y="2.5" width="13" height="13" rx="2.8" fill="none" stroke="currentColor" stroke-width="1.4"/>
-                <path d="M6.4 6.2 Q5.6 9 6.4 11.8 M9 6.2 Q8.2 9 9 11.8 M11.6 6.2 Q10.8 9 11.6 11.8" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>
-              </svg>
-            </span>
-            <div class="pr-therm-val-row">
-              <span class="pr-therm-val">{{info.chamber.current}}</span>
-              <em class="pr-therm-unit">{{info.chamber.unit}}</em>
-              <em v-if="hasActiveTarget(info.chamber.target)" class="pr-therm-tgt-inline">/{{info.chamber.target}}</em>
-            </div>
-          </div>
-        </div>
-
+      <div v-if="showChassis" class="pr-hero-visual">
         <!-- Center 3D Precision Printer Illustration (Tap chassis directly to toggle chamber light) -->
         <component
           :is="lamp ? 'button' : 'div'"
@@ -655,49 +616,75 @@ async function submitCostSettings() {
           </svg>
         </component>
 
-        <!-- Right Telemetry Column: Right Nozzle (Top) & Heatbed (Bottom) -->
-        <div class="pr-therm-col right">
-          <div
-            v-if="rightNozzle"
-            class="pr-therm right"
-            :class="{heating: hasActiveTarget(rightNozzle.target), live: rightNozzle.active}"
-            :aria-label="thermalAria(rightNozzle.label, rightNozzle.current, rightNozzle.unit, rightNozzle.target)"
-          >
-            <span class="pr-therm-label">
-              <svg class="pr-therm-ico" viewBox="0 0 18 18" aria-hidden="true">
-                <path d="M5.2 2.6 H12.8 V6.6 L10.3 9.6 H7.7 L5.2 6.6 Z" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linejoin="round"/>
-                <path d="M6.2 12.2 Q5.4 13.8 6.2 15.2 M9 12.2 Q8.2 13.8 9 15.2 M11.8 12.2 Q11 13.8 11.8 15.2" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/>
-              </svg>
-              <span>{{rightNozzle.label}}</span>
-              <i v-if="rightNozzle.active" class="pr-therm-dot" aria-hidden="true"/>
-            </span>
-            <div class="pr-therm-val-row">
-              <span class="pr-therm-val">{{rightNozzle.current}}</span>
-              <em class="pr-therm-unit">{{rightNozzle.unit}}</em>
-              <em v-if="hasActiveTarget(rightNozzle.target)" class="pr-therm-tgt-inline">/{{rightNozzle.target}}</em>
-            </div>
-          </div>
-          <span v-else class="pr-therm-spacer" aria-hidden="true"/>
+        <!-- Four Bambu-Style Single-Line Frosted Glass Pills Floating Over Chassis Corners -->
+        <div
+          v-if="primaryLeftNozzle"
+          class="pr-float-pill tl"
+          :aria-label="thermalAria(primaryLeftNozzle.label, primaryLeftNozzle.current, primaryLeftNozzle.unit, primaryLeftNozzle.target)"
+        >
+          <span class="pr-fp-tag">
+            <em v-if="primaryLeftNozzle.side === 'left'" class="pr-fp-lr">L</em>
+            <svg class="pr-fp-ico" viewBox="0 0 18 18" aria-hidden="true">
+              <path d="M5.2 2.6 H12.8 V6.6 L10.3 9.6 H7.7 L5.2 6.6 Z" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linejoin="round"/>
+              <path d="M6.2 12.2 Q5.4 13.8 6.2 15.2 M9 12.2 Q8.2 13.8 9 15.2 M11.8 12.2 Q11 13.8 11.8 15.2" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/>
+            </svg>
+          </span>
+          <span class="pr-fp-val">
+            <b>{{primaryLeftNozzle.current}}</b>
+            <em>/{{displayTarget(primaryLeftNozzle.target)}}{{primaryLeftNozzle.unit}}</em>
+          </span>
+        </div>
 
-          <div
-            v-if="info.bed"
-            class="pr-therm right"
-            :class="{heating: hasActiveTarget(info.bed.target)}"
-            :aria-label="thermalAria('热床', info.bed.current, info.bed.unit, info.bed.target)"
-          >
-            <span class="pr-therm-label">
-              <svg class="pr-therm-ico" viewBox="0 0 18 18" aria-hidden="true">
-                <path d="M5.6 4.8 Q4.7 7.4 5.6 10 M9 4.8 Q8.1 7.4 9 10 M12.4 4.8 Q11.5 7.4 12.4 10" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>
-                <line x1="2.6" y1="13.8" x2="15.4" y2="13.8" stroke="currentColor" stroke-width="1.65" stroke-linecap="round"/>
-              </svg>
-              <span>热床</span>
-            </span>
-            <div class="pr-therm-val-row">
-              <span class="pr-therm-val">{{info.bed.current}}</span>
-              <em class="pr-therm-unit">{{info.bed.unit}}</em>
-              <em v-if="hasActiveTarget(info.bed.target)" class="pr-therm-tgt-inline">/{{info.bed.target}}</em>
-            </div>
-          </div>
+        <div
+          v-if="rightNozzle"
+          class="pr-float-pill tr"
+          :aria-label="thermalAria(rightNozzle.label, rightNozzle.current, rightNozzle.unit, rightNozzle.target)"
+        >
+          <span class="pr-fp-tag">
+            <em class="pr-fp-lr">R</em>
+            <svg class="pr-fp-ico" viewBox="0 0 18 18" aria-hidden="true">
+              <path d="M5.2 2.6 H12.8 V6.6 L10.3 9.6 H7.7 L5.2 6.6 Z" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linejoin="round"/>
+              <path d="M6.2 12.2 Q5.4 13.8 6.2 15.2 M9 12.2 Q8.2 13.8 9 15.2 M11.8 12.2 Q11 13.8 11.8 15.2" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/>
+            </svg>
+          </span>
+          <span class="pr-fp-val">
+            <b>{{rightNozzle.current}}</b>
+            <em>/{{displayTarget(rightNozzle.target)}}{{rightNozzle.unit}}</em>
+          </span>
+        </div>
+
+        <div
+          v-if="info.chamber"
+          class="pr-float-pill bl"
+          :aria-label="thermalAria('腔温', info.chamber.current, info.chamber.unit, info.chamber.target)"
+        >
+          <span class="pr-fp-tag">
+            <svg class="pr-fp-ico" viewBox="0 0 18 18" aria-hidden="true">
+              <rect x="2.5" y="2.5" width="13" height="13" rx="2.8" fill="none" stroke="currentColor" stroke-width="1.4"/>
+              <path d="M6.4 6.2 Q5.6 9 6.4 11.8 M9 6.2 Q8.2 9 9 11.8 M11.6 6.2 Q10.8 9 11.6 11.8" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>
+            </svg>
+          </span>
+          <span class="pr-fp-val">
+            <b>{{info.chamber.current}}</b>
+            <em>/{{displayTarget(info.chamber.target)}}{{info.chamber.unit}}</em>
+          </span>
+        </div>
+
+        <div
+          v-if="info.bed"
+          class="pr-float-pill br"
+          :aria-label="thermalAria('热床', info.bed.current, info.bed.unit, info.bed.target)"
+        >
+          <span class="pr-fp-tag">
+            <svg class="pr-fp-ico" viewBox="0 0 18 18" aria-hidden="true">
+              <path d="M5.6 4.8 Q4.7 7.4 5.6 10 M9 4.8 Q8.1 7.4 9 10 M12.4 4.8 Q11.5 7.4 12.4 10" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>
+              <line x1="2.6" y1="13.8" x2="15.4" y2="13.8" stroke="currentColor" stroke-width="1.65" stroke-linecap="round"/>
+            </svg>
+          </span>
+          <span class="pr-fp-val">
+            <b>{{info.bed.current}}</b>
+            <em>/{{displayTarget(info.bed.target)}}{{info.bed.unit}}</em>
+          </span>
         </div>
       </div>
 
@@ -1505,11 +1492,14 @@ async function submitCostSettings() {
   opacity: 0.72;
 }
 
-.pr-stage-grid {
+.pr-hero-visual {
+  position: relative;
+  width: 100%;
+  max-width: 344px;
+  margin: 0 auto;
+  min-height: 192px;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
-  align-items: center;
-  gap: 12px;
+  place-items: center;
 }
 
 .pr-chassis-wrap {
@@ -1571,130 +1561,95 @@ async function submitCostSettings() {
 }
 
 .pr-chassis-svg {
-  width: 132px;
-  height: 154px;
+  width: 164px;
+  height: 190px;
   display: block;
   overflow: visible;
 }
 
-.pr-therm-col {
-  display: grid;
-  grid-template-rows: 1fr 1fr;
-  align-content: center;
-  gap: 10px;
-  min-width: 0;
-  width: 100%;
-}
-
-.pr-therm-col.left {
-  justify-items: stretch;
-  text-align: right;
-}
-
-.pr-therm-col.right {
-  justify-items: stretch;
-  text-align: left;
-}
-
-.pr-therm-spacer {
-  min-height: 54px;
-}
-
-.pr-therm {
-  width: 100%;
-  min-height: 54px;
-  padding: 8px 10px;
-  border-radius: 13px;
-  background: rgba(255, 255, 255, 0.72);
-  box-shadow: inset 0 0 0 1px rgba(18, 42, 46, 0.055);
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  gap: 3px;
-  min-width: 0;
-}
-
-.pr-therm.heating {
-  background: rgba(255, 252, 245, 0.88);
-  box-shadow: inset 0 0 0 1px rgba(208, 146, 56, 0.16);
-}
-
-.pr-therm.left {
-  align-items: flex-end;
-}
-
-.pr-therm.right {
-  align-items: flex-start;
-}
-
-.pr-therm-label {
+/* Bambu-style Single-Line Frosted Glass Temperature Pills */
+.pr-float-pill {
+  position: absolute;
+  z-index: 2;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  font-size: 11px;
-  font-weight: 400;
-  line-height: 1.2;
-  color: var(--pr-ink-muted);
+  gap: 7px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.8);
+  backdrop-filter: blur(12px) saturate(1.15);
+  -webkit-backdrop-filter: blur(12px) saturate(1.15);
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.92),
+    0 2px 8px rgba(18, 42, 46, 0.06);
+  pointer-events: none;
   white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 
-.pr-therm-ico {
-  width: 12px;
-  height: 12px;
-  color: var(--pr-ink-soft);
+.pr-float-pill.tl {
+  top: 22px;
+  left: 2px;
+}
+
+.pr-float-pill.tr {
+  top: 22px;
+  right: 2px;
+}
+
+.pr-float-pill.bl {
+  bottom: 24px;
+  left: 2px;
+}
+
+.pr-float-pill.br {
+  bottom: 24px;
+  right: 2px;
+}
+
+.pr-fp-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  color: var(--pr-ink-body);
   flex: none;
 }
 
-.pr-therm.live .pr-therm-label {
+.pr-fp-lr {
+  font-style: normal;
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1;
   color: var(--pr-ink-body);
 }
 
-.pr-therm-dot {
-  width: 4.5px;
-  height: 4.5px;
-  border-radius: 50%;
-  background: var(--pr-ok-ink);
+.pr-fp-ico {
+  width: 14px;
+  height: 14px;
+  color: var(--pr-ink-body);
   flex: none;
 }
 
-.pr-therm-val-row {
+.pr-fp-val {
   display: inline-flex;
   align-items: baseline;
-  gap: 1.5px;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
+  gap: 1px;
+  line-height: 1;
 }
 
-.pr-therm-val {
-  font-size: 17px;
-  font-weight: 500;
-  line-height: 1.1;
+.pr-fp-val b {
+  font-size: 14px;
+  font-weight: 600;
   letter-spacing: -0.02em;
   color: var(--pr-ink-title);
 }
 
-.pr-therm.heating .pr-therm-val {
-  color: var(--pr-warn-ink);
-}
-
-.pr-therm-unit {
+.pr-fp-val em {
   font-style: normal;
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 400;
-  color: var(--pr-ink-soft);
-}
-
-.pr-therm.heating .pr-therm-unit {
-  color: var(--pr-warn-ink);
-  opacity: 0.72;
-}
-
-.pr-therm-tgt-inline {
-  font-style: normal;
-  font-size: 10px;
-  font-weight: 400;
-  color: var(--pr-ink-soft);
-  margin-left: 1px;
+  color: var(--pr-ink-muted);
 }
 
 /* 3. Printing Speed Card */
@@ -2502,24 +2457,30 @@ async function submitCostSettings() {
 
 @media (max-width: 374px) {
   .pr-stage {
-    padding: 4px 2px 2px;
+    padding: 4px 0 2px;
   }
 
-  .pr-stage-grid {
-    gap: 8px;
+  .pr-hero-visual {
+    min-height: 176px;
   }
 
   .pr-chassis-svg {
-    width: 120px;
-    height: 140px;
+    width: 150px;
+    height: 174px;
   }
 
-  .pr-therm {
-    padding: 7px 8px;
+  .pr-float-pill {
+    height: 29px;
+    padding: 0 9px;
+    gap: 5px;
   }
 
-  .pr-therm-val {
-    font-size: 15.5px;
+  .pr-fp-val b {
+    font-size: 13px;
+  }
+
+  .pr-fp-val em {
+    font-size: 10.5px;
   }
 }
 </style>

@@ -89,7 +89,9 @@ HA 实时实体（Devices + Entities + States）
 | --- | --- | --- | --- | --- | --- |
 | `status_hero` | 顶部主状态视觉 | 根据设备主状态与核心遥测自动选用 4 种标准视觉变体之一 | `CapHero` 4 变体：`word`（大状态词+标签）、`metric`（大数字+单位）、`ring`（光环/雷达/AQI 环）、`hardware`（拟物面板） | 无（纯展示） | 已有（19 份各自手写，待统一） |
 | `telemetry_stats` | 核心指标条与只读状态格 | 功率(W)、累计耗电(kWh)、温湿度、PM2.5/AQI、水位/水量、燃气浓度(%LEL)、风量/风压、水电统计、设备温度、已运行时长等 | 横排分隔指标条 `CapStatStrip`（2–3 项）+ 两列状态卡片格 `CapInfoGrid`（≤ 8 项），统一数值等宽字体与空值过滤 | 「XX 现在多少度 / 功率多少 / 空气质量怎么样」 | 已有（分散各面板，待统一） |
-| `job_progress` | 任务阶段与剩余时长 | 运行阶段/状态 `sensor.*` + 剩余时间/预计时长/完成百分比/层数（洗衣机、干衣机、电饭锅、空气炸锅、热水器、加湿器风干、**3D 打印机**） | `CapJobProgress.vue`（进度条 + 阶段徽标 + 层数/剩余时间 + 温度芯片）；3D 打印机接入只读 `PrinterPanel.vue` | 「XX 还剩多久 / 打印完了吗」；自动化触发 | **已完成（Phase 3）** |
+| `job_progress` | 任务阶段与剩余时长 | 运行阶段/状态 `sensor.*` + 剩余时间/预计时长/完成百分比/层数（洗衣机、干衣机、电饭锅、空气炸锅、热水器、加湿器风干、**3D 打印机**） | 各品类紧凑进度条（含状态点、剩余时长、完成百分比/层数）；已清理未启用的旧 `CapJobProgress.vue` | 「XX 还剩多久 / 打印完了吗」；自动化触发 | **已完成** |
+| `job_cost` | 单次任务消耗与成本 | 硬件累计计数器（海尔洗衣机水电）或 HA 中枢按任务起止追踪（`qiguang_energy` 打印机耗材克数 + 关联插座耗电度数） | `CapJobCostSheet.vue`（单行轻摘要 + 单价配置与近期消耗底部弹窗） | 打印完成含耗材/耗电统计推送与语音播报 | **已完成（Phase 4）** |
+| `linked_plug` | 关联智能插座供电 | `plugLinks.ts` 一对一关联关系（`qiguang_v1_cards.plugLinks`），自动从房间与插座总控隐藏已绑定插座 | 目标设备卡片快捷通断键 + 详情内嵌 `电源 · XXW` 胶囊 + 运行中/高温断电二次确认 + 断电离线告警抑制 | 保留单插座自动化控制；关联关系自动同步至中枢计量 | **已完成（Phase 4）** |
 | `interlock_alert` | 运行警示与前置互锁 | 门未关、壶已提起、无内胆、缺水、拖布未装、故障码、抑菌提醒、设备提示消息 | 顶部柔色警示条（禁刺眼高饱和红），并自动向 `cycle_control` 输出禁用拦截原因 | 首页「异常」聚合与主动提醒联动 | **已完成** |
 | `battery` | 单/双电池电量 | `device_class === 'battery'` 或名称匹配电池电量（排除低电量布尔告警），自动识别单电与双电（干电池/锂电池） | `CapBatteryCard.vue`（单电进度环 / 双电并排条），低电量阈值动态读取 `alertThresholds` | 「哪些设备快没电了」；主动低电量提醒 | **已完成（Phase 2A）** |
 | `consumables` | 耗材余量 / 寿命 | 滤芯、滤网、边刷、主刷、拖布等寿命百分比传感器（配合屏蔽表过滤无效项） | `CapConsumables.vue` 折叠进度条组，低于 `alertThresholds.supply` 时柔琥珀提示 | 「滤芯/耗材还剩多少」；主动耗材提醒 | **已完成（Phase 3 收尾）** |
@@ -106,6 +108,7 @@ HA 实时实体（Devices + Entities + States）
 | 能力 ID | 名称 | HA 识别规则（跨品牌） | 标准 UI 组件与规范 | 语音 / 自动化映射 | 状态 |
 | --- | --- | --- | --- | --- | --- |
 | `media_playback` | 媒体播放、音量与输入源 | `media_player.*`（播放/暂停/上下曲/静音/音量/输入源 `source_list`） | 播控三键 + 药丸音量滑块 + `CapModeSelect` 输入源切换 | 「暂停/播放/静音/音量调到 X%/切换 HDMI」；自动化动作 | **已完成（Phase 3 收尾）** |
+| `camera_preview` | 实时画面与静帧预览 | 任意已授权 `camera.*` 实体（优先 HLS 实时流，自动回退带签名 URL 的定时静帧刷新） | `CapCameraPreview.vue`（内联展开视频卡片，含加载/降级提示与一键收起） | 按需展开查看，不常驻拉流 | **已完成（Phase 4）** |
 | `tts_voice_box` | 音箱文字播报 / 静默指令 | 音箱文字播报实体（`notify.*play_text` / `tts.*`）与文字指令实体（经安全黑名单校验） | `CapVoiceBox`：文本输入框 + 「播报」/「静默执行」双按钮 | 接入「提醒方式」智能播报与固定音箱多选 | 已有（`SpeakerPanel`） |
 
 ### 6. 底座与专属扩展类（Shell & Specialized）
@@ -114,7 +117,7 @@ HA 实时实体（Devices + Entities + States）
 | --- | --- | --- | --- |
 | `device_sheet_shell` | 统一详情弹窗壳 | 唯一 `DeviceSheetShell.vue`：统一下拉手势、`z-index`、返回栈、吸顶头（图标/标题/房间·品牌/`DeviceRules`）、浅/深色背景与动画；已覆盖全站面板 | **已完成（Phase 1–2）** |
 | `all_entities_drawer` | 统一「全部状态」抽屉 | 唯一 `AllEntitiesDrawer.vue`：统一 `> 8` 项显示搜索框、自动剥离设备名前缀、展示事件详情 | **已完成（Phase 1–2）** |
-| `specialized_slots` | 专属硬件能力槽 | 仅用于无法通用的深度硬件 UI：① `vacuum_map`（扫地机交互式户型图与选区）；② `multi_zone_temp`（冰箱多温区卡片）。所有外围控制仍复用上述标准能力 | 已有（保留并瘦身） |
+| `specialized_slots` | 专属硬件能力槽 | 仅用于无法通用的深度硬件 UI：① `vacuum_map`（扫地机交互式户型图与选区）；② `multi_zone_temp`（冰箱多温区卡片）；③ `printer_chassis` / `printer_spools`（`src/printer/PrinterHero.vue` + `PrinterSpools.vue` 3D 机身、悬浮温控与立体料盘）。外围控制、相机、消耗弹窗与全部状态仍复用标准积木 | 已拆清边界 |
 
 ---
 
@@ -146,7 +149,7 @@ HA 实时实体（Devices + Entities + States）
 | **冰箱** | 冰箱特征 | `specialized_slots(multi_zone_temp)`, `interlock_alert`(门开) | `target_range`(各温区设定温), `mode_select`/`aux_switches`(速冷/速冻/智能/除菌), `cycle_control` | `UNSAFE_CONTROL` |
 | **窗帘 / 晾衣架** | `cover.*` | `status_hero(word)`, `cover_position` | `aux_switches`(照明/烘干/消毒), `countdown_timer` | `UNSAFE_CONTROL` |
 | **电视 / 音箱** | `media_player.*` | `status_hero`, `power`, `media_playback` | `tts_voice_box`(音箱播报), `aux_switches`(静音麦/睡眠) | 文字指令强制过滤危险词 |
-| **3D 打印机（监测）** | `bambu_lab` 或打印机特征 | `status_hero`, `job_progress`(进度/层数/剩余), `telemetry_stats`(喷嘴/热床温) | `interlock_alert`(异常/断料) | **严格只读**（禁止开放打印控制） |
+| **3D 打印机（监测）** | `bambu_lab` 或打印机特征 | `specialized_slots(printer_chassis, printer_spools)`, `job_progress`, `camera_preview`, `job_cost` | `linked_plug`(供电/功率/防误断电), `mode_select`(速度档位), 腔灯白名单开关, `interlock_alert` | 严禁打印控制；仅白名单开放腔灯与打印速度；喷嘴温度可作冷却断电触发 |
 | **任意未分类新设备** | 未命中上述品类时的通用兜底 | `status_hero(word)`, `power`, `mode_select`, `target_range`, `aux_switches`, `cycle_control`, `telemetry_stats`, `all_entities_drawer` | `countdown_timer`, `battery`, `consumables` | 全局 `UNSAFE_CONTROL` 护栏强制生效 |
 
 ---

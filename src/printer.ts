@@ -1,8 +1,9 @@
-// Restrict printer controls to the dedicated enclosure light. Never join room lighting.
+// Restrict printer controls to explicitly allowed entities (chamber light & printing speed). Never join room lighting.
 export function printerRole(platform:string, id:string, key:string, name:string, role:unknown) {
   if (platform !== 'bambu_lab') return
-  const field = key || name + ' ' + id
+  const field = [key, name, id].filter(Boolean).join(' ')
   if (id.startsWith('light.') && role === 'printer_chamber') return 'lamp'
+  if (id.startsWith('select.') && (role === 'printer_speed' || /printing_speed|speed_profile|打印速度|速度配置/i.test(field))) return 'speed'
   if (id.startsWith('camera.')) return 'camera'
   if (id.startsWith('image.') && /cover_image|封面图片|cover image/i.test(field)) return 'cover'
   if (id.startsWith('sensor.') && /print_status|打印状态|print status/i.test(field)) return 'job'

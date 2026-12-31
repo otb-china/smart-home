@@ -1546,6 +1546,7 @@ export const cards = computed(() => devices.value.flatMap(device => {
       /(指示灯|状态灯|夜灯|灯光|indicator|led)/i.test(displayName || field || e.entity_id)
     const gatewayIndicatorSelect = isGateway && !UNSAFE_CONTROL.test(displayName) && !UNSAFE_CONTROL.test(field) &&
       domain==='select' && /(指示灯|状态灯|夜灯|灯光|indicator|led)/i.test(displayName || field || e.entity_id)
+    const printerPart = printerRole(e.platform, e.entity_id, e.translation_key || '', field || displayName, state?.attributes.qiguang_role)
     const appRange = (safeApplianceEntity || safePlugEntity) && state && value!=='unavailable' ? applianceRange(domain, state.attributes) : null
     const ecoRange = ecovacs && state && value!=='unavailable' ? ecovacsRange(domain,displayName,state.attributes) : null
     const numRange = ecoRange
@@ -1558,7 +1559,7 @@ export const cards = computed(() => devices.value.flatMap(device => {
           ? hoodChoices(domain,field,state.attributes)
           : ecovacs
             ? ecovacsChoices(domain,displayName,state.attributes)
-            : gatewayIndicatorSelect
+            : (gatewayIndicatorSelect || printerPart === 'speed')
               ? (Array.isArray(state.attributes.options)
                   ? state.attributes.options.filter((v):v is string=>typeof v==='string')
                   : [])
@@ -1618,7 +1619,6 @@ export const cards = computed(() => devices.value.flatMap(device => {
     const isPowerSwitch = (hoodSwitch || applianceSwitch) &&
       !AUX_SWITCH.test(field || displayName) &&
       /(开关机|电源|总开关|开机|开关状态|(?:^|\s)(?:主|主机|设备|加湿器|净化器|空气净化器|风扇|电风扇|空调|热水器|油烟机|洗衣机|干衣机|电水壶|水壶|电饭煲|电饭锅|电视|音箱)?开关$)/.test((field || displayName).trim())
-    const printerPart = printerRole(e.platform, e.entity_id, e.translation_key || '', field, state?.attributes.qiguang_role)
     const standardLamp = e.platform !== 'bambu_lab' && domain==='light' && (
       e.platform==='xiaomi_home'
         ? (kind==='light' || kind==='bhf_light')

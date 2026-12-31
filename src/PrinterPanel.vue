@@ -3,7 +3,7 @@ import {computed, ref, watch, onUnmounted} from 'vue'
 import {status, type cards, signPath, haCallHaService, notice, printCacheFor, resolvePrintCover, haSendWsMessage} from './home'
 import type {DeviceGlyphKind} from './deviceGlyph'
 import {extractPrinterInfo, type PrinterSpoolSlot} from './capabilities'
-import {AlertTriangle, Box, Camera, Droplets, Flame, Layers, Thermometer, Wind, X} from 'lucide-vue-next'
+import {AlertTriangle, Box, Camera, Droplets, Flame, Layers, Thermometer, X} from 'lucide-vue-next'
 import {printerMediaPath, cachedPrintCovers, type PrintCover} from './printer'
 import PrinterCamera from './PrinterCamera.vue'
 import DeviceSheetShell from './cap/DeviceSheetShell.vue'
@@ -19,8 +19,37 @@ const info = computed(() => extractPrinterInfo(props.card, online.value))
 const amsGroups = computed(() => info.value.accessories.filter(g => g.slots.length > 1 || !!g.envText))
 const singleSpools = computed(() => info.value.accessories.filter(g => g.slots.length === 1 && !g.envText))
 const lamp = computed(() => props.card.items.find(i => i.printerPart === 'lamp'))
+const speedSelect = computed(() => props.card.items.find(i => i.printerPart === 'speed'))
 const cameraItem = computed(() => props.card.items.find(i => i.printerPart === 'camera'))
 const coverItem = computed(() => props.card.items.find(i => i.printerPart === 'cover'))
+
+const SPEED_LABELS: Record<string, string> = {
+  silent: '静音',
+  standard: '标准',
+  normal: '标准',
+  sport: '运动',
+  ludicrous: '狂暴'
+}
+
+function speedLabel(opt: string): string {
+  return SPEED_LABELS[opt.trim().toLowerCase()] ?? opt
+}
+
+const speedChoices = computed(() => {
+  const item = speedSelect.value
+  if (!item || !item.choices.length || ['unavailable', 'unknown'].includes(item.value)) return []
+  const cur = item.value.trim().toLowerCase()
+  return item.choices.map(value => ({
+    value,
+    label: speedLabel(value),
+    active: value.trim().toLowerCase() === cur
+  }))
+})
+
+const activeSpeedLabel = computed(() => {
+  const hit = speedChoices.value.find(o => o.active)
+  return hit?.label || info.value.speedText
+})
 
 const leftNozzle = computed(() => info.value.nozzles.find(n => n.side === 'left'))
 const rightNozzle = computed(() => info.value.nozzles.find(n => n.side === 'right'))
@@ -50,7 +79,7 @@ const rightFeedColor = computed(() => {
 })
 
 const hasControlsOrTelemetry = computed(() =>
-  !!(info.value.nozzles.length || lamp.value || cameraItem.value || info.value.bed || info.value.chamber || info.value.speedText || info.value.fanText)
+  !!(info.value.nozzles.length || lamp.value || cameraItem.value || info.value.bed || info.value.chamber || speedChoices.value.length || info.value.speedText)
 )
 
 const pending = ref(false)
@@ -67,6 +96,27 @@ async function switchLamp() {
     notice.value = '腔灯操作失败'
   } finally {
     pending.value = false
+  }
+}
+
+const speedPending = ref(false)
+async function setSpeed(option: string) {
+  const item = speedSelect.value
+  if (!online.value || speedPending.value || !item || ['unavailable', 'unknown'].includes(item.value)) return
+  if (item.value.trim().toLowerCase() === option.trim().toLowerCase()) return
+  speedPending.value = true
+  const target = option.trim().toLowerCase()
+  try {
+    await haCallHaService('select', 'select_option', {option}, {entity_id: item.id})
+    for (let n = 0; n < 24 && speedSelect.value?.id === item.id && speedSelect.value.value.trim().toLowerCase() !== target && online.value; n++)
+      await new Promise(resolve => setTimeout(resolve, 250))
+    if (speedSelect.value?.id === item.id && speedSelect.value.value.trim().toLowerCase() !== target) {
+      notice.value = info.value.printing ? '打印速度状态未确认' : '打印速度未确认（打印中才可切换）'
+    }
+  } catch {
+    notice.value = '打印速度切换失败'
+  } finally {
+    speedPending.value = false
   }
 }
 
@@ -478,8 +528,8 @@ const clampedProgress = computed(() =>
         </div>
       </section>
 
-      <!-- 2c. Thermal & Status Read-Only Tiles (Bed / Chamber / Speed / Fans) -->
-      <div v-if="info.bed || info.chamber || info.speedText || info.fanText" class="pr-tile-grid">
+      <!-- 2c. Thermal Read-Only Tiles (Bed / Chamber) -->
+      <div v-if="info.bed || info.chamber" class="pr-tile-grid" :class="{single: !(info.bed && info.chamber)}">
         <div v-if="info.bed" class="pr-card pr-tile">
           <span class="pr-tile-label">{{info.bed.label}}</span>
           <div class="pr-tile-thermal" :class="{hot: info.bed.hot}">
@@ -495,19 +545,30 @@ const clampedProgress = computed(() =>
             <small>{{info.chamber.target !== undefined ? `/${info.chamber.target}${info.chamber.unit}` : info.chamber.unit}}</small>
           </div>
         </div>
+      </div>
 
-        <div v-if="info.speedText" class="pr-card pr-tile">
+      <!-- 2d. Printing Speed (Interactive Segmented Switch when select entity exists, clean row otherwise) -->
+      <section v-if="speedChoices.length" class="pr-card pr-speed-card">
+        <div class="pr-speed-head">
           <span class="pr-tile-label">打印速度</span>
-          <b class="pr-tile-val">{{info.speedText}}</b>
+          <small class="pr-speed-cur">{{speedPending ? '切换中…' : activeSpeedLabel}}</small>
         </div>
-
-        <div v-if="info.fanText" class="pr-card pr-tile">
-          <span class="pr-tile-label">风扇</span>
-          <div class="pr-tile-fan">
-            <Wind v-if="info.fanText !== '关闭'" :size="14" class="pr-fan-ico"/>
-            <b class="pr-tile-val" :class="{muted: info.fanText === '关闭'}">{{info.fanText}}</b>
-          </div>
+        <div class="pr-speed-seg" role="radiogroup" aria-label="打印速度">
+          <button
+            v-for="opt in speedChoices"
+            :key="opt.value"
+            type="button"
+            role="radio"
+            :aria-checked="opt.active"
+            :class="{active: opt.active}"
+            :disabled="speedPending || !online"
+            @click="setSpeed(opt.value)"
+          >{{opt.label}}</button>
         </div>
+      </section>
+      <div v-else-if="info.speedText" class="pr-card pr-speed-row">
+        <span class="pr-tile-label">打印速度</span>
+        <b class="pr-tile-val">{{info.speedText}}</b>
       </div>
     </template>
 
@@ -1275,16 +1336,59 @@ const clampedProgress = computed(() =>
   color: var(--ink-muted);
 }
 
-.pr-tile-fan {
+/* 2d. Printing Speed Card */
+.pr-speed-card {
+  padding: 12px 14px 14px;
+  border-radius: 18px;
   display: flex;
-  align-items: center;
-  gap: 5px;
-  min-width: 0;
+  flex-direction: column;
+  gap: 10px;
 }
 
-.pr-fan-ico {
-  color: var(--teal-600);
-  flex: none;
+.pr-speed-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.pr-speed-cur {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--teal-700);
+}
+
+.pr-speed-seg {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 4px;
+  padding: 4px;
+  border-radius: 13px;
+  background: var(--surface-soft);
+}
+
+.pr-speed-seg button {
+  min-height: 36px;
+  border-radius: 10px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+}
+
+.pr-speed-seg button.active {
+  background: linear-gradient(135deg, var(--teal-700), var(--teal-600));
+  color: #ffffff;
+  box-shadow: var(--shadow-teal);
+}
+
+.pr-speed-row {
+  padding: 13px 15px;
+  border-radius: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
 }
 
 /* Unified 栖光 Pill Switch */

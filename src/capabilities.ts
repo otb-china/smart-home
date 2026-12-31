@@ -851,7 +851,8 @@ export function extractPrinterInfo(card: CapDeviceCard, online: boolean): Printe
   const bedTarget = findMainSensor(/(bed_target_temp|热床目标温度)/i)
   const chamber = findMainSensor(/(chamber_temp|腔体温度|箱体温度|打印仓温度)/i, /target|目标/i)
   const chamberTarget = findMainSensor(/(chamber_target_temp|腔体目标温度|箱体目标温度|打印仓目标温度|室目标温度)/i)
-  const speed = validMain(/(speed_profile|打印速度|速度配置文件)/i)
+  const speed = mainItems.find(i => (i.id.startsWith('select.') || i.id.startsWith('sensor.')) && isValidEntity(i) && /(printing_speed|speed_profile|打印速度|速度配置)/i.test(i.id + ' ' + i.name))
+    ?? card.items.find(i => (i.id.startsWith('select.') || i.id.startsWith('sensor.')) && isValidEntity(i) && /(printing_speed|speed_profile|打印速度|速度配置)/i.test(i.id + ' ' + i.name))
   const activeNozzleItem = findMainSensor(/(active_nozzle|主动喷嘴)/i)
   const activeNozzleSide = activeNozzleItem?.value.trim().toLowerCase() ?? ''
   const leftExtBin = findMainBin(/(left_extruder_filament|左挤出机丝|左挤出机耗材)/i)

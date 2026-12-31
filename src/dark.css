@@ -893,6 +893,11 @@ html[data-theme="dark"] .pr-spool-svg .sp-drum {
 html[data-theme="dark"] .pr-hum-ico {
   color: #7cb8f0;
 }
+html[data-theme="dark"] .pr-speed-seg button.active {
+  background: #15665f;
+  color: #f0faf8;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
+}
 
 /* 13. 开发者模式独立页深色适配 */
 html[data-theme="dark"] .dev-page .head-bar {

@@ -17,6 +17,15 @@ export interface ReleaseNote {
 
 const RAW_RELEASES: readonly ReleaseNote[] = [
   {
+    version: '1.0.27',
+    date: '2026-12-31',
+    items: [
+      {tag: '修复', text: '拓竹「画面」可播放实时视频，播放失败时自动切换为定时刷新的图片。', requires: ['bambu']},
+      {tag: '新增', text: '拓竹「模型」支持横向浏览中枢缓存的历史封面，点「当前」即可返回。', requires: ['bambu']},
+      {tag: '优化', text: '点击「我的家」主卡统一打开概览，品牌卡片补充房间数，减少误触。'}
+    ]
+  },
+  {
     version: '1.0.26',
     date: '2026-12-30',
     items: [

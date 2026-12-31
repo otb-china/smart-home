@@ -7,6 +7,8 @@
   --apple-wallpaper: linear-gradient(180deg, var(--bg-top), var(--bg-mid) 180px, var(--bg-base));
   --surface: #1b282b;
   --surface-solid: #1b282b;
+  --surface-card: #1b282b;
+  --surface-elevated: #233337;
   --surface-soft: #26363a;
   --surface-glass: rgba(27, 40, 43, 0.88);
   --surface-glass-strong: rgba(27, 40, 43, 0.96);
@@ -821,16 +823,6 @@ html[data-theme="dark"] .cap-effect-pill.on {
   background: var(--teal-600);
   color: #f4faf9;
 }
-html[data-theme="dark"] .cap-job-card {
-  background: var(--surface-soft);
-}
-html[data-theme="dark"] .cap-job-track {
-  background: rgba(255, 255, 255, 0.1);
-}
-html[data-theme="dark"] .cap-job-chip {
-  background: var(--surface-card);
-  color: var(--ink-secondary);
-}
 html[data-theme="dark"] body .sheet-box.cap-sheet.printer-sheet {
   --pr-ink-title: #d6e4e3;
   --pr-ink-file: #c2d2d1;
@@ -952,14 +944,6 @@ html[data-theme="dark"] .notify-report-toggle.on {
 }
 html[data-theme="dark"] .notify-report-toggle .nrt-knob {
   background: rgba(255, 255, 255, 0.16);
-}
-html[data-theme="dark"] .pc-card,
-html[data-theme="dark"] .pc-empty {
-  background: var(--surface-card);
-}
-html[data-theme="dark"] .pc-num-field,
-html[data-theme="dark"] .pc-mat-cell {
-  background: var(--surface-soft);
 }
 html[data-theme="dark"] .pc-seg {
   background: rgba(255, 255, 255, 0.08);

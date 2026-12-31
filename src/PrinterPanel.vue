@@ -458,7 +458,7 @@ async function submitCostSettings() {
           <div
             v-if="primaryLeftNozzle"
             class="pr-therm left"
-            :class="{hot: primaryLeftNozzle.hot, live: primaryLeftNozzle.active}"
+            :class="{heating: hasActiveTarget(primaryLeftNozzle.target), live: primaryLeftNozzle.active}"
             :aria-label="thermalAria(primaryLeftNozzle.label, primaryLeftNozzle.current, primaryLeftNozzle.unit, primaryLeftNozzle.target)"
           >
             <span class="pr-therm-label">
@@ -473,8 +473,8 @@ async function submitCostSettings() {
               <span class="pr-therm-val">{{primaryLeftNozzle.current}}</span>
               <em class="pr-therm-unit">{{primaryLeftNozzle.unit}}</em>
             </div>
-            <span v-if="hasActiveTarget(primaryLeftNozzle.target)" class="pr-therm-tgt">
-              目标 {{primaryLeftNozzle.target}}°
+            <span class="pr-therm-sub" :class="{hidden: !hasActiveTarget(primaryLeftNozzle.target)}">
+              {{hasActiveTarget(primaryLeftNozzle.target) ? `/${primaryLeftNozzle.target}°` : '·'}}
             </span>
           </div>
           <span v-else class="pr-therm-spacer" aria-hidden="true"/>
@@ -482,7 +482,7 @@ async function submitCostSettings() {
           <div
             v-if="info.chamber"
             class="pr-therm left"
-            :class="{hot: info.chamber.hot}"
+            :class="{heating: hasActiveTarget(info.chamber.target)}"
             :aria-label="thermalAria('腔温', info.chamber.current, info.chamber.unit, info.chamber.target)"
           >
             <span class="pr-therm-label">
@@ -496,8 +496,8 @@ async function submitCostSettings() {
               <span class="pr-therm-val">{{info.chamber.current}}</span>
               <em class="pr-therm-unit">{{info.chamber.unit}}</em>
             </div>
-            <span v-if="hasActiveTarget(info.chamber.target)" class="pr-therm-tgt">
-              目标 {{info.chamber.target}}°
+            <span class="pr-therm-sub" :class="{hidden: !hasActiveTarget(info.chamber.target)}">
+              {{hasActiveTarget(info.chamber.target) ? `/${info.chamber.target}°` : '·'}}
             </span>
           </div>
         </div>
@@ -664,7 +664,7 @@ async function submitCostSettings() {
           <div
             v-if="rightNozzle"
             class="pr-therm right"
-            :class="{hot: rightNozzle.hot, live: rightNozzle.active}"
+            :class="{heating: hasActiveTarget(rightNozzle.target), live: rightNozzle.active}"
             :aria-label="thermalAria(rightNozzle.label, rightNozzle.current, rightNozzle.unit, rightNozzle.target)"
           >
             <span class="pr-therm-label">
@@ -679,8 +679,8 @@ async function submitCostSettings() {
               <span class="pr-therm-val">{{rightNozzle.current}}</span>
               <em class="pr-therm-unit">{{rightNozzle.unit}}</em>
             </div>
-            <span v-if="hasActiveTarget(rightNozzle.target)" class="pr-therm-tgt">
-              目标 {{rightNozzle.target}}°
+            <span class="pr-therm-sub" :class="{hidden: !hasActiveTarget(rightNozzle.target)}">
+              {{hasActiveTarget(rightNozzle.target) ? `/${rightNozzle.target}°` : '·'}}
             </span>
           </div>
           <span v-else class="pr-therm-spacer" aria-hidden="true"/>
@@ -688,7 +688,7 @@ async function submitCostSettings() {
           <div
             v-if="info.bed"
             class="pr-therm right"
-            :class="{hot: info.bed.hot}"
+            :class="{heating: hasActiveTarget(info.bed.target)}"
             :aria-label="thermalAria('热床', info.bed.current, info.bed.unit, info.bed.target)"
           >
             <span class="pr-therm-label">
@@ -702,8 +702,8 @@ async function submitCostSettings() {
               <span class="pr-therm-val">{{info.bed.current}}</span>
               <em class="pr-therm-unit">{{info.bed.unit}}</em>
             </div>
-            <span v-if="hasActiveTarget(info.bed.target)" class="pr-therm-tgt">
-              目标 {{info.bed.target}}°
+            <span class="pr-therm-sub" :class="{hidden: !hasActiveTarget(info.bed.target)}">
+              {{hasActiveTarget(info.bed.target) ? `/${info.bed.target}°` : '·'}}
             </span>
           </div>
         </div>
@@ -1586,32 +1586,33 @@ async function submitCostSettings() {
 }
 
 .pr-therm-col {
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  padding: 18px 0 16px;
-  gap: 14px;
+  display: grid;
+  grid-template-rows: 1fr 1fr;
+  align-content: stretch;
+  padding: 16px 0 12px;
+  gap: 8px;
   min-width: 0;
 }
 
 .pr-therm-col.left {
-  align-items: flex-end;
+  justify-items: end;
   text-align: right;
 }
 
 .pr-therm-col.right {
-  align-items: flex-start;
+  justify-items: start;
   text-align: left;
 }
 
 .pr-therm-spacer {
-  flex: 1;
+  min-height: 1px;
 }
 
 .pr-therm {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  justify-content: center;
+  gap: 2.5px;
   min-width: 0;
 }
 
@@ -1635,24 +1636,19 @@ async function submitCostSettings() {
 }
 
 .pr-therm-ico {
-  width: 13px;
-  height: 13px;
+  width: 12.5px;
+  height: 12.5px;
   color: var(--pr-ink-soft);
   flex: none;
 }
 
-.pr-therm.hot .pr-therm-ico,
-.pr-therm.hot .pr-therm-label {
-  color: var(--pr-warn-ink);
-}
-
 .pr-therm.live .pr-therm-label {
-  color: var(--pr-ok-ink);
+  color: var(--pr-ink-body);
 }
 
 .pr-therm-dot {
-  width: 5px;
-  height: 5px;
+  width: 4.5px;
+  height: 4.5px;
   border-radius: 50%;
   background: var(--pr-ok-ink);
   flex: none;
@@ -1668,40 +1664,38 @@ async function submitCostSettings() {
 .pr-therm-val {
   font-size: 19.5px;
   font-weight: 500;
-  line-height: 1.08;
+  line-height: 1.1;
   letter-spacing: -0.02em;
   color: var(--pr-ink-title);
 }
 
-.pr-therm.hot .pr-therm-val {
+.pr-therm.heating .pr-therm-val {
   color: var(--pr-warn-ink);
 }
 
 .pr-therm-unit {
   font-style: normal;
-  font-size: 11.5px;
+  font-size: 11px;
   font-weight: 400;
   color: var(--pr-ink-soft);
 }
 
-.pr-therm.hot .pr-therm-unit {
+.pr-therm.heating .pr-therm-unit {
   color: var(--pr-warn-ink);
-  opacity: 0.78;
+  opacity: 0.72;
 }
 
-.pr-therm-tgt {
-  display: inline-flex;
-  align-items: center;
-  margin-top: 1px;
-  padding: 1.5px 6px;
-  border-radius: 999px;
-  background: var(--warn-bg);
-  color: var(--pr-warn-ink);
+.pr-therm-sub {
   font-size: 10.5px;
-  font-weight: 500;
+  font-weight: 400;
   line-height: 1.25;
+  color: var(--pr-ink-soft);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+
+.pr-therm-sub.hidden {
+  visibility: hidden;
 }
 
 /* 3. Printing Speed Card */

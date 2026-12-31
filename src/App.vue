@@ -1,17 +1,15 @@
 <script setup lang="ts">
 import {features} from './features'
-import {provide,ref,computed,watch,nextTick,onMounted,onBeforeUnmount} from 'vue'
+import {defineAsyncComponent,provide,ref,computed,watch,nextTick,onMounted,onBeforeUnmount} from 'vue'
 import {accountName,preferenceWarning,savedPlugLinks,savePlugLink} from './preferences'
 import {normalizePlugLinks,extractPlugPowerReadout,plugOffConfirmReason,isEligiblePlugTarget,PLUG_LINKS_KEY,type PlugLinksApi} from './plugLinks'
 import {syncPrinterPlugDeviceId} from './printerCost'
-import HomeToolsSheet from './HomeToolsSheet.vue'
 import {homeIssues, homeOfflineDevices, lockState} from './homeTools'
 import {alertThresholds} from './alertThresholds'
-import ReminderView, {type ReminderSection} from './ReminderView.vue'
+import type {ReminderSection} from './ReminderView.vue'
 import {reminderSettings,saveReminder,selectedSpeakers as reminderSelectedSpeakers,speakers as reminderSpeakers} from './reminders'
 import NetworkBadge from './NetworkBadge.vue'
-import RoomManager from "./RoomManager.vue"
-import HomeDisplayManager, {type AggregateOption} from './HomeDisplayManager.vue'
+import type {AggregateOption} from './HomeDisplayManager.vue'
 import {useRooms} from "./rooms"
 import Lighting from "./Lighting.vue"
 import LightCard from './LightCard.vue'
@@ -22,22 +20,27 @@ import OverviewCard from './OverviewCard.vue'
 import Switches, {type WirelessSwitch} from './Switches.vue'
 import DeviceDetailHost from './DeviceDetailHost.vue'
 import LoginStage from './LoginStage.vue'
-import AccountSheet from './AccountSheet.vue'
-import ChangelogSheet from './ChangelogSheet.vue'
 import {extractPrinterInfo} from './capabilities'
 import {resolveCountdownHighlight, resolveFallbackHighlights} from './cardHighlights'
 import {timerFinished, dismissTimer, snoozeTimer, timerSpeechText} from './voiceTimer'
-import VoiceAssistant from './VoiceAssistant.vue'
 import SiriOrb from './SiriOrb.vue'
 import HomeStatusStrip from './HomeStatusStrip.vue'
 import WeatherCard from './WeatherCard.vue'
 import EnergyCard from './EnergyCard.vue'
-import DeveloperView from './DeveloperView.vue'
 import {developerMode, setDeveloperMode} from './devMode'
 import {useRuleHealth} from './ruleHealth'
 import type {HaAutomation} from './home'
-import SmartTab from './SmartTab.vue'
 import type {PendingSmartDraft} from './smartDraft'
+
+const HomeToolsSheet = defineAsyncComponent(() => import('./HomeToolsSheet.vue'))
+const ReminderView = defineAsyncComponent(() => import('./ReminderView.vue'))
+const RoomManager = defineAsyncComponent(() => import('./RoomManager.vue'))
+const HomeDisplayManager = defineAsyncComponent(() => import('./HomeDisplayManager.vue'))
+const AccountSheet = defineAsyncComponent(() => import('./AccountSheet.vue'))
+const ChangelogSheet = defineAsyncComponent(() => import('./ChangelogSheet.vue'))
+const VoiceAssistant = defineAsyncComponent(() => import('./VoiceAssistant.vue'))
+const DeveloperView = defineAsyncComponent(() => import('./DeveloperView.vue'))
+const SmartTab = defineAsyncComponent(() => import('./SmartTab.vue'))
 import {vSheetDismiss} from './sheetDismiss'
 import {useBackLayer} from './backStack'
 import {useCardLayout,ISSUES_CARD_ID,OFFLINE_CARD_ID,PLUGS_CARD_ID,PRESENCE_CARD_ID,SWITCHES_CARD_ID,LIGHTING_CARD_ID,ENV_CARD_ID,WEATHER_CARD_ID,ENERGY_CARD_ID,type Size} from './cardLayout'
@@ -2440,6 +2443,7 @@ onBeforeUnmount(()=>window.clearTimeout(noticeTimer))
     </div>
 
     <AccountSheet
+      v-if="accountSheetOpen"
       :open="accountSheetOpen"
       :account-name="accountName"
       :home="home"
@@ -2454,6 +2458,7 @@ onBeforeUnmount(()=>window.clearTimeout(noticeTimer))
     />
 
     <ChangelogSheet
+      v-if="changelogOpen"
       :open="changelogOpen"
       :app-version="appVersion"
       :releases="releases"

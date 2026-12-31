@@ -1,35 +1,36 @@
 <script setup lang="ts">
-import type {Component} from 'vue'
+import {defineAsyncComponent, type Component} from 'vue'
 import {AlertTriangle} from 'lucide-vue-next'
 import DeviceGlyph from './DeviceGlyph.vue'
 import type {DeviceGlyphKind} from './deviceGlyph'
-import WallSwitch from './WallSwitch.vue'
-import VacuumPanel from './VacuumPanel.vue'
-import LockPanel from './LockPanel.vue'
-import PresencePanel from './PresencePanel.vue'
-import GatewayPanel from './GatewayPanel.vue'
-import PlugPanel from './PlugPanel.vue'
-import ThermometerPanel from './ThermometerPanel.vue'
-import WirelessSwitchPanel from './WirelessSwitchPanel.vue'
-import GasGuardPanel from './GasGuardPanel.vue'
-import BathHeaterPanel from './BathHeaterPanel.vue'
-import CookerPanel from './CookerPanel.vue'
-import FryerPanel from './FryerPanel.vue'
-import KettlePanel from './KettlePanel.vue'
-import WaterHeaterPanel from './WaterHeaterPanel.vue'
-import FridgePanel from './FridgePanel.vue'
-import HoodPanel from './HoodPanel.vue'
-import DryerPanel from './DryerPanel.vue'
-import WasherPanel from './WasherPanel.vue'
-import SpeakerPanel from './SpeakerPanel.vue'
-import AppliancePanel from './AppliancePanel.vue'
-import PrinterPanel from './PrinterPanel.vue'
-import CapLightControl from './cap/CapLightControl.vue'
-import CapExtrasSection from './cap/CapExtrasSection.vue'
-import AllEntitiesDrawer from './cap/AllEntitiesDrawer.vue'
-import DeviceRules from './DeviceRules.vue'
 import {vSheetDismiss} from './sheetDismiss'
 import {cards, toggle, lampDisplayName, type LightItem} from './home'
+
+const WallSwitch = defineAsyncComponent(() => import('./WallSwitch.vue'))
+const VacuumPanel = defineAsyncComponent(() => import('./VacuumPanel.vue'))
+const LockPanel = defineAsyncComponent(() => import('./LockPanel.vue'))
+const PresencePanel = defineAsyncComponent(() => import('./PresencePanel.vue'))
+const GatewayPanel = defineAsyncComponent(() => import('./GatewayPanel.vue'))
+const PlugPanel = defineAsyncComponent(() => import('./PlugPanel.vue'))
+const ThermometerPanel = defineAsyncComponent(() => import('./ThermometerPanel.vue'))
+const WirelessSwitchPanel = defineAsyncComponent(() => import('./WirelessSwitchPanel.vue'))
+const GasGuardPanel = defineAsyncComponent(() => import('./GasGuardPanel.vue'))
+const BathHeaterPanel = defineAsyncComponent(() => import('./BathHeaterPanel.vue'))
+const CookerPanel = defineAsyncComponent(() => import('./CookerPanel.vue'))
+const FryerPanel = defineAsyncComponent(() => import('./FryerPanel.vue'))
+const KettlePanel = defineAsyncComponent(() => import('./KettlePanel.vue'))
+const WaterHeaterPanel = defineAsyncComponent(() => import('./WaterHeaterPanel.vue'))
+const FridgePanel = defineAsyncComponent(() => import('./FridgePanel.vue'))
+const HoodPanel = defineAsyncComponent(() => import('./HoodPanel.vue'))
+const DryerPanel = defineAsyncComponent(() => import('./DryerPanel.vue'))
+const WasherPanel = defineAsyncComponent(() => import('./WasherPanel.vue'))
+const SpeakerPanel = defineAsyncComponent(() => import('./SpeakerPanel.vue'))
+const AppliancePanel = defineAsyncComponent(() => import('./AppliancePanel.vue'))
+const PrinterPanel = defineAsyncComponent(() => import('./PrinterPanel.vue'))
+const CapLightControl = defineAsyncComponent(() => import('./cap/CapLightControl.vue'))
+const CapExtrasSection = defineAsyncComponent(() => import('./cap/CapExtrasSection.vue'))
+const AllEntitiesDrawer = defineAsyncComponent(() => import('./cap/AllEntitiesDrawer.vue'))
+const DeviceRules = defineAsyncComponent(() => import('./DeviceRules.vue'))
 
 export type DetailCard = (typeof cards.value)[number] & {
   icon: Component

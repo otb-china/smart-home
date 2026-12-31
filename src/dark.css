@@ -843,30 +843,19 @@ html[data-theme="dark"] .pr-thumb-tag {
 html[data-theme="dark"] .pr-job-track {
   background: rgba(255, 255, 255, 0.1);
 }
-html[data-theme="dark"] .pr-head-svg .hd-tube {
-  fill: #2a3c41;
-  stroke: #496168;
+html[data-theme="dark"] .pr-chassis-stage {
+  background: radial-gradient(ellipse 68% 58% at 50% 52%, rgba(120, 214, 198, 0.08), transparent 72%);
 }
-html[data-theme="dark"] .pr-head-svg .hd-collar {
-  fill: #4b6268;
+html[data-theme="dark"] .pr-float-pill {
+  background: rgba(29, 43, 47, 0.86);
+  border-color: rgba(199, 232, 231, 0.16);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.36);
 }
-html[data-theme="dark"] .pr-head-svg .hd-body {
-  fill: #2f4348;
-  stroke: rgba(199, 232, 231, 0.16);
-  stroke-width: 1;
+html[data-theme="dark"] .pr-float-pill.live {
+  border-color: rgba(120, 214, 198, 0.42);
 }
-html[data-theme="dark"] .pr-head-svg .hd-vent {
-  fill: #1b282b;
-  stroke: #668087;
-}
-html[data-theme="dark"] .pr-head-svg .hd-vent-hub {
-  fill: #8da5ab;
-}
-html[data-theme="dark"] .pr-head-svg .hd-bar {
-  fill: #5d767c;
-}
-html[data-theme="dark"] .pr-head-svg .hd-tip:not(.hot) {
-  fill: #8da5ab;
+html[data-theme="dark"] .pr-float-pill.hot {
+  border-color: rgba(239, 186, 113, 0.44);
 }
 html[data-theme="dark"] .pr-spool-bar {
   background: rgba(255, 255, 255, 0.11);

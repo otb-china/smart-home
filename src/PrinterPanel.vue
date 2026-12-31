@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import {computed, ref, watch, onUnmounted} from 'vue'
-import {status, type cards, signPath, haCallHaService, notice, printCacheFor, resolvePrintCover, haSendWsMessage} from './home'
+import {status, type cards, signPath, haCallHaService, notice} from './home'
 import type {DeviceGlyphKind} from './deviceGlyph'
 import {extractPrinterInfo, type PrinterSpoolSlot} from './capabilities'
 import {AlertTriangle, Box, Camera, ChevronDown, Droplets, Flame, Lightbulb, Thermometer, X} from 'lucide-vue-next'
-import {printerMediaPath, cachedPrintCovers, formatPrintTitle, type PrintCover} from './printer'
+import {printerMediaPath, formatPrintTitle} from './printer'
 import PrinterCamera from './PrinterCamera.vue'
 import DeviceSheetShell from './cap/DeviceSheetShell.vue'
 import AllEntitiesDrawer from './cap/AllEntitiesDrawer.vue'
@@ -115,8 +115,7 @@ async function setSpeed(option: string) {
   }
 }
 
-type Media = 'camera' | 'cover'
-const selected = ref<Media>()
+const cameraOpen = ref(false)
 const visible = ref(!document.hidden)
 const onVisibility = () => { visible.value = !document.hidden }
 document.addEventListener('visibilitychange', onVisibility)
@@ -134,10 +133,10 @@ const coverPath = computed(() =>
     : ''
 )
 
-// Auto-sign live cover thumbnail so the top job card shows the active model plate preview
+// Auto-sign live cover thumbnail so the job status card shows the current model plate preview
 const coverSource = ref('')
 const coverFailed = ref(false)
-watch(() => props.card.id, () => { selected.value = undefined })
+watch(() => props.card.id, () => { cameraOpen.value = false })
 watch([coverPath, () => coverItem.value?.value ?? ''], async ([url], _, cleanup) => {
   let current = true
   cleanup(() => { current = false })
@@ -150,64 +149,9 @@ watch([coverPath, () => coverItem.value?.value ?? ''], async ([url], _, cleanup)
   else coverFailed.value = true
 }, {immediate: true})
 
-const history = ref<PrintCover[]>([])
-const urls = ref<Record<string, string>>({})
-const picked = ref<PrintCover>()
-const historyHint = ref('')
-const preview = computed(() => picked.value ? urls.value[picked.value.id] : coverSource.value)
-const previewHint = computed(() => {
-  if (picked.value) return urls.value[picked.value.id] === undefined ? '加载中…' : '暂无模型预览'
-  if (!coverFailed.value && coverPath.value) return '加载中…'
-  return '暂无模型预览'
-})
-
-const cache = computed(() => selected.value === 'cover' && online.value && visible.value ? printCacheFor(props.card.id) : '')
-const limit = ref(12)
-function moreCovers(event: Event) {
-  const row = event.currentTarget as HTMLElement
-  if (row.scrollLeft + row.clientWidth >= row.scrollWidth - 120 && limit.value < history.value.length) limit.value += 8
-}
-
-watch([cache, () => coverItem.value?.value ?? '', () => info.value.subtitle], async ([root], _, cleanup) => {
-  let active = true
-  cleanup(() => { active = false })
-  picked.value = undefined
-  history.value = []
-  historyHint.value = ''
-  limit.value = 12
-  if (!root) return
-  try {
-    const list = await cachedPrintCovers(root, async id => {
-      const result = await haSendWsMessage<{children: {media_content_id: string; can_expand: boolean}[]}>({
-        type: 'media_source/browse_media',
-        media_content_id: id
-      })
-      return result.children ?? []
-    }, () => active, info.value.subtitle)
-    if (active) {
-      history.value = list
-      if (!list.length) historyHint.value = '暂无其他模型封面'
-    }
-  } catch {
-    if (active) historyHint.value = '暂时无法读取历史模型'
-  }
-})
-
-watch(history, () => { urls.value = {} })
-watch([history, limit], async ([list, count], _, cleanup) => {
-  let active = true
-  cleanup(() => { active = false })
-  for (const item of list.slice(0, count)) {
-    if (!active) return
-    if (item.id in urls.value) continue
-    const url = await resolvePrintCover(props.card.id, item.id).catch(() => '')
-    if (active) urls.value[item.id] = url
-  }
-})
-
-function toggleMedia(kind: Media) {
-  if (!online.value && selected.value !== kind) return
-  selected.value = selected.value === kind ? undefined : kind
+function toggleCamera() {
+  if (!online.value && !cameraOpen.value) return
+  cameraOpen.value = !cameraOpen.value
 }
 
 function spoolCode(accIdx: number, slot: PrinterSpoolSlot, slotIdx: number): string {
@@ -304,123 +248,7 @@ const doneLayerLabel = computed(() => {
       </defs>
     </svg>
 
-    <!-- 1. Job Summary Card (Floating 3D Model + Calm Status / Active Progress) -->
-    <section class="pr-card pr-job-card" :class="{open: selected === 'cover'}">
-      <component
-        :is="coverItem ? 'button' : 'div'"
-        :type="coverItem ? 'button' : undefined"
-        class="pr-job-main"
-        :class="{interactive: !!coverItem}"
-        :disabled="coverItem ? (!online && selected !== 'cover') : undefined"
-        :aria-expanded="coverItem ? selected === 'cover' : undefined"
-        :aria-label="coverItem ? '查看模型预览与历史封面' : undefined"
-        @click="coverItem ? toggleMedia('cover') : undefined"
-      >
-        <span class="pr-thumb" :class="{empty: !(coverSource && !coverFailed)}" aria-hidden="true">
-          <img
-            v-if="coverSource && !coverFailed"
-            :src="coverSource"
-            alt=""
-            referrerpolicy="no-referrer"
-            @error="coverFailed = true"
-          />
-          <Box v-else :size="22" :stroke-width="1.65" class="pr-thumb-ph"/>
-        </span>
-
-        <div class="pr-job-body">
-          <div class="pr-job-top">
-            <span class="pr-job-status" :class="info.tone">
-              <i class="pr-status-dot" :class="{pulse: info.tone === 'running'}" aria-hidden="true"/>
-              <span>{{info.stateText}}</span>
-            </span>
-            <span v-if="isActiveJob && info.remainText" class="pr-job-sub">· {{info.remainText}}</span>
-            <span v-else-if="!isActiveJob && doneLayerLabel" class="pr-job-sub">· {{doneLayerLabel}}</span>
-
-            <span class="pr-job-right">
-              <strong v-if="isActiveJob && clampedProgress !== null" class="pr-job-pct">{{clampedProgress}}<em>%</em></strong>
-              <ChevronDown
-                v-if="coverItem"
-                :size="15"
-                :stroke-width="1.8"
-                class="pr-job-chev"
-                :class="{open: selected === 'cover'}"
-                aria-hidden="true"
-              />
-            </span>
-          </div>
-
-          <span v-if="displayJobName" class="pr-job-name" :class="{single: isActiveJob}">{{displayJobName}}</span>
-
-          <div
-            v-if="isActiveJob && clampedProgress !== null"
-            class="pr-job-prog"
-          >
-            <div
-              class="pr-job-track"
-              role="progressbar"
-              :aria-valuenow="clampedProgress"
-              aria-valuemin="0"
-              aria-valuemax="100"
-            >
-              <div class="pr-job-fill" :class="info.tone" :style="{width: clampedProgress + '%'}"/>
-            </div>
-            <span v-if="info.layerShort" class="pr-job-layer">{{info.layerShort}} 层</span>
-          </div>
-        </div>
-      </component>
-
-      <div v-if="info.alertText" class="pr-job-alert">
-        <AlertTriangle :size="14"/>
-        <span>{{info.alertText}}</span>
-      </div>
-      <p v-else-if="info.hintText" class="pr-job-hint">{{info.hintText}}</p>
-    </section>
-
-    <!-- Inline Expanded Model Cover + History Gallery -->
-    <section v-if="selected === 'cover' && visible" class="pr-card pr-media-card">
-      <div class="pr-media-head">
-        <span>{{picked ? formatPrintTitle(picked.name) : '当前模型'}}</span>
-        <button type="button" class="pr-media-close" aria-label="收起模型预览" @click="selected = undefined">
-          <X :size="14"/>
-        </button>
-      </div>
-      <div class="pr-media-stage">
-        <img
-          v-if="preview && (picked || !coverFailed)"
-          :key="preview"
-          :src="preview"
-          referrerpolicy="no-referrer"
-          alt="打印模型"
-          @error="picked ? urls[picked.id] = '' : coverFailed = true"
-        />
-        <span v-else>{{previewHint}}</span>
-      </div>
-      <template v-if="cache">
-        <div v-if="history.length" class="pr-strip" aria-label="历史模型封面" @scroll.passive="moreCovers">
-          <button type="button" :aria-pressed="!picked" @click="picked = undefined">当前</button>
-          <button
-            v-for="item in history.slice(0, limit)"
-            :key="item.id"
-            type="button"
-            :aria-label="formatPrintTitle(item.name)"
-            :aria-pressed="picked?.id === item.id"
-            @click="picked = item"
-          >
-            <img
-              v-if="urls[item.id]"
-              :src="urls[item.id]"
-              alt=""
-              referrerpolicy="no-referrer"
-              @error="urls[item.id] = ''"
-            />
-            <span v-else>{{formatPrintTitle(item.name)}}</span>
-          </button>
-        </div>
-        <small v-else-if="historyHint" class="pr-hint">{{historyHint}}</small>
-      </template>
-    </section>
-
-    <!-- 2. Unified Hardware Studio Card: 3D Printer Chassis + Symmetric Corner Thermal Telemetry -->
+    <!-- 1. Unified Hardware Studio Hero Card: 3D Printer Chassis + Symmetric Corner Thermal Telemetry -->
     <section v-if="hasChassisHero" class="pr-card pr-stage-card" :class="{lit: chamberLit}" aria-label="设备温度总览">
       <div class="pr-stage-grid">
         <!-- Left Telemetry Column: Left/Single Nozzle (Top) & Chamber (Bottom) -->
@@ -672,6 +500,59 @@ const doneLayerLabel = computed(() => {
       </div>
     </section>
 
+    <!-- 2. Quiet Job Status Card (Floating 3D Model + Current/Last Print Status) -->
+    <section class="pr-card pr-job-card">
+      <div class="pr-job-main">
+        <span class="pr-thumb" :class="{empty: !(coverSource && !coverFailed)}" aria-hidden="true">
+          <img
+            v-if="coverSource && !coverFailed"
+            :src="coverSource"
+            alt=""
+            referrerpolicy="no-referrer"
+            @error="coverFailed = true"
+          />
+          <Box v-else :size="20" :stroke-width="1.65" class="pr-thumb-ph"/>
+        </span>
+
+        <div class="pr-job-body">
+          <div class="pr-job-top">
+            <span class="pr-job-status" :class="info.tone">
+              <i class="pr-status-dot" :class="{pulse: info.tone === 'running'}" aria-hidden="true"/>
+              <span>{{info.stateText}}</span>
+            </span>
+            <span v-if="isActiveJob && info.remainText" class="pr-job-sub">· {{info.remainText}}</span>
+            <span v-else-if="!isActiveJob && doneLayerLabel" class="pr-job-sub">· {{doneLayerLabel}}</span>
+
+            <strong v-if="isActiveJob && clampedProgress !== null" class="pr-job-pct">{{clampedProgress}}<em>%</em></strong>
+          </div>
+
+          <span v-if="displayJobName" class="pr-job-name" :class="{single: isActiveJob}">{{displayJobName}}</span>
+
+          <div
+            v-if="isActiveJob && clampedProgress !== null"
+            class="pr-job-prog"
+          >
+            <div
+              class="pr-job-track"
+              role="progressbar"
+              :aria-valuenow="clampedProgress"
+              aria-valuemin="0"
+              aria-valuemax="100"
+            >
+              <div class="pr-job-fill" :class="info.tone" :style="{width: clampedProgress + '%'}"/>
+            </div>
+            <span v-if="info.layerShort" class="pr-job-layer">{{info.layerShort}} 层</span>
+          </div>
+        </div>
+      </div>
+
+      <div v-if="info.alertText" class="pr-job-alert">
+        <AlertTriangle :size="14"/>
+        <span>{{info.alertText}}</span>
+      </div>
+      <p v-else-if="info.hintText" class="pr-job-hint">{{info.hintText}}</p>
+    </section>
+
     <!-- 3. Tactile Quick Controls (Chamber Light + Live Camera + Printing Speed) -->
     <template v-if="hasControlsSection">
       <div v-if="lamp || cameraItem" class="pr-tile-grid" :class="{single: !(lamp && cameraItem)}">
@@ -700,27 +581,27 @@ const doneLayerLabel = computed(() => {
           v-if="cameraItem"
           type="button"
           class="pr-card pr-ctrl-tile pr-cam-tile"
-          :class="{active: selected === 'camera'}"
-          :aria-pressed="selected === 'camera'"
-          :disabled="!online && selected !== 'camera'"
-          @click="toggleMedia('camera')"
+          :class="{active: cameraOpen}"
+          :aria-pressed="cameraOpen"
+          :disabled="!online && !cameraOpen"
+          @click="toggleCamera"
         >
-          <span class="pr-ctrl-ico cam" :class="{active: selected === 'camera'}" aria-hidden="true">
+          <span class="pr-ctrl-ico cam" :class="{active: cameraOpen}" aria-hidden="true">
             <Camera :size="17" :stroke-width="1.75"/>
           </span>
           <span class="pr-ctrl-copy">
             <span class="pr-ctrl-title">实时画面</span>
-            <small :class="{active: selected === 'camera'}">{{selected === 'camera' ? '点击收起' : '查看舱内'}}</small>
+            <small :class="{active: cameraOpen}">{{cameraOpen ? '点击收起' : '查看舱内'}}</small>
           </span>
-          <ChevronDown :size="15" :stroke-width="1.8" class="pr-ctrl-chev" :class="{open: selected === 'camera'}" aria-hidden="true"/>
+          <ChevronDown :size="15" :stroke-width="1.8" class="pr-ctrl-chev" :class="{open: cameraOpen}" aria-hidden="true"/>
         </button>
       </div>
 
       <!-- Inline Expanded Live Camera Preview -->
-      <section v-if="selected === 'camera' && visible" class="pr-card pr-media-card">
+      <section v-if="cameraOpen && visible" class="pr-card pr-media-card">
         <div class="pr-media-head">
           <span>实时画面</span>
-          <button type="button" class="pr-media-close" aria-label="收起实时画面" @click="selected = undefined">
+          <button type="button" class="pr-media-close" aria-label="收起实时画面" @click="cameraOpen = false">
             <X :size="14"/>
           </button>
         </div>
@@ -980,21 +861,12 @@ const doneLayerLabel = computed(() => {
   color: var(--pr-ink-body);
 }
 
-/* 1. Job Summary Card */
+/* 2. Quiet Job Status Card */
 .pr-job-card {
   padding: 12px 14px;
   display: flex;
   flex-direction: column;
   gap: 8px;
-  transition: transform var(--t-fast) var(--ease-out), box-shadow var(--t-fast) ease;
-}
-
-.pr-job-card:has(.pr-job-main.interactive:active:not(:disabled)) {
-  transform: scale(0.985);
-}
-
-.pr-job-card.open {
-  box-shadow: inset 0 0 0 1.5px var(--teal-600), var(--shadow-xs);
 }
 
 .pr-job-main {
@@ -1002,18 +874,13 @@ const doneLayerLabel = computed(() => {
   display: flex;
   align-items: center;
   gap: 12px;
-  text-align: left;
   min-width: 0;
 }
 
-.pr-job-main:active:not(:disabled) {
-  transform: none;
-}
-
 .pr-thumb {
-  width: 60px;
-  height: 60px;
-  border-radius: 14px;
+  width: 56px;
+  height: 56px;
+  border-radius: 13px;
   display: grid;
   place-items: center;
   flex: none;
@@ -1021,8 +888,8 @@ const doneLayerLabel = computed(() => {
 }
 
 .pr-thumb.empty {
-  width: 48px;
-  height: 48px;
+  width: 44px;
+  height: 44px;
   background: var(--surface-soft);
 }
 
@@ -1045,7 +912,7 @@ const doneLayerLabel = computed(() => {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 4px;
 }
 
 .pr-job-top {
@@ -1106,21 +973,15 @@ const doneLayerLabel = computed(() => {
   text-overflow: ellipsis;
 }
 
-.pr-job-right {
-  margin-left: auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  flex: none;
-}
-
 .pr-job-pct {
+  margin-left: auto;
   font-size: 15px;
   font-weight: 600;
   line-height: 1;
   letter-spacing: -0.02em;
   font-variant-numeric: tabular-nums;
   color: var(--pr-ink-title);
+  flex: none;
 }
 
 .pr-job-pct em {
@@ -1129,17 +990,6 @@ const doneLayerLabel = computed(() => {
   font-weight: 400;
   margin-left: 1px;
   color: var(--pr-ink-soft);
-}
-
-.pr-job-chev {
-  color: var(--pr-ink-soft);
-  flex: none;
-  transition: transform 200ms var(--ease-out), color 180ms ease;
-}
-
-.pr-job-chev.open {
-  transform: rotate(180deg);
-  color: var(--pr-ok-ink);
 }
 
 .pr-job-name {
@@ -1216,7 +1066,7 @@ const doneLayerLabel = computed(() => {
   color: var(--ink-muted);
 }
 
-/* Inline Expanded Media (Camera / Cover History) */
+/* Inline Expanded Live Camera Preview */
 .pr-media-card {
   padding: 12px 14px 14px;
   display: flex;
@@ -1266,61 +1116,6 @@ const doneLayerLabel = computed(() => {
   overflow: hidden;
   color: var(--ink-muted);
   font-size: 12.5px;
-}
-
-.pr-media-stage img {
-  display: block;
-  width: 100%;
-  max-height: 30vh;
-  object-fit: contain;
-}
-
-.pr-strip {
-  display: flex;
-  gap: 8px;
-  overflow-x: auto;
-  scrollbar-width: none;
-  padding: 2px 0;
-  overscroll-behavior-x: contain;
-}
-
-.pr-strip button {
-  flex: 0 0 56px;
-  height: 56px;
-  overflow: hidden;
-  padding: 4px;
-  border-radius: 13px;
-  border: 2px solid transparent;
-  background: var(--surface-soft);
-  color: var(--ink-primary);
-  font-size: 12px;
-  font-weight: 500;
-}
-
-.pr-strip button[aria-pressed="true"] {
-  border-color: var(--teal-600);
-  color: var(--teal-700);
-}
-
-.pr-strip img {
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
-}
-
-.pr-strip span {
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-  overflow-wrap: anywhere;
-}
-
-.pr-hint {
-  display: block;
-  color: var(--ink-muted);
-  font-size: 12px;
-  text-align: center;
 }
 
 /* 2. Unified Hardware Studio Card (3D Printer + Symmetric Corner Thermal Telemetry) */

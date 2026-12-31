@@ -854,6 +854,14 @@ html[data-theme="dark"] .pr-stage {
 html[data-theme="dark"] .pr-stage.lit {
   background: radial-gradient(ellipse 54% 60% at 50% 42%, rgba(242, 186, 102, 0.14) 0%, transparent 72%);
 }
+html[data-theme="dark"] .pr-therm {
+  background: rgba(255, 255, 255, 0.045);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06);
+}
+html[data-theme="dark"] .pr-therm.heating {
+  background: rgba(235, 178, 92, 0.09);
+  box-shadow: inset 0 0 0 1px rgba(235, 178, 92, 0.2);
+}
 html[data-theme="dark"] .pr-pill-btn {
   background: var(--surface);
   color: var(--pr-ink-body);

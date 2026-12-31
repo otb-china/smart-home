@@ -1508,8 +1508,8 @@ async function submitCostSettings() {
 .pr-stage-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
-  align-items: stretch;
-  gap: 18px;
+  align-items: center;
+  gap: 12px;
 }
 
 .pr-chassis-wrap {
@@ -1571,8 +1571,8 @@ async function submitCostSettings() {
 }
 
 .pr-chassis-svg {
-  width: 136px;
-  height: 158px;
+  width: 132px;
+  height: 154px;
   display: block;
   overflow: visible;
 }
@@ -1580,32 +1580,43 @@ async function submitCostSettings() {
 .pr-therm-col {
   display: grid;
   grid-template-rows: 1fr 1fr;
-  align-content: stretch;
-  padding: 18px 0 14px;
-  gap: 18px;
+  align-content: center;
+  gap: 10px;
   min-width: 0;
+  width: 100%;
 }
 
 .pr-therm-col.left {
-  justify-items: end;
+  justify-items: stretch;
   text-align: right;
 }
 
 .pr-therm-col.right {
-  justify-items: start;
+  justify-items: stretch;
   text-align: left;
 }
 
 .pr-therm-spacer {
-  min-height: 1px;
+  min-height: 54px;
 }
 
 .pr-therm {
+  width: 100%;
+  min-height: 54px;
+  padding: 8px 10px;
+  border-radius: 13px;
+  background: rgba(255, 255, 255, 0.72);
+  box-shadow: inset 0 0 0 1px rgba(18, 42, 46, 0.055);
   display: flex;
   flex-direction: column;
   justify-content: center;
-  gap: 2.5px;
+  gap: 3px;
   min-width: 0;
+}
+
+.pr-therm.heating {
+  background: rgba(255, 252, 245, 0.88);
+  box-shadow: inset 0 0 0 1px rgba(208, 146, 56, 0.16);
 }
 
 .pr-therm.left {
@@ -1620,7 +1631,7 @@ async function submitCostSettings() {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  font-size: 11.5px;
+  font-size: 11px;
   font-weight: 400;
   line-height: 1.2;
   color: var(--pr-ink-muted);
@@ -1628,8 +1639,8 @@ async function submitCostSettings() {
 }
 
 .pr-therm-ico {
-  width: 12.5px;
-  height: 12.5px;
+  width: 12px;
+  height: 12px;
   color: var(--pr-ink-soft);
   flex: none;
 }
@@ -1651,10 +1662,11 @@ async function submitCostSettings() {
   align-items: baseline;
   gap: 1.5px;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .pr-therm-val {
-  font-size: 18.5px;
+  font-size: 17px;
   font-weight: 500;
   line-height: 1.1;
   letter-spacing: -0.02em;
@@ -1679,7 +1691,7 @@ async function submitCostSettings() {
 
 .pr-therm-tgt-inline {
   font-style: normal;
-  font-size: 10.5px;
+  font-size: 10px;
   font-weight: 400;
   color: var(--pr-ink-soft);
   margin-left: 1px;
@@ -2490,20 +2502,24 @@ async function submitCostSettings() {
 
 @media (max-width: 374px) {
   .pr-stage {
-    padding: 0 2px 2px;
+    padding: 4px 2px 2px;
   }
 
   .pr-stage-grid {
-    gap: 10px;
+    gap: 8px;
   }
 
   .pr-chassis-svg {
-    width: 130px;
-    height: 152px;
+    width: 120px;
+    height: 140px;
+  }
+
+  .pr-therm {
+    padding: 7px 8px;
   }
 
   .pr-therm-val {
-    font-size: 18.5px;
+    font-size: 15.5px;
   }
 }
 </style>

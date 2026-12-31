@@ -5,13 +5,12 @@ import {features} from './features'
 import type {DeviceGlyphKind} from './deviceGlyph'
 import {extractPrinterInfo, type PrinterSpoolSlot} from './capabilities'
 import {AlertTriangle, Box, Camera, ChevronRight, Droplets, Flame, Lightbulb, PlugZap, Power, Thermometer, X} from 'lucide-vue-next'
-import {printerMediaPath, formatPrintTitle, filamentColorLabel} from './printer'
+import {printerMediaPath, filamentColorLabel} from './printer'
 import {PLUG_LINKS_KEY, type PlugLinksApi} from './plugLinks'
 import {
   FILAMENT_PRICE_FIELDS,
   fetchPrinterCost,
   savePrinterCostConfig,
-  formatJobCostBrief,
   fmtJobDuration,
   fmtGrams,
   fmtKwh,
@@ -234,7 +233,6 @@ const isActiveJob = computed(() =>
   !poweredOff.value && (info.value.tone === 'running' || info.value.tone === 'paused')
 )
 
-const displayJobName = computed(() => formatPrintTitle(info.value.subtitle))
 const jobStateText = computed(() => poweredOff.value ? '已断电' : info.value.stateText)
 const jobTone = computed(() => poweredOff.value ? 'idle' : info.value.tone)
 const jobHintText = computed(() => poweredOff.value ? '' : info.value.hintText)
@@ -320,15 +318,24 @@ const latestCostJob = computed<PrinterJobRecord | null>(() => {
   return snap.jobs.find(j => !eid || j.printer_entity_id === eid) ?? snap.jobs[0] ?? null
 })
 
-const jobCardCostLine = computed(() => {
-  if (isActiveJob.value && activeCostJob.value) {
-    const brief = formatJobCostBrief(activeCostJob.value)
-    return brief ? `本次已用 · ${brief}` : ''
-  }
-  const latest = latestCostJob.value
-  if (!latest) return ''
-  const brief = formatJobCostBrief(latest)
-  return brief ? `上次 · ${brief}` : ''
+const displayCostJob = computed<PrinterJobRecord | null>(() => {
+  if (isActiveJob.value) return activeCostJob.value
+  return latestCostJob.value
+})
+
+const costSummaryParts = computed(() => {
+  const job = displayCostJob.value
+  if (!job) return null
+  const filament = job.weight_g !== null && job.weight_g > 0
+    ? (job.filament_cost !== null ? `耗材 ${fmtGrams(job.weight_g)} · ${fmtYuan(job.filament_cost)}` : `耗材 ${fmtGrams(job.weight_g)}`)
+    : ''
+  const energy = job.energy_kwh !== null
+    ? (job.energy_cost !== null ? `耗电 ${fmtKwh(job.energy_kwh)} · ${fmtYuan(job.energy_cost)}` : `耗电 ${fmtKwh(job.energy_kwh)}`)
+    : ''
+  const detail = [filament, energy].filter(Boolean).join('　')
+  if (!detail) return null
+  const total = job.total_cost !== null ? fmtYuan(job.total_cost) : ''
+  return {detail, total}
 })
 
 const plugMeterLabel = computed(() => {
@@ -788,8 +795,6 @@ async function submitCostSettings() {
             <strong v-if="isActiveJob && clampedProgress !== null" class="pr-job-pct">{{clampedProgress}}<em>%</em></strong>
           </div>
 
-          <span v-if="displayJobName" class="pr-job-name" :class="{single: isActiveJob}">{{displayJobName}}</span>
-
           <div
             v-if="isActiveJob && clampedProgress !== null"
             class="pr-job-prog"
@@ -820,9 +825,10 @@ async function submitCostSettings() {
         class="pr-cost-bar"
         @click="openCostSheet"
       >
-        <span class="pr-cost-line" :class="{muted: !jobCardCostLine}">
-          {{jobCardCostLine || '耗材与耗电统计 · 单价设置'}}
+        <span class="pr-cost-line" :class="{muted: !costSummaryParts}">
+          {{costSummaryParts ? costSummaryParts.detail : '耗材与耗电统计 · 单价设置'}}
         </span>
+        <strong v-if="costSummaryParts?.total" class="pr-cost-total">{{costSummaryParts.total}}</strong>
         <ChevronRight :size="14" :stroke-width="2" class="pr-cost-chev" aria-hidden="true"/>
       </button>
     </section>
@@ -2150,9 +2156,9 @@ async function submitCostSettings() {
 .pr-cost-line {
   flex: 1;
   min-width: 0;
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--pr-ink-body);
+  font-size: 11.5px;
+  font-weight: 400;
+  color: var(--pr-ink-muted);
   font-variant-numeric: tabular-nums;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2162,6 +2168,14 @@ async function submitCostSettings() {
 .pr-cost-line.muted {
   color: var(--pr-ink-muted);
   font-weight: 400;
+}
+
+.pr-cost-total {
+  flex: none;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--pr-ok-ink);
+  font-variant-numeric: tabular-nums;
 }
 
 .pr-cost-chev {

@@ -61,7 +61,7 @@ const chamberLit = computed(() => lamp.value?.value === 'on')
 const anyNozzleHot = computed(() => info.value.nozzles.some(n => n.hot))
 
 const hasControlsSection = computed(() =>
-  !!(lamp.value || cameraItem.value || speedChoices.value.length || info.value.speedText)
+  !!(lamp.value || cameraItem.value || speedChoices.value.length)
 )
 
 const pending = ref(false)
@@ -620,7 +620,6 @@ const clampedProgress = computed(() =>
         </div>
       </section>
 
-      <!-- Printing Speed (Interactive Segmented Switch when select entity exists, clean row otherwise) -->
       <section v-if="speedChoices.length" class="pr-card pr-speed-card">
         <div class="pr-speed-head">
           <span class="pr-tile-label">打印速度</span>
@@ -639,10 +638,6 @@ const clampedProgress = computed(() =>
           >{{opt.label}}</button>
         </div>
       </section>
-      <div v-else-if="info.speedText" class="pr-card pr-speed-row">
-        <span class="pr-tile-label">打印速度</span>
-        <b class="pr-tile-val">{{info.speedText}}</b>
-      </div>
     </template>
 
     <!-- 3. Filament & Spools (AMS 3D Spools + External Spools) -->
@@ -1388,15 +1383,6 @@ const clampedProgress = computed(() =>
   background: linear-gradient(135deg, var(--teal-700), var(--teal-600));
   color: #ffffff;
   box-shadow: var(--shadow-teal);
-}
-
-.pr-speed-row {
-  padding: 13px 15px;
-  border-radius: 18px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
 }
 
 /* Unified 栖光 Pill Switch */

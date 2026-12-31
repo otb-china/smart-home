@@ -6,7 +6,7 @@ import type {Group,Source} from './rooms'
 export type Size='wide'|'square'|'mini'
 export type VacuumRoomMeta={x?:number,y?:number,name?:string,poly?:number[],ar?:number}
 export type VacuumMaps=Record<string,Record<string,VacuumRoomMeta>>
-type Layout={reminder?:import('./reminders').ReminderSettings,alerts?:import('./alertThresholds').AlertThresholds,sizes:Record<string,Size>,order:string[],homeSizes?:Record<string,Size>,homeOrder?:string[],hidden?:string[],pinned?:string[],theme?:'dark'|'light',voiceOrb?:boolean,ttsEnabled?:boolean,ttsVoice?:string,meterAliases?:Record<string,string>}
+type Layout={reminder?:import('./reminders').ReminderSettings,alerts?:import('./alertThresholds').AlertThresholds,sizes:Record<string,Size>,order:string[],homeSizes?:Record<string,Size>,homeOrder?:string[],hidden?:string[],pinned?:string[],theme?:'dark'|'light',voiceOrb?:boolean,ttsEnabled?:boolean,ttsVoice?:string,meterAliases?:Record<string,string>,plugLinks?:Record<string,string>}
 type Lamps={sizes:Record<string,Size>,order:string[],rooms:Record<string,string>,custom:Record<string,string>}
 type Values={cards:Layout,lamps:Lamps,rooms:Group[]|null,platforms:string[],vacuum:VacuumMaps}
 type Section=keyof Values
@@ -24,6 +24,7 @@ export const savedRooms=computed(()=>values.value.rooms)
 export const extras=computed(()=>values.value.platforms)
 export const savedVacuumMaps=computed(()=>values.value.vacuum)
 export const savedMeterAliases=computed<Record<string,string>>(()=>values.value.cards.meterAliases ?? {})
+export const savedPlugLinks=computed<Record<string,string>>(()=>values.value.cards.plugLinks ?? {})
 export const syncLabel=ref('等待连接')
 export const vacuumPrefsReady=ref(false)
 const syncWarning=ref('')
@@ -59,6 +60,7 @@ function valid(k:Section,data:unknown):boolean{
   const validSizes=(obj:unknown)=>record(obj) && Object.entries(obj as Record<string,unknown>).every(([key,v])=>id(key) && ['wide','square','mini'].includes(v as string))
   const validIds=(arr:unknown)=>Array.isArray(arr) && arr.every(id)
   const validAliases=(obj:unknown)=>record(obj) && Object.entries(obj as Record<string,unknown>).every(([key,v])=>typeof key==='string' && !!key && typeof v==='string' && v.length<=24)
+  const validPlugLinks=(obj:unknown)=>record(obj) && Object.entries(obj as Record<string,unknown>).every(([key,v])=>typeof key==='string' && !!key && typeof v==='string' && !!v && key!==v)
   const validTtsVoice=(v:unknown)=>typeof v==='string' && ['claire','diana','anna','bella','charles','alex','david','benjamin','system'].includes(v)
   const validAlerts=(v:unknown)=>{
     if(!record(v)) return false
@@ -77,7 +79,8 @@ function valid(k:Section,data:unknown):boolean{
          (d.ttsEnabled===undefined || typeof d.ttsEnabled==='boolean') &&
          (d.ttsVoice===undefined || validTtsVoice(d.ttsVoice)) &&
          (d.alerts===undefined || validAlerts(d.alerts)) &&
-         (d.meterAliases===undefined || validAliases(d.meterAliases)))
+         (d.meterAliases===undefined || validAliases(d.meterAliases)) &&
+         (d.plugLinks===undefined || validPlugLinks(d.plugLinks)))
       : (record(d.rooms) && record(d.custom) &&
         Object.entries(d.rooms).every(([key,v])=>id(key) && typeof v==='string') &&
         Object.entries(d.custom).every(([key,v])=>key.startsWith('custom:') && typeof v==='string')))
@@ -401,6 +404,27 @@ export function saveMeterAlias(meterId:string, alias:string){
   else delete aliases[meterId]
   if(Object.keys(aliases).length) next.meterAliases=aliases
   else delete next.meterAliases
+  if(JSON.stringify(next)!==JSON.stringify(values.value.cards)) savePreference('cards',next)
+  return true
+}
+
+export function savePlugLink(plugId:string, targetId:string){
+  if(!session || !plugId || plugId===targetId) return false
+  const next=JSON.parse(JSON.stringify(values.value.cards)) as Layout
+  const links={...(next.plugLinks ?? {})}
+  if(targetId){
+    for(const [k,v] of Object.entries(links)) if(v===targetId) delete links[k]
+    links[plugId]=targetId
+    if(next.pinned?.includes(plugId)){
+      const rest=next.pinned.filter(id=>id!==plugId)
+      if(rest.length) next.pinned=rest
+      else delete next.pinned
+    }
+  }else{
+    delete links[plugId]
+  }
+  if(Object.keys(links).length) next.plugLinks=links
+  else delete next.plugLinks
   if(JSON.stringify(next)!==JSON.stringify(values.value.cards)) savePreference('cards',next)
   return true
 }

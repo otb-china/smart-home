@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import {features} from './features'
 import {provide,ref,computed,watch,nextTick,onMounted,onBeforeUnmount} from 'vue'
-import {accountName,preferenceWarning} from './preferences'
+import {accountName,preferenceWarning,savedPlugLinks,savePlugLink} from './preferences'
+import {normalizePlugLinks,extractPlugPowerReadout,plugOffConfirmReason,isEligiblePlugTarget,PLUG_LINKS_KEY,type PlugLinksApi} from './plugLinks'
 import HomeToolsSheet from './HomeToolsSheet.vue'
 import {homeIssues, homeOfflineDevices, lockState} from './homeTools'
 import {alertThresholds} from './alertThresholds'
@@ -786,10 +787,76 @@ const rawCards=computed(()=>cards.value.map(card=>{
   return {...card,icon:fallbackIcon, glyph, highlights:online.value ? resolveFallbackHighlights(card) : ([] as string[])}
 }))
 const {groups,sources,save,assignments,sourceKey}=useRooms(rawCards)
-const viewCards=computed(()=>rawCards.value.map(card=>{
+const baseViewCards=computed(()=>rawCards.value.map(card=>{
   const source=sourceKey(card)
   const group=assignments.value.get(source)
   return {...card, room:group || card.room, roomKey:group ? 'group:'+group : source}
+}))
+const activePlugLinks=computed(()=>normalizePlugLinks(savedPlugLinks.value, baseViewCards.value))
+const boundPlugIds=computed(()=>new Set(Object.keys(activePlugLinks.value)))
+const targetToPlugId=computed(()=>{
+  const map=new Map<string,string>()
+  for(const [plugId,targetId] of Object.entries(activePlugLinks.value)) map.set(targetId,plugId)
+  return map
+})
+const baseCardById=computed(()=>new Map(baseViewCards.value.map(c=>[c.id,c])))
+
+const plugConfirm=ref<{plugId:string,title:string,message:string} | null>(null)
+useBackLayer(computed(()=>!!plugConfirm.value),()=>{ plugConfirm.value=null })
+
+function toggleLinkedPlugByTarget(targetId:string){
+  const plugId=targetToPlugId.value.get(targetId)
+  if(!plugId) return
+  const plugCard=baseCardById.value.get(plugId)
+  const targetCard=baseCardById.value.get(targetId)
+  if(!plugCard || !targetCard || !online.value || !!busy.value) return
+  const readout=extractPlugPowerReadout(plugCard, online.value)
+  if(!readout.canToggle) return
+  if(!readout.on){
+    void setPlugPower([plugCard.id], 'on')
+    return
+  }
+  const warn=plugOffConfirmReason(targetCard, online.value)
+  if(warn){
+    plugConfirm.value={plugId:plugCard.id, ...warn}
+    return
+  }
+  void setPlugPower([plugCard.id], 'off')
+}
+
+function confirmPlugOff(){
+  const item=plugConfirm.value
+  plugConfirm.value=null
+  if(item) void setPlugPower([item.plugId], 'off')
+}
+
+const poweredOffDeviceIds=computed(()=>{
+  const ids=new Set<string>()
+  if(!online.value) return ids
+  for(const [plugId,targetId] of Object.entries(activePlugLinks.value)){
+    const plugCard=baseCardById.value.get(plugId)
+    if(plugCard && extractPlugPowerReadout(plugCard, true).off) ids.add(targetId)
+  }
+  return ids
+})
+
+const viewCards=computed(()=>baseViewCards.value.map(card=>{
+  const plugId=targetToPlugId.value.get(card.id)
+  if(!plugId) return card
+  const plugCard=baseCardById.value.get(plugId)
+  if(!plugCard) return card
+  const readout=extractPlugPowerReadout(plugCard, online.value)
+  const linkedPlug={
+    on:readout.on,
+    off:readout.off,
+    disabled:!readout.canToggle,
+    label:(readout.on?'关闭':'开启')+card.name+'电源',
+    run:()=>{ toggleLinkedPlugByTarget(card.id) }
+  }
+  if(readout.off){
+    return {...card, active:false, highlights:['已断电'], linkedPlug}
+  }
+  return {...card, linkedPlug}
 }))
 const rooms=computed(()=>{
   const result=new Map([['','全屋']])
@@ -887,7 +954,14 @@ function openPlugs(roomId?:string){
   inPlugs.value=true
   if(roomId) nextTick(()=>plugSections.get(roomId)?.scrollIntoView({block:'start'}))
 }
-const plugs=computed(()=>viewCards.value.filter(c=>c.isPlug))
+const plugs=computed(()=>viewCards.value.filter(c=>c.isPlug && !boundPlugIds.value.has(c.id)))
+const boundPlugs=computed(()=>
+  Object.entries(activePlugLinks.value).flatMap(([plugId,targetId])=>{
+    const plug=viewCards.value.find(c=>c.id===plugId)
+    const target=viewCards.value.find(c=>c.id===targetId)
+    return plug && target ? [{plug,target}] : []
+  })
+)
 const showPlugs=computed(()=>!room.value && plugs.value.length>0 && !hiddenHomeIds.value.has(PLUGS_CARD_ID))
 watch(showPlugs,visible=>{if(!visible) inPlugs.value=false})
 function plugGroup(id:string,name:string,list:typeof plugs.value){
@@ -910,7 +984,7 @@ function powerPlugs(id:string){
 }
 const homeDeviceCards=computed(()=>viewCards.value.filter(c=>!c.isLamp && !c.rockers.length && !c.isWirelessSwitch && !c.presence && !c.isPlug))
 const defaultHomeDeviceIds=computed(()=>new Set(homeDeviceCards.value.map(c=>c.id)))
-const shown=computed(()=>room.value ? viewCards.value.filter(c=>room.value===c.roomKey) : homeDeviceCards.value)
+const shown=computed(()=>room.value ? viewCards.value.filter(c=>room.value===c.roomKey && !boundPlugIds.value.has(c.id)) : homeDeviceCards.value)
 
 const checksReady=computed(()=>online.value && registryLoaded.value && statesLoaded.value && viewCards.value.length>0)
 const offlineNow=ref(Date.now())
@@ -925,7 +999,7 @@ watch(tool, next => {
 })
 onBeforeUnmount(()=>window.clearInterval(offlineTimer))
 const issues=computed(()=>homeIssues(checksReady.value ? viewCards.value : [], alertThresholds.value))
-const offlineDevices=computed(()=>homeOfflineDevices(checksReady.value ? viewCards.value : [], offlineNow.value))
+const offlineDevices=computed(()=>homeOfflineDevices(checksReady.value ? viewCards.value : [], offlineNow.value, poweredOffDeviceIds.value))
 const issueSummary=computed(()=>{
   if(!checksReady.value) return '等待同步'
   if(!issues.value.length) return '状态良好'
@@ -1064,7 +1138,7 @@ const homeEntries=computed<GridEntry[]>(()=>{
           }
         }
       }
-      if((!card.isLamp || card.isBathHeater) && pinnedHomeIds.value.has(card.id) && !hiddenHomeIds.value.has(card.id)){
+      if((!card.isLamp || card.isBathHeater) && !boundPlugIds.value.has(card.id) && pinnedHomeIds.value.has(card.id) && !hiddenHomeIds.value.has(card.id)){
         push({kind:'device',id:card.id,card})
       }
     }
@@ -1102,14 +1176,16 @@ const resizeTargets=ref<string[]>([])
 const liveDragOrder=ref<string[]|null>(null)
 const detailCardId=ref('')
 const detailLampId=ref('')
+const detailReturnId=ref('')
 const detailCard=computed(()=>viewCards.value.find(c=>c.id===detailCardId.value))
 const detailLamp=computed(()=>{
   if(!detailLampId.value || !detailCard.value) return undefined
   return detailCard.value.items.find((i):i is LightItem=>i.id===detailLampId.value && !!i.light)
 })
-watch(detailCard, found=>{if(!found){ detailCardId.value=''; detailLampId.value='' }})
+watch(detailCard, found=>{if(!found){ detailCardId.value=''; detailLampId.value=''; detailReturnId.value='' }})
 
 function openDeviceDetail(cardId:string,lampId=''){
+  detailReturnId.value=''
   detailCardId.value=cardId
   detailLampId.value=lampId
 }
@@ -1117,9 +1193,51 @@ function backFromDetail(){
   closeDetail()
 }
 function closeDetail(){
+  if(detailReturnId.value && viewCards.value.some(c=>c.id===detailReturnId.value)){
+    const target=detailReturnId.value
+    detailReturnId.value=''
+    detailCardId.value=target
+    detailLampId.value=''
+    return
+  }
+  detailReturnId.value=''
   detailCardId.value=''
   detailLampId.value=''
 }
+
+provide<PlugLinksApi>(PLUG_LINKS_KEY, {
+  linkedPlugFor: (targetId: string) => {
+    const plugId = targetToPlugId.value.get(targetId)
+    return plugId ? baseCardById.value.get(plugId) : undefined
+  },
+  linkedPlugReadoutFor: (targetId: string) => {
+    const plugId = targetToPlugId.value.get(targetId)
+    const plugCard = plugId ? baseCardById.value.get(plugId) : undefined
+    return plugCard ? extractPlugPowerReadout(plugCard, online.value) : null
+  },
+  linkedTargetFor: (plugId: string) => {
+    const targetId = activePlugLinks.value[plugId]
+    return targetId ? baseCardById.value.get(targetId) : undefined
+  },
+  targetCandidates: () => baseViewCards.value.filter(isEligiblePlugTarget),
+  boundPlugForTarget: (targetId: string) => targetToPlugId.value.get(targetId),
+  assignPlug: (plugId: string, targetId: string) => {
+    const ok = savePlugLink(plugId, targetId)
+    if (!ok) return
+    if (targetId) {
+      const target = baseCardById.value.get(targetId)
+      notice.value = target ? `已关联至「${target.name}」` : '已关联设备'
+    } else {
+      notice.value = '已解除关联，恢复独立展示'
+    }
+  },
+  toggleLinkedPlug: toggleLinkedPlugByTarget,
+  openPlugDetail: (plugId: string, returnToId?: string) => {
+    detailReturnId.value = returnToId || ''
+    detailCardId.value = plugId
+    detailLampId.value = ''
+  }
+})
 
 const visibleIds=computed(()=>homeEntries.value.map(e=>e.id))
 const chosenCardIds=computed(()=>visibleIds.value.filter(id=>cardSelected.value.has(id)))
@@ -2676,6 +2794,25 @@ onBeforeUnmount(()=>window.clearTimeout(noticeTimer))
               </div>
             </div>
           </section>
+
+          <section v-if="boundPlugs.length" class="plug-group bound-plug-group">
+            <div class="plug-group-head">
+              <h4>已关联至设备</h4>
+              <small>{{boundPlugs.length}} 台 · 不参与总控</small>
+            </div>
+            <div class="plug-card">
+              <div v-for="pair in boundPlugs" :key="pair.plug.id" class="plug-row">
+                <button class="plug-name" @click="openDeviceDetail(pair.plug.id)">
+                  <span class="plug-icon" :class="{on:pair.plug.active}" aria-hidden="true"><DeviceGlyph kind="plug" :active="pair.plug.active"/></span>
+                  <span class="plug-copy">
+                    <b>{{pair.plug.name}}</b>
+                    <small>已并入「{{pair.target.name}}」· {{online ? (pair.plug.plug?.display ?? '电源未知') : '未知'}}</small>
+                  </span>
+                  <ChevronRight :size="15" class="plug-arrow"/>
+                </button>
+              </div>
+            </div>
+          </section>
         </div>
       </section>
     </div>
@@ -2762,6 +2899,21 @@ onBeforeUnmount(()=>window.clearTimeout(noticeTimer))
       :editor-only="true"
       @editor-closed="deviceRule = undefined"
     />
+
+    <!-- Safety Confirmation Dialog before cutting power to active/hot linked device -->
+    <div v-if="plugConfirm" class="plug-confirm-mask" @click.self="plugConfirm = null">
+      <div class="plug-confirm-card" role="alertdialog" aria-modal="true" :aria-label="plugConfirm.title">
+        <div class="plug-confirm-head">
+          <span class="plug-confirm-ico" aria-hidden="true"><AlertTriangle :size="18" :stroke-width="2"/></span>
+          <b>{{plugConfirm.title}}</b>
+        </div>
+        <p class="plug-confirm-msg">{{plugConfirm.message}}</p>
+        <div class="plug-confirm-actions">
+          <button type="button" class="btn-secondary" @click="plugConfirm = null">取消</button>
+          <button type="button" class="btn-danger-ghost" @click="confirmPlugOff">仍要断电</button>
+        </div>
+      </div>
+    </div>
   </template>
 </main>
 </template>
@@ -2798,6 +2950,66 @@ onBeforeUnmount(()=>window.clearTimeout(noticeTimer))
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
   touch-action: none;
+}
+
+.plug-confirm-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 52;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: rgba(14, 28, 30, 0.42);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+}
+
+.plug-confirm-card {
+  width: min(340px, 100%);
+  padding: 18px 18px 16px;
+  border-radius: 22px;
+  background: #ffffff;
+  box-shadow: var(--card-ring), var(--shadow-lg);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.plug-confirm-head {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.plug-confirm-ico {
+  width: 34px;
+  height: 34px;
+  border-radius: 11px;
+  display: grid;
+  place-items: center;
+  background: var(--warn-bg);
+  color: var(--warn-text);
+  flex: none;
+}
+
+.plug-confirm-head b {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--ink-primary);
+}
+
+.plug-confirm-msg {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: var(--ink-secondary);
+}
+
+.plug-confirm-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 4px;
 }
 
 .page-loading-card {

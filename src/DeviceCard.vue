@@ -29,6 +29,7 @@ export interface DeviceCardData {
   plug?:{id:string,toggle:boolean,value:string,display:string}
   plugOutlets?:{id:string,toggle:boolean,value:string,display:string}[]
   plugStatus?:string
+  linkedPlug?:{on:boolean,off:boolean,disabled:boolean,label:string,run:()=>void}
   presence?:string
   rockers:Rocker[]
   active:boolean
@@ -113,6 +114,7 @@ const syncingStates=computed(()=>!statesLoaded.value && (status.value==='连接�
 
 const primaryState=computed(()=>{
   if(syncingStates.value) return '同步中…'
+  if(props.card.linkedPlug?.off) return '已断电'
   if(props.card.plugStatus) return props.card.plugStatus
   if(props.card.presence) return props.card.presence
   if(cardPower.value) return cardPower.value.on ? '已开启' : '已关闭'
@@ -238,8 +240,9 @@ const bathActions=computed(()=>{
 
 const cardPower=computed<QuickPower | null>(()=>{
   const c=props.card
-  if(c.isLock || c.isGateway || c.isGasGuard || c.isPrinter || c.isBathHeater || c.rockers.length || c.isWirelessSwitch || c.presence) return null
-  if(c.applianceType==='fridge' || c.applianceType==='cover') return null
+  if(c.isPrinter) return c.linkedPlug ?? null
+  if(c.isLock || c.isGateway || c.isGasGuard || c.isBathHeater || c.rockers.length || c.isWirelessSwitch || c.presence) return null
+  if(c.applianceType==='fridge' || c.applianceType==='cover') return c.linkedPlug ?? null
 
   if(c.isVacuum){
     const vac=c.items.find(i=>!!i.vacuum)
@@ -359,7 +362,7 @@ const cardPower=computed<QuickPower | null>(()=>{
     }
   }
 
-  return null
+  return c.linkedPlug ?? null
 })
 
 const hasCardPower=computed(()=>!!cardPower.value)

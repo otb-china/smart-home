@@ -180,9 +180,10 @@ export function homeIssues(list: readonly Card[], thresholds: AlertThresholds = 
   return issues
 }
 
-export function homeOfflineDevices(list: readonly Card[], now = Date.now()) {
+export function homeOfflineDevices(list: readonly Card[], now = Date.now(), poweredOffIds?: ReadonlySet<string>) {
   const offline: DeviceRow[] = []
   for (const c of list) {
+    if (poweredOffIds?.has(c.id)) continue
     if (isDeviceOffline(c)) {
       const dur = offlineDuration(c, now)
       offline.push(row(c, '离线或不可用', '连接中断或状态不可用', dur || '离线'))

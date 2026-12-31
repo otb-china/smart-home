@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import {computed, ref, watch, onUnmounted} from 'vue'
-import {status, type cards, signPath, haCallHaService, notice} from './home'
+import {computed, inject, ref, watch, onUnmounted} from 'vue'
+import {busy, status, type cards, signPath, haCallHaService, notice} from './home'
 import type {DeviceGlyphKind} from './deviceGlyph'
 import {extractPrinterInfo, type PrinterSpoolSlot} from './capabilities'
-import {AlertTriangle, Box, Camera, Droplets, Flame, Lightbulb, Thermometer, X} from 'lucide-vue-next'
+import {AlertTriangle, Box, Camera, Droplets, Flame, Lightbulb, PlugZap, Power, Thermometer, X} from 'lucide-vue-next'
 import {printerMediaPath, formatPrintTitle, filamentColorLabel} from './printer'
+import {PLUG_LINKS_KEY, type PlugLinksApi} from './plugLinks'
 import PrinterCamera from './PrinterCamera.vue'
 import DeviceSheetShell from './cap/DeviceSheetShell.vue'
 import AllEntitiesDrawer from './cap/AllEntitiesDrawer.vue'
@@ -61,8 +62,12 @@ const hasChassisHero = computed(() =>
 const chamberLit = computed(() => lamp.value?.value === 'on')
 const anyNozzleHot = computed(() => info.value.nozzles.some(n => n.hot))
 
+const plugLinks = inject<PlugLinksApi>(PLUG_LINKS_KEY)
+const linkedPlug = computed(() => plugLinks?.linkedPlugReadoutFor(props.card.id) ?? null)
+const poweredOff = computed(() => !!linkedPlug.value?.off)
+const showChassis = computed(() => hasChassisHero.value || poweredOff.value)
 const hasHeroStage = computed(() =>
-  !!(hasChassisHero.value || lamp.value || cameraItem.value)
+  !!(showChassis.value || lamp.value || cameraItem.value || linkedPlug.value)
 )
 
 function hasActiveTarget(target?: string): boolean {
@@ -211,10 +216,13 @@ const clampedProgress = computed(() =>
 )
 
 const isActiveJob = computed(() =>
-  info.value.tone === 'running' || info.value.tone === 'paused'
+  !poweredOff.value && (info.value.tone === 'running' || info.value.tone === 'paused')
 )
 
 const displayJobName = computed(() => formatPrintTitle(info.value.subtitle))
+const jobStateText = computed(() => poweredOff.value ? '已断电' : info.value.stateText)
+const jobTone = computed(() => poweredOff.value ? 'idle' : info.value.tone)
+const jobHintText = computed(() => poweredOff.value ? '' : info.value.hintText)
 
 const doneLayerLabel = computed(() => {
   const s = info.value.layerShort
@@ -228,11 +236,23 @@ const doneLayerLabel = computed(() => {
 <template>
   <DeviceSheetShell
     :card="card"
-    :active="info.printing"
+    :active="info.printing && !poweredOff"
     :show-rules="card.items.some(i => i.printerPart === 'job')"
     sheet-class="printer-sheet"
     @close="emit('close')"
   >
+    <template v-if="linkedPlug && plugLinks" #header-extra>
+      <button
+        type="button"
+        class="pr-head-plug"
+        :class="{on: linkedPlug.on}"
+        :aria-label="`管理关联插座 ${linkedPlug.plugName}`"
+        :title="`关联插座：${linkedPlug.plugName}`"
+        @click.stop="plugLinks.openPlugDetail(linkedPlug.plugId, card.id)"
+      >
+        <PlugZap :size="14" :stroke-width="2" aria-hidden="true"/>
+      </button>
+    </template>
     <!-- Shared vector shading definitions for 3D filament spools -->
     <svg class="pr-svg-defs" width="0" height="0" aria-hidden="true">
       <defs>
@@ -254,8 +274,8 @@ const doneLayerLabel = computed(() => {
     </svg>
 
     <!-- 1. Open Borderless Hardware Hero Stage: 3D Printer + Corner Temps + Compact Dock -->
-    <section v-if="hasHeroStage" class="pr-stage" :class="{lit: chamberLit}" aria-label="设备状态与快捷控制">
-      <div v-if="hasChassisHero" class="pr-stage-grid">
+    <section v-if="hasHeroStage" class="pr-stage" :class="{lit: chamberLit && !poweredOff, off: poweredOff}" aria-label="设备状态与快捷控制">
+      <div v-if="showChassis" class="pr-stage-grid">
         <!-- Left Telemetry Column: Left/Single Nozzle (Top) & Chamber (Bottom) -->
         <div class="pr-therm-col left">
           <div
@@ -512,8 +532,22 @@ const doneLayerLabel = computed(() => {
         </div>
       </div>
 
-      <!-- Compact Centered Micro-Capsule Dock (Light + Live Camera) -->
-      <div v-if="lamp || cameraItem" class="pr-quick-dock">
+      <!-- Compact Centered Micro-Capsule Dock (Linked Plug Power + Light + Live Camera) -->
+      <div v-if="linkedPlug || lamp || cameraItem" class="pr-quick-dock">
+        <button
+          v-if="linkedPlug && plugLinks"
+          type="button"
+          class="pr-pill-btn power"
+          :class="{on: linkedPlug.on}"
+          :disabled="!online || !!busy || !linkedPlug.canToggle"
+          :aria-pressed="linkedPlug.on"
+          :aria-label="linkedPlug.on ? '关闭打印机电源' : '开启打印机电源'"
+          @click="plugLinks.toggleLinkedPlug(card.id)"
+        >
+          <Power :size="14" :stroke-width="1.85" aria-hidden="true"/>
+          <span>{{linkedPlug.on ? (linkedPlug.powerText ? `电源 · ${linkedPlug.powerText}` : '电源') : linkedPlug.off ? '已断电' : '电源'}}</span>
+        </button>
+
         <button
           v-if="lamp"
           type="button"
@@ -522,7 +556,7 @@ const doneLayerLabel = computed(() => {
           role="switch"
           aria-label="腔灯照明"
           :aria-checked="lamp.value === 'on'"
-          :disabled="pending || !online || !['on', 'off'].includes(lamp.value)"
+          :disabled="pending || !online || poweredOff || !['on', 'off'].includes(lamp.value)"
           @click="switchLamp"
         >
           <Lightbulb :size="14" :stroke-width="1.8" aria-hidden="true"/>
@@ -535,7 +569,7 @@ const doneLayerLabel = computed(() => {
           class="pr-pill-btn cam"
           :class="{active: cameraOpen}"
           :aria-pressed="cameraOpen"
-          :disabled="!online && !cameraOpen"
+          :disabled="(!online || poweredOff) && !cameraOpen"
           @click="toggleCamera"
         >
           <Camera :size="14" :stroke-width="1.8" aria-hidden="true"/>
@@ -574,12 +608,12 @@ const doneLayerLabel = computed(() => {
 
         <div class="pr-job-body">
           <div class="pr-job-top">
-            <span class="pr-job-status" :class="info.tone">
-              <i class="pr-status-dot" :class="{pulse: info.tone === 'running'}" aria-hidden="true"/>
-              <span>{{info.stateText}}</span>
+            <span class="pr-job-status" :class="jobTone">
+              <i class="pr-status-dot" :class="{pulse: jobTone === 'running'}" aria-hidden="true"/>
+              <span>{{jobStateText}}</span>
             </span>
             <span v-if="isActiveJob && info.remainText" class="pr-job-sub">· {{info.remainText}}</span>
-            <span v-else-if="!isActiveJob && doneLayerLabel" class="pr-job-sub">· {{doneLayerLabel}}</span>
+            <span v-else-if="!isActiveJob && !poweredOff && doneLayerLabel" class="pr-job-sub">· {{doneLayerLabel}}</span>
 
             <strong v-if="isActiveJob && clampedProgress !== null" class="pr-job-pct">{{clampedProgress}}<em>%</em></strong>
           </div>
@@ -604,11 +638,11 @@ const doneLayerLabel = computed(() => {
         </div>
       </div>
 
-      <div v-if="info.alertText" class="pr-job-alert">
+      <div v-if="info.alertText && !poweredOff" class="pr-job-alert">
         <AlertTriangle :size="14"/>
         <span>{{info.alertText}}</span>
       </div>
-      <p v-else-if="info.hintText" class="pr-job-hint">{{info.hintText}}</p>
+      <p v-else-if="jobHintText" class="pr-job-hint">{{jobHintText}}</p>
     </section>
 
     <!-- 3. Printing Speed Control (only when exposed by printer) -->
@@ -841,6 +875,24 @@ const doneLayerLabel = computed(() => {
 :deep(.cap-sheet.printer-sheet .cap-meta h3) {
   color: var(--pr-ink-title);
   font-weight: 600;
+}
+
+.pr-head-plug {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 999px;
+  background: var(--surface-soft);
+  color: var(--ink-muted);
+  margin-right: -4px;
+  flex: none;
+}
+
+.pr-head-plug.on {
+  background: var(--ok-bg);
+  color: var(--pr-ok-ink);
 }
 
 .pr-svg-defs {
@@ -1147,6 +1199,10 @@ const doneLayerLabel = computed(() => {
   background: radial-gradient(ellipse 52% 58% at 50% 42%, rgba(248, 224, 174, 0.3) 0%, transparent 72%);
 }
 
+.pr-stage.off .pr-chassis-svg {
+  opacity: 0.72;
+}
+
 .pr-stage-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
@@ -1170,9 +1226,10 @@ const doneLayerLabel = computed(() => {
 
 .pr-quick-dock {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: center;
-  gap: 10px;
+  gap: 8px;
 }
 
 .pr-pill-btn {
@@ -1181,7 +1238,7 @@ const doneLayerLabel = computed(() => {
   justify-content: center;
   gap: 5px;
   height: 31px;
-  padding: 0 13px;
+  padding: 0 12px;
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.88);
   box-shadow: var(--card-ring), 0 1px 3px rgba(18, 42, 46, 0.04);
@@ -1189,7 +1246,14 @@ const doneLayerLabel = computed(() => {
   font-size: 12.5px;
   font-weight: 500;
   line-height: 1;
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+
+.pr-pill-btn.power.on {
+  background: var(--ok-bg);
+  color: var(--pr-ok-ink);
+  box-shadow: inset 0 0 0 1px rgba(43, 122, 114, 0.22);
 }
 
 .pr-pill-btn.lamp.on {

@@ -1,15 +1,17 @@
 <script setup lang="ts">
-import {computed, type Component} from 'vue'
-import {Power, AlertTriangle} from 'lucide-vue-next'
+import {computed, inject, type Component} from 'vue'
+import {Power, AlertTriangle, Link2} from 'lucide-vue-next'
 import DeviceSheetShell from './cap/DeviceSheetShell.vue'
 import AllEntitiesDrawer from './cap/AllEntitiesDrawer.vue'
 import CapCountdownCard from './cap/CapCountdownCard.vue'
 import CapToggleList from './cap/CapToggleList.vue'
 import CapModeSelect from './cap/CapModeSelect.vue'
 import CapRangeControl from './cap/CapRangeControl.vue'
+import SmartPicker, {type PickerGroup} from './SmartPicker.vue'
 import type {DeviceGlyphKind} from './deviceGlyph'
 import {extractPlugCapabilities} from './capabilities'
 import {busy, status, setPlugPower, toggle, setNumberValue, type cards} from './home'
+import {PLUG_LINKS_KEY, type PlugLinksApi} from './plugLinks'
 
 type Card = (typeof cards.value)[number] & {icon: Component, glyph: DeviceGlyphKind}
 const props = defineProps<{card: Card}>()
@@ -48,9 +50,58 @@ const statusText = computed(() => {
 
 const heroChips = computed(() => [caps.value.runtimeHint, caps.value.tempHint].filter(Boolean))
 
+const plugLinks = inject<PlugLinksApi>(PLUG_LINKS_KEY)
+const linkedTarget = computed(() => plugLinks?.linkedTargetFor(props.card.id))
+const targetGroups = computed<PickerGroup[]>(() => {
+  if (!plugLinks) return []
+  const list = plugLinks.targetCandidates()
+  const byRoom = new Map<string, typeof list>()
+  for (const item of list) {
+    const arr = byRoom.get(item.room) ?? []
+    arr.push(item)
+    byRoom.set(item.room, arr)
+  }
+  const rooms = [...byRoom.keys()].sort((a, b) => {
+    if (a === props.card.room) return -1
+    if (b === props.card.room) return 1
+    return a.localeCompare(b, 'zh-Hans-CN')
+  })
+  const groups: PickerGroup[] = [
+    {
+      group: '',
+      options: [{value: '', label: '独立展示（不关联）', sub: '在房间与插座列表中正常显示'}]
+    }
+  ]
+  for (const r of rooms) {
+    const items = byRoom.get(r) ?? []
+    groups.push({
+      group: r,
+      options: items.map(dev => {
+        const otherPlug = plugLinks.boundPlugForTarget(dev.id)
+        const takenByOther = !!otherPlug && otherPlug !== props.card.id
+        return {
+          value: dev.id,
+          label: dev.name,
+          sub: takenByOther ? `${dev.brand} · 已关联其他插座（选择将替换）` : dev.brand
+        }
+      })
+    })
+  }
+  return groups
+})
+
+function onAssignTarget(targetId: string) {
+  plugLinks?.assignPlug(props.card.id, targetId)
+}
+
 function togglePower(target?: 'on' | 'off') {
   if (!canToggle.value || locked.value) return
-  void setPlugPower([props.card.id], target ?? (isOn.value ? 'off' : 'on'))
+  const next = target ?? (isOn.value ? 'off' : 'on')
+  if (next === 'off' && linkedTarget.value && plugLinks) {
+    plugLinks.toggleLinkedPlug(linkedTarget.value.id)
+    return
+  }
+  void setPlugPower([props.card.id], next)
 }
 </script>
 
@@ -130,6 +181,31 @@ function togglePower(target?: 'on' | 'off') {
         <Power :size="20" :stroke-width="2.2"/>
       </span>
     </button>
+
+    <!-- Bind Plug to a Specific Device -->
+    <section v-if="plugLinks" class="pl-link-card">
+      <div class="pl-link-copy">
+        <span class="pl-link-ico" :class="{on: !!linkedTarget}" aria-hidden="true">
+          <Link2 :size="15" :stroke-width="2"/>
+        </span>
+        <div class="pl-link-text">
+          <b>关联设备</b>
+          <small v-if="linkedTarget">已并入「{{linkedTarget.name}}」，不单独展示</small>
+          <small v-else>分配给设备后将隐藏此插座，并入其电源控制</small>
+        </div>
+      </div>
+      <SmartPicker
+        :model-value="linkedTarget?.id ?? ''"
+        :groups="targetGroups"
+        title="关联至设备"
+        placeholder="未关联"
+        :trigger-text="linkedTarget ? linkedTarget.name : '不关联'"
+        compact
+        :disabled="!online"
+        aria-label="选择插座关联设备"
+        @change="onAssignTarget"
+      />
+    </section>
 
     <!-- Auto-assembled Capabilities: Countdown, Aux Switches, Mode Selects, Ranges -->
     <CapCountdownCard v-if="caps.countdown" :cap="caps.countdown" :disabled="locked"/>
@@ -347,5 +423,60 @@ function togglePower(target?: 'on' | 'off') {
 
 .pl-strip-btn:disabled {
   opacity: 0.45;
+}
+
+.pl-link-card {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 18px;
+  background: #f5f7f8;
+}
+
+.pl-link-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.pl-link-ico {
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  background: rgba(18, 42, 46, 0.06);
+  color: var(--ink-secondary);
+  flex: none;
+}
+
+.pl-link-ico.on {
+  background: var(--ok-bg);
+  color: var(--ok-text);
+}
+
+.pl-link-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.pl-link-text b {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ink-primary);
+}
+
+.pl-link-text small {
+  font-size: 11.5px;
+  line-height: 1.35;
+  color: var(--ink-muted);
 }
 </style>

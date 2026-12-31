@@ -260,17 +260,17 @@ const doneLayerLabel = computed(() => {
         <div class="pr-therm-col left">
           <div
             v-if="primaryLeftNozzle"
-            class="pr-therm"
+            class="pr-therm left"
             :class="{hot: primaryLeftNozzle.hot, live: primaryLeftNozzle.active}"
             :aria-label="thermalAria(primaryLeftNozzle.label, primaryLeftNozzle.current, primaryLeftNozzle.unit, primaryLeftNozzle.target)"
           >
             <span class="pr-therm-label">
+              <i v-if="primaryLeftNozzle.active" class="pr-therm-dot" aria-hidden="true"/>
+              <span>{{primaryLeftNozzle.label}}</span>
               <svg class="pr-therm-ico" viewBox="0 0 18 18" aria-hidden="true">
                 <path d="M5.2 2.6 H12.8 V6.6 L10.3 9.6 H7.7 L5.2 6.6 Z" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linejoin="round"/>
                 <path d="M6.2 12.2 Q5.4 13.8 6.2 15.2 M9 12.2 Q8.2 13.8 9 15.2 M11.8 12.2 Q11 13.8 11.8 15.2" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/>
               </svg>
-              <span>{{primaryLeftNozzle.label}}</span>
-              <i v-if="primaryLeftNozzle.active" class="pr-therm-dot" aria-hidden="true"/>
             </span>
             <div class="pr-therm-val-row">
               <span class="pr-therm-val">{{primaryLeftNozzle.current}}</span>
@@ -284,16 +284,16 @@ const doneLayerLabel = computed(() => {
 
           <div
             v-if="info.chamber"
-            class="pr-therm"
+            class="pr-therm left"
             :class="{hot: info.chamber.hot}"
             :aria-label="thermalAria('腔温', info.chamber.current, info.chamber.unit, info.chamber.target)"
           >
             <span class="pr-therm-label">
+              <span>腔温</span>
               <svg class="pr-therm-ico" viewBox="0 0 18 18" aria-hidden="true">
                 <rect x="2.5" y="2.5" width="13" height="13" rx="2.8" fill="none" stroke="currentColor" stroke-width="1.4"/>
                 <path d="M6.4 6.2 Q5.6 9 6.4 11.8 M9 6.2 Q8.2 9 9 11.8 M11.6 6.2 Q10.8 9 11.6 11.8" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>
               </svg>
-              <span>腔温</span>
             </span>
             <div class="pr-therm-val-row">
               <span class="pr-therm-val">{{info.chamber.current}}</span>
@@ -307,7 +307,7 @@ const doneLayerLabel = computed(() => {
 
         <!-- Center 3D Precision Printer Illustration (True 3/4 Isometric Perspective) -->
         <div class="pr-chassis-wrap">
-          <svg class="pr-chassis-svg" viewBox="0 0 224 220" aria-hidden="true">
+          <svg class="pr-chassis-svg" viewBox="28 16 170 198" aria-hidden="true">
             <defs>
               <radialGradient id="pr-floor-shadow" cx="50%" cy="50%" r="50%">
                 <stop offset="0%" stop-color="#1a2e32" stop-opacity="0.18"/>
@@ -463,12 +463,12 @@ const doneLayerLabel = computed(() => {
             :aria-label="thermalAria(rightNozzle.label, rightNozzle.current, rightNozzle.unit, rightNozzle.target)"
           >
             <span class="pr-therm-label">
-              <i v-if="rightNozzle.active" class="pr-therm-dot" aria-hidden="true"/>
-              <span>{{rightNozzle.label}}</span>
               <svg class="pr-therm-ico" viewBox="0 0 18 18" aria-hidden="true">
                 <path d="M5.2 2.6 H12.8 V6.6 L10.3 9.6 H7.7 L5.2 6.6 Z" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linejoin="round"/>
                 <path d="M6.2 12.2 Q5.4 13.8 6.2 15.2 M9 12.2 Q8.2 13.8 9 15.2 M11.8 12.2 Q11 13.8 11.8 15.2" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/>
               </svg>
+              <span>{{rightNozzle.label}}</span>
+              <i v-if="rightNozzle.active" class="pr-therm-dot" aria-hidden="true"/>
             </span>
             <div class="pr-therm-val-row">
               <span class="pr-therm-val">{{rightNozzle.current}}</span>
@@ -487,11 +487,11 @@ const doneLayerLabel = computed(() => {
             :aria-label="thermalAria('热床', info.bed.current, info.bed.unit, info.bed.target)"
           >
             <span class="pr-therm-label">
-              <span>热床</span>
               <svg class="pr-therm-ico" viewBox="0 0 18 18" aria-hidden="true">
                 <path d="M5.6 4.8 Q4.7 7.4 5.6 10 M9 4.8 Q8.1 7.4 9 10 M12.4 4.8 Q11.5 7.4 12.4 10" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>
                 <line x1="2.6" y1="13.8" x2="15.4" y2="13.8" stroke="currentColor" stroke-width="1.65" stroke-linecap="round"/>
               </svg>
+              <span>热床</span>
             </span>
             <div class="pr-therm-val-row">
               <span class="pr-therm-val">{{info.bed.current}}</span>
@@ -1141,7 +1141,7 @@ const doneLayerLabel = computed(() => {
 /* 1. Open Borderless Hardware Hero Stage (3D Printer + Symmetric Corner Thermal Telemetry) */
 .pr-stage {
   flex: none;
-  padding: 2px 6px 4px;
+  padding: 2px 4px 4px;
   background: transparent;
 }
 
@@ -1151,9 +1151,9 @@ const doneLayerLabel = computed(() => {
 
 .pr-stage-grid {
   display: grid;
-  grid-template-columns: minmax(76px, 1fr) auto minmax(76px, 1fr);
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: stretch;
-  gap: 6px;
+  gap: 14px;
 }
 
 .pr-chassis-wrap {
@@ -1162,8 +1162,8 @@ const doneLayerLabel = computed(() => {
 }
 
 .pr-chassis-svg {
-  width: 170px;
-  height: 168px;
+  width: 142px;
+  height: 165px;
   display: block;
   overflow: visible;
 }
@@ -1172,19 +1172,19 @@ const doneLayerLabel = computed(() => {
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  padding: 12px 0 10px;
+  padding: 18px 0 16px;
   gap: 14px;
   min-width: 0;
 }
 
 .pr-therm-col.left {
-  align-items: flex-start;
-  text-align: left;
+  align-items: flex-end;
+  text-align: right;
 }
 
 .pr-therm-col.right {
-  align-items: flex-end;
-  text-align: right;
+  align-items: flex-start;
+  text-align: left;
 }
 
 .pr-therm-spacer {
@@ -1198,8 +1198,12 @@ const doneLayerLabel = computed(() => {
   min-width: 0;
 }
 
-.pr-therm.right {
+.pr-therm.left {
   align-items: flex-end;
+}
+
+.pr-therm.right {
+  align-items: flex-start;
 }
 
 .pr-therm-label {
@@ -1847,9 +1851,13 @@ const doneLayerLabel = computed(() => {
     padding: 0 2px 2px;
   }
 
+  .pr-stage-grid {
+    gap: 10px;
+  }
+
   .pr-chassis-svg {
-    width: 150px;
-    height: 148px;
+    width: 130px;
+    height: 152px;
   }
 
   .pr-therm-val {

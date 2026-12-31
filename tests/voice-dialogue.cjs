@@ -212,6 +212,106 @@ async function test(){
   assert.equal(mocks.utilityBalanceDraft('sensor.w'),null)
   assert.equal((await run()).tone,'ok')
   assert.deepEqual(calls.pop(),[['a'],'off',true])
+
+  // Linked-plug voice safety + printer chamber light & power tests
+  mocks.features=policy.resolveFeatures('personal')
+  Object.assign(mocks, loadSource('entityQuirks'))
+  Object.assign(mocks, loadSource('capabilities'))
+  Object.assign(mocks, loadSource('plugLinks'))
+  const plugCalls=[]
+  const haCalls=[]
+  mocks.savedPlugLinks={value:{plug_printer:'dev_printer',plug_washer:'dev_washer'}}
+  mocks.setPlugPower=async(ids,state)=>{plugCalls.push({ids,state});return true}
+  mocks.haCallHaService=async(domain,service,data,target)=>{haCalls.push({domain,service,data,target});return true}
+
+  const printerCard={
+    id:'dev_printer',roomKey:'a',room:'客厅',name:'拓竹打印机',isPrinter:true,rockers:[],highlights:[],
+    items:[
+      {id:'sensor.p_status',name:'打印状态',value:'running',display:'打印中',printerPart:'job'},
+      {id:'sensor.p_nozzle',name:'左喷嘴温度',value:'220',display:'220 °C',unit:'°C',deviceClass:'temperature',printerPart:'nozzle'},
+      {id:'light.p_lamp',name:'腔体灯',value:'off',display:'关',printerPart:'lamp'}
+    ]
+  }
+  const printerPlug={
+    id:'plug_printer',roomKey:'a',room:'客厅',name:'3D打印机',isPlug:true,active:true,rockers:[],highlights:[],
+    plug:{toggle:true,value:'on',display:'开启'},items:[]
+  }
+  const kitchenPlug={
+    id:'plug_kitchen',roomKey:'b',room:'厨房',name:'厨房插座',isPlug:true,active:true,rockers:[],highlights:[],
+    plug:{toggle:true,value:'on',display:'开启'},items:[]
+  }
+  const washerCard={
+    id:'dev_washer',roomKey:'c',room:'卧室',name:'洗衣机',isAppliance:true,applianceType:'washer',rockers:[],highlights:[],
+    items:[{id:'sensor.w_state',name:'运行状态',value:'washing',display:'洗涤中'}]
+  }
+  const washerPlug={
+    id:'plug_washer',roomKey:'c',room:'卧室',name:'洗衣机插座',isPlug:true,active:true,rockers:[],highlights:[],
+    plug:{toggle:true,value:'on',display:'开启'},items:[]
+  }
+  const linkedCards=[...cards,printerCard,printerPlug,kitchenPlug,washerCard,washerPlug]
+
+  // 1) Batch "关闭全屋插座" skips device-bound plugs and only turns off independent plugs
+  const allOff=await voice.runVoiceCommand('关闭全屋插座',linkedCards,rooms)
+  assert.equal(allOff.tone,'ok')
+  assert.deepEqual(plugCalls.shift(),{ids:['plug_kitchen'],state:'off'})
+
+  // 2) Room batch "关闭客厅插座" where only plug in 客厅 is bound -> does not cut power
+  const roomOff=await voice.runVoiceCommand('关闭客厅插座',linkedCards,rooms)
+  assert.match(roomOff.text,/已关联至专属设备|不参与批量/)
+  assert.equal(plugCalls.length,0)
+
+  // 3) Printer print control remains strictly read-only
+  const printStart=await voice.runVoiceCommand('让打印机开始打印',linkedCards,rooms)
+  assert.equal(printStart.tone,'warn')
+  assert.match(printStart.text,/只读/)
+  assert.equal(haCalls.length,0)
+
+  // 4) Printer chamber light can be turned on via voice
+  const lampOn=await voice.runVoiceCommand('打开打印机照明',linkedCards,rooms)
+  assert.equal(lampOn.tone,'ok')
+  assert.deepEqual(haCalls.shift(),{domain:'light',service:'turn_on',data:{},target:{entity_id:'light.p_lamp'}})
+
+  // 5) Cutting power to printing printer is blocked by safety guard
+  const cutPrinting=await voice.runVoiceCommand('给打印机断电',linkedCards,rooms)
+  assert.equal(cutPrinting.tone,'warn')
+  assert.match(cutPrinting.text,/已拦截断电/)
+  assert.equal(plugCalls.length,0)
+
+  // 6) Cutting power while nozzle is still hot (>50°C) is also blocked
+  printerCard.items[0].value='idle'
+  printerCard.items[0].display='待机'
+  printerCard.items[1].value='68'
+  printerCard.items[1].display='68 °C'
+  const cutHot=await voice.runVoiceCommand('关闭3D打印机插座',linkedCards,rooms)
+  assert.equal(cutHot.tone,'warn')
+  assert.match(cutHot.text,/已拦截断电.*68/)
+  assert.equal(plugCalls.length,0)
+
+  // 7) Cutting power when idle & cooled succeeds
+  printerCard.items[1].value='32'
+  printerCard.items[1].display='32 °C'
+  const cutCool=await voice.runVoiceCommand('给打印机断电',linkedCards,rooms)
+  assert.equal(cutCool.tone,'ok')
+  assert.deepEqual(plugCalls.shift(),{ids:['plug_printer'],state:'off'})
+
+  // 8) Chamber light rejected gracefully when printer plug is off
+  printerPlug.plug.value='off'
+  const lampWhileOff=await voice.runVoiceCommand('打开打印机照明',linkedCards,rooms)
+  assert.equal(lampWhileOff.tone,'warn')
+  assert.match(lampWhileOff.text,/已断电/)
+  assert.equal(haCalls.length,0)
+
+  // 9) Named bound plug for running washer is blocked, allowed when idle
+  const cutWasherBusy=await voice.runVoiceCommand('关闭洗衣机插座',linkedCards,rooms)
+  assert.equal(cutWasherBusy.tone,'warn')
+  assert.match(cutWasherBusy.text,/已拦截断电/)
+  assert.equal(plugCalls.length,0)
+  washerCard.items[0].value='standby'
+  washerCard.items[0].display='待机'
+  const cutWasherIdle=await voice.runVoiceCommand('关闭洗衣机插座',linkedCards,rooms)
+  assert.equal(cutWasherIdle.tone,'ok')
+  assert.deepEqual(plugCalls.shift(),{ids:['plug_washer'],state:'off'})
+
   console.log('语音对话、控制结果、自用和商用水气权限回归通过')
 }
 test().catch(err=>{console.error(err);process.exitCode=1})

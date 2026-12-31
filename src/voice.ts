@@ -11,10 +11,12 @@ import {
   extractPrinterInfo
 } from './capabilities'
 import {formatDurationMinutes} from './entityQuirks'
+import {savedPlugLinks} from './preferences'
+import {normalizePlugLinks, plugOffConfirmReason} from './plugLinks'
 import {
   status, conditions, outdoorWeather, electricityAccounts, utilityAccounts, fetchWeatherForecast, haScenes, haScripts, activateScene, toggleRoomLights, adjustLight, setLightColor, setLightEffect, lampDisplayName,
   setWallGroupPower, setPlugPower, runVacuum, cleanVacuumRooms, resolveVacuumRooms,
-  pressButton, toggle,
+  pressButton, toggle, haCallHaService,
   setNumberValue, controlClimate,
   controlWaterHeater, controlFan,
   controlHumidifier, controlCover,
@@ -80,6 +82,16 @@ function normalizeSpokenNumbers(text: string): string {
       const n = parseZhSmallInt(num)
       return n !== null ? String(n) : m
     })
+}
+
+function resolvePlugLinkMaps(viewCards: readonly VoiceCard[]) {
+  const links = typeof normalizePlugLinks === 'function'
+    ? normalizePlugLinks(savedPlugLinks?.value ?? {}, viewCards)
+    : {}
+  const boundPlugIds = new Set(Object.keys(links))
+  const targetToPlugId = new Map<string, string>()
+  for (const [plugId, targetId] of Object.entries(links)) targetToPlugId.set(targetId, plugId)
+  return {links, boundPlugIds, targetToPlugId}
 }
 
 // 等到 HA 服务返回才确认请求。语音等待截止后不取消、不重发原指令。
@@ -995,12 +1007,69 @@ function handleEnergyQuery(text: string, viewCards: readonly VoiceCard[]): Local
     }
   }
 
-  // 3b. 3D Printer read-only monitoring query (strictly read-only per safety policy)
+  // 3b. 3D Printer monitoring query, safe chamber light & guarded linked-plug power (print job remains strictly read-only)
   const printerCard = viewCards.find(c => c.isPrinter)
   if (/(3d\s*打印|打印机|拓竹)/i.test(text) || (printerCard && printerCard.name.length >= 2 && text.includes(printerCard.name))) {
     if (!printerCard) return {text: '当前未接入 3D 打印机监测设备。', tone: 'info'}
+    const {targetToPlugId} = resolvePlugLinkMaps(viewCards)
+    const linkedPlugId = targetToPlugId.get(printerCard.id)
+    const linkedPlugCard = linkedPlugId ? viewCards.find(c => c.id === linkedPlugId) : undefined
+    const printerPoweredOff = linkedPlugCard?.plug?.value === 'off'
+
+    // Safe chamber light query & control
+    if (/(照明|腔灯|腔体灯|箱灯|灯)/.test(text)) {
+      const lampItem = printerCard.items.find(i => i.printerPart === 'lamp')
+      if (isQuery(text) && !action) {
+        if (printerPoweredOff) return {text: `${printerCard.name}当前已断电，腔体照明已关闭。`, tone: 'info'}
+        if (!lampItem || !['on', 'off'].includes(lampItem.value)) {
+          return {text: `${printerCard.name}的腔体照明状态当前不可用。`, tone: 'info'}
+        }
+        return {text: `${printerCard.name}腔体照明目前是${lampItem.value === 'on' ? '开启' : '关闭'}状态。`, tone: 'info'}
+      }
+      if (action) {
+        if (printerPoweredOff) return {text: `${printerCard.name}当前已断电，无法操作腔体照明。`, tone: 'warn'}
+        if (!lampItem || !['on', 'off'].includes(lampItem.value)) {
+          return {text: `${printerCard.name}未暴露可控的腔体照明或当前不可用。`, tone: 'warn'}
+        }
+        if ((action === 'on') === (lampItem.value === 'on')) {
+          return {text: `${printerCard.name}照明已经是${action === 'on' ? '开启' : '关闭'}状态。`, tone: 'info'}
+        }
+        await waitForControl(haCallHaService('light', action === 'on' ? 'turn_on' : 'turn_off', {}, {entity_id: lampItem.id}))
+        return {text: `已发送${action === 'on' ? '打开' : '关闭'}${printerCard.name}照明指令。`, tone: 'ok'}
+      }
+    }
+
+    // Guarded linked-plug power query & control (blocks power-off while printing or hot nozzle)
+    if (linkedPlugCard && /(电源|断电|通电|供电|插座)/.test(text)) {
+      if (isQuery(text) && !action) {
+        if (!linkedPlugCard.plug?.toggle || !['on', 'off'].includes(linkedPlugCard.plug.value)) {
+          return {text: `${printerCard.name}关联电源状态当前不可用。`, tone: 'info'}
+        }
+        return {text: `${printerCard.name}当前${linkedPlugCard.plug.value === 'on' ? '正在通电' : '已断电'}。`, tone: 'info'}
+      }
+      if (action) {
+        if (!linkedPlugCard.plug?.toggle || !['on', 'off'].includes(linkedPlugCard.plug.value)) {
+          return {text: `${printerCard.name}关联电源当前不可用，无法操作。`, tone: 'warn'}
+        }
+        if ((action === 'on') === (linkedPlugCard.plug.value === 'on')) {
+          return {text: `${printerCard.name}电源已经是${action === 'on' ? '通电' : '断电'}状态。`, tone: 'info'}
+        }
+        if (action === 'off') {
+          const warn = typeof plugOffConfirmReason === 'function' ? plugOffConfirmReason(printerCard, true) : null
+          if (warn) {
+            return {text: `已拦截断电：${warn.message}如需强制断电，请在设备弹窗内手动确认。`, tone: 'warn'}
+          }
+        }
+        await confirmRequest(setPlugPower([linkedPlugCard.id], action))
+        return {text: `已发送${action === 'on' ? '开启' : '关闭'}${printerCard.name}电源指令。`, tone: 'ok'}
+      }
+    }
+
     if (!isQuery(text) && (action || /(开始|启动|暂停|继续|停止|取消|加热|预热)/.test(text))) {
       return {text: '出于安全考虑，栖光对 3D 打印机保持严格只读，暂不支持通过语音控制打印。', tone: 'warn'}
+    }
+    if (printerPoweredOff) {
+      return {text: `${printerCard.name}：当前已断电。`, tone: 'info'}
     }
     const info = extractPrinterInfo(printerCard, true)
     const bits = [
@@ -1034,7 +1103,9 @@ function handleEnergyQuery(text: string, viewCards: readonly VoiceCard[]): Local
     [/(音箱|小爱)/, 'media', '音箱'],
     [/(电视)/, 'media', '电视']
   ]
-  const hitAppliance = appliancePatterns.find(([re]) => re.test(text))
+  const hitAppliance = !/插座|插排|排插|插线板/.test(text)
+    ? appliancePatterns.find(([re]) => re.test(text))
+    : undefined
   if (hitAppliance) {
     const [, appType, label] = hitAppliance
     const isBathIntent = label === '浴霸'
@@ -1710,17 +1781,24 @@ function handleEnergyQuery(text: string, viewCards: readonly VoiceCard[]): Local
     return {text: `${device.name}（${shortRoomName(device.room)}）：${summary || '暂无可用状态'}。`, tone: 'info'}
   }
 
-  // 5. Smart Plugs & Multi-Outlet Power Strips query & control
+  // 5. Smart Plugs & Multi-Outlet Power Strips query & control (excludes device-bound plugs from batch control; guards active devices on power-off)
   const plugCards = viewCards.filter(c => c.isPlug)
+  const {links: plugLinkMap, boundPlugIds} = resolvePlugLinkMaps(viewCards)
+  const independentPlugs = plugCards.filter(c => !boundPlugIds.has(c.id))
   const namedPlug = plugCards.find(c => c.name.length >= 2 && text.includes(c.name) &&
     (!matchedRooms.length || matchedRooms.some(r=>r.key===c.roomKey)))
   if (namedPlug || /插座|插排|排插|插线板/.test(text)) {
     if (!plugCards.length) return {text: '当前未接入智能插座。', tone: 'info'}
     nextContext = {domain: 'plug', subject: namedPlug?.name, room: matchedRooms[0], action: action ?? undefined}
     if (isQuery(text) && !action) {
-      const onList = plugCards.filter(c => c.active).map(c => `${shortRoomName(c.room)}·${c.name}`)
-      const unknown = plugCards.filter(c => !c.plug?.toggle).length
-      if (!onList.length && !unknown) return {text: `全部 ${plugCards.length} 台智能插座目前均为关闭状态。`, tone: 'info'}
+      if (namedPlug) {
+        if (!namedPlug.plug?.toggle) return {text: `${namedPlug.name}状态未知。`, tone: 'info'}
+        return {text: `${namedPlug.name}目前${namedPlug.active ? '正在通电' : '已断电'}。`, tone: 'info'}
+      }
+      const queryPool = independentPlugs.length ? independentPlugs : plugCards
+      const onList = queryPool.filter(c => c.active).map(c => `${shortRoomName(c.room)}·${c.name}`)
+      const unknown = queryPool.filter(c => !c.plug?.toggle).length
+      if (!onList.length && !unknown) return {text: `全部 ${queryPool.length} 台智能插座目前均为关闭状态。`, tone: 'info'}
       return {
         text: [
           onList.length ? `正在通电：${onList.join('、')}` : '当前没有通电的插座',
@@ -1742,11 +1820,20 @@ function handleEnergyQuery(text: string, viewCards: readonly VoiceCard[]): Local
     const targets = namedPlug
       ? [namedPlug]
       : matchedRooms.length
-        ? plugCards.filter(c => matchedRooms.some(r => r.key === c.roomKey))
-        : /全屋|全部|所有|都/.test(text) ? plugCards : []
+        ? independentPlugs.filter(c => matchedRooms.some(r => r.key === c.roomKey))
+        : /全屋|全部|所有|都/.test(text) ? independentPlugs : []
 
     if (!targets.length) {
-      const roomSug = Array.from(new Set(plugCards.map(c => shortRoomName(c.room)))).slice(0, 3)
+      const boundInScope = !namedPlug && (
+        matchedRooms.length
+          ? plugCards.some(c => boundPlugIds.has(c.id) && matchedRooms.some(r => r.key === c.roomKey))
+          : /全屋|全部|所有|都/.test(text) && plugCards.some(c => boundPlugIds.has(c.id))
+      )
+      if (boundInScope) {
+        const scopeLabel = matchedRooms.length ? matchedRooms.map(r => r.label).join('、') : '全屋'
+        return {text: `${scopeLabel}的插座均已关联至专属设备，不参与批量插座控制。`, tone: 'info'}
+      }
+      const roomSug = Array.from(new Set(independentPlugs.map(c => shortRoomName(c.room)))).slice(0, 3)
       const verb = action === 'on' ? '打开' : '关闭'
       return {
         text: `请指定要${verb}哪个房间的插座：`,
@@ -1799,7 +1886,26 @@ function handleEnergyQuery(text: string, viewCards: readonly VoiceCard[]): Local
     }
     const skipped=targets.length-valid.length
     if (!valid.length) return {text: '目标插座当前状态不可用，无法操作。', tone: 'warn'}
-    const changed=valid.filter(c =>
+    const blockedReasons: string[] = []
+    const safeValid = action === 'off'
+      ? valid.filter(plug => {
+          const linkedTargetId = plugLinkMap[plug.id]
+          if (!linkedTargetId) return true
+          const linkedTarget = viewCards.find(c => c.id === linkedTargetId)
+          const warn = linkedTarget && typeof plugOffConfirmReason === 'function'
+            ? plugOffConfirmReason(linkedTarget, true)
+            : null
+          if (warn) {
+            blockedReasons.push(warn.message)
+            return false
+          }
+          return true
+        })
+      : valid
+    if (!safeValid.length && blockedReasons.length) {
+      return {text: `已拦截断电：${blockedReasons[0]}如需强制断电，请在设备弹窗内手动确认。`, tone: 'warn'}
+    }
+    const changed=safeValid.filter(c =>
       (c.plugOutlets?.length ?? 0) > 1
         ? c.plugOutlets!.some(o => o.toggle && o.value !== action)
         : c.plug?.value !== action
@@ -1808,7 +1914,7 @@ function handleEnergyQuery(text: string, viewCards: readonly VoiceCard[]): Local
       const text=action==='on'?'可用插座都通着电。':'可用插座都已断电。'
       return skipped?batchReply(text,skipped,'台'):{tone:'info',text}
     }
-    await confirmRequest(setPlugPower(valid.map(c => c.id), action))
+    await confirmRequest(setPlugPower(safeValid.map(c => c.id), action))
     const targetName = namedPlug ? namedPlug.name : matchedRooms.length ? matchedRooms.map(r => r.label).join('、') + '插座' : '全屋插座'
     return batchReply(`${targetName}，已向 ${changed.length} 台发送${action==='on'?'通电':'断电'}指令。`,skipped,'台')
   }
@@ -2489,6 +2595,7 @@ const COUNTDOWN_AFTER_OBJ_RE = new RegExp(`${COUNTDOWN_DUR_PAT}(?:之?后|以后
 const COUNTDOWN_DEV_FIRST_RE = new RegExp(`(?:倒计时|延时关机?|延迟关|定时关?)(?:为)?${COUNTDOWN_DUR_PAT}`)
 
 function findCountdownDevice(text: string, viewCards: readonly VoiceCard[], rooms: Map<string, string>): VoiceCard | undefined {
+  const {boundPlugIds} = resolvePlugLinkMaps(viewCards)
   const eligible = viewCards.filter(c =>
     !c.isLock && !c.isGasGuard && !c.isPrinter && !c.isThermometer && !c.isWirelessSwitch && !c.presence
   )
@@ -2500,7 +2607,7 @@ function findCountdownDevice(text: string, viewCards: readonly VoiceCard[], room
     return byName.find(c => !matchedRooms.length || matchedRooms.some(r => r.key === c.roomKey)) ?? byName[0]
   }
   const catTests: [RegExp, (c: VoiceCard) => boolean][] = [
-    [/插座/, c => !!c.isPlug],
+    [/插座/, c => !!c.isPlug && !boundPlugIds.has(c.id)],
     [/加湿器|除湿机/, c => c.applianceType === 'humidifier'],
     [/空气净化器|净化器/, c => /净化/.test(c.name)],
     [/电风扇|落地扇|循环扇|风扇/, c => c.applianceType === 'fan' && !/净化/.test(c.name)],

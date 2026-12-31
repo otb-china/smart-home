@@ -831,7 +831,7 @@ html[data-theme="dark"] .cap-job-chip {
   background: var(--surface-card);
   color: var(--ink-secondary);
 }
-html[data-theme="dark"] .pr-card {
+html[data-theme="dark"] body .sheet-box.cap-sheet.printer-sheet {
   --pr-ink-title: #dce8e7;
   --pr-ink-file: #c7d7d6;
   --pr-ink-body: #a4b8b9;
@@ -848,15 +848,11 @@ html[data-theme="dark"] .pr-thumb img {
 html[data-theme="dark"] .pr-job-track {
   background: rgba(255, 255, 255, 0.1);
 }
-html[data-theme="dark"] body .pr-card.pr-stage-card {
-  background:
-    radial-gradient(ellipse 68% 72% at 50% 48%, rgba(80, 178, 164, 0.12) 0%, rgba(27, 40, 43, 0) 74%),
-    var(--surface) !important;
+html[data-theme="dark"] .pr-stage {
+  background: radial-gradient(ellipse 56% 66% at 50% 48%, rgba(110, 200, 188, 0.1) 0%, transparent 72%);
 }
-html[data-theme="dark"] body .pr-card.pr-stage-card.lit {
-  background:
-    radial-gradient(ellipse 66% 70% at 50% 44%, rgba(242, 186, 102, 0.14) 0%, rgba(27, 40, 43, 0) 74%),
-    var(--surface) !important;
+html[data-theme="dark"] .pr-stage.lit {
+  background: radial-gradient(ellipse 54% 64% at 50% 45%, rgba(242, 186, 102, 0.14) 0%, transparent 72%);
 }
 html[data-theme="dark"] .pr-cam-tile.active {
   box-shadow: inset 0 0 0 1.5px rgba(123, 220, 204, 0.42), var(--shadow-sm);

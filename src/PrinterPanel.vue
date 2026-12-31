@@ -248,8 +248,8 @@ const doneLayerLabel = computed(() => {
       </defs>
     </svg>
 
-    <!-- 1. Unified Hardware Studio Hero Card: 3D Printer Chassis + Symmetric Corner Thermal Telemetry -->
-    <section v-if="hasChassisHero" class="pr-card pr-stage-card" :class="{lit: chamberLit}" aria-label="设备温度总览">
+    <!-- 1. Open Borderless Hardware Hero Stage: 3D Printer Chassis + Symmetric Corner Thermal Telemetry -->
+    <section v-if="hasChassisHero" class="pr-stage" :class="{lit: chamberLit}" aria-label="设备温度总览">
       <div class="pr-stage-grid">
         <!-- Left Telemetry Column: Left/Single Nozzle (Top) & Chamber (Bottom) -->
         <div class="pr-therm-col left">
@@ -812,6 +812,15 @@ const doneLayerLabel = computed(() => {
 
 <style scoped>
 :deep(.cap-sheet.printer-sheet) {
+  --pr-ink-title: #324448;
+  --pr-ink-file: #3d5054;
+  --pr-ink-body: #56686c;
+  --pr-ink-muted: #829296;
+  --pr-ink-soft: #9aa8ac;
+  --pr-ok-ink: #2b7a72;
+  --pr-warn-ink: #b27830;
+  --pr-spool-empty: #cfd8db;
+  --pr-spool-empty-ink: #5f7175;
   background: var(--bg-base);
 }
 
@@ -827,15 +836,6 @@ const doneLayerLabel = computed(() => {
 }
 
 .pr-card {
-  --pr-ink-title: #324448;
-  --pr-ink-file: #3d5054;
-  --pr-ink-body: #56686c;
-  --pr-ink-muted: #829296;
-  --pr-ink-soft: #9aa8ac;
-  --pr-ok-ink: #2b7a72;
-  --pr-warn-ink: #b27830;
-  --pr-spool-empty: #cfd8db;
-  --pr-spool-empty-ink: #5f7175;
   flex: none;
   border-radius: 20px;
   background: #ffffff;
@@ -1118,24 +1118,20 @@ const doneLayerLabel = computed(() => {
   font-size: 12.5px;
 }
 
-/* 2. Unified Hardware Studio Card (3D Printer + Symmetric Corner Thermal Telemetry) */
-.pr-stage-card {
-  padding: 13px 16px 12px;
-  background:
-    radial-gradient(ellipse 66% 74% at 50% 48%, rgba(231, 242, 240, 0.56) 0%, rgba(255, 255, 255, 0) 74%),
-    #ffffff;
-  overflow: hidden;
+/* 1. Open Borderless Hardware Hero Stage (3D Printer + Symmetric Corner Thermal Telemetry) */
+.pr-stage {
+  flex: none;
+  padding: 2px 6px 4px;
+  background: transparent;
 }
 
-.pr-stage-card.lit {
-  background:
-    radial-gradient(ellipse 64% 72% at 50% 44%, rgba(252, 240, 214, 0.55) 0%, rgba(255, 255, 255, 0) 74%),
-    #ffffff;
+.pr-stage.lit {
+  background: radial-gradient(ellipse 52% 64% at 50% 46%, rgba(248, 224, 174, 0.3) 0%, transparent 72%);
 }
 
 .pr-stage-grid {
   display: grid;
-  grid-template-columns: minmax(74px, 1fr) auto minmax(74px, 1fr);
+  grid-template-columns: minmax(76px, 1fr) auto minmax(76px, 1fr);
   align-items: stretch;
   gap: 6px;
 }
@@ -1146,8 +1142,8 @@ const doneLayerLabel = computed(() => {
 }
 
 .pr-chassis-svg {
-  width: 162px;
-  height: 160px;
+  width: 170px;
+  height: 168px;
   display: block;
   overflow: visible;
 }
@@ -1156,7 +1152,7 @@ const doneLayerLabel = computed(() => {
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  padding: 10px 0 8px;
+  padding: 12px 0 10px;
   gap: 14px;
   min-width: 0;
 }
@@ -1778,13 +1774,13 @@ const doneLayerLabel = computed(() => {
 }
 
 @media (max-width: 374px) {
-  .pr-stage-card {
-    padding: 12px 12px 11px;
+  .pr-stage {
+    padding: 0 2px 2px;
   }
 
   .pr-chassis-svg {
-    width: 142px;
-    height: 140px;
+    width: 150px;
+    height: 148px;
   }
 
   .pr-therm-val {

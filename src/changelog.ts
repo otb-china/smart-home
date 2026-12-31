@@ -17,6 +17,15 @@ export interface ReleaseNote {
 
 const RAW_RELEASES: readonly ReleaseNote[] = [
   {
+    version: '1.0.30',
+    date: '2026-12-31',
+    items: [
+      {tag: '新增', text: '智能插座支持关联分配给指定设备：绑定后自动隐藏独立插座并排除在插座总控外，供电开关与实时功率直接并入目标设备卡片与弹窗。'},
+      {tag: '优化', text: '拓竹打印机弹窗收拢照明、画面与关联电源为机身下方轻胶囊，展示耗材中文颜色名并柔化视觉质感，同时加入打印中及喷嘴高温断电二次确认。', requires: ['bambu']},
+      {tag: '新增', text: '自动化动作支持控制拓竹腔体照明，可创建打印开始自动开灯、结束自动关灯等规则。', requires: ['bambu']}
+    ]
+  },
+  {
     version: '1.0.29',
     date: '2026-12-31',
     items: [

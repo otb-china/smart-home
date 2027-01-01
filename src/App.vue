@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import {features} from './features'
-import {defineAsyncComponent,provide,ref,computed,watch,nextTick,onMounted,onBeforeUnmount} from 'vue'
+import {provide,ref,computed,watch,nextTick,onMounted,onBeforeUnmount} from 'vue'
+import {lazyComponent,scheduleIdlePrefetch} from './asyncComponent'
 import {accountName,preferenceWarning,savedPlugLinks,savePlugLink} from './preferences'
 import {normalizePlugLinks,extractPlugPowerReadout,plugOffConfirmReason,isEligiblePlugTarget,PLUG_LINKS_KEY,type PlugLinksApi} from './plugLinks'
 import {syncPrinterPlugDeviceId} from './printerCost'
@@ -18,7 +19,7 @@ import DeviceGlyph from './DeviceGlyph.vue'
 import {resolveDeviceGlyph} from './deviceGlyph'
 import OverviewCard from './OverviewCard.vue'
 import Switches, {type WirelessSwitch} from './Switches.vue'
-import DeviceDetailHost from './DeviceDetailHost.vue'
+import DeviceDetailHost, {panelPrefetchEntries} from './DeviceDetailHost.vue'
 import LoginStage from './LoginStage.vue'
 import {extractPrinterInfo} from './capabilities'
 import {resolveCountdownHighlight, resolveFallbackHighlights} from './cardHighlights'
@@ -32,15 +33,18 @@ import {useRuleHealth} from './ruleHealth'
 import type {HaAutomation} from './home'
 import type {PendingSmartDraft} from './smartDraft'
 
-const HomeToolsSheet = defineAsyncComponent(() => import('./HomeToolsSheet.vue'))
-const ReminderView = defineAsyncComponent(() => import('./ReminderView.vue'))
-const RoomManager = defineAsyncComponent(() => import('./RoomManager.vue'))
-const HomeDisplayManager = defineAsyncComponent(() => import('./HomeDisplayManager.vue'))
-const AccountSheet = defineAsyncComponent(() => import('./AccountSheet.vue'))
-const ChangelogSheet = defineAsyncComponent(() => import('./ChangelogSheet.vue'))
-const VoiceAssistant = defineAsyncComponent(() => import('./VoiceAssistant.vue'))
-const DeveloperView = defineAsyncComponent(() => import('./DeveloperView.vue'))
-const SmartTab = defineAsyncComponent(() => import('./SmartTab.vue'))
+const loadVoiceAssistant = () => import('./VoiceAssistant.vue')
+const loadSmartTab = () => import('./SmartTab.vue')
+
+const HomeToolsSheet = lazyComponent(() => import('./HomeToolsSheet.vue'))
+const ReminderView = lazyComponent(() => import('./ReminderView.vue'))
+const RoomManager = lazyComponent(() => import('./RoomManager.vue'))
+const HomeDisplayManager = lazyComponent(() => import('./HomeDisplayManager.vue'))
+const AccountSheet = lazyComponent(() => import('./AccountSheet.vue'))
+const ChangelogSheet = lazyComponent(() => import('./ChangelogSheet.vue'))
+const VoiceAssistant = lazyComponent(loadVoiceAssistant)
+const DeveloperView = lazyComponent(() => import('./DeveloperView.vue'))
+const SmartTab = lazyComponent(loadSmartTab)
 import {vSheetDismiss} from './sheetDismiss'
 import {useBackLayer} from './backStack'
 import {useCardLayout,ISSUES_CARD_ID,OFFLINE_CARD_ID,PLUGS_CARD_ID,PRESENCE_CARD_ID,SWITCHES_CARD_ID,LIGHTING_CARD_ID,ENV_CARD_ID,WEATHER_CARD_ID,ENERGY_CARD_ID,type Size} from './cardLayout'
@@ -1524,7 +1528,28 @@ useBackLayer(managingSmart, () => { managingSmart.value = false })
 useBackLayer(managingReminder, () => { managingReminder.value = false })
 useBackLayer(managingDeveloper, () => { managingDeveloper.value = false })
 useBackLayer(cardEditing, () => { exitCardEdit() })
+let idlePrefetched = false
+let idlePrefetchTimer: number | undefined
+let cancelIdlePrefetch: (() => void) | null = null
+
+watch(statesVisible, ready => {
+  if (!ready || idlePrefetched || !viewCards.value.length) return
+  idlePrefetched = true
+  idlePrefetchTimer = window.setTimeout(() => {
+    idlePrefetchTimer = undefined
+    const entries: Array<readonly [string, () => Promise<unknown>]> = [
+      ...panelPrefetchEntries(viewCards.value),
+      ...(showVoiceOrb.value ? [['view:voice', loadVoiceAssistant] as const] : []),
+      ['view:smart', loadSmartTab]
+    ]
+    cancelIdlePrefetch = scheduleIdlePrefetch(entries)
+  }, 1600)
+}, {immediate: true})
+
 onBeforeUnmount(()=>{
+  if (idlePrefetchTimer !== undefined) window.clearTimeout(idlePrefetchTimer)
+  cancelIdlePrefetch?.()
+  cancelIdlePrefetch = null
   roomAnim?.cancel()
   roomAnim=null
   cancelCardDrag()

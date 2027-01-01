@@ -1,36 +1,7 @@
-<script setup lang="ts">
-import {defineAsyncComponent, type Component} from 'vue'
-import {AlertTriangle} from 'lucide-vue-next'
-import DeviceGlyph from './DeviceGlyph.vue'
+<script lang="ts">
+import type {Component} from 'vue'
 import type {DeviceGlyphKind} from './deviceGlyph'
-import {vSheetDismiss} from './sheetDismiss'
-import {cards, toggle, lampDisplayName, type LightItem} from './home'
-
-const WallSwitch = defineAsyncComponent(() => import('./WallSwitch.vue'))
-const VacuumPanel = defineAsyncComponent(() => import('./VacuumPanel.vue'))
-const LockPanel = defineAsyncComponent(() => import('./LockPanel.vue'))
-const PresencePanel = defineAsyncComponent(() => import('./PresencePanel.vue'))
-const GatewayPanel = defineAsyncComponent(() => import('./GatewayPanel.vue'))
-const PlugPanel = defineAsyncComponent(() => import('./PlugPanel.vue'))
-const ThermometerPanel = defineAsyncComponent(() => import('./ThermometerPanel.vue'))
-const WirelessSwitchPanel = defineAsyncComponent(() => import('./WirelessSwitchPanel.vue'))
-const GasGuardPanel = defineAsyncComponent(() => import('./GasGuardPanel.vue'))
-const BathHeaterPanel = defineAsyncComponent(() => import('./BathHeaterPanel.vue'))
-const CookerPanel = defineAsyncComponent(() => import('./CookerPanel.vue'))
-const FryerPanel = defineAsyncComponent(() => import('./FryerPanel.vue'))
-const KettlePanel = defineAsyncComponent(() => import('./KettlePanel.vue'))
-const WaterHeaterPanel = defineAsyncComponent(() => import('./WaterHeaterPanel.vue'))
-const FridgePanel = defineAsyncComponent(() => import('./FridgePanel.vue'))
-const HoodPanel = defineAsyncComponent(() => import('./HoodPanel.vue'))
-const DryerPanel = defineAsyncComponent(() => import('./DryerPanel.vue'))
-const WasherPanel = defineAsyncComponent(() => import('./WasherPanel.vue'))
-const SpeakerPanel = defineAsyncComponent(() => import('./SpeakerPanel.vue'))
-const AppliancePanel = defineAsyncComponent(() => import('./AppliancePanel.vue'))
-const PrinterPanel = defineAsyncComponent(() => import('./PrinterPanel.vue'))
-const CapLightControl = defineAsyncComponent(() => import('./cap/CapLightControl.vue'))
-const CapExtrasSection = defineAsyncComponent(() => import('./cap/CapExtrasSection.vue'))
-const AllEntitiesDrawer = defineAsyncComponent(() => import('./cap/AllEntitiesDrawer.vue'))
-const DeviceRules = defineAsyncComponent(() => import('./DeviceRules.vue'))
+import type {cards} from './home'
 
 export type DetailCard = (typeof cards.value)[number] & {
   icon: Component
@@ -42,6 +13,89 @@ export interface PlugOffConfirm {
   title: string
   message: string
 }
+
+const PANEL_LOADERS = {
+  wall: () => import('./WallSwitch.vue'),
+  vacuum: () => import('./VacuumPanel.vue'),
+  lock: () => import('./LockPanel.vue'),
+  presence: () => import('./PresencePanel.vue'),
+  gateway: () => import('./GatewayPanel.vue'),
+  plug: () => import('./PlugPanel.vue'),
+  thermometer: () => import('./ThermometerPanel.vue'),
+  wirelessSwitch: () => import('./WirelessSwitchPanel.vue'),
+  gasGuard: () => import('./GasGuardPanel.vue'),
+  bathHeater: () => import('./BathHeaterPanel.vue'),
+  cooker: () => import('./CookerPanel.vue'),
+  fryer: () => import('./FryerPanel.vue'),
+  kettle: () => import('./KettlePanel.vue'),
+  waterHeater: () => import('./WaterHeaterPanel.vue'),
+  fridge: () => import('./FridgePanel.vue'),
+  hood: () => import('./HoodPanel.vue'),
+  dryer: () => import('./DryerPanel.vue'),
+  washer: () => import('./WasherPanel.vue'),
+  speaker: () => import('./SpeakerPanel.vue'),
+  appliance: () => import('./AppliancePanel.vue'),
+  printer: () => import('./PrinterPanel.vue')
+} as const
+
+export function panelPrefetchEntries(
+  list: ReadonlyArray<{
+    isPrinter?: boolean
+    isVacuum?: boolean
+    isPlug?: boolean
+    presence?: string
+    rockers?: readonly unknown[]
+    isLock?: boolean
+    isBathHeater?: boolean
+  }>
+): Array<readonly [string, () => Promise<unknown>]> {
+  const result: Array<readonly [string, () => Promise<unknown>]> = []
+  const push = (key: string, loader: () => Promise<unknown>) => {
+    if (result.length < 5) result.push([key, loader])
+  }
+  if (list.some(c => c.isPrinter)) push('panel:printer', PANEL_LOADERS.printer)
+  if (list.some(c => c.isVacuum)) push('panel:vacuum', PANEL_LOADERS.vacuum)
+  if (list.some(c => c.isPlug)) push('panel:plug', PANEL_LOADERS.plug)
+  if (list.some(c => c.presence)) push('panel:presence', PANEL_LOADERS.presence)
+  if (list.some(c => (c.rockers?.length ?? 0) > 0)) push('panel:wall', PANEL_LOADERS.wall)
+  if (list.some(c => c.isLock)) push('panel:lock', PANEL_LOADERS.lock)
+  if (list.some(c => c.isBathHeater)) push('panel:bathHeater', PANEL_LOADERS.bathHeater)
+  return result
+}
+</script>
+
+<script setup lang="ts">
+import {AlertTriangle} from 'lucide-vue-next'
+import DeviceGlyph from './DeviceGlyph.vue'
+import {lazyComponent} from './asyncComponent'
+import {vSheetDismiss} from './sheetDismiss'
+import {toggle, lampDisplayName, type LightItem} from './home'
+
+const WallSwitch = lazyComponent(PANEL_LOADERS.wall)
+const VacuumPanel = lazyComponent(PANEL_LOADERS.vacuum)
+const LockPanel = lazyComponent(PANEL_LOADERS.lock)
+const PresencePanel = lazyComponent(PANEL_LOADERS.presence)
+const GatewayPanel = lazyComponent(PANEL_LOADERS.gateway)
+const PlugPanel = lazyComponent(PANEL_LOADERS.plug)
+const ThermometerPanel = lazyComponent(PANEL_LOADERS.thermometer)
+const WirelessSwitchPanel = lazyComponent(PANEL_LOADERS.wirelessSwitch)
+const GasGuardPanel = lazyComponent(PANEL_LOADERS.gasGuard)
+const BathHeaterPanel = lazyComponent(PANEL_LOADERS.bathHeater)
+const CookerPanel = lazyComponent(PANEL_LOADERS.cooker)
+const FryerPanel = lazyComponent(PANEL_LOADERS.fryer)
+const KettlePanel = lazyComponent(PANEL_LOADERS.kettle)
+const WaterHeaterPanel = lazyComponent(PANEL_LOADERS.waterHeater)
+const FridgePanel = lazyComponent(PANEL_LOADERS.fridge)
+const HoodPanel = lazyComponent(PANEL_LOADERS.hood)
+const DryerPanel = lazyComponent(PANEL_LOADERS.dryer)
+const WasherPanel = lazyComponent(PANEL_LOADERS.washer)
+const SpeakerPanel = lazyComponent(PANEL_LOADERS.speaker)
+const AppliancePanel = lazyComponent(PANEL_LOADERS.appliance)
+const PrinterPanel = lazyComponent(PANEL_LOADERS.printer)
+const CapLightControl = lazyComponent(() => import('./cap/CapLightControl.vue'))
+const CapExtrasSection = lazyComponent(() => import('./cap/CapExtrasSection.vue'))
+const AllEntitiesDrawer = lazyComponent(() => import('./cap/AllEntitiesDrawer.vue'))
+const DeviceRules = lazyComponent(() => import('./DeviceRules.vue'))
 
 defineProps<{
   card?: DetailCard

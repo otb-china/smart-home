@@ -23,6 +23,8 @@ export const home = savedAddress() || localHub || hubAddress(import.meta.env.VIT
   (import.meta.env.DEV ? 'http://homeassistant.local:8123' : ''))
 
 export function selectHub(address: string, persist: boolean) {
-  sessionStorage.setItem(addressKey, address)
-  if (persist) localStorage.setItem(addressKey, address)
+  try {
+    sessionStorage.setItem(addressKey, address)
+    if (persist) localStorage.setItem(addressKey, address)
+  } catch { /* ignore restricted WebView storage */ }
 }

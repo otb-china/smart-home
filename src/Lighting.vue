@@ -2,12 +2,12 @@
 import {computed,nextTick,ref,watch,onBeforeUnmount} from 'vue'
 import {
   ArrowLeft,Check,Move,MousePointerClick,
-  CircleEllipsis,ArrowLeftRight,Hexagon,X,Plus
+  CircleEllipsis,ArrowLeftRight,X,Plus
 } from 'lucide-vue-next'
 import OverviewCard from './OverviewCard.vue'
 import LightCard from './LightCard.vue'
 import CapLightControl from './cap/CapLightControl.vue'
-import {home,status,statesLoaded,toggleRoomLights,lampDisplayName,type cards,type LightItem} from './home'
+import {status,statesLoaded,toggleRoomLights,lampDisplayName,type cards,type LightItem} from './home'
 import {useLampLayout,type Size} from './lampLayout'
 import {LIGHTING_CARD_ID} from './cardLayout'
 import {vSheetDismiss} from './sheetDismiss'
@@ -379,7 +379,6 @@ onBeforeUnmount(()=>{cancelDrag();window.removeEventListener('keydown',escape)})
 
     <!-- Editing Bottom Toolbar -->
     <div v-if="editing" class="tools" :inert="!!sheet">
-      <a :href="home+'/config/automation/dashboard'" target="_blank" rel="noopener noreferrer"><Hexagon :size="20" :stroke-width="1.8"/><span>自动化</span></a>
       <button :disabled="!chosen.length" @click="sheet='control'"><MousePointerClick :size="20" :stroke-width="1.8"/><span>手动控制</span></button>
       <button :disabled="!chosen.length" @click="sheet='size'"><ArrowLeftRight :size="20" :stroke-width="1.8"/><span>切换大小</span></button>
       <button :disabled="!chosen.length" @click="sheet='move'"><Move :size="20" :stroke-width="1.8"/><span>移动设备</span></button>
@@ -757,13 +756,12 @@ small.lit {
   border-top: 1px solid rgba(20, 56, 60, 0.08);
 }
 
-.tools button,
-.tools a {
+.tools button {
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 4px;
-  width: 20%;
+  width: 25%;
   max-width: 112px;
   padding: 4px 0;
   color: var(--ink-primary);

@@ -234,7 +234,7 @@ async function test(){
   }
   const printerPlug={
     id:'plug_printer',roomKey:'a',room:'客厅',name:'3D打印机',isPlug:true,active:true,rockers:[],highlights:[],
-    plug:{toggle:true,value:'on',display:'开启'},items:[]
+    plug:{id:'switch.plug_printer',toggle:true,value:'on',display:'开启'},items:[]
   }
   const kitchenPlug={
     id:'plug_kitchen',roomKey:'b',room:'厨房',name:'厨房插座',isPlug:true,active:true,rockers:[],highlights:[],
@@ -311,6 +311,40 @@ async function test(){
   const cutWasherIdle=await voice.runVoiceCommand('关闭洗衣机插座',linkedCards,rooms)
   assert.equal(cutWasherIdle.tone,'ok')
   assert.deepEqual(plugCalls.shift(),{ids:['plug_washer'],state:'off'})
+
+  // 10) Voice automation drafts for printer lighting & cooling auto power-off
+  const smartDraftMod = loadSource('smartDraft')
+  assert.equal(smartDraftMod.isSmartCreationRequest('打印机开始打印时自动打开照明'), true)
+  assert.equal(smartDraftMod.isSmartCreationRequest('打印完成后自动关闭照明'), true)
+  assert.equal(smartDraftMod.isSmartCreationRequest('打印机喷嘴温度低于45度持续5分钟自动断电'), true)
+
+  const lightStart = await smartDraftMod.parseSmartVoiceDraft('打印机开始打印时自动打开照明', linkedCards, rooms)
+  assert.deepEqual(lightStart.draft.draft.triggers, [
+    {type:'device_state',label:'拓竹打印机',entityId:'sensor.p_status',state:'running',forMinutes:0}
+  ])
+  assert.deepEqual(lightStart.draft.draft.actions, [
+    {type:'appliance',domain:'light',entityId:'light.p_lamp',label:'客厅 · 拓竹打印机 · 照明',service:'turn_on',summary:'开启'}
+  ])
+
+  const lightFinish = await smartDraftMod.parseSmartVoiceDraft('打印完成后自动关闭照明', linkedCards, rooms)
+  assert.deepEqual(lightFinish.draft.draft.triggers, [
+    {type:'device_state',label:'拓竹打印机',entityId:'sensor.p_status',from:'running',state:'finish',forMinutes:0}
+  ])
+  assert.deepEqual(lightFinish.draft.draft.actions, [
+    {type:'appliance',domain:'light',entityId:'light.p_lamp',label:'客厅 · 拓竹打印机 · 照明',service:'turn_off',summary:'关闭'}
+  ])
+
+  const coolOff = await smartDraftMod.parseSmartVoiceDraft('打印机喷嘴低于45度持续5分钟自动断电', linkedCards, rooms)
+  assert.deepEqual(coolOff.draft.draft.triggers, [
+    {type:'numeric',entityId:'sensor.p_nozzle',label:'拓竹打印机 · 左喷嘴温度',direction:'below',value:45,forMinutes:5,unit:'°C'}
+  ])
+  assert.deepEqual(coolOff.draft.draft.actions, [
+    {type:'switch',entityIds:['switch.plug_printer'],label:'客厅 · 3D打印机',state:'off'}
+  ])
+
+  const coolDefault = await smartDraftMod.parseSmartVoiceDraft('打印机冷却后自动关闭打印机电源', linkedCards, rooms)
+  assert.equal(coolDefault.draft.draft.triggers[0].value, 45)
+  assert.equal(coolDefault.draft.draft.actions[0].entityIds[0], 'switch.plug_printer')
 
   console.log('语音对话、控制结果、自用和商用水气权限回归通过')
 }

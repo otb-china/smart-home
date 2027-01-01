@@ -3,6 +3,8 @@ import {fryerPhases,type FryerPhase,type FryerTrigger} from './fryerRules'
 import {makeRoute, reminderSettings} from './reminders'
 import {lightSensors, suggestLightWindow, presenceLight} from './automationLighting'
 import {utilityBalanceSensors, electricityAccounts, lampDisplayName, type cards, type LightItem} from './home'
+import {savedPlugLinks} from './preferences'
+import {normalizePlugLinks} from './plugLinks'
 import {buildAiCatalog, requestAiIntent, type AiAction} from './aiIntent'
 import {cleanSpeechTranscript} from './nativeSpeech'
 import type {AiRuleStep, AiRuleTrigger, AiRuleWindow} from '../server/llmIntent'
@@ -65,11 +67,13 @@ export function utilityBalanceDraft(id:string,value=30):PendingSmartDraft | null
 }
 
 const printerReminder = /(?:打印|拓竹).*(?:提醒|通知|推送|告诉我)|(?:提醒|通知|推送|告诉我).*(?:打印|拓竹)/
+const printerLightAuto = /(?:打印|拓竹).*(?:开始|启动|运行|工作中|完成|结束|打完|打印完|打印好).*(?:照明|腔灯|腔体灯|箱灯|开灯|关灯|打开灯|关闭灯)|(?:开始|启动|完成|结束|打完|打印完|打印好).*(?:打印|拓竹).*(?:照明|腔灯|腔体灯|箱灯|开灯|关灯|打开灯|关闭灯)/
+const printerCoolOffAuto = /(?:打印|拓竹|喷嘴|热床|腔温|腔体温度).*(?:低于|小于|降到|降至|冷却|降温).*(?:断电|关电|关闭.*(?:电源|插座)|关.*(?:电源|插座))/
 const fryerReminder = /炸锅.*(?:提醒|通知|推送|告诉我)|(?:提醒|通知|推送).*炸锅/
 export function isSmartCreationRequest(raw: string): boolean {
   const text = cleanSpeechTranscript(raw)
   if (!text) return false
-  if (utilityReminder(text) || pairRequest.test(text) || printerReminder.test(text) || fryerReminder.test(text)) return true
+  if (utilityReminder(text) || pairRequest.test(text) || printerReminder.test(text) || printerLightAuto.test(text) || printerCoolOffAuto.test(text) || fryerReminder.test(text)) return true
   if (/(?:创建|新建|添加|建一个|建个|加一个|加个|设一个|设置一个|做个|做一个|新增).{0,18}(?:场景|自动化|联动|规则|定时|提醒|通知)/.test(text)) {
     return true
   }
@@ -844,6 +848,127 @@ function fryerReminderDraft(query:string, cards:readonly VoiceCard[]):SmartDraft
     summary:describeTrigger(trigger)+' → '+describeAction(action)}}
 }
 
+function findTargetPrinter(normalized: string, viewCards: readonly VoiceCard[]): {card?: CardLike, error?: string} {
+  const printers = toSafeCards(viewCards).filter(c => c.isPrinter)
+  const named = printers.filter(card =>
+    normalized.includes(card.name) || (shortRoom(card.room) && normalized.includes(shortRoom(card.room)))
+  )
+  const matches = named.length ? named : printers
+  if (!matches.length) return {error: '暂未找到 3D 打印机设备。'}
+  if (matches.length !== 1) return {error: '请指定打印机所在房间。'}
+  return {card: matches[0]}
+}
+
+function printerLightDraft(raw: string, viewCards: readonly VoiceCard[]): SmartDraftParseResult {
+  const normalized = raw.replace(/打印[文玩晚丸]/g, '打印完')
+  const {card, error} = findTargetPrinter(normalized, viewCards)
+  if (!card) return {error}
+  const job = card.items.find(i => i.printerPart === 'job')
+  if (!job) return {error: '暂未找到打印状态实体。'}
+  const lamp = card.items.find(i => i.printerPart === 'lamp' && i.id.startsWith('light.'))
+  if (!lamp) return {error: `${card.name}未暴露可控的腔体照明实体。`}
+  const isFinish = /完成|结束|打完|打印完|打印好/.test(normalized)
+  const isStart = !isFinish && /开始|启动|运行|工作中/.test(normalized)
+  if (!isStart && !isFinish) {
+    return {error: '请说明是在开始打印还是打印完成后控制照明。'}
+  }
+  const actMatch = normalized.match(/(?:就|自动|便|时)?[^，。；]*?(?:打开|开启|开|关闭|关掉|熄灭|关)[^，。；]*?(?:照明|腔灯|腔体灯|箱灯|灯)/)
+  const actSlice = actMatch?.[0] ?? normalized
+  const turnOff = /关闭|关掉|熄灭|关灯|关照明|关腔灯/.test(actSlice)
+  const turnOn = !turnOff && (/打开|开启|开灯|开照明|开腔灯/.test(actSlice) || isStart)
+  const trigger: SmartTrigger = isStart
+    ? {type: 'device_state', label: card.name, entityId: job.id, state: 'running', forMinutes: 0}
+    : {type: 'device_state', label: card.name, entityId: job.id, from: 'running', state: 'finish', forMinutes: 0}
+  const action: SmartAction = {
+    type: 'appliance',
+    domain: 'light',
+    entityId: lamp.id,
+    label: `${shortRoom(card.room)} · ${card.name} · 照明`,
+    service: turnOn ? 'turn_on' : 'turn_off',
+    summary: turnOn ? '开启' : '关闭'
+  }
+  const name = `${card.name}${isStart ? '开始打印' : '打印结束'}${turnOn ? '开照明' : '关照明'}`
+  return {
+    viaAi: false,
+    draft: {
+      kind: 'automation',
+      viaAi: false,
+      useDefaultMode: true,
+      notes: [],
+      draft: {name, triggers: [trigger], actions: [action], window: defaultConditionWindow()},
+      summary: describeTrigger(trigger) + ' → ' + describeAction(action)
+    }
+  }
+}
+
+function printerCoolOffDraft(raw: string, viewCards: readonly VoiceCard[]): SmartDraftParseResult {
+  const normalized = raw.replace(/打印[文玩晚丸]/g, '打印完')
+  const {card, error} = findTargetPrinter(normalized, viewCards)
+  if (!card) return {error}
+  const temps = card.items.filter(i =>
+    i.id.startsWith('sensor.') &&
+    (i.deviceClass === 'temperature' || /喷嘴|热床|腔体|机箱|nozzle|bed_temp|chamber_temp/i.test(i.id + ' ' + i.name)) &&
+    !/目标|target/i.test(i.id + ' ' + i.name)
+  )
+  const pickTemp = (re: RegExp) => temps.find(i => re.test(i.id + ' ' + i.name))
+  let sensor = /右喷嘴/.test(normalized) ? pickTemp(/right_nozzle|右喷嘴/i)
+    : /左喷嘴/.test(normalized) ? pickTemp(/left_nozzle|左喷嘴/i)
+      : /热床/.test(normalized) ? pickTemp(/bed_temp|热床/i)
+        : /腔温|腔体/.test(normalized) ? pickTemp(/chamber_temp|腔体|机箱/i)
+          : (pickTemp(/left_nozzle|左喷嘴/i) ?? pickTemp(/nozzle|喷嘴|热端/i) ?? pickTemp(/bed_temp|热床/i))
+  if (!sensor) sensor = temps[0]
+  if (!sensor) return {error: `${card.name}未暴露可用于冷却触发的温度传感器。`}
+  const part = /left_nozzle|左喷嘴/i.test(sensor.id + ' ' + sensor.name) ? '左喷嘴温度'
+    : /right_nozzle|右喷嘴/i.test(sensor.id + ' ' + sensor.name) ? '右喷嘴温度'
+      : /nozzle|喷嘴|热端/i.test(sensor.id + ' ' + sensor.name) ? '喷嘴温度'
+        : /bed_temp|热床/i.test(sensor.id + ' ' + sensor.name) ? '热床温度'
+          : /chamber_temp|腔体|机箱/i.test(sensor.id + ' ' + sensor.name) ? '腔体温度'
+            : '温度'
+  const valMatch = normalized.match(/(?:低于|小于|降到|降至|以下)\s*(\d+(?:\.\d+)?|[一二两三四五六七八九十百]+)\s*(?:度|℃|°)?/)
+  const rawVal = valMatch?.[1]
+  const parsedVal = rawVal ? (/^\d/.test(rawVal) ? Number(rawVal) : parseZhSmallNum(rawVal)) : 45
+  const value = Number.isFinite(parsedVal) && parsedVal > 0 && parsedVal <= 200 ? parsedVal : 45
+  const forMatch = normalized.match(/(?:持续|保持|超过)\s*(\d+|[一二两三四五六七八九十]+)\s*分/)
+  const forMin = forMatch?.[1] ? (/^\d/.test(forMatch[1]) ? Number(forMatch[1]) : parseZhSmallNum(forMatch[1])) : 0
+
+  const links = typeof normalizePlugLinks === 'function'
+    ? normalizePlugLinks(savedPlugLinks?.value ?? {}, viewCards)
+    : {}
+  const linkedPlugId = Object.entries(links).find(([, targetId]) => targetId === card.id)?.[0]
+  const plugCard = (linkedPlugId ? viewCards.find(c => c.id === linkedPlugId) : undefined)
+    ?? viewCards.find(c => c.isPlug && /打印|拓竹/i.test(c.name) && c.plug?.id)
+  if (!plugCard?.plug?.id) {
+    return {error: `请先将智能插座关联给「${card.name}」，或确认存在打印机插座。`}
+  }
+  const trigger: SmartTrigger = {
+    type: 'numeric',
+    entityId: sensor.id,
+    label: `${card.name} · ${part}`,
+    direction: 'below',
+    value,
+    ...(forMin > 0 && forMin <= 180 ? {forMinutes: forMin} : {}),
+    unit: '°C'
+  }
+  const action: SmartAction = {
+    type: 'switch',
+    entityIds: [plugCard.plug.id],
+    label: `${shortRoom(plugCard.room)} · ${plugCard.name}`,
+    state: 'off'
+  }
+  const name = `${card.name}冷却自动断电`
+  return {
+    viaAi: false,
+    draft: {
+      kind: 'automation',
+      viaAi: false,
+      useDefaultMode: true,
+      notes: [],
+      draft: {name, triggers: [trigger], actions: [action], window: defaultConditionWindow()},
+      summary: describeTrigger(trigger) + ' → ' + describeAction(action)
+    }
+  }
+}
+
 export async function parseSmartVoiceDraft(
   raw: string,
   viewCards: readonly VoiceCard[],
@@ -875,6 +1000,8 @@ export async function parseSmartVoiceDraft(
     return {error: '家庭设备列表仍在同步中，请稍候 2 秒再试。'}
   }
 
+  if (printerLightAuto.test(query)) return printerLightDraft(query, viewCards)
+  if (printerCoolOffAuto.test(query)) return printerCoolOffDraft(query, viewCards)
   if(printerReminder.test(query)){
     const normalized = query
       .replace(/打印[文玩晚丸]/g, '打印完')

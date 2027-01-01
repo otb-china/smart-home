@@ -17,6 +17,15 @@ export interface ReleaseNote {
 
 const RAW_RELEASES: readonly ReleaseNote[] = [
   {
+    version: '1.0.34',
+    date: '2027-01-01',
+    items: [
+      {tag: '新增', text: '语音控制全面接入关联插座防护：批量关插座自动跳过已绑定设备的插座，点名给运行中设备断电会语音拦截防误断。'},
+      {tag: '新增', text: '语音在保持打印任务严格只读的前提下，支持直接查询和开关拓竹打印机腔体照明，以及安全查询与通断其关联电源。', requires: ['bambu']},
+      {tag: '优化', text: '设备弹窗与二级页面升级按需懒加载、空闲预热与发版后旧缓存自动恢复，提升手机首屏打开速度，并修复电量条渐变与深色模式细节。'}
+    ]
+  },
+  {
     version: '1.0.33',
     date: '2027-01-01',
     items: [

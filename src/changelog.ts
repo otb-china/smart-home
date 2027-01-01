@@ -3,6 +3,30 @@ import {features} from './features'
 export type ChangeTag = '新增' | '优化' | '修复'
 type FeatureKey = keyof typeof features
 
+export type HighlightIcon = 'sparkles' | 'plug' | 'printer' | 'mic' | 'layout' | 'shield'
+export type HighlightTone = 'teal' | 'amber' | 'sky' | 'violet'
+export type HighlightTarget = 'smart' | 'printer' | 'plugs' | 'voice' | 'changelog'
+
+export interface HighlightAction {
+  label: string
+  target: HighlightTarget
+}
+
+export interface ReleaseHighlightItem {
+  icon: HighlightIcon
+  tone: HighlightTone
+  title: string
+  desc: string
+  requires?: readonly FeatureKey[]
+  action?: HighlightAction
+}
+
+export interface ReleaseHighlight {
+  headline: string
+  subtitle?: string
+  items: readonly ReleaseHighlightItem[]
+}
+
 export interface ChangeItem {
   tag: ChangeTag
   text: string
@@ -13,6 +37,7 @@ export interface ReleaseNote {
   version: string
   date: string
   items: readonly ChangeItem[]
+  highlight?: ReleaseHighlight
 }
 
 const RAW_RELEASES: readonly ReleaseNote[] = [
@@ -23,7 +48,35 @@ const RAW_RELEASES: readonly ReleaseNote[] = [
       {tag: '新增', text: '语音控制全面接入关联插座防护：批量关插座自动跳过已绑定设备的插座，点名给运行中设备断电会语音拦截防误断。'},
       {tag: '新增', text: '语音在保持打印任务严格只读的前提下，支持直接查询和开关拓竹打印机腔体照明，以及安全查询与通断其关联电源。', requires: ['bambu']},
       {tag: '优化', text: '设备弹窗与二级页面升级按需懒加载、空闲预热与发版后旧缓存自动恢复，提升手机首屏打开速度，并修复电量条渐变与深色模式细节。'}
-    ]
+    ],
+    highlight: {
+      headline: '更安全，也更轻快',
+      subtitle: '挑出本次值得留意的新变化，点按可直接去体验',
+      items: [
+        {
+          icon: 'shield',
+          tone: 'teal',
+          title: '关联插座全链路防误断电',
+          desc: '插座关联到设备后自动退出批量总控；运行中或高温时，手动点击与语音控制均会拦截防误断。',
+          action: {label: '查看插座', target: 'plugs'}
+        },
+        {
+          icon: 'printer',
+          tone: 'amber',
+          title: '拓竹打印机新视觉与照明联动',
+          desc: '放大机身配悬浮温控胶囊，支持单次耗材与电费统计；语音可开关腔体照明或直出冷却断电规则。',
+          requires: ['bambu'],
+          action: {label: '去看看', target: 'printer'}
+        },
+        {
+          icon: 'sparkles',
+          tone: 'sky',
+          title: '首屏按需加载，切页更跟手',
+          desc: '设备弹窗与二级页面改为按需分包与空闲预热，发版后旧缓存可自动平滑恢复。',
+          action: {label: '智能页', target: 'smart'}
+        }
+      ]
+    }
   },
   {
     version: '1.0.33',
@@ -354,9 +407,13 @@ const RAW_RELEASES: readonly ReleaseNote[] = [
 
 export function visibleReleases(): ReleaseNote[] {
   return RAW_RELEASES
-    .map(r => ({
-      ...r,
-      items: r.items.filter(item => !item.requires || item.requires.every(k => features[k]))
-    }))
+    .map(r => {
+      const items = r.items.filter(item => !item.requires || item.requires.every(k => features[k]))
+      const hlItems = r.highlight?.items.filter(item => !item.requires || item.requires.every(k => features[k]))
+      const highlight = r.highlight && hlItems && hlItems.length
+        ? {...r.highlight, items: hlItems}
+        : undefined
+      return {...r, items, ...(highlight ? {highlight} : {highlight: undefined})}
+    })
     .filter(r => r.items.length > 0)
 }

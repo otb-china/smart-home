@@ -42,6 +42,7 @@ const RoomManager = lazyComponent(() => import('./RoomManager.vue'))
 const HomeDisplayManager = lazyComponent(() => import('./HomeDisplayManager.vue'))
 const AccountSheet = lazyComponent(() => import('./AccountSheet.vue'))
 const ChangelogSheet = lazyComponent(() => import('./ChangelogSheet.vue'))
+const WhatsNewSheet = lazyComponent(() => import('./WhatsNewSheet.vue'))
 const VoiceAssistant = lazyComponent(loadVoiceAssistant)
 const DeveloperView = lazyComponent(() => import('./DeveloperView.vue'))
 const SmartTab = lazyComponent(loadSmartTab)
@@ -57,7 +58,8 @@ import {
   Sun, Thermometer, SlidersHorizontal, EyeOff, Lock, Tv, Router, Droplets, Sparkles, Home,
   CookingPot, Coffee, AirVent, Blinds, Speaker, Wrench
 } from 'lucide-vue-next'
-import {visibleReleases} from './changelog'
+import {visibleReleases, type HighlightTarget, type ReleaseNote} from './changelog'
+import {markWhatsNewSeen, resolvePendingWhatsNew, type ActiveWhatsNew} from './whatsNew'
 import {
   TTS_VOICES, getSavedTtsEnabled, setSavedTtsEnabled, getSavedTtsVoice, setSavedTtsVoice,
   hasCloudTtsEndpoint, primeAudioPlayback, speakText, stopSpeaking, type TtsVoiceId
@@ -102,6 +104,19 @@ const developerUnlocked=ref(isDev)
 const managingDeveloper=ref(false)
 const changelogOpen=ref(false)
 const releases=computed(()=>visibleReleases())
+const whatsNewEntry=ref<ActiveWhatsNew | null>(null)
+const whatsNewOpen=computed(()=>!!whatsNewEntry.value)
+let whatsNewChecked=false
+let whatsNewTimer:number|undefined
+function closeWhatsNew(){
+  if(whatsNewEntry.value) markWhatsNewSeen(appVersion)
+  whatsNewEntry.value=null
+}
+function previewReleaseHighlight(rel:ReleaseNote){
+  if(!rel.highlight) return
+  changelogOpen.value=false
+  whatsNewEntry.value={version:rel.version, date:rel.date, highlight:rel.highlight}
+}
 let taps=0
 let lastTap=0
 function openChangelog(){
@@ -241,7 +256,7 @@ function selectRoom(id:string, fromSwipe=false){
 function canSwipeRoom(){
   return tab.value==='home' && !tool.value && !inLights.value && !inSwitches.value && !inPresence.value &&
     !inPlugs.value && !inVoice.value && !detailCard.value && !cardEditing.value &&
-    !draggingCardId.value && rooms.value.size>1
+    !whatsNewOpen.value && !draggingCardId.value && rooms.value.size>1
 }
 
 function hasHorizontalScroller(target:EventTarget|null, boundary:HTMLElement|null){
@@ -1500,6 +1515,7 @@ function stopCardDrag(){
 function onEscape(event:KeyboardEvent){
   if(event.key!=='Escape' || event.defaultPrevented || inLights.value) return
   if(draggingCardId.value){ cancelCardDrag(); return }
+  if(whatsNewOpen.value){ closeWhatsNew(); return }
   if(cardSizeSheet.value){ cardSizeSheet.value=false; return }
   if(deviceRule.value){ deviceRule.value=undefined; return }
   if(detailCardId.value){ backFromDetail(); return }
@@ -1521,6 +1537,7 @@ onMounted(()=>{
   window.addEventListener('keydown',onEscape)
   nextTick(updateRoomsScroll)
 })
+useBackLayer(whatsNewOpen, closeWhatsNew)
 useBackLayer(inSwitches, () => { inSwitches.value = false })
 useBackLayer(managing, () => { managing.value = false })
 useBackLayer(managingDisplay, () => { managingDisplay.value = false })
@@ -1546,7 +1563,64 @@ watch(statesVisible, ready => {
   }, 1600)
 }, {immediate: true})
 
+const availableWhatsNewTargets = computed(() => {
+  const set = new Set<HighlightTarget>(['changelog'])
+  if (online.value) {
+    set.add('smart')
+    set.add('voice')
+  }
+  if (viewCards.value.some(c => c.isPrinter)) set.add('printer')
+  if (plugs.value.length > 0 || boundPlugs.value.length > 0) set.add('plugs')
+  return set
+})
+
+function handleWhatsNewNavigate(target: HighlightTarget) {
+  closeWhatsNew()
+  if (target === 'changelog') {
+    openChangelog()
+    return
+  }
+  if (target === 'smart') {
+    switchTab('me')
+    managingSmart.value = true
+    return
+  }
+  if (target === 'voice') {
+    switchTab('home')
+    openVoiceAssistant()
+    return
+  }
+  if (target === 'plugs') {
+    switchTab('home')
+    inPlugs.value = true
+    return
+  }
+  if (target === 'printer') {
+    const printer = viewCards.value.find(c => c.isPrinter)
+    if (printer) {
+      switchTab('home')
+      openDeviceDetail(printer.id)
+    }
+  }
+}
+
+watch([hasSession, statesVisible], ([session, ready]) => {
+  if (!session || !ready || whatsNewChecked) return
+  whatsNewChecked = true
+  const pending = resolvePendingWhatsNew(releases.value, appVersion)
+  if (!pending) return
+  whatsNewTimer = window.setTimeout(() => {
+    whatsNewTimer = undefined
+    if (
+      !hasSession.value || tab.value !== 'home' || detailCard.value || inLights.value ||
+      inVoice.value || cardEditing.value || accountSheetOpen.value || changelogOpen.value
+    ) return
+    whatsNewEntry.value = pending
+  }, 650)
+}, {immediate: true})
+
 onBeforeUnmount(()=>{
+  if (whatsNewTimer !== undefined) window.clearTimeout(whatsNewTimer)
   if (idlePrefetchTimer !== undefined) window.clearTimeout(idlePrefetchTimer)
   cancelIdlePrefetch?.()
   cancelIdlePrefetch = null
@@ -1576,6 +1650,8 @@ watch(room,()=>{
 
 watch(hasSession, active=>{
   if(active) return
+  if (whatsNewTimer !== undefined) { window.clearTimeout(whatsNewTimer); whatsNewTimer = undefined }
+  whatsNewEntry.value=null
   accountSheetOpen.value=false
   changelogOpen.value=false
   managingDeveloper.value=false
@@ -2489,6 +2565,17 @@ onBeforeUnmount(()=>window.clearTimeout(noticeTimer))
       :releases="releases"
       @close="changelogOpen=false"
       @tap-version="tapVersion"
+      @preview-highlight="previewReleaseHighlight"
+    />
+
+    <WhatsNewSheet
+      v-if="whatsNewEntry"
+      :open="whatsNewOpen"
+      :entry="whatsNewEntry"
+      :available-targets="availableWhatsNewTargets"
+      @close="closeWhatsNew"
+      @navigate="handleWhatsNewNavigate"
+      @open-changelog="closeWhatsNew(); openChangelog()"
     />
 
     <VoiceAssistant

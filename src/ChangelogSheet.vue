@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {Sparkles} from 'lucide-vue-next'
 import {vSheetDismiss} from './sheetDismiss'
 import type {ReleaseNote} from './changelog'
 
@@ -11,6 +12,7 @@ defineProps<{
 const emit = defineEmits<{
   close: []
   tapVersion: []
+  previewHighlight: [release: ReleaseNote]
 }>()
 </script>
 
@@ -37,6 +39,15 @@ const emit = defineEmits<{
             <div class="cl-head-left">
               <b>v{{rel.version}}</b>
               <span v-if="idx === 0" class="cl-latest">最新</span>
+              <button
+                v-if="rel.highlight"
+                type="button"
+                class="cl-tour-btn"
+                @click="emit('previewHighlight', rel)"
+              >
+                <Sparkles :size="11" :stroke-width="2.2"/>
+                <span>亮点导览</span>
+              </button>
             </div>
             <small>{{rel.date}}</small>
           </header>
@@ -158,6 +169,19 @@ const emit = defineEmits<{
   border-radius: 999px;
   background: var(--ok-bg);
   color: var(--ok-text);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+.cl-tour-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 21px;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: var(--local-bg);
+  color: var(--local-text);
   font-size: 10.5px;
   font-weight: 600;
 }

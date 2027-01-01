@@ -159,21 +159,23 @@ assert.equal(printerCostMod.fmtJobDuration(5040), '1小时24分')
 
 // Verify automationApi round-trip for qiguang_energy.notify_printer_report
 let savedAutoPayload = null
+const lighting=load(read('automationLighting'))
+const options=load(read('automationOptions'),{'./automationLighting':lighting})
+const cooling=load(read('printerCooling'),{'./automationOptions':options})
+const coolingCards={value:[]}
 const autoApi = load(read('automationApi'), {
   './features': {features: {phonePush: true, bambu: true, electricity: true}},
   './fryerRules': {describeFryer: () => '', fryerGuard: {}, fryerTrigger: () => ({}), readFryerTrigger: () => null},
   './reminders': {reminderStep: () => ({}), readRoute: () => undefined, routeLabel: () => '手机提醒'},
   './ruleLimits': {limitBlocks: () => ({conditions: [], actions: []}), readLimits: (c, a) => ({conditions: c, actions: a, options: {}})},
   './applianceRules': {areaIds: () => [], areaAction: () => ({})},
-  './automationOptions': {
-    allCheck: () => ({}), pauseCheck: () => ({}),
-    readOptions: (_t, _p, c) => ({rest: c, options: {}}),
-    readSlots: () => null, isEvent: () => false, slotCheck: () => ({}), validateSlots: () => {}
-  },
-  './automationLighting': {recoveryPlan: () => null, guardedLight: () => ({}), readGuardedLight: () => null, sameConfig: () => false},
+  './automationOptions': options,
+  './automationLighting': lighting,
+  './printerCooling': cooling,
+  './preferences': {savedPlugLinks:{value:{plug:'printer'}}},
   './home': {
     automationState: () => undefined,
-    cards: {value: []},
+    cards: coolingCards,
     haAutomations: {value: []},
     haCallHaService: async () => {},
     haRequestConfig: async (_url, opts) => {
@@ -207,6 +209,36 @@ async function reportRoundTrip() {
 
 async function galleryTest(){
   await reportRoundTrip()
+  const temps=['sensor.left_nozzle','sensor.right_nozzle','sensor.bed_temp']
+  coolingCards.value=[
+    {id:'printer',isPrinter:true,items:[{id:'sensor.job',printerPart:'job'},...temps.map(id=>({id,name:id,unit:'°C'}))]},
+    {id:'plug',isPlug:true,plug:{id:'switch.plug'}}
+  ]
+  const draft={name:'冷却',matchAll:true,window:autoApi.defaultConditionWindow(),
+    triggers:[...temps.map(entityId=>({type:'numeric',entityId,direction:'below',value:45})),
+      {type:'device_state',entityId:'sensor.job',state:'finish',forMinutes:0}],
+    actions:[{type:'switch',cooling:true,state:'off',entityIds:['switch.plug'],label:'供电'}]}
+  const id=await autoApi.saveHaAutomation(draft)
+  assert.equal(savedAutoPayload.conditions[0].conditions.length,4)
+  assert.equal(savedAutoPayload.actions[0].conditions.length,5)
+  assert.equal(savedAutoPayload.actions[1].action,'switch.turn_off')
+  const roundTrip=await autoApi.loadHaAutomation('automation.test',id,'fallback',x=>x)
+  assert.equal(roundTrip.unsupported,false)
+  assert.equal(roundTrip.draft.actions[0].cooling,true)
+  await autoApi.saveHaAutomation(roundTrip.draft)
+  await assert.rejects(autoApi.saveHaAutomation({...draft,matchAll:false}),/关联插座/)
+  savedAutoPayload.actions[0].conditions.pop()
+  assert.equal((await autoApi.loadHaAutomation('automation.test',id,'fallback',x=>x)).unsupported,true)
+  draft.triggers[0].forMinutes=5
+  await autoApi.saveHaAutomation(draft)
+  const timer=savedAutoPayload.triggers.at(-1)
+  assert.equal(timer.trigger,'template')
+  assert.equal(timer.for.minutes,5)
+  assert.ok(savedAutoPayload.triggers.slice(0,-1).every(t=>t.enabled===false))
+  for(const id of [...temps,'sensor.job'])assert.ok(timer.value_template.includes(id))
+  assert.equal((await autoApi.loadHaAutomation('automation.test',id,'fallback',x=>x)).unsupported,false)
+  coolingCards.value=[]
+  await assert.rejects(autoApi.saveHaAutomation(draft),/关联插座/)
   const printer=load(read('printer'))
   const root=printer.printerCacheRoot('X2D_TEST')
   assert.equal(printer.printerCacheRoot('../another'),'')

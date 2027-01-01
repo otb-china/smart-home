@@ -39,7 +39,7 @@ function registerEscape(el: HTMLElement, getHandler: () => CloseHandler) {
 
 function isBlockedTarget(target: EventTarget | null): boolean {
   if (!(target instanceof Element)) return false
-  return !!target.closest('input,select,textarea,.lamp-slider,.detail-slider,.pill-slider,[data-no-sheet-dismiss]')
+  return !!target.closest('input,select,textarea,video,[contenteditable="true"],[role="slider"],.lamp-slider,.detail-slider,.pill-slider,[data-no-sheet-dismiss]')
 }
 
 function isHeaderZone(sheet: HTMLElement, target: EventTarget | null, clientY: number): boolean {
@@ -382,12 +382,17 @@ function bind(el: HTMLElement, getHandler: () => CloseHandler) {
       fn()
     }
   }
+  function cancelHiddenDrag() {
+    if (document.hidden && mode) cancel()
+  }
+  document.addEventListener('visibilitychange', cancelHiddenDrag)
   syncBackLayer()
   el.addEventListener('touchstart', onTouchStart, {passive: true})
   el.addEventListener('pointerdown', onMouseDown)
   const cleanup = () => {
     window.clearTimeout(timer)
     detach()
+    document.removeEventListener('visibilitychange', cancelHiddenDrag)
     unregisterEscape()
     if (unregisterBack) {
       const fn = unregisterBack

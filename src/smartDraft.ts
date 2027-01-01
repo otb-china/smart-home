@@ -1,3 +1,4 @@
+import {coolingSensors} from './printerCooling'
 import {features, isRestrictedQuery} from './features'
 import {fryerPhases,type FryerPhase,type FryerTrigger} from './fryerRules'
 import {makeRoute, reminderSettings} from './reminders'
@@ -68,7 +69,7 @@ export function utilityBalanceDraft(id:string,value=30):PendingSmartDraft | null
 
 const printerReminder = /(?:打印|拓竹).*(?:提醒|通知|推送|告诉我)|(?:提醒|通知|推送|告诉我).*(?:打印|拓竹)/
 const printerLightAuto = /(?:打印|拓竹).*(?:开始|启动|运行|工作中|完成|结束|打完|打印完|打印好).*(?:照明|腔灯|腔体灯|箱灯|开灯|关灯|打开灯|关闭灯)|(?:开始|启动|完成|结束|打完|打印完|打印好).*(?:打印|拓竹).*(?:照明|腔灯|腔体灯|箱灯|开灯|关灯|打开灯|关闭灯)/
-const printerCoolOffAuto = /(?:打印|拓竹|喷嘴|热床|腔温|腔体温度).*(?:低于|小于|降到|降至|冷却|降温).*(?:断电|关电|关闭.*(?:电源|插座)|关.*(?:电源|插座))/
+const printerCoolOffAuto = /(?:打印|拓竹|喷嘴|热床|腔温|腔体温度).*(?:低于|小于|降到|降至|以下|冷却|降温).*(?:断电|关电|关闭.*(?:电源|插座)|关.*(?:电源|插座))/
 const fryerReminder = /炸锅.*(?:提醒|通知|推送|告诉我)|(?:提醒|通知|推送).*炸锅/
 export function isSmartCreationRequest(raw: string): boolean {
   const text = cleanSpeechTranscript(raw)
@@ -905,29 +906,16 @@ function printerCoolOffDraft(raw: string, viewCards: readonly VoiceCard[]): Smar
   const normalized = raw.replace(/打印[文玩晚丸]/g, '打印完')
   const {card, error} = findTargetPrinter(normalized, viewCards)
   if (!card) return {error}
-  const temps = card.items.filter(i =>
-    i.id.startsWith('sensor.') &&
-    (i.deviceClass === 'temperature' || /喷嘴|热床|腔体|机箱|nozzle|bed_temp|chamber_temp/i.test(i.id + ' ' + i.name)) &&
-    !/目标|target/i.test(i.id + ' ' + i.name)
-  )
-  const pickTemp = (re: RegExp) => temps.find(i => re.test(i.id + ' ' + i.name))
-  let sensor = /右喷嘴/.test(normalized) ? pickTemp(/right_nozzle|右喷嘴/i)
-    : /左喷嘴/.test(normalized) ? pickTemp(/left_nozzle|左喷嘴/i)
-      : /热床/.test(normalized) ? pickTemp(/bed_temp|热床/i)
-        : /腔温|腔体/.test(normalized) ? pickTemp(/chamber_temp|腔体|机箱/i)
-          : (pickTemp(/left_nozzle|左喷嘴/i) ?? pickTemp(/nozzle|喷嘴|热端/i) ?? pickTemp(/bed_temp|热床/i))
-  if (!sensor) sensor = temps[0]
-  if (!sensor) return {error: `${card.name}未暴露可用于冷却触发的温度传感器。`}
-  const part = /left_nozzle|左喷嘴/i.test(sensor.id + ' ' + sensor.name) ? '左喷嘴温度'
-    : /right_nozzle|右喷嘴/i.test(sensor.id + ' ' + sensor.name) ? '右喷嘴温度'
-      : /nozzle|喷嘴|热端/i.test(sensor.id + ' ' + sensor.name) ? '喷嘴温度'
-        : /bed_temp|热床/i.test(sensor.id + ' ' + sensor.name) ? '热床温度'
-          : /chamber_temp|腔体|机箱/i.test(sensor.id + ' ' + sensor.name) ? '腔体温度'
-            : '温度'
+  const {job,left,right,bed,chamber} = coolingSensors(card.items)
+  if (!job || !left || !right || !bed) return {error:'无法核对打印状态、左右喷嘴和热床温度，未创建断电规则。'}
+  const sensor = /右喷嘴/.test(normalized) ? right : /热床/.test(normalized) ? bed
+    : /腔温|腔体/.test(normalized) ? chamber : left
+  if (!sensor) return {error:'未找到腔体温度，未创建断电规则。'}
   const valMatch = normalized.match(/(?:低于|小于|降到|降至|以下)\s*(\d+(?:\.\d+)?|[一二两三四五六七八九十百]+)\s*(?:度|℃|°)?/)
-  const rawVal = valMatch?.[1]
+  const rawVal = valMatch?.[1] ?? normalized.match(/(\d+(?:\.\d+)?|[一二两三四五六七八九十百]+)\s*(?:度|℃|°)\s*以下/)?.[1]
   const parsedVal = rawVal ? (/^\d/.test(rawVal) ? Number(rawVal) : parseZhSmallNum(rawVal)) : 45
-  const value = Number.isFinite(parsedVal) && parsedVal > 0 && parsedVal <= 200 ? parsedVal : 45
+  if (!(parsedVal > 0 && parsedVal <= 45)) return {error:'自动断电温度请设置在 0 度以上、45 度以内。'}
+  const value = parsedVal
   const forMatch = normalized.match(/(?:持续|保持|超过)\s*(\d+|[一二两三四五六七八九十]+)\s*分/)
   const forMin = forMatch?.[1] ? (/^\d/.test(forMatch[1]) ? Number(forMatch[1]) : parseZhSmallNum(forMatch[1])) : 0
 
@@ -935,22 +923,16 @@ function printerCoolOffDraft(raw: string, viewCards: readonly VoiceCard[]): Smar
     ? normalizePlugLinks(savedPlugLinks?.value ?? {}, viewCards)
     : {}
   const linkedPlugId = Object.entries(links).find(([, targetId]) => targetId === card.id)?.[0]
-  const plugCard = (linkedPlugId ? viewCards.find(c => c.id === linkedPlugId) : undefined)
-    ?? viewCards.find(c => c.isPlug && /打印|拓竹/i.test(c.name) && c.plug?.id)
-  if (!plugCard?.plug?.id) {
-    return {error: `请先将智能插座关联给「${card.name}」，或确认存在打印机插座。`}
-  }
-  const trigger: SmartTrigger = {
-    type: 'numeric',
-    entityId: sensor.id,
-    label: `${card.name} · ${part}`,
-    direction: 'below',
-    value,
-    ...(forMin > 0 && forMin <= 180 ? {forMinutes: forMin} : {}),
-    unit: '°C'
-  }
+  const plugCard = viewCards.find(c=>c.id===linkedPlugId && c.isPlug)
+  if (!plugCard?.plug?.id) return {error:`请先将智能插座关联给「${card.name}」。`}
+  if (forMatch && (!Number.isInteger(forMin) || forMin<1 || forMin>180)) return {error:'持续时间请设置为 1 至 180 分钟。'}
+  const triggers: SmartTrigger[] = [sensor,...[left,right,bed].filter(t=>t!==sensor)].map(t=>({
+    type:'numeric',entityId:t.id,label:card.name+' · '+t.name,direction:'below',value,
+    ...(t===sensor && forMin ? {forMinutes:forMin} : {}),unit:'°C'
+  }))
+  triggers.push({type:'device_state',entityId:job.id,label:card.name,state:'finish',forMinutes:0})
   const action: SmartAction = {
-    type: 'switch',
+    type: 'switch', cooling:true,
     entityIds: [plugCard.plug.id],
     label: `${shortRoom(plugCard.room)} · ${plugCard.name}`,
     state: 'off'
@@ -963,8 +945,9 @@ function printerCoolOffDraft(raw: string, viewCards: readonly VoiceCard[]): Smar
       viaAi: false,
       useDefaultMode: true,
       notes: [],
-      draft: {name, triggers: [trigger], actions: [action], window: defaultConditionWindow()},
-      summary: describeTrigger(trigger) + ' → ' + describeAction(action)
+      draft: {name, triggers, matchAll:true, actions: [action], window: defaultConditionWindow()},
+      summary: triggers.map(t=>describeTrigger(t.type==='numeric'?{...t,forMinutes:0}:t)).join(' 且 ')
+        + (forMin ? `，全部持续 ${forMin} 分钟` : '') + ' → ' + describeAction(action)
     }
   }
 }

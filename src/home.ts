@@ -1,3 +1,4 @@
+import {deviceStates} from './deviceUpdates'
 import {printerRole, printerCacheRoot} from './printer'
 import {createRuleGuard} from './ruleExecution'
 import {features, restrictMeters} from './features'
@@ -1431,10 +1432,10 @@ function cleanKeyTitle(raw:string, pos:string){
   return s
 }
 
-function wallKeys(entries:Entity[], deviceName:string){
+function wallKeys(entries:Entity[], deviceName:string, snapshot:HassEntities){
   const keys=new Map<string,{label:string,title?:string,mode:string,room?:string}>()
   const modes=new Map<string,string>()
-  const friendly=(e:Entity)=>(states.value[e.entity_id]?.attributes.friendly_name || e.original_name || '').trim()
+  const friendly=(e:Entity)=>(snapshot[e.entity_id]?.attributes.friendly_name || e.original_name || '').trim()
   const orig=(e:Entity)=>(e.original_name || '').trim()
   const putMode=(channel:string, stateVal:string)=>{
     if(!channel) return
@@ -1442,7 +1443,7 @@ function wallKeys(entries:Entity[], deviceName:string){
   }
   for(const e of entries){
     if(e.platform!=='xiaomi_home' || !/^(select|sensor)\./.test(e.entity_id)) continue
-    const val=states.value[e.entity_id]?.state ?? ''
+    const val=snapshot[e.entity_id]?.state ?? ''
     const fMatch=friendly(e).match(/^(.+)\s+模式$/)
     if(fMatch) putMode('f:'+fMatch[1]!.trim(),val)
     const oMatch=orig(e).match(/^(.+)\s+模式$/)
@@ -1481,23 +1482,32 @@ function wallKeys(entries:Entity[], deviceName:string){
   return keys
 }
 
-export const cards = computed(() => devices.value.flatMap(device => {
+const cardReaders = computed(()=>devices.value.flatMap(device=>{
   if (printerParentMap.value.has(device.id)) return []
-  const entries = entitiesByDevice.value.get(device.id) ?? []
+  const entries = entitiesByDevice.value.get(device.id)
+  if (!entries?.length) return []
+  const ids=entries.map(e=>e.entity_id)
+  if (ids.some(id=>/^(binary_sensor|vacuum)\./.test(id))) ids.push('sensor.qiguang_presence_guard')
+  const subset=deviceStates(ids,()=>states.value)
+  return [computed(()=>buildDeviceCard(device,entries,subset.value))]
+}))
+export const cards = computed(()=>cardReaders.value.flatMap(reader=>reader.value))
+
+function buildDeviceCard(device:Device, entries:Entity[], snapshot:HassEntities) {
   const first = entries.find(e=>brands[e.platform]) ?? entries[0]
   if (!first) return []
   // Switch entities can also be lock settings and alarm controls.
   const kind = device.model?.split('.')[1]
   const deviceLabel = device.name_by_user || device.name || device.model || '未命名设备'
   const wall=first.platform==='xiaomi_home' && kind==='switch'
-  const hasOutletSwitch=entries.some(e=>e.entity_id.startsWith('switch.') && states.value[e.entity_id]?.attributes.device_class==='outlet')
+  const hasOutletSwitch=entries.some(e=>e.entity_id.startsWith('switch.') && snapshot[e.entity_id]?.attributes.device_class==='outlet')
   const hasHigherDomain=entries.some(e=>/^(climate|water_heater|fan|humidifier|cover|media_player|vacuum|lock)\./.test(e.entity_id))
   const isPlug=!wall && !hasHigherDomain && (
     kind==='plug' ||
     hasOutletSwitch ||
     (/插座|插排|插线板|排插|smart\s*plug/i.test(deviceLabel) && entries.some(e=>e.entity_id.startsWith('switch.')))
   )
-  const keys=wall ? wallKeys(entries, deviceLabel) : undefined
+  const keys=wall ? wallKeys(entries, deviceLabel, snapshot) : undefined
   const isLockCandidate=!isPlug && !wall && (
     kind==='lock' ||
     entries.some(e=>e.entity_id.startsWith('lock.')) ||
@@ -1507,7 +1517,7 @@ export const cards = computed(() => devices.value.flatMap(device => {
     /人在传感器/.test(deviceLabel) ||
     entries.some(e=>e.entity_id.startsWith('binary_sensor.') && (
       (e.original_name || '').endsWith('有人无人状态') ||
-      ['occupancy', 'presence'].includes(String(states.value[e.entity_id]?.attributes.device_class || ''))
+      ['occupancy', 'presence'].includes(String(snapshot[e.entity_id]?.attributes.device_class || ''))
     ))
   )
   const isGateway=!isPlug && !wall && !isLockCandidate && !isPresenceCandidate && !hasHigherDomain && (
@@ -1526,7 +1536,7 @@ export const cards = computed(() => devices.value.flatMap(device => {
   }
   const allowed = first.platform === 'xiaomi_home' && kind ? controls[kind] : []
   const items = entries.map(e => {
-    const state = states.value[e.entity_id]
+    const state = snapshot[e.entity_id]
     const domain = e.entity_id.split('.')[0]!
     const pending = lightCommands.pending.get(e.entity_id)
     const value = pending?.power ?? state?.state ?? 'unavailable'
@@ -1673,14 +1683,14 @@ export const cards = computed(() => devices.value.flatMap(device => {
   const occupancy=items.find(i=>i.presence)
   const isPresence=!!occupancy || (first.platform==='xiaomi_home' &&
     [device.name,device.name_by_user].some(name=>name?.includes('人在传感器')))
-  const conflicts=states.value['sensor.qiguang_presence_guard']?.attributes.conflicts
+  const conflicts=snapshot['sensor.qiguang_presence_guard']?.attributes.conflicts
   const disputed=occupancy && conflicts?.[occupancy.id]===occupancy.value
   const presence=isPresence ? (!statesVisible.value ? '未知' : disputed ? '待核实' : occupancy?.display ?? '未知') : undefined
   const rockers=items.filter(i=>i.rocker).sort((a,b)=>rockerOrder.indexOf(a.rocker!.label)-rockerOrder.indexOf(b.rocker!.label))
   const hasLamp=items.some(i=>i.light)
   const isLamp=!rockers.length && hasLamp
   const vacuumItem=items.find(i=>i.vacuum)
-  const review = vacuumItem && states.value['sensor.qiguang_presence_guard']?.attributes.vacuum_flags?.[vacuumItem.id]
+  const review = vacuumItem && snapshot['sensor.qiguang_presence_guard']?.attributes.vacuum_flags?.[vacuumItem.id]
   const vacuumDisputed = !!vacuumItem && review?.state === vacuumItem.value &&
     ['cleaning','returning'].includes(vacuumItem.value)
   if (vacuumDisputed) vacuumItem.display = '状态待核实'
@@ -1760,11 +1770,11 @@ export const cards = computed(() => devices.value.flatMap(device => {
     : ''
   const fryerLink = first.platform==='midea_auto_cloud' && items.find(i=>
     i.deviceClass==='connectivity' && i.id.startsWith('binary_sensor.') &&
-    (device.model==='MF-KZC6502XM' || states.value[i.id]?.attributes.category==='air-fryer')
+    (device.model==='MF-KZC6502XM' || snapshot[i.id]?.attributes.category==='air-fryer')
   )
   const fryerEntityId = fryerLink ? fryerLink.id : undefined
   const fryer = fryerLink && status.value==='已连接'
-    ? fryerStatus(fryerLink.value,states.value[fryerLink.id]?.attributes ?? {})
+    ? fryerStatus(fryerLink.value,snapshot[fryerLink.id]?.attributes ?? {})
     : null
   return [{fryerEntityId,fryer,isPlug,plug,plugOutlets,presence,isWirelessSwitch,isVacuum:!!vacuumItem,isLock,isGateway,isThermometer,isGasGuard,isPrinter,isBathHeater,isAppliance,applianceType,model:device.model || '',haierDeviceId,disabledEntities,id:device.id, name:deviceLabel,
     rockers,
@@ -1786,7 +1796,7 @@ export const cards = computed(() => devices.value.flatMap(device => {
           : isAppliance
             ? applianceActive
             : isPlug ? statesVisible.value && (plugOutlets.length > 1 ? plugOutlets.some(o => o.value === 'on') : plug?.value==='on') : items.some(i=>i.toggle && i.value==='on')}]
-}))
+}
 export const syncError = ref('')
 export const subscriptionWarning = ref('')
 export const registryLoaded = ref(false)
@@ -1899,9 +1909,8 @@ export async function manualSync(): Promise<boolean> {
     if (states.value['sensor.qiguang_miot_link']) {
       void callService(c, 'homeassistant', 'update_entity', {}, {entity_id: 'sensor.qiguang_miot_link'}).catch(() => {})
     }
-    await refreshPreferences(c).catch(() => {})
-    if (connection !== c || !c.connected) return false
-    return await sync({force: true})
+    const [ok] = await Promise.all([sync({force:true}),refreshPreferences(c).catch(()=>{})])
+    return connection===c && c.connected && ok
   } finally {
     const wait = Math.max(0, 350 - (performance.now() - start))
     if (wait) await new Promise(resolve => window.setTimeout(resolve, wait))
@@ -2083,7 +2092,7 @@ function applyCompressedDiff(cur: HassEntity, diff: CompressedDiff): HassEntity 
 // avoiding waiting for 1,300+ diagnostic/event entities over slow remote tunnels.
 function priorityEntityIds(): string[] {
   if (!registryLoaded.value || entities.value.length <= 220) return []
-  const ids = new Set<string>(['sun.sun', 'sensor.qiguang_miot_link', ...weatherIds.value, ...weatherSensorIds.value, ...impcEnergyIds.value])
+  const ids = new Set<string>(['sun.sun', 'sensor.qiguang_presence_guard', 'sensor.qiguang_miot_link', ...weatherIds.value, ...weatherSensorIds.value, ...impcEnergyIds.value])
   for (const e of entities.value) {
     if (!e.disabled_by && (e.platform==='qiguang_gas' || e.platform==='qiguang_water' || e.entity_id.startsWith('scene.') || e.entity_id.startsWith('script.'))) ids.add(e.entity_id)
   }
@@ -2100,6 +2109,10 @@ function priorityEntityIds(): string[] {
     const dName = d?.name_by_user || d?.name || ''
     const fname = e.original_name || ''
     const probe = fname + ' ' + e.entity_id
+    if (e.platform==='bambu_lab' && /print_status|打印状态|nozzle.*temp|喷嘴温度|bed_temp|热床温度/i.test(probe)) {
+      ids.add(e.entity_id)
+      continue
+    }
     if (e.platform === 'ecovacs') {
       ids.add(e.entity_id)
       continue
@@ -2663,7 +2676,7 @@ export async function login(input = home) {
       fastFallbackTimer = window.setTimeout(() => {
         fastFallbackTimer = undefined
         if (connection === c && !fullStarted) startFull()
-      }, 3000)
+      }, 1500)
       void c.subscribeMessage<CompressedUpdates>(
         updates => {
           if (connection !== c || fullReady || recoveryVersion) {

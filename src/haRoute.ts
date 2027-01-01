@@ -116,7 +116,7 @@ export function createRoute(){
       const awayMs=hiddenAt ? Date.now()-hiddenAt : 0
       hiddenAt=0
       // Short app glance (<12s) with an open socket rarely drops; give mobile network 350ms to wake after longer sleep.
-      if(awayMs<12000 && c.socket?.readyState===WebSocket.OPEN) return
+      if(awayMs<12000 && c.socket?.readyState===WebSocket.OPEN && Date.now()-lastTraffic()<25000) return
       resumeTimer=window.setTimeout(()=>{
         resumeTimer=undefined
         void check('resume')
@@ -129,6 +129,9 @@ export function createRoute(){
         void check('online')
       }, 400)
     }
+    // Restoring a cached mobile page can skip visibilitychange.
+    const onPageShow=(event:PageTransitionEvent)=>{ if(event.persisted) onOnline() }
+    window.addEventListener('pageshow',onPageShow)
     const onTick=()=>void check('tick')
     const timer=window.setInterval(onTick,35000)
     window.addEventListener('online',onOnline)
@@ -140,6 +143,7 @@ export function createRoute(){
       usingLan.value=false
       spare?.close()
       window.clearInterval(timer)
+      window.removeEventListener('pageshow',onPageShow)
       window.removeEventListener('online',onOnline)
       document.removeEventListener('visibilitychange',onVisibility)
     }

@@ -3046,7 +3046,7 @@ async function removeInEditor() {
           <!-- Existing Item Footer Actions -->
           <div v-if="isEditingExisting" class="ed-footer-actions">
             <button
-              v-if="editEntityId"
+              v-if="editEntityId && !editActions.some(a=>a.type==='switch' && a.cooling)"
               type="button"
               class="ed-foot-btn"
               :disabled="!online || editorSaving"

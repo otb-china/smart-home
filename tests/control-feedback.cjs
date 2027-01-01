@@ -25,6 +25,24 @@ async function check(){
   feedback.reconcile()
   assert.equal(controlSamples.value[0].result,'状态确认')
 
+  let sent=0
+  const robot=moduleFor('controlFeedback',async()=>{sent++})
+  states.robot={state:'docked'}
+  const tracked=robot.createControlFeedback(()=>states,assert.fail)
+  const start=()=>tracked.send({},'vacuum','start',{},{entity_id:'robot'})
+  await Promise.all([start(),start()])
+  await start()
+  assert.equal(sent,1)
+  assert.equal(robot.controlSamples.value[0].result,'等待回报')
+  states.robot.state='cleaning'
+  tracked.reconcile()
+  assert.equal(robot.controlSamples.value[0].result,'状态确认')
+  await tracked.send({},'vacuum','return_to_base',{},{entity_id:'robot'})
+  states.robot.state='docked'
+  tracked.reconcile()
+  assert.equal(robot.controlSamples.value[0].result,'状态确认')
+  assert.equal(sent,2)
+
   const {createLightCommands}=moduleFor('lightCommands')
   const lights=createLightCommands(()=>{},async(_,domain)=>{if(domain==='switch')throw Error('failed')})
   const ids=['light.a','switch.b']

@@ -433,6 +433,7 @@ async function submitCostSettings() {
       v-if="cameraOpen && visible"
       :key="activeCameraEntityId"
       :entity-id="activeCameraEntityId"
+      :unavailable-text="!online ? '中枢连接中断' : cameraItem?.value==='unavailable' ? '中枢报告摄像头不可用' : '未找到摄像头'"
       title="实时画面"
       aria-label="打印机实时画面"
       @close="cameraOpen = false"

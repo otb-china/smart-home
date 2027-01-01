@@ -20,7 +20,12 @@ const emit = defineEmits<{close: []}>()
 const player = ref<HTMLVideoElement>()
 const playing = ref(false)
 const still = ref('')
-const failed = ref(false)
+const failure = ref('')
+const retrying = ref(false)
+let attempt = 0
+let retried = false
+let timedOut = false
+let image: HTMLImageElement | undefined
 let closed = false
 let fallback = false
 let timer: number | undefined
@@ -32,10 +37,16 @@ const validEntityId = computed(() =>
 
 function stop() {
   window.clearTimeout(timer)
+  if (image) {
+    image.onload = image.onerror = null
+    image.removeAttribute('src')
+    image = undefined
+  }
   hls?.destroy()
   hls = undefined
   const video = player.value
   if (video) {
+    video.onwaiting = null
     video.onerror = null
     video.onplaying = null
     video.pause()
@@ -44,74 +55,107 @@ function stop() {
   }
 }
 
-async function nextFrame() {
-  if (closed || !validEntityId.value) return
-  const url = await signPath(`/api/camera_proxy/${validEntityId.value}`, 30)
-  if (closed) return
-  if (!url) {
-    failed.value = true
+function retryOrFail(id:number) {
+  if (closed || id !== attempt) return
+  ++attempt
+  stop()
+  still.value = ''
+  playing.value = false
+  if (retried) {
+    failure.value = timedOut ? '画面连接超时' : '暂时无法获取画面'
     return
   }
-  const frame = new Image()
+  retried = true
+  retrying.value = true
+  timer = window.setTimeout(connect, 1500)
+}
+
+async function nextFrame(id:number) {
+  if (closed || id !== attempt) return
+  timer = window.setTimeout(() => {
+    timedOut = true
+    retryOrFail(id)
+  }, 10000)
+  const url = await signPath(`/api/camera_proxy/${validEntityId.value}`, 30).catch(()=>'')
+  if (closed || id !== attempt) return
+  if (!url) return retryOrFail(id)
+  const frame = image = new Image()
   frame.referrerPolicy = 'no-referrer'
   frame.onload = () => {
-    if (closed) return
+    if (closed || id !== attempt) return
+    window.clearTimeout(timer)
     still.value = frame.src
-    timer = window.setTimeout(nextFrame, 2000)
+    image = undefined
+    timer = window.setTimeout(()=>nextFrame(id), 2000)
   }
-  frame.onerror = () => {
-    if (!closed) failed.value = true
-  }
+  frame.onerror = () => retryOrFail(id)
   frame.src = url
 }
 
-function useStills() {
-  if (closed || fallback) return
-  fallback = true
-  stop()
-  playing.value = false
-  void nextFrame()
-}
-
-onMounted(async () => {
-  if (!validEntityId.value) {
-    failed.value = true
-    return
-  }
+async function connect() {
+  if (closed || !validEntityId.value) return
   const video = player.value
   if (!video) return
-  timer = window.setTimeout(useStills, 20000)
+  const id = ++attempt
+  const active = () => !closed && id === attempt && !fallback
+  fallback = false
+  retrying.value = false
+  failure.value = ''
+  timedOut = false
+  function useStills() {
+    if (!active()) return
+    fallback = true
+    stop()
+    playing.value = false
+    void nextFrame(id)
+  }
+  function watchdog() {
+    window.clearTimeout(timer)
+    timer = window.setTimeout(() => {
+      timedOut = true
+      useStills()
+    }, 20000)
+  }
+  watchdog()
   try {
     const url = await cameraStreamUrl(validEntityId.value)
-    if (closed || fallback) return
+    if (!active()) return
     if (!url) return useStills()
     video.onplaying = () => {
+      if (!active()) return
       window.clearTimeout(timer)
+      timer = undefined
       playing.value = true
     }
+    video.onwaiting = () => { if (active() && playing.value && timer===undefined) watchdog() }
     video.onerror = useStills
     if (video.canPlayType('application/vnd.apple.mpegurl')) {
       video.src = url
+      await video.play()
     } else {
       const {default: Hls} = await import('hls.js')
-      if (closed || fallback) return
+      if (!active()) return
       if (!Hls.isSupported()) return useStills()
       hls = new Hls({backBufferLength: 5})
       hls.on(Hls.Events.ERROR, (_, data) => {
         if (data.fatal) useStills()
       })
       hls.on(Hls.Events.MANIFEST_PARSED, () => {
-        if (!closed && !fallback) void video.play().catch(useStills)
+        if (active()) void video.play().catch(useStills)
       })
       hls.attachMedia(video)
       hls.loadSource(url)
-      return
     }
-    await video.play()
   } catch {
     useStills()
   }
-})
+}
+
+function retry() {
+  retried = false
+  void connect()
+}
+onMounted(connect)
 
 onBeforeUnmount(() => {
   closed = true
@@ -137,7 +181,9 @@ onBeforeUnmount(() => {
         playsinline
         :aria-label="ariaLabel"
       />
-      <span v-if="failed">{{unavailableText}}</span>
+      <span v-if="!validEntityId">{{unavailableText}}</span>
+      <button v-else-if="failure" type="button" class="cap-cam-retry" @click="retry">{{failure}} · 重试</button>
+      <span v-else-if="retrying">正在重试…</span>
       <template v-else-if="still">
         <img :src="still" referrerpolicy="no-referrer" :alt="ariaLabel"/>
         <small>定时刷新</small>
@@ -209,6 +255,12 @@ onBeforeUnmount(() => {
   max-height: 32vh;
   object-fit: contain;
   border-radius: 14px;
+}
+
+.cap-cam-retry {
+  color: var(--ink-secondary);
+  padding: 12px;
+  font: inherit;
 }
 
 .cap-cam-stage small {

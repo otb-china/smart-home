@@ -313,6 +313,7 @@ async function test(){
   assert.deepEqual(plugCalls.shift(),{ids:['plug_washer'],state:'off'})
 
   // 10) Voice automation drafts for printer lighting & cooling auto power-off
+  Object.assign(mocks,loadSource('automationOptions'),loadSource('printerCooling'))
   const smartDraftMod = loadSource('smartDraft')
   assert.equal(smartDraftMod.isSmartCreationRequest('打印机开始打印时自动打开照明'), true)
   assert.equal(smartDraftMod.isSmartCreationRequest('打印完成后自动关闭照明'), true)
@@ -334,14 +335,26 @@ async function test(){
     {type:'appliance',domain:'light',entityId:'light.p_lamp',label:'客厅 · 拓竹打印机 · 照明',service:'turn_off',summary:'关闭'}
   ])
 
-  const coolOff = await smartDraftMod.parseSmartVoiceDraft('打印机喷嘴低于45度持续5分钟自动断电', linkedCards, rooms)
-  assert.deepEqual(coolOff.draft.draft.triggers, [
-    {type:'numeric',entityId:'sensor.p_nozzle',label:'拓竹打印机 · 左喷嘴温度',direction:'below',value:45,forMinutes:5,unit:'°C'}
-  ])
-  assert.deepEqual(coolOff.draft.draft.actions, [
-    {type:'switch',entityIds:['switch.plug_printer'],label:'客厅 · 3D打印机',state:'off'}
-  ])
-
+  const coolingText='打印机喷嘴低于45度持续5分钟自动断电'
+  assert.match((await smartDraftMod.parseSmartVoiceDraft(coolingText,linkedCards,rooms)).error,/左右喷嘴/)
+  printerCard.items.push({id:'sensor.right_nozzle',name:'右喷嘴温度',unit:'°C'},
+    {id:'sensor.bed_temp',name:'热床温度',unit:'°C'},
+    {id:'sensor.bed_target',name:'热床目标温度',unit:'°C'})
+  const coolOff = await smartDraftMod.parseSmartVoiceDraft(coolingText, linkedCards, rooms)
+  const draft=coolOff.draft.draft
+  assert.equal(draft.matchAll,true)
+  assert.equal(draft.actions[0].cooling,true)
+  assert.equal(draft.triggers[0].forMinutes,5)
+  assert.equal(mocks.verifyCooling(draft.triggers,printerCard.items),true)
+  assert.equal(mocks.verifyCooling(draft.triggers.slice(1),printerCard.items),false)
+  const checks=mocks.coolingGuard(draft.triggers).conditions
+  assert.equal(checks.length,5)
+  assert.deepEqual(checks.slice(1).map(c=>c.entity_id),['sensor.p_nozzle','sensor.right_nozzle','sensor.bed_temp','sensor.p_status'])
+  assert.equal(checks.at(-1).state,'finish')
+  assert.ok(checks.slice(1,4).every(c=>c.below===45))
+  delete mocks.savedPlugLinks.value.plug_printer
+  assert.match((await smartDraftMod.parseSmartVoiceDraft(coolingText,linkedCards,rooms)).error,/关联/)
+  mocks.savedPlugLinks.value.plug_printer='dev_printer'
   const coolDefault = await smartDraftMod.parseSmartVoiceDraft('打印机冷却后自动关闭打印机电源', linkedCards, rooms)
   assert.equal(coolDefault.draft.draft.triggers[0].value, 45)
   assert.equal(coolDefault.draft.draft.actions[0].entityIds[0], 'switch.plug_printer')

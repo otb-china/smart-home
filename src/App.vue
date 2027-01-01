@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {mapCards} from './deviceUpdates'
 import {features} from './features'
 import {provide,ref,computed,watch,nextTick,onMounted,onBeforeUnmount} from 'vue'
 import {lazyComponent,scheduleIdlePrefetch} from './asyncComponent'
@@ -495,7 +496,7 @@ const haierProfiles = [
 ]
 const online=computed(()=>status.value==='已连接')
 const syncingStates=computed(()=>!statesLoaded.value && (status.value==='连接中' || status.value==='重连中' || status.value==='已连接'))
-const rawCards=computed(()=>cards.value.map(card=>{
+const rawCards=mapCards(cards,card=>{
   const glyph=resolveDeviceGlyph(card)
   if(card.fryer) return {...card,icon:CookingPot,glyph:'air_fryer' as const,highlights:card.fryer.highlights}
   if(card.brand==='美的' && /炸锅|air[ _-]?fryer/i.test(card.name+' '+card.model)){
@@ -780,13 +781,13 @@ const rawCards=computed(()=>cards.value.map(card=>{
     : /净化|新风|空调/.test(card.name) ? Wind
     : card.active ? LampDesk : Layers
   return {...card,icon:fallbackIcon, glyph, highlights:online.value ? resolveFallbackHighlights(card) : ([] as string[])}
-}))
+})
 const {groups,sources,save,assignments,sourceKey}=useRooms(rawCards)
-const baseViewCards=computed(()=>rawCards.value.map(card=>{
+const baseViewCards=mapCards(rawCards,card=>{
   const source=sourceKey(card)
   const group=assignments.value.get(source)
   return {...card, room:group || card.room, roomKey:group ? 'group:'+group : source}
-}))
+})
 const activePlugLinks=computed(()=>normalizePlugLinks(savedPlugLinks.value, baseViewCards.value))
 const boundPlugIds=computed(()=>new Set(Object.keys(activePlugLinks.value)))
 const targetToPlugId=computed(()=>{
@@ -835,7 +836,7 @@ const poweredOffDeviceIds=computed(()=>{
   return ids
 })
 
-const viewCards=computed(()=>baseViewCards.value.map(card=>{
+const viewCards=mapCards(baseViewCards,card=>{
   const plugId=targetToPlugId.value.get(card.id)
   if(!plugId) return card
   const plugCard=baseCardById.value.get(plugId)
@@ -852,7 +853,7 @@ const viewCards=computed(()=>baseViewCards.value.map(card=>{
     return {...card, active:false, highlights:['已断电'], linkedPlug}
   }
   return {...card, linkedPlug}
-}))
+})
 const rooms=computed(()=>{
   const result=new Map([['','全屋']])
   const labels=new Map(viewCards.value.map(c=>[c.roomKey,c.room]))
@@ -1833,6 +1834,7 @@ const pageLoadingTitle=computed(()=>{
 const pageLoadingSub=computed(()=>{
   if(loadingPhase.value==='退出中') return ''
   if(recoveryWarning.value) return recoveryWarning.value
+  if(loadingPhase.value==='重连中' && statesLoaded.value) return '暂时显示上次状态，恢复后自动更新'
   if(loadingSlow.value) return '网络波动或中枢响应较慢'
   return ''
 })
@@ -1847,12 +1849,12 @@ function dismissPageLoading(){
 }
 onBeforeUnmount(clearLoadingTimers)
 
-const alerts=computed(()=>[
+const alerts=computed(()=>[...new Set([
   preferenceWarning.value,
   storageWarning.value,
   subscriptionWarning.value,
   syncError.value
-].filter(Boolean))
+].filter(Boolean))])
 
 const dismissedAlerts=ref(new Set<string>())
 watch(alerts, list=>{
@@ -1860,7 +1862,7 @@ watch(alerts, list=>{
     if(!list.includes(msg)) dismissedAlerts.value.delete(msg)
   }
 })
-const activeAlerts=computed(()=>alerts.value.filter(m=>!dismissedAlerts.value.has(m)))
+const activeAlerts=computed(()=>alerts.value.filter(m=>m!==notice.value && !dismissedAlerts.value.has(m)))
 function dismissAlert(msg:string){dismissedAlerts.value.add(msg)}
 
 watch(timerFinished,()=>{

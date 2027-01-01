@@ -1,3 +1,5 @@
+import {coolingGuard, coolingTimer, verifyCooling} from './printerCooling'
+import {savedPlugLinks} from './preferences'
 import {features} from './features'
 import {describeFryer, fryerGuard, fryerTrigger, readFryerTrigger, type FryerTrigger} from './fryerRules'
 import {reminderStep, readRoute, routeLabel, type ReminderRoute} from './reminders'
@@ -53,7 +55,7 @@ export interface SmartConditionWindow {
 
 export type SmartAction =
   | {type: 'light', entityIds: string[], label: string, state: 'on' | 'off', brightnessPct?: number}
-  | {type: 'switch', entityIds: string[], label: string, state: 'on' | 'off'}
+  | {type: 'switch', entityIds: string[], label: string, state: 'on' | 'off', cooling?:boolean}
   | {type: 'vacuum', entityId: string, label: string, command: 'start' | 'return' | 'pause' | 'stop'}
   | {type: 'appliance', domain: string, entityId: string, label: string, service: string, data?: Record<string, unknown>, summary: string}
   | {type: 'notify', title: string, body: string, targetUrl?: string, route?:ReminderRoute, printerReport?: {entityId: string}}
@@ -795,7 +797,8 @@ export async function loadHaAutomation(
   const guard = conditions.find(c => c.alias === '栖光持续有人')
   const restore = triggers.filter(t => ['qg_restore','qg_restore_light','qg_recheck'].includes(String(t.id)))
   const restoreGuard = conditions.find(c => c.alias === '栖光恢复检查')
-  const primary = triggers.filter(t => !extra.includes(t) && !restore.includes(t))
+  const timers = triggers.filter(t=>t.alias==='栖光持续冷却')
+  const primary = triggers.filter(t => !extra.includes(t) && !restore.includes(t) && !timers.includes(t))
   const trig = parseHaTriggers(primary, entityNameLookup)
   let rest = conditions.filter(c => c !== guard && c !== restoreGuard)
   if(trig.triggers.some(t=>t.type==='fryer')){
@@ -808,7 +811,17 @@ export async function loadHaAutomation(
   try {
     const limits=readLimits(rest,asArray(raw.actions??raw.action))
     const parsed = readOptions(trig.triggers,primary,limits.conditions)
-    act=parseHaActions(limits.actions,entityNameLookup)
+    const guard = limits.actions[0]
+    if (guard?.alias==='栖光打印冷却复核') {
+      const timer=coolingTimer(trig.triggers)
+      if (!parsed.options.matchAll || !sameConfig(guard,coolingGuard(trig.triggers)) ||
+          !sameConfig(timers,timer?[timer]:[]) || primary.some(t=>(t.enabled===false)!==!!timer)) throw new Error()
+      act=parseHaActions(limits.actions.slice(1),entityNameLookup)
+      const off=act.actions[0]
+      if (act.actions.length!==1 || off?.type!=='switch' || off.state!=='off') throw new Error()
+      off.cooling=true
+    } else if (timers.length) throw new Error()
+    else act=parseHaActions(limits.actions,entityNameLookup)
     rest = parsed.rest
     options = {...parsed.options,...limits.options}
     const timed = readSlots(limits.actions,value=>parseHaActions(value,entityNameLookup),actions=>toHaActions(actions,true))
@@ -937,6 +950,23 @@ export async function saveHaAutomation(draft: SmartAutomationDraft): Promise<str
   const limits=limitBlocks(draft)
   conditions.push(...limits.conditions)
   const base = toHaActions(draft.actions,true,!!plan)
+  const cooling = [...draft.actions,...(draft.slots??[]).flatMap(s=>s.actions)]
+    .find(a=>a.type==='switch' && a.cooling)
+  if (cooling?.type==='switch') {
+    const plug=cards.value.find(c=>c.isPlug && c.plug?.id===cooling.entityIds[0])
+    const printer=plug && cards.value.find(c=>c.isPrinter && c.id===savedPlugLinks.value[plug.id])
+    if (!printer || !all || draft.slots?.length || draft.actions.length!==1 ||
+        cooling.state!=='off' || cooling.entityIds.length!==1 || !verifyCooling(draft.triggers,printer.items)) {
+      throw new Error('请核对关联插座，并保留打印完成、双喷嘴与热床冷却全部满足的条件')
+    }
+    const timer=coolingTimer(draft.triggers)
+    if (timer) {
+      // Keep the individual thresholds for lossless editing. Only the combined timer fires.
+      for (const trigger of triggers) trigger.enabled=false
+      triggers.push(timer)
+    }
+    base.unshift(coolingGuard(draft.triggers))
+  }
   const actions = draft.slots?.length ? [{
     alias:'栖光分时动作',
     choose:draft.slots.map(slot=>({conditions:[slotCheck(slot)],sequence:toHaActions(slot.actions,true)})),
@@ -955,7 +985,7 @@ export async function saveHaAutomation(draft: SmartAutomationDraft): Promise<str
     method: 'POST',
     body: JSON.stringify(payload)
   })
-  if (!eventOnly && !draft.configId?.trim() && !draft.entityId) {
+  if (!cooling && !eventOnly && !draft.configId?.trim() && !draft.entityId) {
     void checkNewAutomation(id, triggers).catch(() => {
       notice.value = '自动化已保存，未能确认首次执行结果，请查看触发记录'
     })
@@ -1069,6 +1099,7 @@ export function describeAction(a: SmartAction): string {
     return `${verb}${a.label}${bright}`
   }
   if (a.type === 'switch') {
+    if (a.cooling) return `冷却复核后关闭${a.label}`
     return `${a.state === 'on' ? '打开' : '关闭'}${a.label}`
   }
   if (a.type === 'vacuum') {

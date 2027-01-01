@@ -44,11 +44,11 @@
 
 /* 1. 主表面卡片与普通弹窗 */
 html[data-theme="dark"] body :is(
-  .dcard,.overview,.lamp,.env-card,.weather-card,.energy-card,.smart-feature-card,.settings-card,.signout-card,
-  .list-card,.group-card,.panel-card,.single-card,.scene-card,.auto-card,.ai-composer-card,.ed-card,.ed-group-card,.ed-name-row,.sp-group-card,.dr-panel,.dr-create-btn,.review,
+  .dcard,.overview,.lamp,.env-card,.weather-card,.energy-card,.smart-feature-card,.settings-card,
+  .list-card,.group-card,.single-card,.scene-card,.auto-card,.ed-card,.ed-group-card,.ed-name-row,.sp-group-card,.dr-panel,.dr-create-btn,.review,
   .room-tab.selected,.scene-pill:not(.running),.connection,.switch-card,.wireless-card,.empty-state,
   .sheet-box,.sheet,.env-sheet,.acc-info-card,.acc-brands-card,.acc-actions-card,.cl-card,.login-card,.login-emblem,.sheet-card,.batch-card,.block-card,.upg-list,.upg-secondary,
-  .h-card,.w-card,.g-card,.ht-card,.d-card,.c-card,.k-card,.ws-card,.s-card,.p-card,.bh-card,.f-card,.pr-card,
+  .h-card,.w-card,.d-card,.c-card,.k-card,.s-card,.bh-card,.f-card,.pr-card,
   .pl-power-card,.hum-power-card,.pur-power-card,.hum-card,.map-card,.params-card,.stats-strip,
   .anchor-pill,.batch-btn:not(.on),.back-icon,.head-action,.upg-trigger,.edit-dock,.tabbar,.voice-option:not(.on),.row-icon,
   .alias-btn:not(.active),.alias-bar,.drag-ghost,.ed-foot-btn,.map-retry-btn,.water-block-fill,.key-icon,.batch-icon.off,.tier-tick,.meter-tabs,.all-merged-hint
@@ -72,7 +72,7 @@ html[data-theme="dark"] body :is(.sheet-box,.sheet,.env-sheet) .sheet-sticky-top
 /* 2b. 深色弹窗遮罩与前景抬升（加深压暗 + 轻雾化背景 + 顶部微光描边与上投阴影） */
 html[data-theme="dark"] body :is(
   .device-sheet-mask:not(.switch-panel),.sheet-mask,.env-mask,.panel .mask,
-  .acc-mask,.cl-mask,.dr-mask,.energy-mask,.pm-mask,.upg-mask,.sp-mask,.smart-mask,.tr-mask,.w-mask
+  .acc-mask,.cl-mask,.dr-mask,.energy-mask,.pc-mask,.pm-mask,.upg-mask,.sp-mask,.smart-mask,.tr-mask,.w-mask
 ) {
   background: rgba(3, 8, 10, 0.72) !important;
   backdrop-filter: blur(4px);
@@ -119,16 +119,16 @@ html[data-theme="dark"] body :is(
   .spark-well,.square-pill,.summary-tray,.meter-strip,.history-row,.fc-row,.meter-tab[aria-selected="true"],.alias-input,.alias-reset,.toggle-more,.tier-bar-track,.d-track,
   .env-metrics,.env-row,.env-tag:not(.warn):not(.warm):not(.done),.env-wide-badge,.env-sq-badge,.env-mini-badge,.env-sq-pill:not(.warn):not(.live):not(.good),.w-badge:not(.warn),.icon-well:not(.warn),
   .all-entities,.entity-search,.info-tile,.metric-tile:not(.lit),.sensor-tile,.af-metric,.dr-badge:not(.has),
-  .slider-group,.lamp-slider-group,.pl-runtime,.bat-card,.life-item,.life-details:not(.warn),.step-btn,.dock-orb,.zone,
-  .sheet-item,.sheet-back,.icon-btn,.name-input,.prompt-chip,.sug-btn,.auto-chip,.msg-input,
-  .ai-spoken,.ed-input,.ed-select,.ed-field-input,.ed-time-input,.ed-inline-num,.sp-trigger,.sp-search,.lux-toggle-row,.lux-sensor-chip:not(.on),.lux-num-input,.empty-chip,.inline-adder,.rule-item:not(.editing),.rule-ico,.seg-pair,.seg-triple,
+  .pl-runtime,.bat-card,.step-btn,.dock-orb,.zone,
+  .sheet-item,.sheet-back,.icon-btn,.prompt-chip,.sug-btn,.auto-chip,.msg-input,
+  .ed-select,.ed-field-input,.ed-time-input,.ed-inline-num,.sp-trigger,.sp-search,.lux-toggle-row,.lux-sensor-chip:not(.on),.lux-num-input,.empty-chip,.inline-adder,.rule-item:not(.editing),.rule-ico,.seg-pair,.seg-triple,
   .adder-tabs,.seg-bar,.seg-track,.mode-seg,.pill-track,.hum-pill-track,.bh-pill-track,.full-select,
-  .opt-chip:not(.active),.opt-pill:not(.on),.prog-chip:not(.on),.lamp-power-btn:not(.on),.plug-power:not(.on),
-  .tick,.overview-tick,.handle,.slider-track,.detail-track,.lamp-track,.bat-bar,.water-block-slider,
+  .opt-chip:not(.active),.opt-pill:not(.on),.prog-chip:not(.on),.plug-power:not(.on),
+  .tick,.overview-tick,.handle,.slider-track,.bat-bar,.water-block-slider,
   .source-tag,.brand-chip,.drag-ghost em,.tile-edit-btn,.wd-chip:not(.on),.battery-pill:not(.low),
   .state-pill:not(.active):not(.warn),.battery-badge,.act-main.secondary,.act-sub,.voice-bar:disabled,.head-btn:not(.on):not(.speaking),.msg.bot .bubble:not(.ok):not(.warn),
-  .big-power:not(.on),.pur-power-circle:not(.on),.pl-power-circle:not(.on),.hum-mode-btn:not(.active) .hum-mode-circle,.g-row-icon:not(.on),.gear-orb,.mode-orb,.bh-light-icon,.pur-extra-icon,.mute-btn:not(.muted),
-  .pur-gear-btn:not(.on),.pur-sel-pill:not(.on),.vol-mini-btn:not(.active),.bh-light-btn:not(.on),.bh-gear-bar,.temp-mini-btn,.gear-btn:not(.active),.dock-btn:not(.run),.helper-pill:not(.on),.t-icon:not(.on),.alarm-stop-btn,.p-orb,.p-btn.stop,.g-badge:not(.bound),.more-select,.readonly-empty,.g-empty-note,.key-power:not(.on),
+  .big-power:not(.on),.pur-power-circle:not(.on),.pl-power-circle:not(.on),.hum-mode-btn:not(.active) .hum-mode-circle,.gear-orb,.mode-orb,.bh-light-icon,.pur-extra-icon,.mute-btn:not(.muted),
+  .pur-gear-btn:not(.on),.pur-sel-pill:not(.on),.vol-mini-btn:not(.active),.bh-light-btn:not(.on),.bh-gear-bar,.temp-mini-btn,.gear-btn:not(.active),.dock-btn:not(.run),.helper-pill:not(.on),.t-icon:not(.on),.alarm-stop-btn,.p-orb,.p-btn.stop,.g-badge:not(.bound),.readonly-empty,.g-empty-note,.key-power:not(.on),
   .login-input,.media-vol-badge,.conc-panel,.k-status-pill:not(.heating):not(.warm),.w-state-pill:not(.heating),.hero-power:not(.on),.detach-banner,.map-action-btn:not(.active):not(.primary),.calib-mini-btn,.vol-pill,.mode-btn:not(.selected)
 ) { background-color: var(--surface-soft) !important; }
 
@@ -138,7 +138,7 @@ html[data-theme="dark"] body .meter-tab:not([aria-selected="true"]) {
 html[data-theme="dark"] body :is(.meter-col + .meter-col,.sum-cell + .sum-cell)::before {
   background: var(--border-subtle) !important;
 }
-html[data-theme="dark"] body :is(.connection.interactive:hover,.dev-tool-btn:hover:not(:disabled)) {
+html[data-theme="dark"] body .connection.interactive:hover {
   background-color: var(--surface-soft) !important;
 }
 html[data-theme="dark"] body .sensor-row:not(.occupied):not(.unknown) .sensor-pill {
@@ -427,19 +427,19 @@ html[data-theme="dark"] body .sheet-grabber { background: var(--border-default);
 
 /* 7. 语义激活态（青绿 / 暖琥珀 / 告警红） */
 html[data-theme="dark"] body :is(
-  .group-heading,.review button,.scene-pill:not(.running) .scene-ico,
+  .review button,.scene-pill:not(.running) .scene-ico,
   .seg-pair button.on,.seg-triple button.on,.adder-tabs button.on,.seg-btn.active,.mode-seg button.active,
-  .seg-item.active,.ed-add-btn,.ai-create-ico,.env-tag.done,.voice-option.on
+  .seg-item.active,.ed-add-btn,.env-tag.done,.voice-option.on
 ) { color: var(--ok-text); }
 
 html[data-theme="dark"] body :is(
   .seg-pair button.on,.seg-triple button.on,.adder-tabs button.on,.seg-btn.active,
-  .mode-seg button.active,.seg-item.active,.ed-add-btn,.ai-create-ico,.env-tag.done,.voice-option.on,
+  .mode-seg button.active,.seg-item.active,.ed-add-btn,.env-tag.done,.voice-option.on,
   .env-sq-pill.live,.env-sq-pill.good,.sq-pill.good,.tier-badge.t1,.provider-pill,.sensor-row.occupied,.msg.bot .bubble.ok,
   .notify-tpl-chip,.rule-item.editing,.group-card.drop-over,.single-card.drop-over,
   .state-pill.active,.map-action-btn.trace-btn.active,.calib-bar,.sel-strip,.room-chip.pinned:not(.editing),
   .metric-tile.lit,.opt-chip.active,.vol-mini-btn.active,.w-pill.accent,.opt-pill.on,.f-pill.active,
-  .h-pill.accent,.k-status-pill.warm,.g-row-icon.on,.auto-count,.g-badge.bound,.pur-extra-icon.uv,.t-icon.on,
+  .h-pill.accent,.k-status-pill.warm,.auto-count,.g-badge.bound,.pur-extra-icon.uv,.t-icon.on,
   .hum-mode-btn.active.muted .hum-mode-circle
 ) {
   background-color: var(--ok-bg) !important;
@@ -458,7 +458,7 @@ html[data-theme="dark"] body :is(
   .conflict-note,.sheet-alert.warn,.sheet-alert.info,.speech-hint,.connection.pending,.env-tag.warn,.env-tag.warm,.env-sq-pill.warn,.w-badge.warn,.sq-pill.warn,
   .energy-card .icon-well.warn,.square-pill.warn,.tier-badge.t2,.est-over-bal,
   .warn-card,.w-warn-inline,.w-alert,.d-alert,.w-warn,.mop-warn,.enable-banner,.check-icon.warn,.status-pill.warn,
-  .sensor-row.unknown .sensor-pill,.msg.bot .bubble.warn,.wireless-icon.low,.battery-pill.low,.life-details.warn,
+  .sensor-row.unknown .sensor-pill,.msg.bot .bubble.warn,.wireless-icon.low,.battery-pill.low,
   .c-pill.accent,.d-pill.accent,.helper-pill.on,.h-pill.warm,.k-status-pill.heating,.w-state-pill.heating,
   .bh-light-btn.on,.pur-extra-icon.light,.mute-btn.muted,.mode-btn.amber .mode-orb
 ) {
@@ -493,7 +493,7 @@ html[data-theme="dark"] body :is(.check-icon:not(.warn):not(.danger),.empty-ico)
   background: var(--ok-bg) !important;
 }
 
-html[data-theme="dark"] body :is(.ai-spoken,.connection.gateway) { color: var(--local-text); }
+html[data-theme="dark"] body .connection.gateway { color: var(--local-text); }
 html[data-theme="dark"] body :is(.plug-group-head small.lit,.plug-copy small.on,.chip-order,.opt-pill.on em) { color: var(--ok-text) !important; }
 html[data-theme="dark"] body :is(.hum-hero.wet .hum-status-word,.pur-hero.ok,.w-hero.running .w-status-word,.zone strong.zone-text,.comfort-pill.cool,.m-icon.hum,.fridge-sheet .p-orb) { color: var(--local-text) !important; }
 html[data-theme="dark"] body :is(.bh-light-btn.on .bh-light-copy small,.d-hero.running .d-status-word,.g-hero.warn .guard-word,.h-hero.light .h-status-word,.pur-hero.warn,.wh-sheet .w-temp-line,.wh-sheet .ctrl-title b,.wh-sheet .seg-head b) { color: var(--warn-text) !important; }
@@ -513,7 +513,7 @@ html[data-theme="dark"] body .conflict-opt:not(.on) {
   background-color: var(--surface) !important;
   box-shadow: inset 0 0 0 1px var(--border-subtle);
 }
-html[data-theme="dark"] body :is(.pill-choice.on,.conflict-opt.on,.pro-target.on,.push-pill.on,.tr-preset.on,.tr-slot.active,.tr-hour.on,.gear-btn.active,.mode-btn.selected) {
+html[data-theme="dark"] body :is(.pill-choice.on,.conflict-opt.on,.push-pill.on,.tr-preset.on,.tr-slot.active,.tr-hour.on,.gear-btn.active,.mode-btn.selected) {
   background-color: var(--ok-bg) !important;
   color: var(--ok-text);
   box-shadow: inset 0 0 0 1.5px rgba(123, 220, 204, 0.35);
@@ -554,10 +554,10 @@ html[data-theme="dark"] body .rem-page .quiet-custom-pill.active {
 }
 
 /* 9. 开关主次层次（大开关黛青 / 次级小开关柔和浅青） */
-html[data-theme="dark"] body :is(.e-switch:not([aria-checked="true"]),.acc-master-sw:not([aria-checked="true"]),.cap-switch:not([aria-checked="true"]),.pro-switch:not(.sub):not([aria-checked="true"]),.switch-input:not(:checked),.pur-switch:not(:checked),.g-switch:not(:checked),.switch-track:not(.on)) {
+html[data-theme="dark"] body :is(.e-switch:not([aria-checked="true"]),.acc-master-sw:not([aria-checked="true"]),.cap-switch:not([aria-checked="true"]),.pro-switch:not(.sub):not([aria-checked="true"]),.switch-input:not(:checked),.pur-switch:not(:checked),.switch-track:not(.on)) {
   background-color: #425255;
 }
-html[data-theme="dark"] body :is(.e-switch[aria-checked="true"],.acc-master-sw[aria-checked="true"],.cap-switch[aria-checked="true"],.pro-switch:not(.sub)[aria-checked="true"],.pur-switch:checked,.g-switch:checked,.switch-track.on) {
+html[data-theme="dark"] body :is(.e-switch[aria-checked="true"],.acc-master-sw[aria-checked="true"],.cap-switch[aria-checked="true"],.pro-switch:not(.sub)[aria-checked="true"],.pur-switch:checked,.switch-track.on) {
   background-color: #15665f;
 }
 html[data-theme="dark"] body .switch-input.sub:not(:checked) {
@@ -578,9 +578,9 @@ html[data-theme="dark"] body :is(.auto-entry,.auto-sub-row,.auto-row,.setting-ro
 }
 html[data-theme="dark"] body :is(
   .btn-primary,.save-btn,.adder-commit,.scene-pill.running,.scene-ico-well.running,.switch-input:checked,
-  .card-power-btn.on,.keys button.on,.switches .bulb.lit,.wd-chip.on,.ai-voice-btn,.ai-bar-mic,.ai-voice-bar.active,
+  .card-power-btn.on,.keys button.on,.switches .bulb.lit,.wd-chip.on,.ai-voice-bar.active,
   .upg-primary,.upg-check.on,.pm-act-done,.pm-check.on,.tr-act-done,.voice-bar.active,.head-btn.speaking,
-  .detail-icon.active,.lamp-power-btn.on,.detail-power.on,.entity-toggle.on,.edit-pill-done,.timer-alert button:last-child,
+  .detail-icon.active,.edit-pill-done,.timer-alert button:last-child,
   .big-power.on,.act-btn.primary,.power-pill.on,.alias-save,.drop-pill,.single-drop-badge,
   .trans-btn.main,.msg-btn.primary,.power.on,.key-btn.on,.key-power.on,
   .map-action-btn.primary,.act-main.primary,.enable-btn,.msg.user .bubble,.draft-cta,
@@ -602,7 +602,7 @@ html[data-theme="dark"] body .login-brand::before {
 
 /* 10. 设备详情弹窗主视觉卡与控件 */
 html[data-theme="dark"] .sheet-box :is(
-  .cap-card,.h-card,.w-card,.g-card,.ht-card,.d-card,.c-card,.k-card,.ws-card,.s-card,.p-card,.bh-card,.f-card,.block-card,
+  .cap-card,.h-card,.w-card,.d-card,.c-card,.k-card,.s-card,.bh-card,.f-card,.block-card,
   .pl-power-card,.pl-link-card,.cap-linked-plug,.hum-power-card,.pur-power-card,.hum-card,.pur-extras,.map-card,.params-card,.stats-strip
 ) {
   background-color: #162226 !important;
@@ -728,18 +728,16 @@ html[data-theme="dark"] .sheet-box .af-badge.offline {
   background: rgba(255, 255, 255, 0.06);
   color: var(--ink-muted);
 }
-html[data-theme="dark"] .sheet-box .af-icon { background: rgba(239, 186, 113, 0.14); }
-html[data-theme="dark"] .sheet-box .af-icon.active { background: rgba(239, 186, 113, 0.22); }
 html[data-theme="dark"] .sheet-box :is(.hero-card.warn .hero-state,.w-alert,.d-alert) { color: var(--warn-text); }
 html[data-theme="dark"] .sheet-box :is(
   .opt-pill,.vol-chip,.mode-btn,.p-btn,.act-btn,.opt-chip,.hour-chip,.chip-order,.calib-input-wrap,.diag-box,
-  .bh-mode-tile,.trans-btn,.msg-btn,.dur-pill,.life-bar,.power-pill,.media-side-btn,.vol-row,
-  .h-pill,.k-pill,.w-pill,.f-pill,.c-pill,.d-pill,.bh-pill,.g-pill,.s-pill
+  .bh-mode-tile,.trans-btn,.msg-btn,.dur-pill,.power-pill,.media-side-btn,.vol-row,
+  .h-pill,.k-pill,.w-pill,.f-pill,.c-pill,.d-pill,.bh-pill
 ):not(.active,.on,.selected,.warn,.accent) {
   background-color: var(--surface-soft);
   color: var(--ink-secondary);
 }
-html[data-theme="dark"] body :is(.key-btn:not(.on):not(.wireless),.power:not(.lit,.on),.detail-power:not(.lit,.on),.tools,.anchor-pill:not(.bright),.new-room-form,.sheet-back,.batch-btn:not(.on)) {
+html[data-theme="dark"] body :is(.key-btn:not(.on):not(.wireless),.power:not(.lit,.on),.tools,.anchor-pill:not(.bright),.new-room-form,.sheet-back,.batch-btn:not(.on)) {
   background-color: var(--surface-soft) !important;
 }
 html[data-theme="dark"] body :is(.keys button.wireless,.key-btn.wireless) {

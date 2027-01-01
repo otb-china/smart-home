@@ -106,14 +106,20 @@ const changelogOpen=ref(false)
 const releases=computed(()=>visibleReleases())
 const whatsNewEntry=ref<ActiveWhatsNew | null>(null)
 const whatsNewOpen=computed(()=>!!whatsNewEntry.value)
+const whatsNewReturn=ref<{entry:ActiveWhatsNew, target:HighlightTarget, prevTab:'home'|'me'} | null>(null)
+const whatsNewVisited=ref(new Set<HighlightTarget>())
 let whatsNewChecked=false
 let whatsNewTimer:number|undefined
 function closeWhatsNew(){
   if(whatsNewEntry.value) markWhatsNewSeen(appVersion)
   whatsNewEntry.value=null
+  whatsNewReturn.value=null
+  whatsNewVisited.value=new Set()
 }
 function previewReleaseHighlight(rel:ReleaseNote){
   if(!rel.highlight) return
+  whatsNewReturn.value=null
+  whatsNewVisited.value=new Set()
   changelogOpen.value=false
   whatsNewEntry.value={version:rel.version, date:rel.date, highlight:rel.highlight}
 }
@@ -1575,34 +1581,65 @@ const availableWhatsNewTargets = computed(() => {
 })
 
 function handleWhatsNewNavigate(target: HighlightTarget) {
-  closeWhatsNew()
+  const cur = whatsNewEntry.value
+  if (!cur) return
+  markWhatsNewSeen(appVersion)
+  const prevTab = tab.value
+  let opened = false
   if (target === 'changelog') {
     openChangelog()
-    return
-  }
-  if (target === 'smart') {
-    switchTab('me')
-    managingSmart.value = true
-    return
-  }
-  if (target === 'voice') {
-    switchTab('home')
-    openVoiceAssistant()
-    return
-  }
-  if (target === 'plugs') {
+    opened = true
+  } else if (target === 'smart') {
+    if (online.value) {
+      switchTab('me')
+      managingSmart.value = true
+      opened = true
+    }
+  } else if (target === 'voice') {
+    if (online.value) {
+      switchTab('home')
+      openVoiceAssistant()
+      opened = inVoice.value
+    }
+  } else if (target === 'plugs') {
     switchTab('home')
     inPlugs.value = true
-    return
-  }
-  if (target === 'printer') {
+    opened = true
+  } else if (target === 'printer') {
     const printer = viewCards.value.find(c => c.isPrinter)
     if (printer) {
       switchTab('home')
       openDeviceDetail(printer.id)
+      opened = true
     }
   }
+  if (!opened) return
+  const nextVisited = new Set(whatsNewVisited.value)
+  nextVisited.add(target)
+  whatsNewVisited.value = nextVisited
+  whatsNewReturn.value = {entry: cur, target, prevTab}
+  whatsNewEntry.value = null
 }
+
+watch([inPlugs, detailCardId, managingSmart, inVoice, changelogOpen, managingDeveloper], () => {
+  const saved = whatsNewReturn.value
+  if (!saved || whatsNewEntry.value) return
+  const stillOpen = saved.target === 'plugs' ? (inPlugs.value || !!detailCardId.value)
+    : saved.target === 'printer' ? !!detailCardId.value
+      : saved.target === 'smart' ? managingSmart.value
+        : saved.target === 'voice' ? (inVoice.value || managingSmart.value)
+          : (changelogOpen.value || managingDeveloper.value)
+  if (stillOpen) return
+  whatsNewReturn.value = null
+  if (tab.value !== saved.prevTab) {
+    tab.value = saved.prevTab
+    nextTick(() => {
+      window.scrollTo(0, saved.prevTab === 'home' ? homeScroll : 0)
+      updateRoomsStuck()
+    })
+  }
+  whatsNewEntry.value = saved.entry
+})
 
 watch([hasSession, statesVisible], ([session, ready]) => {
   if (!session || !ready || whatsNewChecked) return
@@ -1652,6 +1689,8 @@ watch(hasSession, active=>{
   if(active) return
   if (whatsNewTimer !== undefined) { window.clearTimeout(whatsNewTimer); whatsNewTimer = undefined }
   whatsNewEntry.value=null
+  whatsNewReturn.value=null
+  whatsNewVisited.value=new Set()
   accountSheetOpen.value=false
   changelogOpen.value=false
   managingDeveloper.value=false
@@ -2573,9 +2612,10 @@ onBeforeUnmount(()=>window.clearTimeout(noticeTimer))
       :open="whatsNewOpen"
       :entry="whatsNewEntry"
       :available-targets="availableWhatsNewTargets"
+      :visited-targets="whatsNewVisited"
       @close="closeWhatsNew"
       @navigate="handleWhatsNewNavigate"
-      @open-changelog="closeWhatsNew(); openChangelog()"
+      @open-changelog="handleWhatsNewNavigate('changelog')"
     />
 
     <VoiceAssistant

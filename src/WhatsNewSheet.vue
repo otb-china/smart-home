@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import {
+  Check,
   ChevronRight,
   LayoutGrid,
   Mic,
@@ -18,6 +19,7 @@ defineProps<{
   open: boolean
   entry: ActiveWhatsNew
   availableTargets: ReadonlySet<HighlightTarget>
+  visitedTargets?: ReadonlySet<HighlightTarget>
 }>()
 
 const emit = defineEmits<{
@@ -73,10 +75,12 @@ const ICONS: Record<HighlightIcon, Component> = {
                   v-if="item.action && availableTargets.has(item.action.target)"
                   type="button"
                   class="wn-action"
+                  :class="{visited: visitedTargets?.has(item.action.target)}"
                   @click="emit('navigate', item.action.target)"
                 >
-                  <span>{{item.action.label}}</span>
-                  <ChevronRight :size="13" :stroke-width="2.2"/>
+                  <Check v-if="visitedTargets?.has(item.action.target)" :size="12" :stroke-width="2.4"/>
+                  <span>{{visitedTargets?.has(item.action.target) ? '已看' : item.action.label}}</span>
+                  <ChevronRight v-if="!visitedTargets?.has(item.action.target)" :size="13" :stroke-width="2.2"/>
                 </button>
               </div>
               <p>{{item.desc}}</p>
@@ -298,6 +302,14 @@ const ICONS: Record<HighlightIcon, Component> = {
 
 .wn-action:active {
   transform: scale(0.96);
+}
+
+.wn-action.visited {
+  padding: 0 9px;
+  gap: 3px;
+  background: var(--surface-soft);
+  color: var(--ink-muted);
+  font-weight: 500;
 }
 
 .wn-foot {

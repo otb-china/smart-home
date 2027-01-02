@@ -42,6 +42,42 @@ export interface ReleaseNote {
 
 const RAW_RELEASES: readonly ReleaseNote[] = [
   {
+    version: '1.0.37',
+    date: '2027-01-02',
+    items: [
+      {tag: '优化', text: '优化移动网络与弱网重连体验：蜂窝网自动跳过内网超时等待、断线重连优先恢复核心设备并放宽远程心跳与同步容错，重连期间不再弹窗糊屏，轻点右上角「重连中」即可立即重试。'},
+      {tag: '优化', text: '重塑「人感」弹窗：按有人/无人分组晨白卡片，右侧照度纵轴对齐，仅在低电量时按需提示。'},
+      {tag: '优化', text: '加速拓竹打印机弹窗封面与消耗统计加载，并修复未知耗材误标为「透明」的问题。', requires: ['bambu']},
+      {tag: '优化', text: '顶栏连接徽标准确识别直连本地状态，远程连接文案精简为「远程」。'}
+    ],
+    highlight: {
+      headline: '外网更稳，人感与打印更清爽',
+      subtitle: '挑出本次值得留意的改进，点开查看后自动回到这里',
+      items: [
+        {
+          icon: 'shield',
+          tone: 'teal',
+          title: '5G 弱网抗重连与顶栏点按重试',
+          desc: '关闭 Wi-Fi 后自动跳过内网探测等待、断线优先恢复核心设备，重连时不再弹窗挡屏，轻点右上角「重连中」即可手动重试。'
+        },
+        {
+          icon: 'layout',
+          tone: 'sky',
+          title: '「人感」弹窗全新分组卡片',
+          desc: '有人/无人一眼区分，照度纵轴清晰对齐，正常电量不再刷屏，低电量才柔色提醒。'
+        },
+        {
+          icon: 'printer',
+          tone: 'amber',
+          title: '打印机弹窗秒开与耗材识别修复',
+          desc: '封面图与消耗数据本地缓存复用，同时修复未识别料盘误显示为「透明」的问题。',
+          requires: ['bambu'],
+          action: {label: '看打印机', target: 'printer'}
+        }
+      ]
+    }
+  },
+  {
     version: '1.0.36',
     date: '2027-01-02',
     items: [

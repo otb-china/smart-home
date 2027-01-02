@@ -10,7 +10,7 @@ const online=computed(()=>status.value==='已连接')
 const busy=computed(()=>syncing.value)
 const label=computed(()=>{
   if(status.value!=='已连接') return status.value
-  return usingLan.value ? '本地' : '在线'
+  return usingLan.value ? '本地' : '远程'
 })
 const tone=computed(()=>{
   if(status.value==='连接中' || status.value==='重连中' || status.value==='退出中') return 'pending'

@@ -1824,7 +1824,12 @@ watch(loadingPhase,(phase,prev)=>{
     loadingDismissed.value=false
   }
 },{immediate:true})
-const pageLoadingVisible=computed(()=>showPageLoading.value && !!loadingPhase.value && !loadingDismissed.value)
+const pageLoadingVisible=computed(()=>{
+  if(!showPageLoading.value || !loadingPhase.value || loadingDismissed.value) return false
+  // The header still shows reconnecting while the last known device state is visible.
+  return !(loadingPhase.value==='重连中' && statesLoaded.value && registryLoaded.value
+    && !loadingSlow.value && !recoveryWarning.value)
+})
 const pageLoadingTitle=computed(()=>{
   if(loadingPhase.value==='退出中') return '正在退出…'
   if(loadingPhase.value==='连接中') return '正在连接中枢…'

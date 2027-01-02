@@ -4,11 +4,12 @@ const ts = require('typescript')
 const fs = require('node:fs')
 const source = fs.readFileSync('src/haRoute.ts','utf8').replaceAll('import.meta.env.', 'env.')
 const code = ts.transpile(source,{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022})
-async function check(bound, busy, stopped, success) {
+async function check(bound, busy, stopped, success, change=false) {
   const home='https://example.org',lan='https://lan.example.org'
   let now=1000,tick,closed=0,local=0,reconnects=0,remote=0
   const noop=()=>{}
-  const win={setTimeout,clearTimeout,setInterval:fn=>{tick=fn},clearInterval:noop,addEventListener:noop,removeEventListener:noop}
+  const network=new EventTarget()
+  const win={navigator:{connection:network},setTimeout,clearTimeout,setInterval:fn=>{tick=fn},clearInterval:noop,addEventListener:noop,removeEventListener:noop}
   const api={createLongLivedTokenAuth:url=>({url}),createSocket:async opts=>{
     if(opts.auth.url===lan){
       local++
@@ -26,8 +27,15 @@ async function check(bound, busy, stopped, success) {
   const options={auth:{expired:false,accessToken:'fixture'}}
   const c={...win,options,connected:true,socket:await api.createSocket(options),ping:assert.fail,reconnect:()=>reconnects++}
   const stop=route.watchRoute(c,()=>!busy,()=>now)
-  now+=130000
-  tick()
+  if(change){
+    now+=20000
+    network.dispatchEvent(new Event('change'))
+    network.dispatchEvent(new Event('change'))
+    await new Promise(resolve=>setTimeout(resolve,500))
+  }else{
+    now+=130000
+    tick()
+  }
   if(stopped)stop()
   await new Promise(resolve=>setImmediate(resolve))
   const eligible=bound&&!busy
@@ -39,7 +47,7 @@ async function check(bound, busy, stopped, success) {
   assert.equal(remote,1)
   stop()
 }
-Promise.all([[true,false,false,true],[false,false,false,true],[true,true,false,true],
+Promise.all([[true,false,false,true,true],[true,false,false,false,true],[true,false,false,true],[false,false,false,true],[true,true,false,true],
   [true,false,true,true],[true,false,false,false]].map(args=>check(...args)))
   .then(()=>console.log('局域网回切、失败保留远程、忙碌、停止和中枢隔离通过'))
   .catch(err=>{console.error(err);process.exitCode=1})

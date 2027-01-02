@@ -69,12 +69,12 @@ export function createRoute(){
     update()
     c.addEventListener('ready',update)
 
-    async function check(reason:'tick'|'resume'|'online'){
+    async function check(reason:'tick'|'resume'|'online'|'network'){
       if(stopped || document.hidden || probing || !c.connected || c.closeRequested) return
       // Avoid racing right after initial connect/reconnect while large startup payloads arrive.
       if(reason==='tick' && !idle() && Date.now()-readyAt<20000) return
       // Skip periodic ping if HA already pushed live traffic recently (keeps Cloudflare Tunnel warm without noise).
-      const recent=reason==='tick' && Date.now()-Math.max(readyAt, lastTraffic())<25000
+      const recent=(reason==='tick' || reason==='network') && Date.now()-Math.max(readyAt, lastTraffic())<25000
       // Live remote events prove liveness, but should not starve the trusted LAN route.
       const interval=reason==='tick' ? 120000 : 15000
       if(recent && (!lan || usingLan.value || !idle() || Date.now()-lastAttempt<interval)) return
@@ -129,6 +129,17 @@ export function createRoute(){
         void check('online')
       }, 400)
     }
+    // Network Information can also fire for bandwidth changes. Only probe an idle
+    // remote session, rate limited by lastAttempt, keeping the live socket intact.
+    const network=lan ? (window.navigator as Navigator & {connection?:EventTarget})?.connection : undefined
+    const onNetwork=()=>{
+      if(document.hidden || usingLan.value || !idle() || Date.now()-lastAttempt<15000 || resumeTimer!==undefined) return
+      resumeTimer=window.setTimeout(()=>{
+        resumeTimer=undefined
+        void check('network')
+      },400)
+    }
+    network?.addEventListener('change',onNetwork)
     // Restoring a cached mobile page can skip visibilitychange.
     const onPageShow=(event:PageTransitionEvent)=>{ if(event.persisted) onOnline() }
     window.addEventListener('pageshow',onPageShow)
@@ -138,6 +149,7 @@ export function createRoute(){
     document.addEventListener('visibilitychange',onVisibility)
     return ()=>{
       stopped=true
+      network?.removeEventListener('change',onNetwork)
       window.clearTimeout(resumeTimer)
       c.removeEventListener('ready',update)
       usingLan.value=false

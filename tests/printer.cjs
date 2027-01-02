@@ -33,6 +33,25 @@ const tray = {...sensor('tray_1', false, {remain:83, color:'#0078BFFF', color_na
 assert.equal(slots(tray)[0].material, 'PLA')
 assert.equal(slots(tray)[0].remain, 83)
 assert.equal(slots(tray)[0].colorName, 'Lake Blue')
+// Unassigned/unknown AMS tray (#00000000 + ? + unknown:true) must NOT be mislabeled as transparent
+const unknownTray = {
+  id: 'sensor.ams_tray_1', name: '1 槽', value: '?', display: '?', subDevice: '拓竹耗材箱', subDeviceModel: 'AMS 2 Pro',
+  spool: parseSpoolMeta('?', {type: '?', name: '?', color: '#00000000', remain: -1, empty: false, unknown: true})
+}
+const unknownSlot = slots(unknownTray)[0]
+assert.equal(unknownSlot.material, '未识别')
+assert.equal(unknownSlot.unknown, true)
+assert.equal(unknownSlot.transparent, undefined)
+assert.equal(unknownSlot.color, undefined)
+// Genuine clear filament (#FFFFFF00) remains transparent
+const clearTray = {
+  id: 'sensor.ams_tray_2', name: '2 槽', value: 'PETG', display: 'PETG', subDevice: '拓竹耗材箱', subDeviceModel: 'AMS 2 Pro',
+  spool: parseSpoolMeta('PETG', {type: 'PETG', color: '#FFFFFF00', remain: 80, empty: false, unknown: false})
+}
+const clearSlot = slots(clearTray)[0]
+assert.equal(clearSlot.material, 'PETG')
+assert.equal(clearSlot.transparent, true)
+assert.equal(clearSlot.unknown, undefined)
 assert.equal(slots(sensor('left', false, {color_name:'Black'}))[0].colorName, undefined)
 assert.equal(slots(sensor('right', true, {color_name:'Black'}))[0].colorName, 'Black')
 

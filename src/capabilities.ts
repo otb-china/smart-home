@@ -20,6 +20,7 @@ export interface CapSpoolMeta {
   active?: boolean
   inExtruder?: boolean
   empty: boolean
+  unknown?: boolean
 }
 
 export interface CapEntityItem {
@@ -661,6 +662,7 @@ export interface PrinterSpoolSlot {
   remain?: number | null
   active: boolean
   empty: boolean
+  unknown?: boolean
 }
 
 export interface PrinterAccessoryGroup {
@@ -1033,6 +1035,7 @@ export function extractPrinterInfo(card: CapDeviceCard, online: boolean): Printe
         remain: spoolStatus ? null : meta?.remain ?? null,
         active: !spoolStatus && !empty && (!!meta?.active || (!numStr && activeBin?.value === 'on')),
         empty,
+        unknown: !spoolStatus && !empty && (!!meta?.unknown || material === '?') ? true : undefined,
         order: numStr ? Number(numStr) : 99,
         numbered: !!numStr
       })

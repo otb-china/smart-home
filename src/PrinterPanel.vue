@@ -1,3 +1,10 @@
+<script lang="ts">
+import type {PrinterCostSnapshot} from './printerCost'
+
+const signedCoverCache = new Map<string, {url: string; expiresAt: number}>()
+let cachedCostSnap: PrinterCostSnapshot | null = null
+</script>
+
 <script setup lang="ts">
 import {computed, inject, ref, watch, onUnmounted} from 'vue'
 import {busy, status, type cards, signPath, haCallHaService, notice} from './home'
@@ -15,7 +22,6 @@ import {
   fmtGrams,
   fmtKwh,
   fmtYuan,
-  type PrinterCostSnapshot,
   type PrinterJobRecord
 } from './printerCost'
 import DeviceSheetShell from './cap/DeviceSheetShell.vue'
@@ -143,18 +149,62 @@ const coverPath = computed(() =>
 
 const coverSource = ref('')
 const coverFailed = ref(false)
+let coverRetried = false
 watch(() => props.card.id, () => { cameraOpen.value = false })
-watch([coverPath, () => coverItem.value?.value ?? ''], async ([url], _, cleanup) => {
-  let current = true
-  cleanup(() => { current = false })
-  coverSource.value = ''
+
+async function loadCoverSource(url: string, version: string, forceRefresh = false) {
+  const key = `${url}|${version}`
+  if (!forceRefresh) {
+    const hit = signedCoverCache.get(key)
+    if (hit && hit.expiresAt > Date.now()) {
+      coverFailed.value = false
+      coverSource.value = hit.url
+      return
+    }
+  } else {
+    signedCoverCache.delete(key)
+  }
+  const signed = await signPath(url, 300)
+  if (coverPath.value !== url || (coverItem.value?.value ?? '') !== version) return
+  if (signed) {
+    signedCoverCache.set(key, {url: signed, expiresAt: Date.now() + 240_000})
+    if (signedCoverCache.size > 16) {
+      const oldest = signedCoverCache.keys().next().value
+      if (oldest) signedCoverCache.delete(oldest)
+    }
+    coverFailed.value = false
+    coverSource.value = signed
+  } else {
+    coverFailed.value = true
+  }
+}
+
+watch([coverPath, () => coverItem.value?.value ?? ''], ([url, version]) => {
+  coverRetried = false
   coverFailed.value = false
-  if (!url) return
-  const signed = await signPath(url, 60)
-  if (!current) return
-  if (signed) coverSource.value = signed
-  else coverFailed.value = true
+  if (!url) {
+    coverSource.value = ''
+    return
+  }
+  const hit = signedCoverCache.get(`${url}|${version}`)
+  if (hit && hit.expiresAt > Date.now()) {
+    coverSource.value = hit.url
+    return
+  }
+  coverSource.value = ''
+  void loadCoverSource(url, version)
 }, {immediate: true})
+
+function onCoverImgError() {
+  const url = coverPath.value
+  const version = coverItem.value?.value ?? ''
+  if (!coverRetried && url && online.value) {
+    coverRetried = true
+    void loadCoverSource(url, version, true)
+    return
+  }
+  coverFailed.value = true
+}
 
 function toggleCamera() {
   if (!online.value && !cameraOpen.value) return
@@ -179,7 +229,7 @@ const doneLayerLabel = computed(() => {
 // ── Per-job Filament & Electricity Cost Tracking (HA qiguang_energy 1.3+) ──
 const jobStatusEntityId = computed(() => props.card.items.find(i => i.printerPart === 'job')?.id ?? '')
 const costSupported = computed(() => features.bambu && features.electricity && !!jobStatusEntityId.value)
-const costSnap = ref<PrinterCostSnapshot | null>(null)
+const costSnap = ref<PrinterCostSnapshot | null>(cachedCostSnap)
 const costUnavailable = ref(false)
 const costLoading = ref(false)
 const costSaving = ref(false)
@@ -220,6 +270,7 @@ async function loadPrinterCost() {
         // 非管理员或瞬时失败时仍展示只读快照
       }
     }
+    cachedCostSnap = snap
     costSnap.value = snap
     fillCostForm(snap)
   } catch (err) {
@@ -371,6 +422,7 @@ async function submitCostSettings() {
       filament_prices
     })
     if (updated) {
+      cachedCostSnap = updated
       costSnap.value = updated
       fillCostForm(updated)
       notice.value = '耗材与电价设置已保存'
@@ -448,7 +500,7 @@ async function submitCostSettings() {
             :src="coverSource"
             alt=""
             referrerpolicy="no-referrer"
-            @error="coverFailed = true"
+            @error="onCoverImgError"
           />
           <Box v-else :size="20" :stroke-width="1.65" class="pr-thumb-ph"/>
         </span>

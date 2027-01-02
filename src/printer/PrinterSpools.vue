@@ -15,8 +15,8 @@ function spoolCode(accIdx: number, slot: PrinterSpoolSlot, slotIdx: number): str
 }
 
 function isSpoolLoaded(slot?: PrinterSpoolSlot): boolean {
-  if (!slot || slot.empty) return false
-  return !['空', '未进料', '待确认'].includes(slot.material)
+  if (!slot || slot.empty || slot.unknown) return false
+  return !['空', '未进料', '待确认', '未识别', '?'].includes(slot.material)
 }
 
 function isLowSpool(slot: PrinterSpoolSlot): boolean {
@@ -124,8 +124,8 @@ function shortExtName(name: string): string {
           :class="{active: slot.active, empty: slot.empty}"
         >
           <div class="pr-spool-head">
-            <span class="pr-spool-mat">{{slot.empty ? '空' : slot.material}}</span>
-            <span class="pr-spool-color">{{spoolColorName(slot) || (slot.empty ? '—' : '')}}</span>
+            <span class="pr-spool-mat">{{slot.empty ? '空' : slot.unknown ? '未识别' : slot.material}}</span>
+            <span class="pr-spool-color">{{spoolColorName(slot) || (slot.empty || slot.unknown ? '—' : '')}}</span>
           </div>
 
           <svg class="pr-spool-svg" viewBox="0 0 72 78" aria-hidden="true">
@@ -177,7 +177,7 @@ function shortExtName(name: string): string {
             <small class="pr-spool-pct" :class="{live: slot.active, low: isLowSpool(slot)}">
               <template v-if="slot.active">在用</template>
               <template v-else-if="!slot.empty && slot.remain != null">{{slot.remain}}%</template>
-              <template v-else>{{slot.empty ? '空槽' : '已载入'}}</template>
+              <template v-else>{{slot.empty ? '空槽' : slot.unknown ? '待读取' : '已载入'}}</template>
             </small>
             <div class="pr-spool-bar" :class="{empty: slot.empty || slot.remain == null}">
               <i

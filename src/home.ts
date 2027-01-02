@@ -1387,25 +1387,32 @@ function parseSpoolMeta(stateVal: string, attrs?: Record<string, unknown>) {
   if (!hasSpoolAttr) return undefined
   const rawColor = typeof attrs.color === 'string' ? attrs.color.trim() : ''
   const hex = rawColor.replace(/^#/, '')
-  const isTransparent = hex.length === 8 && hex.slice(6, 8) === '00'
-  const color = !isTransparent && /^[0-9a-f]{6}([0-9a-f]{2})?$/i.test(hex) ? '#' + hex.slice(0, 6) : undefined
+  const isUnsetColor = /^0{8}$/.test(hex)
+  const isTransparent = !isUnsetColor && hex.length === 8 && hex.slice(6, 8) === '00'
+  const color = !isUnsetColor && !isTransparent && /^[0-9a-f]{6}([0-9a-f]{2})?$/i.test(hex) ? '#' + hex.slice(0, 6) : undefined
   const remainRaw = typeof attrs.remain === 'number' ? attrs.remain : Number.parseFloat(String(attrs.remain ?? ''))
   const remain = Number.isFinite(remainRaw) && remainRaw >= 0 && remainRaw <= 100 ? Math.round(remainRaw) : null
   const empty = attrs.empty === true || /^(empty|none|空)$/i.test(stateVal.trim())
   const typeStr = typeof attrs.type === 'string' && attrs.type.trim() ? attrs.type.trim() : ''
   const nameStr = typeof attrs.name === 'string' && attrs.name.trim() ? attrs.name.trim() : ''
   const colorNameStr = typeof attrs.color_name === 'string' && attrs.color_name.trim() ? attrs.color_name.trim() : ''
-  const material = empty ? '' : (typeStr || (!/^(unknown|unavailable|empty|none)$/i.test(stateVal.trim()) ? stateVal.trim() : ''))
+  const unknown = !empty && (attrs.unknown === true || typeStr === '?' || (!typeStr && stateVal.trim() === '?'))
+  const material = empty
+    ? ''
+    : unknown
+      ? '未识别'
+      : (typeStr || (!/^(unknown|unavailable|empty|none|\?)$/i.test(stateVal.trim()) ? stateVal.trim() : ''))
   return {
     material,
-    name: empty ? '' : nameStr,
-    color: empty ? undefined : color,
-    colorName: empty ? undefined : (colorNameStr || undefined),
-    transparent: !empty && isTransparent ? true : undefined,
+    name: empty || unknown ? '' : nameStr,
+    color: empty || unknown ? undefined : color,
+    colorName: empty || unknown ? undefined : (colorNameStr || undefined),
+    transparent: !empty && !unknown && isTransparent ? true : undefined,
     remain: empty ? null : remain,
     inExtruder: typeof attrs.in_extruder === 'boolean' ? attrs.in_extruder : undefined,
     active: attrs.active === true,
-    empty
+    empty,
+    unknown: unknown ? true : undefined
   }
 }
 
@@ -2109,7 +2116,12 @@ function priorityEntityIds(): string[] {
     const dName = d?.name_by_user || d?.name || ''
     const fname = e.original_name || ''
     const probe = fname + ' ' + e.entity_id
-    if (e.platform==='bambu_lab' && /print_status|打印状态|nozzle.*temp|喷嘴温度|bed_temp|热床温度/i.test(probe)) {
+    if (e.platform==='bambu_lab' && (
+      domain === 'light' ||
+      (domain === 'image' && /cover_image|封面图片|cover image/i.test(probe)) ||
+      (domain === 'select' && /speed|速度/i.test(probe)) ||
+      /print_status|打印状态|current_stage|当前阶段|progress|进度|layer|层|remaining_time|剩余时间|nozzle.*temp|喷嘴.*温度|bed.*temp|热床.*温度|chamber.*temp|打印仓.*温度|腔.*温度|室目标温度|tray|external.?spool|料盘|料槽|托盘|humidity|湿度|temperature|温度|connected_nozzle|连接喷嘴|drying|干燥/i.test(probe)
+    )) {
       ids.add(e.entity_id)
       continue
     }

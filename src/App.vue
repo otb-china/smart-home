@@ -1843,9 +1843,8 @@ watch(loadingPhase,(phase,prev)=>{
 },{immediate:true})
 const pageLoadingVisible=computed(()=>{
   if(!showPageLoading.value || !loadingPhase.value || loadingDismissed.value) return false
-  // The header still shows reconnecting while the last known device state is visible.
-  return !(loadingPhase.value==='重连中' && statesLoaded.value && registryLoaded.value
-    && !loadingSlow.value && !recoveryWarning.value)
+  // When last-known device states are already visible, keep reconnecting non-blocking via header badge & toast.
+  return !(loadingPhase.value==='重连中' && statesLoaded.value && registryLoaded.value)
 })
 const pageLoadingTitle=computed(()=>{
   if(loadingPhase.value==='退出中') return '正在退出…'
@@ -1872,6 +1871,7 @@ function dismissPageLoading(){
 onBeforeUnmount(clearLoadingTimers)
 
 const alerts=computed(()=>[...new Set([
+  !pageLoadingVisible.value ? recoveryWarning.value : '',
   preferenceWarning.value,
   storageWarning.value,
   subscriptionWarning.value,

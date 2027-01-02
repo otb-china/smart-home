@@ -5,7 +5,7 @@ import {features, restrictMeters} from './features'
 import {filterRegistry, permitsPayload} from './featurePolicy'
 import {readUtilityAccounts} from './utilityAccounts'
 import {fryerStatus} from './mideaFryer'
-import {createRoute,probeConnection} from './haRoute'
+import {createRoute,probeConnection,usingLan} from './haRoute'
 import {clearVacuumMapCache} from './vacuumMap'
 import {clearPreferences,connectPreferences,preloadCachedPreferences,refreshPreferences,accountName,preferenceWarning,extras,savedVacuumMaps,savedMeterAliases,savePreference} from './preferences'
 export {extras,savedVacuumMaps,saveVacuumMap,vacuumPrefsReady,type VacuumRoomMeta} from './preferences'
@@ -1818,6 +1818,7 @@ let syncVersion = 0
 let activeSync: { c: Connection; socket: unknown; version: number; promise: Promise<boolean> } | undefined
 let statesReceived = false
 let statesWaiters: Array<() => void> = []
+let lastWsTrafficAt = 0
 
 function withTimeout<T>(promise: Promise<T>, ms: number, label = 'timeout'): Promise<T> {
   let timer: number | undefined
@@ -1906,7 +1907,8 @@ export async function manualSync(): Promise<boolean> {
   const start = performance.now()
   try {
     // Check socket liveness first so a zombie mobile tunnel reconnects immediately instead of hanging.
-    const alive = await probeConnection(c, 4000)
+    const probeStart = Date.now()
+    const alive = await probeConnection(c, usingLan.value ? 4000 : 7500) || lastWsTrafficAt > probeStart
     if (connection !== c) return false
     if (!alive) {
       if (!c.closeRequested) c.reconnect(true)
@@ -1956,10 +1958,14 @@ async function sync(options?: { force?: boolean }): Promise<boolean> {
     try {
       const list = <T>(type: string, ms: number) =>
         withTimeout(c.sendMessagePromise<T[]>({type: 'config/' + type + '_registry/list'}), ms, type + '_timeout')
+      const localRoute = usingLan.value
       // Fetch compact device & area registries before the large entity registry to avoid huge coalesced frames.
-      const [nextDevices, nextAreas] = await Promise.all([list<Device>('device', 12000), list<Area>('area', 12000)])
+      const [nextDevices, nextAreas] = await Promise.all([
+        list<Device>('device', localRoute ? 12000 : 18000),
+        list<Area>('area', localRoute ? 12000 : 18000)
+      ])
       if (version !== syncVersion || connection !== c) return false
-      const nextEntities = await list<Entity>('entity', 22000)
+      const nextEntities = await list<Entity>('entity', localRoute ? 22000 : 32000)
       if (version !== syncVersion || connection !== c) return false
       applyRegistry(nextDevices,nextEntities)
       areas.value = nextAreas
@@ -1974,7 +1980,8 @@ async function sync(options?: { force?: boolean }): Promise<boolean> {
       if (version !== syncVersion || connection !== c) return false
       if (!c.connected) return false
       if (err instanceof Error && err.message.endsWith('_timeout')) {
-        const alive = await probeConnection(c, 3500)
+        const probeStart = Date.now()
+        const alive = await probeConnection(c, usingLan.value ? 3500 : 7500) || lastWsTrafficAt > probeStart
         if (connection !== c || c.socket !== socket || version !== syncVersion) return false
         if (!alive && !c.closeRequested) {
           c.reconnect(true)
@@ -2064,13 +2071,16 @@ interface CompressedUpdates {
 function decodeCompressedState(entityId: string, raw: CompressedState): HassEntity {
   const lc = new Date((raw.lc ?? 0) * 1000).toISOString()
   const lu = raw.lu && raw.lu !== raw.lc ? new Date(raw.lu * 1000).toISOString() : lc
+  const c = raw.c
   return {
     entity_id: entityId,
     state: raw.s,
     attributes: raw.a ?? {},
-    context: typeof raw.c === 'string'
-      ? {id: raw.c, parent_id: null, user_id: null}
-      : (raw.c as HassEntity['context']) ?? {id: '', parent_id: null, user_id: null},
+    context: typeof c === 'string'
+      ? {id: c, parent_id: null, user_id: null}
+      : c && typeof c === 'object'
+        ? {id: '', parent_id: null, user_id: null, ...(c as Partial<HassEntity['context']>)}
+        : {id: '', parent_id: null, user_id: null},
     last_changed: lc,
     last_updated: lu
   }
@@ -2081,6 +2091,11 @@ function applyCompressedDiff(cur: HassEntity, diff: CompressedDiff): HassEntity 
   const add = diff['+']
   if (add) {
     if (add.s !== undefined) next.state = add.s
+    if (add.c) {
+      next.context = typeof add.c === 'string'
+        ? {...cur.context, id: add.c}
+        : {...cur.context, ...(add.c as Partial<HassEntity['context']>)}
+    }
     if (add.lc) next.last_updated = next.last_changed = new Date(add.lc * 1000).toISOString()
     else if (add.lu) next.last_updated = new Date(add.lu * 1000).toISOString()
   }
@@ -2089,10 +2104,32 @@ function applyCompressedDiff(cur: HassEntity, diff: CompressedDiff): HassEntity 
   if (addA || remA) {
     const attrs: Record<string, unknown> = {...cur.attributes}
     if (remA) for (const k of remA) delete attrs[k]
-    if (addA) Object.assign(attrs, addA)
+    if (addA) {
+      for (const [k, v] of Object.entries(addA)) {
+        if (k === '__proto__') Object.defineProperty(attrs, k, {value: v, enumerable: true, configurable: true, writable: true})
+        else attrs[k] = v
+      }
+    }
     next.attributes = attrs
   }
   return next
+}
+
+function applyCompressedUpdates(target: HassEntities, updates: CompressedUpdates, allowed?: Set<string>) {
+  if (updates.a) {
+    for (const [id, raw] of Object.entries(updates.a)) {
+      if (!allowed || allowed.has(id)) target[id] = decodeCompressedState(id, raw)
+    }
+  }
+  if (updates.r) {
+    for (const id of updates.r) delete target[id]
+  }
+  if (updates.c) {
+    for (const [id, diff] of Object.entries(updates.c)) {
+      const old = target[id]
+      if (old) target[id] = applyCompressedDiff(old, diff)
+    }
+  }
 }
 
 // Pick the ~100-180 core entities needed to paint the entire home dashboard immediately,
@@ -2527,16 +2564,23 @@ export async function login(input = home) {
     connection = c
     resetStatesArrival()
     syncRetryCount = 0
-    // Two-stage state hydration: fetch ~100-180 core dashboard entities first so remote tunnels paint fast,
-    // then establish the full 1,300+ entity subscription in the background.
+    // Two-stage state hydration: fetch ~100-300 core dashboard entities first on both initial load and reconnect
+    // so slow remote tunnels recover fast, then establish the full 1,400+ entity subscription in the background.
     let fullReady = false
     let fullStarted = false
+    let fullGeneration = 0
+    let fullUnsub: (() => Promise<void>) | undefined
+    let fastGeneration = 0
     let fastUnsub: (() => Promise<void>) | undefined
     let fastFallbackTimer: number | undefined
     let recoveryVersion = 0
     let staleStatesTimer: number | undefined
     let lastTrafficAt = Date.now()
-    const fastStates: HassEntities = {}
+    lastWsTrafficAt = lastTrafficAt
+    const touchTraffic = () => {
+      lastTrafficAt = Date.now()
+      lastWsTrafficAt = lastTrafficAt
+    }
     const clearStaleTimer = () => {
       window.clearTimeout(staleStatesTimer)
       staleStatesTimer = undefined
@@ -2548,10 +2592,13 @@ export async function login(input = home) {
     )
     stopRoute = () => {
       clearStaleTimer()
+      stopFast()
+      if (!restrictMeters) stopFull()
       stopWatch()
     }
 
     const stopFast = () => {
+      fastGeneration++
       window.clearTimeout(fastFallbackTimer)
       fastFallbackTimer = undefined
       const u = fastUnsub
@@ -2559,14 +2606,26 @@ export async function login(input = home) {
       if (u) void u().catch(() => {})
     }
 
+    const stopFull = () => {
+      fullGeneration++
+      fullStarted = false
+      fullReady = false
+      const u = fullUnsub
+      fullUnsub = undefined
+      if (u) void u().catch(() => {})
+    }
+
     const startFull = () => {
       window.clearTimeout(fastFallbackTimer)
       fastFallbackTimer = undefined
-      if (fullStarted || connection !== c) return
+      if (fullStarted || connection !== c || !c.connected) return
       fullStarted = true
+      const version = recoveryVersion
+      const gen = ++fullGeneration
       const receive = (data:HassEntities) => {
         if (connection !== c || !c.connected) return
-        lastTrafficAt = Date.now()
+        if (!restrictMeters && (gen !== fullGeneration || version !== recoveryVersion)) return
+        touchTraffic()
         clearStaleTimer()
         if (status.value==='重连中') status.value='已连接'
         recoveryWarning.value=''
@@ -2578,7 +2637,26 @@ export async function login(input = home) {
         markStatesArrived()
       }
       if (!restrictMeters) {
-        subscribeEntities(c, receive)
+        const snapshot: HassEntities = {}
+        void c.subscribeMessage<CompressedUpdates>(updates => {
+          if (connection !== c || !c.connected || gen !== fullGeneration || version !== recoveryVersion) return
+          applyCompressedUpdates(snapshot, updates)
+          receive({...snapshot})
+        }, {type: 'subscribe_entities'}, {resubscribe: false}).then(unsub => {
+          if (connection !== c || !c.connected || gen !== fullGeneration || version !== recoveryVersion) {
+            void unsub().catch(() => {})
+            return
+          }
+          fullUnsub = unsub
+        }).catch(err => {
+          if (connection !== c || !c.connected || gen !== fullGeneration || version !== recoveryVersion) return
+          fullStarted = false
+          if (err && typeof err === 'object' && 'code' in err && (err as {code?: unknown}).code === 'unknown_command') {
+            fullStarted = true
+            const legacyUnsub = subscribeEntities(c, receive)
+            fullUnsub = async () => { legacyUnsub() }
+          }
+        })
         return
       }
       // 商用先核对注册表。刷新或重连更换订阅时丢弃旧回调，失败不降级到全量。
@@ -2600,14 +2678,7 @@ export async function login(input = home) {
         if (!ids.length) return receive(snapshot)
         void c.subscribeMessage<CompressedUpdates>(updates=>{
           if (generation !== current || connection !== c || !c.connected) return
-          for (const [id,raw] of Object.entries(updates.a ?? {})) {
-            if (allowed.has(id)) snapshot[id] = decodeCompressedState(id,raw)
-          }
-          for (const id of updates.r ?? []) delete snapshot[id]
-          for (const [id,diff] of Object.entries(updates.c ?? {})) {
-            const old = snapshot[id]
-            if (old) snapshot[id] = applyCompressedDiff(old,diff)
-          }
+          applyCompressedUpdates(snapshot, updates, allowed)
           if (subscriptionWarning.value === '设备状态订阅失败，请重新同步。') subscriptionWarning.value = ''
           receive({...snapshot})
         }, {type:'subscribe_entities',entity_ids:ids}, {resubscribe:false}).then(stop=>{
@@ -2621,10 +2692,62 @@ export async function login(input = home) {
       }
     }
 
+    const startFast = (autoFull = false) => {
+      if (restrictMeters || connection !== c || !c.connected) return
+      const fastIds = priorityEntityIds()
+      if (!fastIds.length) {
+        if (!fullStarted) startFull()
+        return
+      }
+      stopFast()
+      const gen = fastGeneration
+      const version = recoveryVersion
+      const fastStates: HassEntities = {}
+      let fastArrived = false
+      // Give fast priority entities a clean head start on slow remote tunnels before queuing the full snapshot.
+      const fallbackMs = usingLan.value ? 1500 : 3000
+      fastFallbackTimer = window.setTimeout(() => {
+        fastFallbackTimer = undefined
+        if (connection === c && c.connected && version === recoveryVersion && !fullStarted) startFull()
+      }, fallbackMs)
+      void c.subscribeMessage<CompressedUpdates>(
+        updates => {
+          if (connection !== c || !c.connected || fullReady || gen !== fastGeneration || version !== recoveryVersion) {
+            if (gen === fastGeneration) stopFast()
+            return
+          }
+          touchTraffic()
+          clearStaleTimer()
+          applyCompressedUpdates(fastStates, updates)
+          if (status.value === '重连中') status.value = '已连接'
+          recoveryWarning.value = ''
+          states.value = {...fastStates}
+          feedback.reconcile()
+          lightCommands.reconcile(states.value)
+          markStatesArrived()
+          if (!fastArrived) {
+            fastArrived = true
+            if (autoFull && !fullStarted) startFull()
+          }
+        },
+        {type: 'subscribe_entities', entity_ids: fastIds},
+        {resubscribe: false}
+      ).then(unsub => {
+        if (connection !== c || fullReady || !c.connected || gen !== fastGeneration || version !== recoveryVersion) {
+          void unsub().catch(() => {})
+          return
+        }
+        fastUnsub = unsub
+      }).catch(() => {
+        if (connection === c && c.connected && version === recoveryVersion && !fullStarted) startFull()
+      })
+    }
+
     c.addEventListener('disconnected',()=>{
       if (connection !== c) return
       stopFast()
-      fullReady = false
+      if (!restrictMeters) stopFull()
+      else fullReady = false
       cancelSync()
       status.value='重连中'
       recoveryVersion++
@@ -2632,8 +2755,8 @@ export async function login(input = home) {
       feedback.reset()
       lightCommands.reset()
       recoveryWarning.value=''
-      // Preserve last-known states across brief mobile/tunnel reconnects so the page never flashes blank;
-      // only clear stale values if offline continuously for >25s.
+      // Preserve last-known states across mobile/tunnel reconnects so the page never flashes blank;
+      // surface a gentle warning at 30s and only clear very stale values after 120s continuously offline.
       clearStaleTimer()
       if (!statesLoaded.value) {
         resetStatesArrival()
@@ -2642,28 +2765,54 @@ export async function login(input = home) {
         staleStatesTimer = window.setTimeout(() => {
           staleStatesTimer = undefined
           if (connection !== c || status.value === '已连接') return
-          resetStatesArrival()
-          recoveryWarning.value='网络波动或中枢离线，请检查连接'
-          states.value = {}
-        }, 25000)
+          recoveryWarning.value='网络波动或中枢响应较慢，正在继续重连'
+          staleStatesTimer = window.setTimeout(() => {
+            staleStatesTimer = undefined
+            if (connection !== c || status.value === '已连接') return
+            resetStatesArrival()
+            recoveryWarning.value='连接中断时间较长，请检查网络或中枢状态'
+            states.value = {}
+          }, 90000)
+        }, 30000)
       }
     })
     c.addEventListener('ready',()=>{
       if (connection !== c) return
-      lastTrafficAt = Date.now()
+      touchTraffic()
       const version = recoveryVersion
       syncRetryCount = 0
-      if (restrictMeters) void sync({force:true})
-      // WebSocket 恢复不代表实体已恢复，保持只读直到新快照到达。
-      if (!fullStarted) startFull()
+      if (restrictMeters) {
+        if (!fullStarted) startFull()
+        void sync({force:true})
+      } else {
+        // WebSocket 恢复不代表实体已恢复：先拉核心实体快速解锁操作，再后台补齐全量订阅。
+        startFast(true)
+      }
       void (async () => {
-        // Let HA's auto-resubscribed entity states arrive first on narrow remote tunnels.
-        await waitForInitialStates(c, 15000)
+        const initialWait = usingLan.value ? 15000 : 22000
+        await waitForInitialStates(c, initialWait)
         if (connection !== c || !c.connected || version!==recoveryVersion) return
-        if (!fullReady) {
-          recoveryWarning.value='实时状态同步较慢，正在继续重连'
-          if (!c.closeRequested) c.reconnect(true)
-          return
+        if (!statesReceived) {
+          // Verify whether the socket is truly dead before tearing down a slow cellular transfer.
+          const probeStart = Date.now()
+          const alive = await probeConnection(c, usingLan.value ? 4500 : 7500) || lastTrafficAt > probeStart
+          if (connection !== c || !c.connected || version!==recoveryVersion) return
+          if (!statesReceived && !alive) {
+            recoveryWarning.value='实时状态同步超时，正在继续重连'
+            if (!c.closeRequested) c.reconnect(true)
+            return
+          }
+          if (!statesReceived) {
+            recoveryWarning.value='网络较慢，正在等待设备状态同步…'
+            if (!restrictMeters && !fullStarted) startFull()
+            await waitForInitialStates(c, 25000)
+            if (connection !== c || !c.connected || version!==recoveryVersion) return
+            if (!statesReceived) {
+              recoveryWarning.value='实时状态同步较慢，正在继续重连'
+              if (!c.closeRequested) c.reconnect(true)
+              return
+            }
+          }
         }
         // User-data subscriptions auto-restore on reconnect; only force-pull if missing or previously failed.
         if (!accountName.value || !!preferenceWarning.value) {
@@ -2683,54 +2832,9 @@ export async function login(input = home) {
       await sync({force:true})
       return
     }
-    const fastIds = priorityEntityIds()
-    if (fastIds.length) {
-      fastFallbackTimer = window.setTimeout(() => {
-        fastFallbackTimer = undefined
-        if (connection === c && !fullStarted) startFull()
-      }, 1500)
-      void c.subscribeMessage<CompressedUpdates>(
-        updates => {
-          if (connection !== c || fullReady || recoveryVersion) {
-            stopFast()
-            return
-          }
-          lastTrafficAt = Date.now()
-          if (updates.a) {
-            for (const [eid, raw] of Object.entries(updates.a)) {
-              fastStates[eid] = decodeCompressedState(eid, raw)
-            }
-          }
-          if (updates.r) {
-            for (const eid of updates.r) delete fastStates[eid]
-          }
-          if (updates.c) {
-            for (const [eid, diff] of Object.entries(updates.c)) {
-              const cur = fastStates[eid]
-              if (cur) fastStates[eid] = applyCompressedDiff(cur, diff)
-            }
-          }
-          states.value = {...fastStates}
-          feedback.reconcile()
-          lightCommands.reconcile(states.value)
-          markStatesArrived()
-        },
-        {type: 'subscribe_entities', entity_ids: fastIds},
-        {resubscribe: false}
-      ).then(unsub => {
-        if (connection !== c || fullReady || !c.connected) {
-          void unsub().catch(() => {})
-          return
-        }
-        fastUnsub = unsub
-      }).catch(() => {
-        if (connection === c && !fullStarted) startFull()
-      })
-    } else {
-      startFull()
-    }
+    startFast()
 
-    await waitForInitialStates(c, 5000)
+    await waitForInitialStates(c, usingLan.value ? 5000 : 8000)
     if (connection !== c) return
     // Queue lightweight registry events & user preferences ahead of the heavy full-state snapshot.
     watchRegistries(c)

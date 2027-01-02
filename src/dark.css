@@ -138,8 +138,11 @@ html[data-theme="dark"] body .meter-tab:not([aria-selected="true"]) {
 html[data-theme="dark"] body :is(.meter-col + .meter-col,.sum-cell + .sum-cell)::before {
   background: var(--border-subtle) !important;
 }
-html[data-theme="dark"] body .connection.interactive:hover {
+html[data-theme="dark"] body .connection.interactive:not(.pending):hover {
   background-color: var(--surface-soft) !important;
+}
+html[data-theme="dark"] body .connection.pending .sync-action {
+  background: rgba(245, 190, 116, 0.16);
 }
 html[data-theme="dark"] body .ps-status-pill.idle {
   background-color: rgba(255, 255, 255, 0.08) !important;

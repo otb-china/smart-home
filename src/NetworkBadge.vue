@@ -1,13 +1,17 @@
 <script setup lang="ts">
 import {computed,onBeforeUnmount,ref} from 'vue'
 import {usingLan} from './haRoute'
-import {status,syncing,manualSync} from './home'
+import {status,syncing,manualSync,reconnectNow} from './home'
 import {WifiOff,RefreshCw,Check} from 'lucide-vue-next'
 
 const syncedHint=ref(false)
+const retrying=ref(false)
 let hintTimer:number|undefined
+let retryTimer:number|undefined
 const online=computed(()=>status.value==='已连接')
-const busy=computed(()=>syncing.value)
+const retryable=computed(()=>status.value==='重连中' || status.value==='未连接')
+const interactive=computed(()=>online.value || retryable.value)
+const busy=computed(()=>syncing.value || retrying.value)
 const label=computed(()=>{
   if(status.value!=='已连接') return status.value
   return usingLan.value ? '本地' : '远程'
@@ -19,18 +23,30 @@ const tone=computed(()=>{
   return 'online'
 })
 
-async function triggerSync() {
-  if(!online.value || busy.value) return
-  window.clearTimeout(hintTimer)
-  syncedHint.value=false
-  const ok=await manualSync()
-  if(online.value && ok) {
-    syncedHint.value=true
-    hintTimer=window.setTimeout(()=>{syncedHint.value=false},1400)
+async function handleAction() {
+  if(busy.value) return
+  if(online.value) {
+    window.clearTimeout(hintTimer)
+    syncedHint.value=false
+    const ok=await manualSync()
+    if(online.value && ok) {
+      syncedHint.value=true
+      hintTimer=window.setTimeout(()=>{syncedHint.value=false},1400)
+    }
+    return
+  }
+  if(retryable.value) {
+    retrying.value=true
+    reconnectNow()
+    window.clearTimeout(retryTimer)
+    retryTimer=window.setTimeout(()=>{retrying.value=false},1200)
   }
 }
 
-onBeforeUnmount(()=>window.clearTimeout(hintTimer))
+onBeforeUnmount(()=>{
+  window.clearTimeout(hintTimer)
+  window.clearTimeout(retryTimer)
+})
 </script>
 
 <template>
@@ -38,17 +54,17 @@ onBeforeUnmount(()=>window.clearTimeout(hintTimer))
     type="button"
     role="status"
     class="connection"
-    :class="[tone,{interactive:online}]"
-    :disabled="!online || busy"
-    :aria-label="online ? label+'，点击手动同步设备信息' : label"
-    :title="online ? '点击手动同步设备信息' : label"
-    @click="triggerSync"
+    :class="[tone,{interactive}]"
+    :disabled="!interactive || busy"
+    :aria-label="online ? label+'，点击手动同步设备信息' : retryable ? label+'，点击立即重试连接' : label"
+    :title="online ? '点击手动同步设备信息' : retryable ? '点击立即重试连接' : label"
+    @click="handleAction"
   >
     <span class="dot" aria-hidden="true"></span>
     <WifiOff v-if="tone==='offline'" :size="13.5" :stroke-width="2.1"/>
-    <span class="text">{{busy ? '同步中…' : label}}</span>
-    <span v-if="online" class="sync-action" :class="{done:syncedHint}" aria-hidden="true">
-      <Check v-if="syncedHint && !busy" :size="12" :stroke-width="2.6"/>
+    <span class="text">{{syncing ? '同步中…' : label}}</span>
+    <span v-if="interactive" class="sync-action" :class="{done:syncedHint}" aria-hidden="true">
+      <Check v-if="online && syncedHint && !busy" :size="12" :stroke-width="2.6"/>
       <RefreshCw v-else :size="12" :stroke-width="2.2" :class="{spinning:busy}"/>
     </span>
   </button>
@@ -85,6 +101,14 @@ onBeforeUnmount(()=>window.clearTimeout(hintTimer))
 
 .connection.interactive:hover:not(:disabled) {
   background: rgba(255, 255, 255, 0.72);
+}
+
+.connection.pending.interactive:hover:not(:disabled) {
+  background: rgba(253, 248, 235, 0.92);
+}
+
+.connection.pending .sync-action {
+  background: rgba(181, 111, 20, 0.12);
 }
 
 .dot {

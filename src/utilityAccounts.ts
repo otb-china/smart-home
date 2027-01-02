@@ -5,6 +5,7 @@ export interface UtilityAccount {
   water:boolean
   id:string
   label:string
+  entityId?:string
   balanceId?:string
   balance?:number
   arrears?:number
@@ -38,6 +39,7 @@ export function readUtilityAccounts(
     const id = e.device_id
     const acc:UtilityAccount = groups.get(id) ?? {id,water,label:water?'水费':'燃气',monthly:[]}
     groups.set(id,acc)
+    if (!acc.entityId) acc.entityId = e.entity_id
     const val = numeric(state?.state)
     if (name.endsWith('账户余额')) {
       acc.balanceId = e.entity_id

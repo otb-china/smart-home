@@ -3782,6 +3782,20 @@ export async function haCallHaService(
   await send()
 }
 
+export async function refreshUtilityEntities(entityIds: string[]): Promise<boolean> {
+  const ids = [...new Set(entityIds.filter(id => id.startsWith('sensor.')))]
+  if (!ids.length) return false
+  checkPermission(['homeassistant.update_entity', {}, {entity_id: ids}])
+  const c = connection
+  if (!c || status.value !== '已连接') throw new Error('中枢未连接')
+  await withTimeout(
+    callService(c, 'homeassistant', 'update_entity', {}, {entity_id: ids}),
+    25000,
+    'ha_refresh_timeout'
+  )
+  return true
+}
+
 export async function toggle(id:string, choice?:string) {
   const item = cards.value.flatMap(c=>c.items).find(i=>i.id===id)
   if (!connection || !item || status.value!=='已连接') return

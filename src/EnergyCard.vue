@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import {features} from './features'
 import {computed, nextTick, onBeforeUnmount, ref, watch} from 'vue'
-import {Zap, Bell, ChevronLeft, ChevronRight, ChevronDown, Check, ChevronsUpDown, Pencil, SlidersHorizontal} from 'lucide-vue-next'
+import {Zap, Bell, ChevronLeft, ChevronRight, ChevronDown, Check, ChevronsUpDown, Pencil, RefreshCw, SlidersHorizontal} from 'lucide-vue-next'
 import {useBackLayer} from './backStack'
 import {gasMonthLabel} from './utilityAccounts'
-import {utilityAccounts, haSendWsMessage, type ElectricityAccount} from './home'
+import {utilityAccounts, haSendWsMessage, refreshUtilityEntities, notice, type ElectricityAccount} from './home'
 import {analyze, fmt, periods, todayCN, type Period, type EnergyData} from './energyAnalysis'
 import {saveMeterAlias, accountName} from './preferences'
 import {ENERGY_CARD_ID, type Size} from './cardLayout'
@@ -293,6 +293,100 @@ watch(offset, () => {
 })
 
 const activeAccount = computed(() => props.accounts[activeIdx.value] ?? props.accounts[0])
+
+const REFRESH_COOLDOWN_MS = 30_000
+const refreshingScope = ref('')
+const cooldownUntil = ref<Record<string, number>>({})
+const cooldownNow = ref(Date.now())
+let cooldownTimer: number | undefined
+
+function syncCooldownTimer() {
+  const now = Date.now()
+  cooldownNow.value = now
+  const hasActive = Object.values(cooldownUntil.value).some(ts => ts > now)
+  if (hasActive && cooldownTimer === undefined) {
+    cooldownTimer = window.setInterval(() => {
+      const t = Date.now()
+      cooldownNow.value = t
+      if (!Object.values(cooldownUntil.value).some(ts => ts > t)) {
+        window.clearInterval(cooldownTimer)
+        cooldownTimer = undefined
+      }
+    }, 1000)
+  } else if (!hasActive && cooldownTimer !== undefined) {
+    window.clearInterval(cooldownTimer)
+    cooldownTimer = undefined
+  }
+}
+
+const currentRefreshScope = computed(() =>
+  activeUtility.value ? `util:${activeUtility.value.id}` : 'elec'
+)
+
+const currentRefreshIds = computed<string[]>(() => {
+  if (activeUtility.value) {
+    const id = activeUtility.value.balanceId || activeUtility.value.entityId
+    return id ? [id] : []
+  }
+  const balanceIds = props.accounts.flatMap(a =>
+    a.entityIds.filter(id => id.endsWith('_balance') || id.includes('balance'))
+  )
+  const activeIds = activeAccount.value?.entityIds ?? []
+  return [...new Set([...balanceIds, ...activeIds])]
+})
+
+const isRefreshingCurrent = computed(() => refreshingScope.value === currentRefreshScope.value)
+
+const refreshCooldownSec = computed(() => {
+  const until = cooldownUntil.value[currentRefreshScope.value] ?? 0
+  return Math.max(0, Math.ceil((until - cooldownNow.value) / 1000))
+})
+
+async function refreshActiveMeter() {
+  const scope = currentRefreshScope.value
+  const ids = currentRefreshIds.value
+  if (!props.online || !ids.length || refreshingScope.value || refreshCooldownSec.value > 0) return
+
+  const utilTarget = activeUtility.value
+  const beforeUtilBal = utilTarget?.balance
+  const beforeElecBal = new Map(props.accounts.map(a => [a.id, a.balance]))
+
+  refreshingScope.value = scope
+  try {
+    await refreshUtilityEntities(ids)
+    await new Promise(resolve => window.setTimeout(resolve, 350))
+    if (utilTarget) {
+      const latest = utilityAccounts.value.find(u => u.id === utilTarget.id)
+      const afterBal = latest?.balance
+      if (afterBal !== undefined && afterBal !== beforeUtilBal) {
+        notice.value = `${utilTarget.label}余额已更新：¥${fmtMoney(afterBal)}`
+      } else {
+        notice.value = `已重新查询${utilTarget.label}，余额暂未变化（网厅入账可能有延迟）`
+      }
+    } else {
+      void loadArchive()
+      const changed = props.accounts.filter(a => a.balance !== undefined && a.balance !== beforeElecBal.get(a.id))
+      if (changed.length) {
+        notice.value = '电费余额已更新：' + changed.map(a => `${a.shortName} ¥${fmtMoney(a.balance!)}`).join(' · ')
+      } else {
+        notice.value = '已重新查询电费，余额暂未变化（蒙电入账可能有延迟）'
+      }
+    }
+    cooldownUntil.value = {...cooldownUntil.value, [scope]: Date.now() + REFRESH_COOLDOWN_MS}
+    syncCooldownTimer()
+  } catch {
+    notice.value = '重新查询失败，请稍后重试或检查中枢状态'
+  } finally {
+    if (refreshingScope.value === scope) refreshingScope.value = ''
+  }
+}
+
+onBeforeUnmount(() => {
+  if (cooldownTimer !== undefined) {
+    window.clearInterval(cooldownTimer)
+    cooldownTimer = undefined
+  }
+})
 const activeEntityId = computed(() => activeAccount.value?.entityIds.find(id => energyData.value?.meters[id]))
 const activeMeter = computed(() => (activeEntityId.value ? energyData.value?.meters[activeEntityId.value] : undefined))
 
@@ -996,6 +1090,18 @@ function onCardClick() {
           <div class="sheet-head">
             <b>{{utilityAccounts.length ? headerTitle : '用电'}}</b>
             <div class="sheet-head-right">
+              <button
+                v-if="currentRefreshIds.length"
+                type="button"
+                class="alias-btn refresh-btn"
+                :class="{active: isRefreshingCurrent}"
+                :disabled="!online || !!refreshingScope || refreshCooldownSec > 0"
+                :aria-label="activeUtility ? `刷新${activeUtility.label}余额` : '刷新电费余额'"
+                @click="refreshActiveMeter"
+              >
+                <RefreshCw :size="12" :stroke-width="2.2" :class="{spinning: isRefreshingCurrent}"/>
+                <span>{{isRefreshingCurrent ? '查询中' : refreshCooldownSec > 0 ? `${refreshCooldownSec}s` : '刷新'}}</span>
+              </button>
               <button
                 v-if="accountName && !activeUtility"
                 type="button"
@@ -1955,6 +2061,23 @@ function onCardClick() {
   color: var(--teal-700);
   font-weight: 600;
   box-shadow: none;
+}
+
+.alias-btn:disabled {
+  opacity: 0.56;
+  cursor: default;
+}
+
+.refresh-btn span {
+  font-variant-numeric: tabular-nums;
+}
+
+.spinning {
+  animation: energy-spin 1s linear infinite;
+}
+
+@keyframes energy-spin {
+  to { transform: rotate(360deg); }
 }
 
 .provider-pill {

@@ -42,6 +42,16 @@ export interface ReleaseNote {
 
 const RAW_RELEASES: readonly ReleaseNote[] = [
   {
+    version: '1.0.36',
+    date: '2027-01-02',
+    items: [
+      {
+        tag: '优化',
+        text: '短暂重连时保留设备页面，网络变化后优先复核内网连接'
+      }
+    ]
+  },
+  {
     version: '1.0.35',
     date: '2027-01-02',
     items: [

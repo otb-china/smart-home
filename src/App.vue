@@ -44,6 +44,7 @@ const HomeDisplayManager = lazyComponent(() => import('./HomeDisplayManager.vue'
 const AccountSheet = lazyComponent(() => import('./AccountSheet.vue'))
 const ChangelogSheet = lazyComponent(() => import('./ChangelogSheet.vue'))
 const WhatsNewSheet = lazyComponent(() => import('./WhatsNewSheet.vue'))
+const PresenceSheet = lazyComponent(() => import('./PresenceSheet.vue'))
 const VoiceAssistant = lazyComponent(loadVoiceAssistant)
 const DeveloperView = lazyComponent(() => import('./DeveloperView.vue'))
 const SmartTab = lazyComponent(loadSmartTab)
@@ -913,17 +914,32 @@ const sensors=computed(()=>{
   const list=viewCards.value.filter(c=>c.presence)
   const rank=(s:{active:boolean,state:string})=>s.active ? 2 : s.state==='无人' ? 1 : 0
   return list.map(card=>{
-    const field=(suffix:string)=>card.items.find(i=>i.name.endsWith(suffix) && !['unknown','unavailable'].includes(i.value))?.display
+    const itemBy=(suffix:string)=>card.items.find(i=>i.name.endsWith(suffix) && !['unknown','unavailable'].includes(i.value))
+    const field=(suffix:string)=>itemBy(suffix)?.display
     const state=card.presence!
     const active=state==='有人'
+    const unknown=!active && state!=='无人'
     const shared=list.some(c=>c!==card && c.roomKey===card.roomKey)
     const label=shared ? card.name.replace(/人在传感器$/, '') || card.name : rooms.value.get(card.roomKey) || card.room
-    const battery=field('电池电量')
+    const luxItem=itemBy('光照度') ?? card.items.find(i=>i.id.startsWith('sensor.') && i.deviceClass==='illuminance' && !['unknown','unavailable'].includes(i.value))
+    const luxNum=luxItem ? Number.parseFloat(luxItem.value) : NaN
+    const lux=Number.isFinite(luxNum) ? luxNum : undefined
+    const luxText=luxItem?.display
+    const batItem=itemBy('电池电量') ?? card.items.find(i=>i.battery && !['unknown','unavailable'].includes(i.value))
+    const batNum=batItem ? Number.parseFloat(batItem.value) : NaN
+    const battery=Number.isFinite(batNum) ? batNum : undefined
+    const batteryText=batItem?.display
+    const lowItem=itemBy('电量低')
+    const lowBattery=(battery!==undefined && battery<=20) || lowItem?.value==='on'
+    const duration=statesVisible.value ? (active?field('有人持续时长'):state==='无人'?field('无人持续时长'):undefined) : undefined
     const details=statesVisible.value ? [
-      field('光照度'),battery && '电量 '+battery,
-      active?field('有人持续时长'):state==='无人'?field('无人持续时长'):undefined
+      luxText,batteryText && '电量 '+batteryText,
+      duration
     ].filter(Boolean).join(' · ') : ''
-    return {id:card.id,name:card.name,label,state,active,disabled:false,details}
+    return {
+      id:card.id,name:card.name,label,state,active,unknown,disabled:false,details,
+      lux,luxText,battery,batteryText,lowBattery,duration
+    }
   }).sort((a,b)=>rank(b)-rank(a))
 })
 const showPresence=computed(()=>!room.value && sensors.value.length>0 && !hiddenHomeIds.value.has(PRESENCE_CARD_ID))
@@ -1545,6 +1561,7 @@ onMounted(()=>{
   nextTick(updateRoomsScroll)
 })
 useBackLayer(whatsNewOpen, closeWhatsNew)
+useBackLayer(computed(() => inPresence.value && !detailCard.value), () => { inPresence.value = false })
 useBackLayer(inSwitches, () => { inSwitches.value = false })
 useBackLayer(managing, () => { managing.value = false })
 useBackLayer(managingDisplay, () => { managingDisplay.value = false })
@@ -2680,36 +2697,15 @@ onBeforeUnmount(()=>window.clearTimeout(noticeTimer))
       @close="tool=null"
     />
 
-    <div v-if="inPresence && !detailCard" class="sheet-mask device-sheet-mask" @click.self="inPresence=false">
-      <section v-sheet-dismiss="() => { inPresence = false }" class="sheet-box" role="dialog" aria-modal="true" aria-label="人感">
-        <div class="sheet-sticky-top">
-          <div class="sheet-grabber" aria-hidden="true"></div>
-          <div class="sheet-head">
-            <div class="sheet-title-group">
-              <b>人感</b>
-              <small>{{presenceSummary}} · 共 {{sensors.length}} 台</small>
-            </div>
-          </div>
-        </div>
-        <div class="sensor-list">
-          <button
-            v-for="s in sensors"
-            :key="s.id"
-            class="sensor-row"
-            :class="{occupied:s.active, unknown:!s.active && s.state!=='无人'}"
-            @click="openDeviceDetail(s.id)"
-          >
-            <span class="sensor-icon" aria-hidden="true"><DeviceGlyph kind="presence" :active="s.active"/></span>
-            <span class="sensor-copy">
-              <b>{{s.label}}</b>
-              <small>{{s.details || s.name}}</small>
-            </span>
-            <span class="sensor-pill">{{s.state}}</span>
-            <ChevronRight :size="16" class="sensor-arrow"/>
-          </button>
-        </div>
-      </section>
-    </div>
+    <PresenceSheet
+      v-if="inPresence && !detailCard"
+      :open="inPresence && !detailCard"
+      :sensors="sensors"
+      :online="statesVisible"
+      :syncing="syncingStates"
+      @close="inPresence=false"
+      @open-detail="openDeviceDetail"
+    />
 
     <div v-if="inPlugs && !detailCard" class="sheet-mask device-sheet-mask" @click.self="inPlugs=false">
       <section v-sheet-dismiss="() => { inPlugs = false }" class="sheet-box" role="dialog" aria-modal="true" aria-label="插座">
@@ -4204,85 +4200,6 @@ button.setting-row:active:not(:disabled) {
 .sheet-title-group small {
   font-size: 12.5px;
   color: var(--ink-muted);
-}
-
-.sensor-list {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.sensor-row {
-  display: flex;
-  align-items: center;
-  gap: 11px;
-  width: 100%;
-  padding: 12px;
-  border-radius: 16px;
-  background: #f5f7f8;
-  text-align: left;
-  transition: background-color 160ms ease, transform 140ms var(--ease-out);
-}
-
-.sensor-row.occupied {
-  background: #eff9f6;
-}
-
-.sensor-icon {
-  display: grid;
-  place-items: center;
-  width: 38px;
-  height: 38px;
-  border-radius: 12px;
-  flex: none;
-}
-
-.sensor-copy {
-  flex: 1;
-  min-width: 0;
-}
-
-.sensor-copy b {
-  display: block;
-  font-size: 15px;
-  font-weight: 600;
-  color: var(--ink-primary);
-}
-
-.sensor-copy small {
-  display: block;
-  margin-top: 2px;
-  font-size: 12px;
-  color: var(--ink-muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.sensor-pill {
-  padding: 4px 10px;
-  border-radius: 999px;
-  background: #e6ebed;
-  color: #55646b;
-  font-size: 12px;
-  font-weight: 600;
-  white-space: nowrap;
-  flex: none;
-}
-
-.sensor-row.occupied .sensor-pill {
-  background: #0d9478;
-  color: #ffffff;
-}
-
-.sensor-row.unknown .sensor-pill {
-  background: #fef3dc;
-  color: #9e6312;
-}
-
-.sensor-arrow {
-  color: #a0aab0;
-  flex: none;
 }
 
 .plug-groups {

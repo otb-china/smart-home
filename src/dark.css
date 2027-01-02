@@ -47,7 +47,7 @@ html[data-theme="dark"] body :is(
   .dcard,.overview,.lamp,.env-card,.weather-card,.energy-card,.smart-feature-card,.settings-card,
   .list-card,.group-card,.single-card,.scene-card,.auto-card,.ed-card,.ed-group-card,.ed-name-row,.sp-group-card,.dr-panel,.dr-create-btn,.review,
   .room-tab.selected,.scene-pill:not(.running),.connection,.switch-card,.wireless-card,.empty-state,
-  .sheet-box,.sheet,.env-sheet,.acc-info-card,.acc-brands-card,.acc-actions-card,.cl-card,.wn-card,.login-card,.login-emblem,.sheet-card,.batch-card,.block-card,.upg-list,.upg-secondary,
+  .sheet-box,.sheet,.env-sheet,.acc-info-card,.acc-brands-card,.acc-actions-card,.cl-card,.wn-card,.ps-card,.login-card,.login-emblem,.sheet-card,.batch-card,.block-card,.upg-list,.upg-secondary,
   .h-card,.w-card,.d-card,.c-card,.k-card,.s-card,.bh-card,.f-card,.pr-card,
   .pl-power-card,.hum-power-card,.pur-power-card,.hum-card,.map-card,.params-card,.stats-strip,
   .anchor-pill,.batch-btn:not(.on),.back-icon,.head-action,.upg-trigger,.edit-dock,.tabbar,.voice-option:not(.on),.row-icon,
@@ -56,11 +56,11 @@ html[data-theme="dark"] body :is(
 
 /* 2. 分组底部弹窗底层画布（深一层，让内部白卡有清晰层次） */
 html[data-theme="dark"] body :is(
-  .sp-sheet,.dr-sheet,.pm-sheet,.pc-sheet,.tr-sheet,.w-sheet,.energy-sheet,.smart-sheet,.upg-sheet,.acc-sheet,.cl-sheet,.wn-sheet,.printer-sheet
+  .sp-sheet,.dr-sheet,.pm-sheet,.pc-sheet,.ps-sheet,.tr-sheet,.w-sheet,.energy-sheet,.smart-sheet,.upg-sheet,.acc-sheet,.cl-sheet,.wn-sheet,.printer-sheet
 ) { background-color: var(--bg-base) !important; }
 
 html[data-theme="dark"] body :is(
-  .sp-sheet,.dr-sheet,.pm-sheet,.pc-sheet,.tr-sheet,.w-sheet,.energy-sheet,.smart-sheet,.upg-sheet,.acc-sheet,.cl-sheet,.wn-sheet,.printer-sheet
+  .sp-sheet,.dr-sheet,.pm-sheet,.pc-sheet,.ps-sheet,.tr-sheet,.w-sheet,.energy-sheet,.smart-sheet,.upg-sheet,.acc-sheet,.cl-sheet,.wn-sheet,.printer-sheet
 ) .sheet-sticky-top {
   background-color: rgba(16, 23, 25, 0.92) !important;
 }
@@ -72,7 +72,7 @@ html[data-theme="dark"] body :is(.sheet-box,.sheet,.env-sheet) .sheet-sticky-top
 /* 2b. 深色弹窗遮罩与前景抬升（加深压暗 + 轻雾化背景 + 顶部微光描边与上投阴影） */
 html[data-theme="dark"] body :is(
   .device-sheet-mask:not(.switch-panel),.sheet-mask,.env-mask,.panel .mask,
-  .acc-mask,.cl-mask,.wn-mask,.dr-mask,.energy-mask,.pc-mask,.pm-mask,.upg-mask,.sp-mask,.smart-mask,.tr-mask,.w-mask
+  .acc-mask,.cl-mask,.wn-mask,.dr-mask,.energy-mask,.pc-mask,.pm-mask,.ps-mask,.upg-mask,.sp-mask,.smart-mask,.tr-mask,.w-mask
 ) {
   background: rgba(3, 8, 10, 0.72) !important;
   backdrop-filter: blur(4px);
@@ -106,14 +106,14 @@ html[data-theme="dark"] body :is(.sheet-box,.sheet,.env-sheet) {
 }
 
 html[data-theme="dark"] body :is(
-  .sheet-box,.sheet,.env-sheet,.sp-sheet,.dr-sheet,.pm-sheet,.pc-sheet,.tr-sheet,.w-sheet,.energy-sheet,.smart-sheet,.upg-sheet,.acc-sheet,.cl-sheet,.wn-sheet,.printer-sheet
+  .sheet-box,.sheet,.env-sheet,.sp-sheet,.dr-sheet,.pm-sheet,.pc-sheet,.ps-sheet,.tr-sheet,.w-sheet,.energy-sheet,.smart-sheet,.upg-sheet,.acc-sheet,.cl-sheet,.wn-sheet,.printer-sheet
 ) {
   box-shadow: inset 0 1px 0 rgba(208, 236, 235, 0.18), 0 -14px 38px rgba(0, 0, 0, 0.56) !important;
 }
 
 /* 3. 次级柔和表面 / 托盘 / 未选控件 */
 html[data-theme="dark"] body :is(
-  .voice-panel,.size-option,.sensor-row,.issue-row,.empty-box,.close-btn,.plug-card,.more-badge,.wide-chevron,
+  .voice-panel,.size-option,.issue-row,.empty-box,.close-btn,.plug-card,.more-badge,.wide-chevron,
   .room-chip:not(.bright),.bulb:not(.lit),.card-power-btn:not(.on),.keys button:not(.on),
   .scene-ico-well,.metric-tray,.source-pill,.sq-pill,.chips,.dcard.active .chips,
   .spark-well,.square-pill,.summary-tray,.meter-strip,.history-row,.fc-row,.meter-tab[aria-selected="true"],.alias-input,.alias-reset,.toggle-more,.tier-bar-track,.d-track,
@@ -141,9 +141,25 @@ html[data-theme="dark"] body :is(.meter-col + .meter-col,.sum-cell + .sum-cell):
 html[data-theme="dark"] body .connection.interactive:hover {
   background-color: var(--surface-soft) !important;
 }
-html[data-theme="dark"] body .sensor-row:not(.occupied):not(.unknown) .sensor-pill {
+html[data-theme="dark"] body .ps-status-pill.idle {
   background-color: rgba(255, 255, 255, 0.08) !important;
   color: var(--ink-secondary) !important;
+}
+html[data-theme="dark"] body .ps-card-active {
+  box-shadow: inset 0 0 0 1px rgba(123, 220, 204, 0.24), 0 8px 22px rgba(0, 0, 0, 0.26) !important;
+}
+html[data-theme="dark"] body .ps-row:active {
+  background: rgba(255, 255, 255, 0.04);
+}
+html[data-theme="dark"] body .ps-lux.bright {
+  color: var(--warn-text);
+}
+html[data-theme="dark"] body .ps-lux.bright svg {
+  color: var(--amber-500);
+}
+html[data-theme="dark"] body .ps-lux.dim,
+html[data-theme="dark"] body .ps-lux.dim svg {
+  color: var(--ink-muted);
 }
 html[data-theme="dark"] body .detach-zone.detach-ready {
   background-color: rgba(31, 61, 58, 0.45) !important;
@@ -441,7 +457,7 @@ html[data-theme="dark"] body :is(
 html[data-theme="dark"] body :is(
   .seg-pair button.on,.seg-triple button.on,.adder-tabs button.on,.seg-btn.active,
   .mode-seg button.active,.seg-item.active,.ed-add-btn,.env-tag.done,.voice-option.on,
-  .env-sq-pill.live,.env-sq-pill.good,.sq-pill.good,.tier-badge.t1,.provider-pill,.sensor-row.occupied,.msg.bot .bubble.ok,
+  .env-sq-pill.live,.env-sq-pill.good,.sq-pill.good,.tier-badge.t1,.provider-pill,.msg.bot .bubble.ok,
   .notify-tpl-chip,.rule-item.editing,.group-card.drop-over,.single-card.drop-over,
   .state-pill.active,.map-action-btn.trace-btn.active,.calib-bar,.sel-strip,.room-chip.pinned:not(.editing),
   .metric-tile.lit,.opt-chip.active,.vol-mini-btn.active,.w-pill.accent,.opt-pill.on,.f-pill.active,
@@ -464,7 +480,7 @@ html[data-theme="dark"] body :is(
   .conflict-note,.sheet-alert.warn,.sheet-alert.info,.speech-hint,.connection.pending,.env-tag.warn,.env-tag.warm,.env-sq-pill.warn,.w-badge.warn,.sq-pill.warn,
   .energy-card .icon-well.warn,.square-pill.warn,.tier-badge.t2,.est-over-bal,
   .warn-card,.w-warn-inline,.w-alert,.d-alert,.w-warn,.mop-warn,.enable-banner,.check-icon.warn,.status-pill.warn,
-  .sensor-row.unknown .sensor-pill,.msg.bot .bubble.warn,.wireless-icon.low,.battery-pill.low,
+  .msg.bot .bubble.warn,.wireless-icon.low,.battery-pill.low,
   .c-pill.accent,.d-pill.accent,.helper-pill.on,.h-pill.warm,.k-status-pill.heating,.w-state-pill.heating,
   .bh-light-btn.on,.pur-extra-icon.light,.mute-btn.muted,.mode-btn.amber .mode-orb
 ) {

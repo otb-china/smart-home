@@ -42,6 +42,44 @@ export interface ReleaseNote {
 
 const RAW_RELEASES: readonly ReleaseNote[] = [
   {
+    version: '1.0.35',
+    date: '2027-01-02',
+    items: [
+      {tag: '新增', text: '能耗弹窗右上角新增「刷新」按钮，缴费后可一键实时重查电费及水气余额，并提示是否已入账变化。', requires: ['electricity']},
+      {tag: '新增', text: '新增版本「新变化」轻引导抽屉：重点更新后温和提示核心变化，支持直达体验、返回继续导览并标记已看。'},
+      {tag: '新增', text: '语音创建规则支持拓竹打印机照明联动与冷却自动断电，并加强冷却断电安全复核。', requires: ['bambu']},
+      {tag: '优化', text: '加强摄像头画面超时与重试清理、手机端局部状态刷新与控制回报稳定性，并精简灯光编辑底栏。'}
+    ],
+    highlight: {
+      headline: '缴费即刷，升级更顺手',
+      subtitle: '挑出本次值得留意的新变化，看完返回自动回到这里',
+      items: [
+        {
+          icon: 'plug',
+          tone: 'teal',
+          title: '能耗弹窗一键实时刷新余额',
+          desc: '交完电费、燃气或水费后无需进 HA 后台，点开首页「能耗」右上角「刷新」即可立刻重查余额。',
+          requires: ['electricity']
+        },
+        {
+          icon: 'printer',
+          tone: 'amber',
+          title: '打印机语音照明联动与冷却断电',
+          desc: '支持语音直出打印照明联动和喷嘴冷却后自动断电规则，并增强断电前的安全状态复核。',
+          requires: ['bambu'],
+          action: {label: '智能页', target: 'smart'}
+        },
+        {
+          icon: 'sparkles',
+          tone: 'sky',
+          title: '新变化导览与手机流畅度优化',
+          desc: '重点版本自带轻导览并支持返回续看，同时优化手机端局部刷新、设备回报与视频画面重试。',
+          action: {label: '看日志', target: 'changelog'}
+        }
+      ]
+    }
+  },
+  {
     version: '1.0.34',
     date: '2027-01-01',
     items: [

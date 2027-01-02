@@ -9,6 +9,19 @@ const candidate=hubAddress(import.meta.env.VITE_HA_LAN_URL || '')
 const lan=home===primary && candidate.startsWith('https://') && candidate!==home ? candidate : ''
 export const usingLan=ref(false)
 
+// Display only. A direct HA socket can already be local without the TLS proxy.
+// Never use this classification to select a destination or send credentials.
+export function isLocalSocket(address:string){
+  try{
+    const {protocol,hostname}=new URL(address)
+    if(protocol!=='ws:' && protocol!=='wss:') return false
+    const host=hostname.replace(/\.$/,'')
+    return host==='localhost' || host.endsWith('.local') ||
+      /^(?:10|127|192\.168|169\.254|172\.(?:1[6-9]|2\d|3[01]))\./.test(host) && /^\d+(?:\.\d+){3}$/.test(host) ||
+      host==='[::1]' || /^\[(?:f[cd][0-9a-f]{2}|fe[89ab][0-9a-f]):/.test(host)
+  }catch{return false}
+}
+
 async function localSocket(options:ConnectionOptions){
   const auth=options.auth
   if(!lan || !auth || auth.expired) return
@@ -59,12 +72,14 @@ export function createRoute(){
   }
   function watchRoute(c:Connection, idle:()=>boolean, lastTraffic:()=>number){
     let stopped=false
+    let onProxy=false
     let readyAt=Date.now()
     let hiddenAt=0
     let resumeTimer:number|undefined
     function update(){
       readyAt=Date.now()
-      usingLan.value=!!lan && c.socket?.url===lan.replace(/^https:/,'wss:')+'/api/websocket'
+      onProxy=!!lan && c.socket?.url===lan.replace(/^https:/,'wss:')+'/api/websocket'
+      usingLan.value=onProxy || isLocalSocket(c.socket?.url || '')
     }
     update()
     c.addEventListener('ready',update)
@@ -77,7 +92,7 @@ export function createRoute(){
       const recent=(reason==='tick' || reason==='network') && Date.now()-Math.max(readyAt, lastTraffic())<25000
       // Live remote events prove liveness, but should not starve the trusted LAN route.
       const interval=reason==='tick' ? 120000 : 15000
-      if(recent && (!lan || usingLan.value || !idle() || Date.now()-lastAttempt<interval)) return
+      if(recent && (!lan || onProxy || !idle() || Date.now()-lastAttempt<interval)) return
       probing=true
       const previous=c.socket
       try{
@@ -96,7 +111,7 @@ export function createRoute(){
           if(c.socket===previous && !c.closeRequested && !document.hidden) c.reconnect(true)
           return
         }
-        if(!lan || usingLan.value || !idle() || Date.now()-lastAttempt<interval || c.closeRequested) return
+        if(!lan || onProxy || !idle() || Date.now()-lastAttempt<interval || c.closeRequested) return
         lastAttempt=Date.now()
         const next=await localSocket(c.options)
         if(!next) return
@@ -133,7 +148,7 @@ export function createRoute(){
     // remote session, rate limited by lastAttempt, keeping the live socket intact.
     const network=lan ? (window.navigator as Navigator & {connection?:EventTarget})?.connection : undefined
     const onNetwork=()=>{
-      if(document.hidden || usingLan.value || !idle() || Date.now()-lastAttempt<15000 || resumeTimer!==undefined) return
+      if(document.hidden || onProxy || !idle() || Date.now()-lastAttempt<15000 || resumeTimer!==undefined) return
       resumeTimer=window.setTimeout(()=>{
         resumeTimer=undefined
         void check('network')

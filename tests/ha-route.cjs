@@ -23,10 +23,17 @@ async function check(bound, busy, stopped, success, change=false) {
   new Function('exports','require','env','window','document','Date','WebSocket',code)(
     mod,id=>id==='vue'?require('vue'):id==='./hub'?{home,hubAddress:x=>x}:api,
     {VITE_HA_URL:bound?home:'https://other.example.org',VITE_HA_LAN_URL:lan},win,win,{now:()=>now},{OPEN:1})
+  for(const host of ['homeassistant.local:8123','192.168.1.2','10.1.2.3','172.31.0.8','[fd00::1]','[fe80::1]']){
+    assert.equal(mod.isLocalSocket('ws://'+host+'/api/websocket'),true,host)
+  }
+  for(const host of ['example.org','homeassistant.local.example.org','192.168.1.2.example.org','172.32.0.8','[2001:db8::1]']){
+    assert.equal(mod.isLocalSocket('wss://'+host+'/api/websocket'),false,host)
+  }
   const route=mod.createRoute()
   const options={auth:{expired:false,accessToken:'fixture'}}
   const c={...win,options,connected:true,socket:await api.createSocket(options),ping:assert.fail,reconnect:()=>reconnects++}
   const stop=route.watchRoute(c,()=>!busy,()=>now)
+  assert.equal(mod.usingLan.value,false)
   if(change){
     now+=20000
     network.dispatchEvent(new Event('change'))
@@ -46,6 +53,11 @@ async function check(bound, busy, stopped, success, change=false) {
   assert.equal(local,Number(eligible))
   assert.equal(remote,1)
   stop()
+  c.socket={url:'ws://homeassistant.local:8123/api/websocket'}
+  const end=route.watchRoute(c,()=>true,()=>now)
+  assert.equal(mod.usingLan.value,true)
+  end()
+  assert.equal(mod.usingLan.value,false)
 }
 Promise.all([[true,false,false,true,true],[true,false,false,false,true],[true,false,false,true],[false,false,false,true],[true,true,false,true],
   [true,false,true,true],[true,false,false,false]].map(args=>check(...args)))
